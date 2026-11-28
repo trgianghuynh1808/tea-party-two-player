@@ -165,7 +165,6 @@ export const DECORATION_CATEGORIES = [
   { id: "appliances", title: "❄️ Thiết bị" },
   { id: "bathroom", title: "🛁 Phòng tắm" },
   { id: "kitchen", title: "🍳 Nhà bếp" },
-  { id: "gadgets", title: "📱 Đồ công nghệ" },
 ] as const;
 export type DecorationCategory = (typeof DECORATION_CATEGORIES)[number]["id"];
 
@@ -295,9 +294,6 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     viewsDecor("tv_stand", "Kệ tivi", 140, 64, 22, 74),
     viewsDecor("wardrobe_open", "Tủ quần áo hai cánh", 150, 60, 24, 104),
     viewsDecor("desk_pc", "Bàn làm việc máy tính", 130, 74, 34, 68),
-    // Drawn head-on by client/assets-src/tools/draw_gadget_props.py (gadgets/ art, rotation "none").
-    decor("piano_grand", "Piano cơ", 380, "gadgets/piano_grand", 64, 44, 56, 0x7a4222),
-    decor("vanity_piano_gold", "Bàn trang điểm piano vàng", 260, "gadgets/vanity_piano_gold", 44, 24, 70, 0xcc9c54),
     // T33: cut from the req-2 farm sheet by cut_farm.py — one front-facing artwork each.
     decor("wardrobe_farm", "Tủ quần áo gỗ", 140, "furniture/wardrobe_farm", 54, 24, 86),
     decor("dresser_farm", "Tủ ngăn kéo gỗ", 120, "furniture/dresser_farm", 54, 26, 74),
@@ -356,15 +352,11 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     { ...wallArt("air_conditioner", "Máy lạnh", 150, "air_conditioner", 110, 37, 0xe0e0e0), effect: "breeze" },
   ]),
   ...inCategory("bathroom", [
-    // Bathroom set: head-on pieces cut from bathroom-sheet-1.png (cut_bathroom.py) or
-    // drawn from code (draw_bathroom_props.py); nothing in this category is tilted.
-    decor("bath_vanity_sink", "Tủ lavabo", 140, "bathroom/bath_vanity_sink", 60, 26, 94, 0xb26c24),
-    decor("bath_bathtub", "Bồn tắm", 200, "bathroom/bath_bathtub", 100, 40, 56, 0xe5e2dd),
+    // Bathroom set: head-on pieces cut from the bathroom sheets (cut_bathroom.py); nothing in this category is tilted.
     decor("bath_toilet_front", "Bồn cầu", 75, "bathroom/toilet_front", 30, 24, 74, 0xf2f2f2),
     decor("bath_cabinet_bottles", "Tủ chai lọ", 110, "bathroom/cabinet_bottles", 44, 24, 100, 0xb26c24),
     decor("bath_trash_can", "Thùng rác", 35, "bathroom/trash_can", 20, 16, 46, 0x52555a),
     wallArt("bath_hook_rack", "Giá móc", 40, "bathroom/hook_rack", 46, 48, 0xcb6e28),
-    wallArt("bath_mirror", "Gương", 70, "bathroom/bath_mirror", 44, 56, 0x60c5f1),
     wallArt("bath_mirror_framed", "Gương khung gỗ", 70, "bathroom/mirror_framed", 38, 52, 0xb26c24),
     wallArt("bath_wall_lamp", "Đèn tường đôi", 60, "bathroom/wall_lamp", 52, 38, 0xffd166),
     wallArt("bath_towel_rail", "Thanh treo khăn", 45, "bathroom/towel_rail", 72, 38, 0xcb6e28),
@@ -395,11 +387,6 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     decor("counter_cream", "Tủ bếp kem", 100, "kitchen/counter_cream", 56, 24, 52),
     decor("dish_shelf", "Kệ chén gỗ", 110, "kitchen/dish_shelf", 56, 26, 60),
     decor("kitchen_island", "Đảo bếp có bồn", 160, "kitchen/kitchen_island", 80, 28, 56),
-  ]),
-  ...inCategory("gadgets", [
-    // Drawn head-on by client/assets-src/tools/draw_gadget_props.py from the gadgets-ref references.
-    // Kind "tv_stand_wood" differs from the four-view "Kệ tivi" (kind tv_stand, bedroom): kinds must stay unique.
-    decor("tv_stand_wood", "Kệ TV vân gỗ", 150, "gadgets/tv_stand_wood", 70, 22, 56, 0xd8c4c4),
   ]),
 ];
 

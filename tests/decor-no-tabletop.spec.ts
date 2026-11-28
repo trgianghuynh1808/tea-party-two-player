@@ -11,7 +11,7 @@ import { joinAsHost, shopFile, userFile, writeShopSave } from "./helpers";
 /**
  * Task .agents/tasks/2026-11-28-task-37-ban-hay-xoa-dien-thoai-va-tablet-trong-n.md:
  * - T1: the catalog no longer carries the phone/tablet gadgets, the tabletop layer or the
- *   surface field, while ordinary gadget furniture (TV stand, piano) stays.
+ *   surface field, and the hand-drawn TV stand/piano are removed too (task 42).
  * - T2: an old save with a phone/tablet on a table still loads; the gadgets are dropped and
  *   the table stays where it was.
  */
@@ -55,8 +55,8 @@ test("T1: phone/tablet gadgets and the tabletop layer are gone from the catalog"
     expect((def as Record<string, unknown>).surface).toBeUndefined();
   }
 
-  expect(getDecorationDef("tv_stand_wood")).toBeDefined();
-  expect(getDecorationDef("piano_grand")).toBeDefined();
+  expect(getDecorationDef("tv_stand_wood")).toBeUndefined();
+  expect(getDecorationDef("piano_grand")).toBeUndefined();
 });
 
 // ---------------------------------------------------------------- T2: restoring an old save

@@ -65,9 +65,15 @@ const REMOVED_ITEMS: { kind: string; image: string }[] = [
   { kind: "lamp_floor_cream", image: "furniture/lamp_floor_cream.png" },
   { kind: "armchair_baroque", image: "furniture/armchair_baroque.png" },
   { kind: "fireplace_white", image: "furniture/fireplace_white.png" },
+  { kind: "bath_vanity_sink", image: "bathroom/bath_vanity_sink.png" },
+  { kind: "bath_bathtub", image: "bathroom/bath_bathtub.png" },
+  { kind: "bath_mirror", image: "bathroom/bath_mirror.png" },
+  { kind: "piano_grand", image: "gadgets/piano_grand.png" },
+  { kind: "vanity_piano_gold", image: "gadgets/vanity_piano_gold.png" },
+  { kind: "tv_stand_wood", image: "gadgets/tv_stand_wood.png" },
 ];
 
-test("T2: the 39 removed items are gone from the catalog and disk, kept neighbours remain", () => {
+test("T2: the 51 removed items are gone from the catalog and disk, kept neighbours remain", () => {
   for (const { kind, image } of REMOVED_ITEMS) {
     expect(getDecorationDef(kind)).toBeUndefined();
     expect(existsSync(`client/public/assets/decor/${image}`)).toBe(false);
@@ -255,13 +261,12 @@ test("bathroom-2 T1: the 6 new items are in the bathroom category, with art on d
     expect(width, `${kind} width`).toBeGreaterThan(0);
     expect(height, `${kind} height`).toBeGreaterThan(0);
   }
-  for (const kind of ["bath_mirror", "bath_toilet_front", "bath_bathtub"])
+  for (const kind of ["bath_toilet_front"])
     expect(getDecorationDef(kind), kind).toBeDefined();
-  expect(DECORATION_CATALOG.filter((d) => d.category === "bathroom")).toHaveLength(13);
+  expect(DECORATION_CATALOG.filter((d) => d.category === "bathroom")).toHaveLength(10);
 });
 
 const BATHROOM_WALL_IMAGES = [
-  "bath_mirror",
   "hook_rack",
   "mirror_framed",
   "wall_lamp",
