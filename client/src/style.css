@@ -1205,7 +1205,7 @@ h1 {
   pointer-events: auto;
 }
 
-/* The reel bar + hold button while a fish is on the line. */
+/* The reel panel: two labelled bars (progress + tension), a status line, then the hold button. */
 .fishing-reel {
   position: absolute;
   left: 50%;
@@ -1218,7 +1218,18 @@ h1 {
   width: min(320px, 72%);
 }
 
-.reel-track {
+/* Bar captions ("Tiến độ kéo cá" / "Giữ con trỏ trong vùng xanh"). */
+.reel-label {
+  align-self: stretch;
+  font-size: 12px;
+  font-weight: 700;
+  color: #3d2c29;
+  text-align: left;
+  text-shadow: 0 1px 0 #f6efe6;
+}
+
+/* The progress bar: how close the fish is (fill width set from state). */
+#reel-progress {
   position: relative;
   width: 100%;
   height: 14px;
@@ -1235,24 +1246,55 @@ h1 {
   transition: width 0.1s linear;
 }
 
+/* The tension bar: keep the pointer inside the moving safe zone. */
+.reel-track {
+  position: relative;
+  width: 100%;
+  height: 26px;
+  border: 2px solid #3d2c29;
+  border-radius: 8px;
+  background: #eee3d3;
+  overflow: hidden;
+}
+
+/* Pointer inside / outside the safe zone: bright green vs red border. */
+.reel-track.in-zone {
+  border-color: #2e9e44;
+  box-shadow: 0 0 6px rgba(46, 158, 68, 0.65);
+}
+
+.reel-track.out-zone {
+  border-color: #d9453a;
+  box-shadow: 0 0 6px rgba(217, 69, 58, 0.55);
+}
+
 /* The safe zone: the green window the pointer must stay inside (left/width set from state). */
 #reel-zone {
   position: absolute;
   top: 0;
   height: 100%;
-  background: rgba(46, 158, 68, 0.5);
-  box-shadow: inset 0 0 0 1px rgba(46, 158, 68, 0.8);
+  background: rgba(46, 158, 68, 0.45);
+  box-shadow: inset 0 0 0 2px #2e9e44;
 }
 
 /* The tension pointer: rises while holding, sinks while released (left set from state). */
 #reel-marker {
   position: absolute;
-  top: 0;
-  height: 100%;
-  width: 4px;
-  background: #3d2c29;
-  border-radius: 2px;
-  transform: translateX(-2px);
+  top: 1px;
+  height: calc(100% - 2px);
+  width: 8px;
+  background: #c0392b;
+  border: 1px solid #6e241b;
+  border-radius: 3px;
+  transform: translateX(-4px);
+}
+
+/* Status line between the tension bar and the hold button ("Đang kéo" / "Cá đang tuột"). */
+#reel-hint {
+  font-size: 13px;
+  font-weight: 700;
+  color: #3d2c29;
+  text-shadow: 0 1px 0 #f6efe6;
 }
 
 /* The fish jerked the zone elsewhere: a quick shake of the whole bar. */

@@ -896,3 +896,49 @@ test("T31 T2: a fish that touches the rising hook still bites", async ({ page })
   expect(won, `never saw rise -> reel (last: ${sequence.join(" -> ")}; attempts: ${attempts.join(", ")})`).toBe(true);
   await expect(page.locator("#fishing-reel")).toBeVisible();
 });
+
+// ------------------------------------------------- T50: read the two reel bars + the hint at a glance
+
+test("T50 T1: the reel panel shows the progress bar, the tension bar and an in-zone hint", async ({ page }) => {
+  test.setTimeout(90_000);
+  await joinAsHost(page, uniqueUser());
+  await enterPond(page);
+  await send(page, "start_fishing");
+  await expect.poll(async () => (await snap(page)).fishPhase).toBe("fishing");
+
+  // FISH_TEST=1: the safe zone covers the whole track, so the pointer is always inside it.
+  await castUntilBite(page);
+  await expect.poll(async () => (await snap(page)).me.hookState, { timeout: 10_000 }).toBe("reel");
+
+  await expect(page.locator("#fishing-reel")).toBeVisible();
+  await expect(page.locator("#reel-progress")).toBeVisible();
+  await expect(page.locator(".reel-track")).toBeVisible();
+  await expect(page.locator("#reel-hint")).toBeVisible();
+  await expect(page.locator(".reel-track")).toHaveClass(/in-zone/);
+  await expect(page.locator("#reel-hint")).toContainText("Đang kéo");
+});
+
+test("T50 T2: the pointer outside the safe zone turns the bar red and warns, the hint clears in-zone", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await joinAsHost(page, uniqueUser());
+  await enterPond(page);
+  await send(page, "start_fishing");
+  await expect.poll(async () => (await snap(page)).fishPhase).toBe("fishing");
+  // Real minigame for the next bite: a fixed 0..0.3 zone, the pointer starts at 0.5 (outside it).
+  await send(page, "debug_reel_mode", { real: true });
+
+  await castUntilBite(page);
+  await expect.poll(async () => (await snap(page)).me.hookState, { timeout: 10_000 }).toBe("reel");
+
+  // 1. The pointer starts outside the zone: the bar is flagged out-zone and the hint warns.
+  await expect(page.locator(".reel-track")).toHaveClass(/out-zone/);
+  await expect(page.locator("#reel-hint")).toContainText("tuột");
+
+  // 2. Let the pointer fall into the zone: the bar turns in-zone and the hint says it is pulling.
+  await send(page, "reel", { holding: false });
+  await expect.poll(async () => (await snap(page)).me.reelPos, { timeout: 5_000 }).toBeLessThan(0.25);
+  await expect(page.locator(".reel-track")).toHaveClass(/in-zone/);
+  await expect(page.locator("#reel-hint")).toContainText("Đang kéo");
+});

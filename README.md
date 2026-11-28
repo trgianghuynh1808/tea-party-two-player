@@ -110,8 +110,11 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   running down to the hook. Space again pulls it back up (a hook that reaches the pond floor also rises); it
   climbs back at the same speed, and fish can still take it on the way up. When a fish bites, ripples spread
   around the float with a ❗ and a **Cá cắn câu!**
-  toast; **hold** Space to reel it in, keeping the tension pointer (the dark marker) inside the green safe zone:
-  it rises while you hold and falls when you let go, and reel progress only grows while it is inside. The zone
+  toast; **hold** Space to reel it in. The reel panel shows a **🐟 Tiến độ kéo cá** bar that fills as the fish
+  gets closer, and below it a **🎯 Giữ con trỏ ▮ trong vùng xanh** bar with the tension pointer (the dark marker)
+  that rises while you hold and falls when you let go — keep it inside the green safe zone, since reel progress
+  only grows while it is inside. A hint under the bars says whether you are reeling (✅ Đang kéo cá!) or losing
+  the fish (⚠️ Cá đang tuột), and the tension bar glows green inside the zone and turns red outside. The zone
   drifts back and forth and jerks to a new spot every few seconds; rarer fish get a narrower, faster zone with
   more jerks, while a better rod widens it a little. Stay outside too long and the fish escapes. A landed fish
   is sold straight into your own wallet; fishing money is never split.
