@@ -37,6 +37,8 @@ export class FishingPanel {
   /** Last jerkSeq shown on the bar: a higher one means the fish just jerked the zone. */
   private lastJerkSeq = 0;
   private summaryKey = "";
+  /** True once the player closes the results card: keeps it hidden until a new session ends. */
+  private summaryDismissed = false;
   private toastTimer?: ReturnType<typeof setTimeout>;
   private readonly timer: ReturnType<typeof setInterval>;
 
@@ -140,12 +142,23 @@ export class FishingPanel {
     again.id = "fishing-again";
     again.type = "button";
     again.addEventListener("click", () => {
+      this.summaryDismissed = false; // a new session: show the card again when it ends
       this.room.send(Messages.StartFishing);
       again.blur();
     });
+    const close = el("button", "btn", "✕ Đóng") as HTMLButtonElement;
+    close.id = "fishing-close";
+    close.type = "button";
+    close.addEventListener("click", () => {
+      this.summaryDismissed = true;
+      this.update();
+      close.blur();
+    });
+    const actions = el("div", "fish-card-actions");
+    actions.append(again, close);
     this.summaryEl = $("fishing-summary");
     this.summaryEl.className = "fish-card";
-    this.summaryEl.append(el("h2", "", "🏁 Hết phiên câu!"), this.summaryList, again);
+    this.summaryEl.append(el("h2", "", "🏁 Hết phiên câu!"), this.summaryList, actions);
 
     this.toastEl = $("fishing-toast");
     this.toastEl.className = "fishing-toast";
@@ -202,7 +215,8 @@ export class FishingPanel {
     }
 
     this.startBtn.hidden = state.fishPhase === "fishing";
-    this.summaryEl.hidden = state.fishPhase !== "ended";
+    if (state.fishPhase !== "ended") this.summaryDismissed = false;
+    this.summaryEl.hidden = state.fishPhase !== "ended" || this.summaryDismissed;
     if (!this.summaryEl.hidden) this.updateSummary(state);
 
     this.reelEl.hidden = me.hookState !== "reel";

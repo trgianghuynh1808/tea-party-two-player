@@ -1329,10 +1329,13 @@ h1 {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   width: 380px;
   max-width: calc(100% - 16px);
-  max-height: 100%;
-  overflow-y: auto;
+  max-height: calc(100% - 16px);
+  overflow: hidden;
   padding: 20px 24px;
   border-radius: 14px;
   background: #f6efe6;
@@ -1344,15 +1347,30 @@ h1 {
 .fish-card h2 {
   margin: 0 0 10px;
   font-size: 22px;
+  flex-shrink: 0;
 }
 
 .fish-card ul {
   margin: 0 0 14px;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .fish-card button {
   width: auto;
   padding: 10px 18px;
+}
+
+/* Actions row: always in view (the list above scrolls instead of pushing these off). */
+.fish-card-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  flex-shrink: 0;
+  background: #f6efe6;
 }
 
 /* Catch / escape flash at the top. */
@@ -1379,11 +1397,22 @@ h1 {
 
   .fish-card {
     width: 320px;
-    padding: 14px 16px;
+    max-height: calc(100% - 12px);
+    padding: 12px 14px;
   }
 
   .fish-card h2 {
+    margin-bottom: 6px;
     font-size: 19px;
+  }
+
+  .fish-card ul {
+    margin-bottom: 8px;
+    font-size: 14px;
+  }
+
+  .fish-card button {
+    padding: 8px 14px;
   }
 
   .fishing-start {
