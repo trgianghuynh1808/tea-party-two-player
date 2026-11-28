@@ -5,8 +5,8 @@ import { joinAsHost } from "./helpers";
  * Invite flow e2e (task .agents/tasks/2026-11-28-task-39-...):
  * - T1: the host opens the invite panel, sees an online guest, invites them; the guest accepts the
  *   popup and ends up in the same room as the host.
- * - T2: the guest declines and stays in the lobby; the host's room in the lobby list is private,
- *   with no working "Vào" button.
+ * - T2: the guest declines and stays in the lobby; the host's room in the lobby list offers the
+ *   "Xin vào" ask-to-join button instead of a direct entry.
  * The e2e server runs with DEBUG_WARP=1, so onAuth lets anyone in: these specs check the invite UI
  * flow, not the token rejection (see the task's "Test facts").
  */
@@ -82,12 +82,12 @@ test("T2: guest declines and stays in the lobby; other rooms have no working ent
     await joinAsHost(hostPage, hostName);
     await stayInLobby(guestPage, guestName);
 
-    // The host's room shows up in the guest's lobby list, but it is private: disabled "Riêng tư".
+    // The host's room shows up in the guest's lobby list with an enabled "Xin vào" (ask-to-join).
     const roomName = await roomNameOf(hostPage);
     const roomRow = guestPage.locator(".room-item").filter({ hasText: roomName });
     await expect(roomRow).toBeVisible({ timeout: 20_000 });
-    await expect(roomRow.locator("button")).toBeDisabled();
-    await expect(roomRow.locator("button")).toHaveText("Riêng tư");
+    await expect(roomRow.locator("button")).toBeEnabled();
+    await expect(roomRow.locator("button")).toHaveText("Xin vào");
 
     // Host invites, guest declines.
     await expect(hostPage.locator("#invite-btn")).toBeEnabled();

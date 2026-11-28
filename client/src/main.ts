@@ -27,6 +27,8 @@ import {
   type CharacterDef,
   type Gender,
   type InvitePayload,
+  type JoinRequestEvent,
+  type JoinRequestResultEvent,
   type JoinOptions,
   type OnlinePlayer,
   type Area,
@@ -49,6 +51,7 @@ import { FishingPanel } from "./ui/FishingPanel";
 import { FishGuide } from "./ui/FishGuide";
 import { InvitePanel } from "./ui/InvitePanel";
 import { InvitePopup } from "./ui/InvitePopup";
+import { JoinRequestPopup } from "./ui/JoinRequestPopup";
 
 initUpdateChecker();
 
@@ -71,6 +74,7 @@ const roomTitle = $<HTMLElement>("room-title");
 const playerCountLabel = $<HTMLElement>("player-count");
 const inviteBtn = $<HTMLButtonElement>("invite-btn");
 const invitePopupRoot = $<HTMLElement>("invite-popup");
+const joinRequestPopupRoot = $<HTMLElement>("join-request-popup");
 const leaveBtn = $<HTMLButtonElement>("leave-btn");
 const decorateBtn = $<HTMLButtonElement>("decorate-btn");
 const fullscreenBtn = $<HTMLButtonElement>("fullscreen-btn");
@@ -185,6 +189,10 @@ let clockOffset = 0;
 let lobbyPollTimer: ReturnType<typeof setTimeout> | undefined;
 /** What the room list currently shows: it is only rebuilt when this changes, so a click isn't lost mid-refresh. */
 let renderedRoomsKey = "";
+/** Room we've asked to join (waiting for the host's answer): its "Xin vào" button stays disabled. */
+let pendingJoinRoomId: string | undefined;
+/** Sticky lobby message (e.g. a declined join request) — shown until the player acts again. */
+let lobbyNotice = "";
 
 const timeFormat = new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit" });
 
@@ -212,8 +220,16 @@ function renderRooms() {
     renderedRoomsKey = "";
     return;
   }
-  lobbyStatus.textContent = rooms.length ? "" : "Chưa có phòng nào, tạo phòng mới nhé!";
-  const key = JSON.stringify([busy, username, rooms.map((r) => [r.id, r.name, r.players, describeCreated(r.createdAt)])]);
+  lobbyStatus.textContent =
+    lobbyNotice ||
+    (pendingJoinRoomId ? "Đã gửi lời xin vào…" : rooms.length ? "" : "Chưa có phòng nào, tạo phòng mới nhé!");
+  const key = JSON.stringify([
+    busy,
+    username,
+    !!presenceRoom,
+    pendingJoinRoomId,
+    rooms.map((r) => [r.id, r.name, r.players, describeCreated(r.createdAt)]),
+  ]);
   if (key === renderedRoomsKey) return;
   renderedRoomsKey = key;
   roomList.replaceChildren(
@@ -243,17 +259,36 @@ function renderRooms() {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn small" + (mine ? " primary" : "");
-      // Rooms are private: only your own room can be (re-)joined from the list.
-      btn.textContent = mine ? "Vào lại" : "Riêng tư";
-      btn.disabled = busy || !mine;
-      btn.title = mine ? "Vào lại phòng của bạn" : "Phòng riêng tư, chỉ vào được khi chủ phòng mời";
-      if (mine) btn.addEventListener("click", () => void enter(() => client.joinById<BobaShopState>(room.id, joinOptions())));
+      if (mine) {
+        btn.textContent = "Vào lại";
+        btn.disabled = busy;
+        btn.title = "Vào lại phòng của bạn";
+        btn.addEventListener("click", () => void enter(() => client.joinById<BobaShopState>(room.id, joinOptions())));
+      } else {
+        // Someone else's private room: ask its host to let us in (the request travels via presence).
+        const full = room.players.length >= room.maxPlayers;
+        const pending = pendingJoinRoomId === room.id;
+        btn.textContent = "Xin vào";
+        btn.disabled = busy || full || pending || !presenceRoom;
+        btn.title = full ? "Phòng đã đủ người" : pending ? "Đang chờ chủ phòng duyệt" : "Gửi lời xin vào phòng";
+        btn.addEventListener("click", () => requestJoin(room.id));
+      }
 
       li.classList.toggle("mine", mine);
       li.append(info, count, btn);
       return li;
     }),
   );
+}
+
+/** Ask the host of that room to let us in: the request and the answer travel via the presence room. */
+function requestJoin(roomId: string) {
+  const presence = presenceRoom;
+  if (!presence || busy) return;
+  lobbyNotice = "";
+  pendingJoinRoomId = roomId;
+  presence.send(Messages.RequestJoin, { roomId });
+  renderRooms();
 }
 
 /** Poll the room list while the lobby is visible (also wakes a sleeping free-tier server). */
@@ -278,6 +313,9 @@ async function pollLobby() {
 
 /** Show the lobby: the name form first if we don't have a username yet. */
 function showLobby(error = "") {
+  // Back at the lobby: any join request we sent is moot now.
+  pendingJoinRoomId = undefined;
+  lobbyNotice = "";
   document.body.classList.remove("in-game");
   closeModal();
   gameScreen.hidden = true;
@@ -600,6 +638,8 @@ function startGame(room: Room<BobaShopState>) {
     });
   });
 
+  // A lobby player asked to join: the host answers with Đồng ý / Từ chối (join-request popup).
+  room.onMessage(ServerEvents.JoinRequest, (payload: JoinRequestEvent) => joinRequestPopup.show(payload.from));
   room.onLeave((code) => {
     if (room !== currentRoom) return; // already left via the "Rời" button
     stopGame();
@@ -611,6 +651,7 @@ function startGame(room: Room<BobaShopState>) {
 }
 
 function stopGame() {
+  joinRequestPopup.hide(); // a pending join request can't be answered once we leave the room
   game?.destroy(true);
   game = undefined;
   ordersPanel?.destroy();
@@ -678,6 +719,11 @@ window.addEventListener("keydown", (e) => {
 /** Popup for an invite pushed through presence: fixed overlay over both the lobby and the game. */
 const invitePopup = new InvitePopup(invitePopupRoot, acceptInvite, () => {});
 
+/** Popup (host side) for a lobby player asking to join this room: answer with Đồng ý / Từ chối. */
+const joinRequestPopup = new JoinRequestPopup(joinRequestPopupRoot, (target, accept) => {
+  currentRoom?.send(Messages.RespondJoin, { target, accept });
+});
+
 /** The invited player agreed: leave whatever room they're in, then join with the one-time token. */
 function acceptInvite(payload: InvitePayload) {
   const old = currentRoom;
@@ -714,11 +760,23 @@ async function syncPresence() {
     if (!username || usernameKey(username) !== nameKey) return void room.leave().catch(() => {});
     presenceRoom = room;
     presenceKey = nameKey;
+    renderRooms(); // the "Xin vào" buttons wait for this connection
     room.onMessage(ServerEvents.Online, (players: OnlinePlayer[]) => {
       onlinePlayers = players;
       invitePanel?.update(players);
     });
-    room.onMessage(ServerEvents.Invite, (payload: InvitePayload) => invitePopup.show(payload));
+    room.onMessage(ServerEvents.Invite, (payload: InvitePayload) => {
+      // auto = the host accepted our own join request: join straight away, no popup.
+      if (payload.auto) acceptInvite(payload);
+      else invitePopup.show(payload);
+    });
+    room.onMessage(ServerEvents.JoinRequestResult, (payload: JoinRequestResultEvent) => {
+      // Only refusals arrive here (accepts come back as an auto invite).
+      if (payload?.ok) return;
+      pendingJoinRoomId = undefined;
+      lobbyNotice = payload?.reason || "Không xin được vào phòng, thử lại sau nhé.";
+      renderRooms();
+    });
     room.onLeave(() => {
       if (presenceRoom !== room) return; // replaced by a newer connection of ours
       presenceRoom = undefined;

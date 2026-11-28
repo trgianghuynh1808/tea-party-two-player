@@ -6,7 +6,9 @@ import {
   usernameKey,
   type InvitePayload,
   type JoinOptions,
+  type JoinRequestResultEvent,
   type OnlinePlayer,
+  type RequestJoinMessage,
 } from "@boba/shared";
 
 /**
@@ -35,12 +37,30 @@ export function registerSeatLookup(lookup: (key: string) => string | undefined) 
   seatRoomIdOf = lookup;
 }
 
-/** Push an invite to the online player with this username key. Returns false when they aren't online. */
-export function sendInvite(targetKey: string, payload: InvitePayload): boolean {
+/**
+ * Route a lobby join request to the target game room. BobaShopRoom (owner of the live-rooms
+ * registry) registers its handler here — same trick as registerSeatLookup, so this module never
+ * imports it back. Returns the refusal reason, or undefined when the request reached the host.
+ */
+let joinRequestOf: (roomId: string, fromName: string, fromKey: string) => string | undefined = () =>
+  "Không tìm thấy phòng";
+
+/** BobaShopRoom registers its roomId -> join-request handler here. */
+export function registerJoinRequestHandler(handler: (roomId: string, fromName: string, fromKey: string) => string | undefined) {
+  joinRequestOf = handler;
+}
+
+/** Push an event to the online player with this username key. Returns false when they aren't online. */
+export function sendToPlayer(targetKey: string, event: string, payload: unknown): boolean {
   const client = online.get(targetKey);
   if (!client) return false;
-  client.send(ServerEvents.Invite, payload);
+  client.send(event, payload);
   return true;
+}
+
+/** Push an invite to the online player with this username key. Returns false when they aren't online. */
+export function sendInvite(targetKey: string, payload: InvitePayload): boolean {
+  return sendToPlayer(targetKey, ServerEvents.Invite, payload);
 }
 
 /** Everyone online right now, with the game room they play in when known. */
@@ -80,6 +100,16 @@ export class PresenceRoom extends Room {
     /** Ask for the current online list (it is also broadcast on every join / leave). */
     list_online: (client: Client) => {
       client.send(ServerEvents.Online, onlineNames());
+    },
+    /** Lobby: the sender asks the host of `roomId` to let them in (routed to the game room). */
+    request_join: (client: Client, payload: RequestJoinMessage) => {
+      const { name, key } = client.auth as PresenceAuth;
+      const roomId = typeof payload?.roomId === "string" ? payload.roomId : "";
+      const error = joinRequestOf(roomId, name, key);
+      if (error) {
+        const event: JoinRequestResultEvent = { ok: false, reason: error };
+        client.send(ServerEvents.JoinRequestResult, event);
+      }
     },
   };
 

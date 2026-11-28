@@ -81,6 +81,10 @@ export const Messages = {
   UpgradeRod: "upgrade_rod",
   /** Invite an online player into this room (host only): { target } = invitee's name. */
   InvitePlayer: "invite_player",
+  /** Presence room: a lobby player asks the host of that room to let them in: RequestJoinMessage. */
+  RequestJoin: "request_join",
+  /** Game room (host only): answer a join request pushed as ServerEvents.JoinRequest: RespondJoinMessage. */
+  RespondJoin: "respond_join",
   /** Presence room: ask for the current online list (replied with ServerEvents.Online). */
   ListOnline: "list_online",
   /** Test-only teleport (registered just when the server env DEBUG_WARP=1): DebugWarpMessage. */
@@ -142,6 +146,20 @@ export interface InvitePlayerMessage {
   target: string;
 }
 
+/** Lobby: ask the host of that room to let me in (see Messages.RequestJoin). */
+export interface RequestJoinMessage {
+  /** Room the asker wants to join. */
+  roomId: string;
+}
+
+/** The host's answer to a join request (see Messages.RespondJoin). */
+export interface RespondJoinMessage {
+  /** Name of the player who asked to join. */
+  target: string;
+  /** true = let them in (pushes an auto-accepted invite), false = refuse. */
+  accept: boolean;
+}
+
 // Server -> client events
 export const ServerEvents = {
   Delivered: "delivered",
@@ -154,6 +172,10 @@ export const ServerEvents = {
   Invite: "invite",
   /** Result of Messages.InvitePlayer, sent to the inviting host: InviteResultEvent. */
   InviteResult: "invite_result",
+  /** Game room -> host: a lobby player asked to join, payload JoinRequestEvent. */
+  JoinRequest: "join_request",
+  /** Presence room -> the asker: outcome of their join request, payload JoinRequestResultEvent. */
+  JoinRequestResult: "join_request_result",
 } as const;
 
 export interface DeliveredEvent {
@@ -186,6 +208,21 @@ export interface InviteResultEvent {
   target: string;
   ok: boolean;
   /** Why it failed, e.g. "không online", "phòng đã đầy". */
+  reason?: string;
+}
+
+/** ServerEvents.JoinRequest: pushed to the host when a lobby player asks to join their room. */
+export interface JoinRequestEvent {
+  /** Name of the player asking to join. */
+  from: string;
+}
+
+/** ServerEvents.JoinRequestResult: outcome of Messages.RequestJoin, sent to the asker in the lobby. */
+export interface JoinRequestResultEvent {
+  /** Title of the room it was about, when the server knows it. */
+  roomName?: string;
+  ok: boolean;
+  /** Why it didn't work, e.g. "Phòng đã đủ người", "Chủ phòng đã từ chối lời xin vào phòng". */
   reason?: string;
 }
 

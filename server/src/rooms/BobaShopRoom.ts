@@ -93,10 +93,14 @@ import {
   type BuildTilesMessage,
   type DeliveredEvent,
   type InvitePlayerMessage,
+  type InvitePayload,
   type InviteResultEvent,
+  type JoinRequestEvent,
+  type JoinRequestResultEvent,
   type MenuItem,
   type MoveTileMessage,
   type ReelMessage,
+  type RespondJoinMessage,
   type SellTileMessage,
   type StartShiftMessage,
   type Venue,
@@ -108,7 +112,7 @@ import {
 } from "@boba/shared";
 import { BobaShopState, Decoration, Fish, Order, Player, Station } from "@boba/shared/schema";
 import { openShop, shopOf, type Piece, type SharedShop, type ShopEvent } from "../shop/SharedShop.js";
-import { registerSeatLookup, sendInvite } from "./PresenceRoom.js";
+import { registerJoinRequestHandler, registerSeatLookup, sendInvite, sendToPlayer } from "./PresenceRoom.js";
 
 const FIRST_ORDER_DELAY_SECONDS = 2;
 /** Override shift length for quick testing, e.g. SHIFT_SECONDS=20 npm run dev. */
@@ -125,6 +129,8 @@ const FISH_SYNC_SECONDS = 0.1;
 const DELIVERY_CLEAR_SECONDS = 0.8;
 /** One-time invite tokens expire after this long (see handleInvitePlayer). */
 const INVITE_EXPIRES_MS = 2 * 60 * 1000;
+/** How long the host has to answer a lobby join request before it silently expires. */
+const JOIN_REQUEST_EXPIRES_MS = 60 * 1000;
 const SPAWN_POINTS = [
   { x: 300, y: 400 },
   { x: 500, y: 400 },
@@ -181,6 +187,14 @@ const seats = new Map<string, Seat>();
 // The presence room reports which game room each online player is in: it asks the seats map owned
 // here through this callback (so PresenceRoom doesn't have to import this module back).
 registerSeatLookup((key) => seats.get(key)?.room.roomId);
+/** Live game rooms by room id: the presence room routes lobby join requests to the right one. */
+const rooms = new Map<string, BobaShopRoom>();
+// Lobby join requests (Messages.RequestJoin) arrive through the presence room: it looks the room up
+// in `rooms` above and calls back into it (again, no import cycle the other way).
+registerJoinRequestHandler((roomId, fromName, fromKey) => {
+  const room = rooms.get(roomId);
+  return room ? room.handleJoinRequest(fromName, fromKey) : "Không tìm thấy phòng";
+});
 
 export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMetadata }> {
   /**
@@ -202,6 +216,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private unsubscribeShop?: () => void;
   /** One-time invite tokens by target username key (see handleInvitePlayer / onAuth). */
   private invites = new Map<string, { token: string; expires: number }>();
+  /** Lobby players waiting for the host to let them in (username key -> when it expires). */
+  private joinRequests = new Map<string, { expires: number }>();
   /** Username key -> stop mirroring that player's wallet into their Player.money. */
   private walletSubs = new Map<string, () => void>();
   /** Every shop this room changed (flushed when the room closes). */
@@ -289,6 +305,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     invite_player: (client: Client, payload: InvitePlayerMessage) => {
       this.handleInvitePlayer(client, payload);
     },
+    respond_join: (client: Client, payload: RespondJoinMessage) => {
+      this.handleRespondJoin(client, payload);
+    },
     // Registered only for e2e runs (server env DEBUG_WARP=1): teleports the player anywhere.
     ...(process.env.DEBUG_WARP === "1"
       ? {
@@ -303,6 +322,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   };
 
   async onCreate(options: Partial<JoinOptions> = {}) {
+    rooms.set(this.roomId, this); // so the presence room can route lobby join requests here
     // The room shows the furniture of whoever opens it: load their shop before anyone joins.
     const host = normalizeUsername(options.username);
     if (!host) throw new ServerError(JoinError.BAD_NAME, "Tên không hợp lệ");
@@ -437,6 +457,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   async onDispose() {
+    rooms.delete(this.roomId);
     this.unsubscribeShop?.();
     for (const off of this.walletSubs.values()) off();
     this.walletSubs.clear();
@@ -477,15 +498,74 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (key === this.hostKey) return fail("Không thể mời chính mình");
     if (seats.get(key)?.room === this) return fail(`${name} đã ở trong phòng`);
     if (this.state.players.size >= MAX_PLAYERS) return fail("Phòng đã đủ người");
-    const token = randomUUID();
-    this.invites.set(key, { token, expires: Date.now() + INVITE_EXPIRES_MS });
-    // sendInvite reports the target isn't online: the token isn't left waiting for them.
-    if (!sendInvite(key, { from: this.state.hostName, roomId: this.roomId, roomName: this.state.roomName, token })) {
-      this.invites.delete(key);
-      return fail(`${name} không online`);
-    }
+    if (!this.pushInvite(key, false)) return fail(`${name} không online`);
     const result: InviteResultEvent = { target: name, ok: true };
     client.send(ServerEvents.InviteResult, result);
+  }
+
+  /**
+   * Mint a one-time invite token for `key` and push the invite to them through the presence room.
+   * Returns false when they aren't online (the token isn't left waiting for them). `auto` = they
+   * asked to join themselves (the host accepted their request), so their client joins straight
+   * away instead of showing the invite popup.
+   */
+  private pushInvite(key: string, auto: boolean): boolean {
+    const token = randomUUID();
+    this.invites.set(key, { token, expires: Date.now() + INVITE_EXPIRES_MS });
+    const invite: InvitePayload = {
+      from: this.state.hostName,
+      roomId: this.roomId,
+      roomName: this.state.roomName,
+      token,
+    };
+    if (auto) invite.auto = true;
+    if (!sendInvite(key, invite)) {
+      this.invites.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * A lobby player asked to join this room (the presence room routed it here). Returns the refusal
+   * reason, or undefined once the request is remembered and pushed to the host (JoinRequestEvent).
+   * Public only so the module-level router registered below this class can call it.
+   */
+  handleJoinRequest(fromName: string, fromKey: string): string | undefined {
+    if (seats.get(fromKey)?.room === this) return "Bạn đã ở trong phòng này rồi";
+    if (fromKey === this.hostKey) return "Đây là phòng của bạn";
+    if (this.state.players.size >= MAX_PLAYERS) return "Phòng đã đủ người";
+    const pending = this.joinRequests.get(fromKey);
+    if (pending && pending.expires >= Date.now()) return "Đang chờ chủ phòng duyệt, thử lại sau nhé";
+    // The host has to be around to answer; otherwise the asker would just wait for nothing.
+    const hostSessionId = [...this.sessionNames.entries()].find(([, key]) => key === this.hostKey)?.[0];
+    if (!hostSessionId || this.state.players.get(hostSessionId)?.online !== true) {
+      return "Chủ phòng đang không online";
+    }
+    this.joinRequests.set(fromKey, { expires: Date.now() + JOIN_REQUEST_EXPIRES_MS });
+    const event: JoinRequestEvent = { from: fromName };
+    this.clients.getById(hostSessionId)?.send(ServerEvents.JoinRequest, event);
+    return undefined;
+  }
+
+  /** The host answered a join request pushed via ServerEvents.JoinRequest (only the host may answer). */
+  private handleRespondJoin(client: Client, payload: RespondJoinMessage) {
+    if (this.sessionNames.get(client.sessionId) !== this.hostKey) return;
+    const name = normalizeUsername(typeof payload?.target === "string" ? payload.target : "");
+    if (!name) return;
+    const key = usernameKey(name);
+    const pending = this.joinRequests.get(key);
+    this.joinRequests.delete(key); // answered either way: the request is spent
+    if (!pending || pending.expires < Date.now()) return;
+    const refuse = (reason: string) => {
+      const event: JoinRequestResultEvent = { roomName: this.state.roomName, ok: false, reason };
+      sendToPlayer(key, ServerEvents.JoinRequestResult, event);
+    };
+    if (payload?.accept !== true) return refuse("Chủ phòng đã từ chối lời xin vào phòng");
+    if (seats.get(key)?.room === this) return; // they are already in
+    if (this.state.players.size >= MAX_PLAYERS) return refuse("Phòng đã đủ người");
+    // Same one-time token as an invite, but their client joins straight away (auto invite).
+    this.pushInvite(key, true);
   }
 
   /** One-time invite token for this player: consumed (deleted) when it matches and hasn't expired. */

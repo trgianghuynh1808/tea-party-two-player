@@ -17,21 +17,26 @@ Open http://localhost:5173:
 
 1. Pick a username (no password; remembered by the browser).
 2. Press **Tạo phòng** to open your own room. The lobby also lists other open rooms (title, who's inside,
-   players/2), but they are private: you can look, only an invite gets you in.
-3. To bring a friend in, the host presses **Mời** in-game: it lists everyone online in the system, each with a
-   **Mời** button. The invited player sees a popup with the inviter and room name — in the lobby or while
-   playing elsewhere — and **Đồng ý** joins that room (leaving whatever room they were in); **Từ chối** closes it.
+   players/2). Press **Xin vào** on someone else's room to ask its host to let you in; the host sees a
+   **Đồng ý / Từ chối** popup. Accepting lets you in straight away; declining shows the reason in the lobby
+   and you can ask again.
+3. To bring a friend in the other way, the host presses **Mời** in-game: it lists everyone online in the system,
+   each with a **Mời** button. The invited player sees a popup with the inviter and room name — in the lobby or
+   while playing elsewhere — and **Đồng ý** joins that room (leaving whatever room they were in); **Từ chối**
+   closes it.
 
 Rooms & usernames (`shared/src/lobby.ts`, `server/src/rooms/BobaShopRoom.ts`, `server/src/rooms/PresenceRoom.ts`):
 
 - A room holds at most 2 players. Each username has its own shop save (wallet + furniture). A room shows the
   furniture of whoever opened it (the host). Both players can decorate: guests may only add new pieces, paid from
   their own wallet; moving / turning / selling placed furniture is host-only (the refund goes to the host).
-- Rooms are private: joining needs a one-time invite token (valid 2 minutes) that only the host can send.
-  A player coming back to their own seat (dropped, or refreshing the page) doesn't need one. The e2e server
-  (`DEBUG_WARP=1`) skips the check so old tests can join by room id.
+- Rooms are private: joining needs a one-time invite token (valid 2 minutes) that only the host can send —
+  either with **Mời** or by approving a **Xin vào** request. A player coming back to their own seat (dropped,
+  or refreshing the page) doesn't need one. The e2e server (`DEBUG_WARP=1`) skips the check so old tests can
+  join by room id.
 - Every named client (lobby or in-game) also keeps a tiny connection to the `presence` room, so the server
-  always knows who is online — that's what the invite list and the invite popup run on.
+  always knows who is online — that's what the invite list, the invite popup, and the lobby's ask-to-join
+  requests and answers run on.
 - A name can only be used by one connected player. The same name from the same browser replaces a stale tab
   (closed but not detected yet, or open twice); from another browser it is refused while its owner is online.
 - Lost connection (closed tab, network): the player stays in the room (shown 💤) for 2 minutes
