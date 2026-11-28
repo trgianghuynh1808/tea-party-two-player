@@ -34,7 +34,7 @@ const SELECT_COLOR = 0xffd166;
 /** If the server rejects a move/turn, the synced state doesn't change: re-sync to it after this long. */
 const RESYNC_MS = 600;
 
-/** A placed prop the host selected (no tool picked), like furniture in decorate mode. */
+/** A placed prop selected in build mode (no tool picked), like furniture in decorate mode. */
 interface SelectedProp {
   cx: number;
   cy: number;
@@ -48,7 +48,7 @@ interface SelectedProp {
  * Build mode in the yard (anyone, paid from their own wallet; guests on empty cells only): pick a tool in the
  * DOM panel, then drag over the land. Floors / the eraser fill the dragged rectangle, walls and fences draw
  * its outline, a door goes on one cell. The hover preview only shows with a tool picked; R turns a prop tool's ghost.
- * With no tool picked, the host works like decorate mode: tap a placed prop to select it, drag it to move
+ * With no tool picked, it works like decorate mode: tap a placed prop to select it, drag it to move
  * (or onto the 🗑 zone to sell), R / ⟳ to turn it, Delete to sell, Esc or an empty cell to deselect.
  * The preview shows the affected cells and the price; the server re-checks and applies it.
  */
@@ -142,8 +142,7 @@ export class BuildController {
       this.showPreview(cell, cell);
       return;
     }
-    // No tool picked: pick up a placed prop (host only, like decorate mode).
-    if (!this.isHost()) return;
+    // No tool picked: pick up a placed prop (like decorate mode).
     const hit = this.propAt(cell);
     if (!hit) return this.select(undefined); // empty cell: deselect
     this.select(hit);
@@ -339,7 +338,7 @@ export class BuildController {
     this.sellZone.setVisible(false);
   }
 
-  /** The prop standing on `cell`, if any (host-only interactions use this). */
+  /** The prop standing on `cell`, if any (used to select / drag it). */
   private propAt(cell: { cx: number; cy: number }): SelectedProp | undefined {
     const tiles = this.room.state.tiles;
     if (!tiles) return undefined;
@@ -367,7 +366,7 @@ export class BuildController {
     return Math.abs(x - z.x) <= this.sellZoneBg.width / 2 && Math.abs(y - z.y) <= this.sellZoneBg.height / 2;
   }
 
-  /** Guests (not the host) may only build on empty cells (see planCellChange's onlyEmpty). */
+  /** Whether the local player is the host (guests build on empty cells only; see planCellChange's onlyEmpty). */
   private isHost(): boolean {
     return !!this.room.state.players?.get(this.room.sessionId)?.host;
   }

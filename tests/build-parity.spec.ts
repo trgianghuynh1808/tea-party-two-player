@@ -21,7 +21,7 @@ import { TEST_SERVER_URL } from "./ports";
  * - T1: facing counts + clamping, and SharedShop restoring tileRotations from a save on disk
  *   (an old save without the field still loads). The save files are written exactly like SharedShop.flush
  *   (ShopStore's JSON backend under server/data/shops), then loaded back by the real server on join.
- * - T2 (two browsers): host move_tile / sell_tile through the room, guests and bad targets refused.
+ * - T2 (two browsers): host move_tile / sell_tile through the room; guests can move/sell too, occupied targets refused.
  * - T3: the build panel starts with no tool picked, ⟳ badges + the ⟳ Xoay (R) button, re-click unpicks.
  */
 
@@ -135,7 +135,7 @@ test("T1: facing counts/clamping are right, and SharedShop saves + reloads tileR
 
 // ---------------------------------------------------------------- T2: move / sell through the room (2 browsers)
 
-test("T2: host move_tile moves a prop with its facing, sell_tile removes it with a 50% refund, guests and occupied targets are refused", async ({
+test("T2: host and guest move_tile with facing, sell_tile refunds 50%, occupied targets are refused", async ({
   browser,
   request,
 }) => {
@@ -188,24 +188,25 @@ test("T2: host move_tile moves a prop with its facing, sell_tile removes it with
     expect(tiles[keyA]).toBeUndefined();
     expect((await tileRotationsOf(host))[keyA]).toBeUndefined();
 
-    // A guest's move_tile is refused: the prop stays on C on both clients.
+    // Guests may move placed props too: the guest moves the sofa from C back to the now-empty A.
     await sendTile(guest, "move_tile", { cx: c.cx, cy: c.cy, toCx: a.cx, toCy: a.cy });
-    await host.waitForTimeout(700);
-    expect((await tilesOf(guest))[keyA]).toBeUndefined();
-    expect((await tilesOf(guest))[keyC]).toBe("decor_sofa_lilac");
-    expect((await tilesOf(host))[keyC]).toBe("decor_sofa_lilac");
+    await expect.poll(async () => (await tilesOf(guest))[keyA]).toBe("decor_sofa_lilac");
+    expect((await tilesOf(guest))[keyC]).toBeUndefined();
+    await expect.poll(async () => (await tilesOf(host))[keyA]).toBe("decor_sofa_lilac");
+    expect((await tileRotationsOf(host))[keyA]).toBe(1); // the facing follows the prop
+    expect((await tilesOf(host))[keyC]).toBeUndefined();
 
-    // Moving onto an occupied cell is refused: B stays where it is, the prop stays on C.
-    await sendTile(host, "move_tile", { cx: c.cx, cy: c.cy, toCx: b.cx, toCy: b.cy });
+    // Moving onto an occupied cell is refused: B stays where it is, the sofa stays on A.
+    await sendTile(host, "move_tile", { cx: b.cx, cy: b.cy, toCx: a.cx, toCy: a.cy });
     await host.waitForTimeout(700);
     const refused = await tilesOf(host);
     expect(refused[keyB]).toBe("decor_sofa_lilac");
-    expect(refused[keyC]).toBe("decor_sofa_lilac");
+    expect(refused[keyA]).toBe("decor_sofa_lilac");
     expect((await tileRotationsOf(host))[keyB]).toBe(0);
 
-    // The host sells the moved prop: it disappears and 50% ($80) is refunded.
-    await sendTile(host, "sell_tile", { cx: c.cx, cy: c.cy });
-    await expect.poll(async () => (await tilesOf(host))[keyC]).toBeUndefined();
+    // A guest may sell too: the sofa on A disappears and the 50% refund goes to the host's wallet.
+    await sendTile(guest, "sell_tile", { cx: a.cx, cy: a.cy });
+    await expect.poll(async () => (await tilesOf(host))[keyA]).toBeUndefined();
     await expect.poll(() => moneyOf(host)).toBe(260); // 180 + $160 x 50%
   } finally {
     await hostCtx.close();

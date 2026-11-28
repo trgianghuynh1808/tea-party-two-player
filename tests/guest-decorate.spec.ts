@@ -7,7 +7,7 @@ import { TEST_SERVER_URL } from "./ports";
 /**
  * Guest decorating (task .agents/tasks/2026-11-28-task-40-toi-muon-chuc-nang-trang-tri-cung-se-gio.md):
  * - T1: a guest can open decorate mode and buy a piece with their own wallet; the host's wallet is untouched.
- * - T2: a guest can't move or sell a placed piece, while the host still can.
+ * - T2: a guest can move and sell a placed piece (refunds go to the host's wallet).
  */
 
 const SERVER = TEST_SERVER_URL;
@@ -139,7 +139,7 @@ test("T1: a guest opens decorate mode and buys a piece with their own wallet, th
   }
 });
 
-test("T2: a guest's move/sell of a placed piece is refused, while the host can still move it", async ({ browser, request }) => {
+test("T2: a guest can move and sell a placed piece, the refund goes to the host", async ({ browser, request }) => {
   const hostName = uniqueUser();
   const guestName = uniqueUser();
   const hostCtx = await browser.newContext();
@@ -167,21 +167,10 @@ test("T2: a guest's move/sell of a placed piece is refused, while the host can s
     await setMoney(request, guestName, 500);
     await expect.poll(() => moneyOf(guest)).toBe(500);
 
-    // The guest tries to move the piece, then to sell it: both are host-only.
+    // The guest moves the piece, then sells it: both work for guests now.
     const moved = decorSpot(kind, [piece], 0, piece.id, { x: piece.x, y: piece.y });
     expect(moved).not.toEqual({ x: piece.x, y: piece.y });
     await send(guest, "move_decoration", { id: piece.id, x: moved.x, y: moved.y });
-    await send(guest, "sell_decoration", { id: piece.id });
-    await host.waitForTimeout(800);
-
-    const afterRefused = await decorationsOf(host);
-    expect(afterRefused).toHaveLength(1);
-    expect(afterRefused[0]).toMatchObject({ id: piece.id, x: piece.x, y: piece.y });
-    expect((await decorationsOf(guest))[0]).toMatchObject({ id: piece.id, x: piece.x, y: piece.y });
-    expect(await moneyOf(host)).toBe(hostMoneyAfterBuy);
-
-    // The host moves it: the position changes on both clients.
-    await send(host, "move_decoration", { id: piece.id, x: moved.x, y: moved.y });
     await expect.poll(async () => (await decorationsOf(host)).find((d) => d.id === piece.id)).toMatchObject({
       x: moved.x,
       y: moved.y,
@@ -190,6 +179,10 @@ test("T2: a guest's move/sell of a placed piece is refused, while the host can s
       x: moved.x,
       y: moved.y,
     });
+
+    await send(guest, "sell_decoration", { id: piece.id });
+    await expect.poll(async () => (await decorationsOf(host)).length).toBe(0);
+    await expect.poll(async () => (await decorationsOf(guest)).length).toBe(0);
   } finally {
     await hostCtx.close();
     await guestCtx.close();

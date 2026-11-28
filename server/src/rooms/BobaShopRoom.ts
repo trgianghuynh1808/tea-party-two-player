@@ -1513,22 +1513,18 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   /**
-   * Moving / turning a placed prop: host only (guests may only build on empty cells). The move is refused when
-   * someone stands on the target cell. Allowed during shifts too, like building.
+   * Moving / turning a placed prop: open to everyone in the room (guests may only build on empty cells).
+   * The move is refused when someone stands on the target cell. Allowed during shifts too, like building.
    */
   private handleMoveTile(client: Client, payload: MoveTileMessage) {
-    if (!this.hostShop || this.sessionNames.get(client.sessionId) !== this.hostKey) {
-      return client.send(ServerEvents.InteractFailed, { reason: `Chỉ chủ phòng (${this.state.hostName}) mới di chuyển được` });
-    }
+    if (!this.hostShop) return;
     const error = this.hostShop.moveTile(payload?.cx, payload?.cy, payload?.toCx, payload?.toCy, payload?.rotation, this.blockedCell());
     if (error) client.send(ServerEvents.InteractFailed, { reason: error });
   }
 
-  /** Selling a placed prop: host only (the refund goes to their wallet). */
+  /** Selling a placed prop: open to everyone in the room (the refund goes to the host's wallet). */
   private handleSellTile(client: Client, payload: SellTileMessage) {
-    if (!this.hostShop || this.sessionNames.get(client.sessionId) !== this.hostKey) {
-      return client.send(ServerEvents.InteractFailed, { reason: `Chỉ chủ phòng (${this.state.hostName}) mới bán được` });
-    }
+    if (!this.hostShop) return;
     const error = this.hostShop.sellTile(payload?.cx, payload?.cy);
     if (error) client.send(ServerEvents.InteractFailed, { reason: error });
   }
@@ -1712,19 +1708,17 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   // ---------------------------------------------------------------- Decorations (the host's furniture, paid from the acting player's wallet)
 
   /**
-   * Decorating only happens between shifts. Buying new pieces is open to everyone in the room (each pays
-   * from their own wallet); moving/selling placed pieces is host only. Returns an error message, or
-   * undefined if allowed.
+   * Decorating only happens between shifts. Buying new pieces and moving/selling placed ones are open to
+   * everyone in the room (each pays from their own wallet; sell refunds go to the host). Returns an error
+   * message, or undefined if allowed.
    */
-  private decorateBlockedReason(client: Client, hostOnly: boolean): string | undefined {
-    if (!this.hostShop || (hostOnly && this.sessionNames.get(client.sessionId) !== this.hostKey)) {
-      return `Chỉ chủ phòng (${this.state.hostName}) mới trang trí được`;
-    }
+  private decorateBlockedReason(client: Client): string | undefined {
+    if (!this.hostShop) return `Chỉ chủ phòng (${this.state.hostName}) mới trang trí được`;
     return this.state.phase === GamePhase.Playing ? "Đang trong ca, trang trí sau khi hết ca nhé" : undefined;
   }
 
   private handleBuyDecoration(client: Client, payload: { kind: string; x: number; y: number; rotation?: number }) {
-    const blocked = this.decorateBlockedReason(client, false);
+    const blocked = this.decorateBlockedReason(client);
     if (blocked) return client.send(ServerEvents.InteractFailed, { reason: blocked });
     const key = this.sessionNames.get(client.sessionId);
     if (!key) return;
@@ -1732,14 +1726,14 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (error) client.send(ServerEvents.InteractFailed, { reason: error });
   }
 
-  /** Move and/or turn a placed piece (rotation omitted = keep the current one). Host only. */
+  /** Move and/or turn a placed piece (rotation omitted = keep the current one). Open to everyone in the room. */
   private handleMoveDecoration(client: Client, payload: { id: string; x: number; y: number; rotation?: number }) {
-    const error = this.decorateBlockedReason(client, true) ?? this.hostShop!.move(payload?.id, payload?.x, payload?.y, payload?.rotation);
+    const error = this.decorateBlockedReason(client) ?? this.hostShop!.move(payload?.id, payload?.x, payload?.y, payload?.rotation);
     if (error) client.send(ServerEvents.InteractFailed, { reason: error });
   }
 
   private handleSellDecoration(client: Client, payload: { id: string }) {
-    const blocked = this.decorateBlockedReason(client, true);
+    const blocked = this.decorateBlockedReason(client);
     if (blocked) return client.send(ServerEvents.InteractFailed, { reason: blocked });
     this.hostShop!.sell(payload?.id);
   }
