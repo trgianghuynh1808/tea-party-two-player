@@ -251,6 +251,16 @@ export function planLieDown(ctx: { held: string; occupied: boolean }): InteractP
 /** Label of the action key while lying in bed (Space or walking gets up). */
 export const GET_UP_LABEL = "Dậy";
 
+/** Sitting down on a chair. `occupied` = someone else is already sitting on it. */
+export function planSit(ctx: { held: string; occupied: boolean }): InteractPlanSimple {
+  if (ctx.occupied) return fail("Ghế có người ngồi rồi");
+  if (ctx.held !== EMPTY_HAND) return fail("Đặt ly xuống trước rồi hẵng ngồi");
+  return { ok: true, label: "Ngồi" };
+}
+
+/** Label of the action key while sitting on a chair (Space or walking stands up). */
+export const STAND_UP_LABEL = "Đứng dậy";
+
 export type InteractPlanSimple = { ok: false; reason: string } | { ok: true; label: string };
 
 /** Serving a table: `orderedDrinkIds` = drinks still awaited by the customers sitting at it. */

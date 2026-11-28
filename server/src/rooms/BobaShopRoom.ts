@@ -66,10 +66,14 @@ import {
   findInteractTarget,
   planInteraction,
   planLieDown,
+  planSit,
   planServeTable,
   bedSpots,
   bedExitPoint,
   findBedSpot,
+  seatSpots,
+  seatExitPoint,
+  findSeatSpot,
   areaOf,
   doorAt,
   isProcess,
@@ -78,6 +82,7 @@ import {
   venueOrderDuration,
   venueSpawnInterval,
   type BedSpot,
+  type SeatSpot,
   type DebugReelModeMessage,
   type DebugWarpMessage,
   type FishDef,
@@ -279,6 +284,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     leave_bed: (client: Client) => {
       const player = this.state.players.get(client.sessionId);
       if (player?.bedId) this.getUp(client.sessionId, player);
+    },
+    leave_seat: (client: Client) => {
+      const player = this.state.players.get(client.sessionId);
+      if (player?.seatId) this.standUp(client.sessionId, player);
     },
     start_shift: (client: Client, payload?: StartShiftMessage) => {
       // A shift can't run during a fishing session (the reverse guard is in handleStartFishing).
@@ -734,6 +743,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private update(dt: number) {
     this.updateMachines(dt);
     this.updateSleepers();
+    this.updateSitters();
 
     if (this.state.phase === GamePhase.Playing) {
       this.updateOrders(dt);
@@ -771,6 +781,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       player.y = spawn.y;
       player.teleportSeq++;
       player.bedId = "";
+      player.seatId = "";
       player.heldItem = EMPTY_HAND;
       player.shiftShare = 0;
       this.resetMoveBudget(sessionId);
@@ -918,14 +929,17 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   /**
-   * Free seats per table (seats next to a table, not taken by a customer or one just leaving).
-   * `hasSeating` = false when the shop has no seat next to a table at all: customers then order take-away at the counter.
+   * Free seats per table (seats next to a table, not taken by a customer, one just leaving, or a player
+   * sitting on it). `hasSeating` = false when the shop has no seat next to a table at all: customers then
+   * order take-away at the counter.
    */
   private freeSeating(): { hasSeating: boolean; free: Map<string, string[]> } {
     // The host's furniture in the venue of the shift (tea shop or restaurant).
     const venue = this.state.venue === "restaurant" ? "restaurant" : "shop";
     const seatTable = seatTableMap([...this.state.decorations].filter((d) => areaOf(d) === venue));
     const taken = new Set(this.seatCooldowns.keys());
+    // A seat a player is sitting on isn't free either.
+    for (const p of this.state.players.values()) if (p.seatId) taken.add(p.seatId);
     for (const o of this.state.orders) for (const id of o.seats ? o.seats.split(",") : []) taken.add(id);
     const free = new Map<string, string[]>();
     for (const [seatId, tableId] of seatTable) {
@@ -1243,6 +1257,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     // Not at the pond yet: step them in (same as going through the gate) instead of refusing.
     if (areaOf(player) !== "pond") {
       player.bedId = "";
+      player.seatId = "";
       player.x = POND_ENTRY_SPAWN.x;
       player.y = POND_ENTRY_SPAWN.y;
       player.direction = "up";
@@ -1337,8 +1352,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const x = Number(payload?.x);
     const y = Number(payload?.y);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    // Lying in bed: the player doesn't move until they get up (LeaveBed / Interact).
-    if (player.bedId) return;
+    // Lying in bed or sitting on a chair: the player doesn't move until they get up (LeaveBed / LeaveSeat / Interact).
+    if (player.bedId || player.seatId) return;
 
     const now = Date.now();
     move.budget = Math.min(MOVE_BUDGET_CAP, move.budget + ((now - move.lastAt) / 1000) * PLAYER_SPEED * MOVE_BUDGET_SLACK);
@@ -1405,6 +1420,46 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     });
   }
 
+  // ---------------------------------------------------------------- Seats (chairs)
+
+  /** Sit down on `seat`: the player stays at its sit point until they stand up (clients draw them on the seat). */
+  private sitDown(sessionId: string, player: Player, seat: SeatSpot) {
+    player.seatId = seat.id;
+    player.x = seat.sit.x;
+    player.y = seat.sit.y;
+    player.direction = "down";
+    player.teleportSeq++;
+    this.resetMoveBudget(sessionId);
+  }
+
+  /** Step off in front of the seat (or stay put if the seat is gone). */
+  private standUp(sessionId: string, player: Player) {
+    const seat = this.findSeat(player.seatId);
+    player.seatId = "";
+    if (seat) {
+      const p = seatExitPoint(seat, this.state.tiles);
+      player.x = p.x;
+      player.y = p.y;
+    }
+    player.direction = "down";
+    player.teleportSeq++;
+    this.resetMoveBudget(sessionId);
+  }
+
+  private findSeat(id: string) {
+    return findSeatSpot(id, this.state.decorations);
+  }
+
+  /** Seat sold: its sitter stands up. Seat moved: its sitter moves with it. */
+  private updateSitters() {
+    this.state.players.forEach((player, sessionId) => {
+      if (!player.seatId) return;
+      const seat = this.findSeat(player.seatId);
+      if (!seat) return this.standUp(sessionId, player);
+      if (seat.sit.x !== player.x || seat.sit.y !== player.y) this.sitDown(sessionId, player, seat);
+    });
+  }
+
   /** Through a door (tea shop, restaurant, pond): from the doormat outside to inside, or from the exit inside to the yard. */
   private handleUseDoor(client: Client) {
     const player = this.state.players.get(client.sessionId);
@@ -1417,6 +1472,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const outside = at.outside;
     const spawn = outside ? at.door.insideSpawn : at.door.outsideSpawn;
     player.bedId = "";
+    player.seatId = "";
     player.x = spawn.x;
     player.y = spawn.y;
     player.direction = outside ? "up" : "down";
@@ -1484,8 +1540,16 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const fail = (reason: string) => client.send(ServerEvents.InteractFailed, { reason });
     // In bed: the action key gets up.
     if (player.bedId) return this.getUp(client.sessionId, player);
+    // Sitting on a chair: the action key stands up.
+    if (player.seatId) return this.standUp(client.sessionId, player);
     const orders = this.state.orders;
-    const target = findInteractTarget(player, tablesWaiting(this.state.decorations, orders), bedSpots(this.state.decorations, this.state.tiles.entries()), player.direction);
+    const target = findInteractTarget(
+      player,
+      tablesWaiting(this.state.decorations, orders),
+      bedSpots(this.state.decorations, this.state.tiles.entries()),
+      player.direction,
+      seatSpots(this.state.decorations),
+    );
     if (!target) return fail("Không có quầy nào gần đây");
 
     if (target.type === "bed") {
@@ -1495,6 +1559,20 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       const plan = planLieDown({ held: player.heldItem, occupied });
       if (!plan.ok) return fail(plan.reason);
       this.lieDown(client.sessionId, player, target.bed);
+      return;
+    }
+
+    if (target.type === "seat") {
+      const seatId = target.seat.id;
+      // An NPC customer is using the chair: seated there now, or just walking out of it.
+      const customerSeated =
+        this.seatCooldowns.has(seatId) || this.state.orders.some((o) => !!o.seats && o.seats.split(",").includes(seatId));
+      if (customerSeated) return fail("Ghế đang có khách");
+      let occupied = false;
+      this.state.players.forEach((p) => (occupied ||= p.seatId === seatId));
+      const plan = planSit({ held: player.heldItem, occupied });
+      if (!plan.ok) return fail(plan.reason);
+      this.sitDown(client.sessionId, player, target.seat);
       return;
     }
 

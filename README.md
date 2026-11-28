@@ -68,6 +68,11 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   lie down (head on the pillow, 💤). Works for beds in the shop and beds built in the yard. Space or walking gets
   you up in front of it. One player per bed; starting a shift, selling / erasing or moving the bed gets the sleeper
   up / moves them with it (`BedSpot`, `bedSpots`, `findBedSpot` in `shared/src/index.ts`).
+- Seats (furniture with `role: "seat"` in `shared/src/decor.ts`): stand next to a chair with empty hands and press
+  Space to sit down (the character is drawn on the seat). Works for chairs in the tea shop and the restaurant. Space
+  or walking gets you up in front of it. One player per seat; NPC customers never pick a seat a player is using;
+  starting a shift, selling or moving the seat gets the sitter up / moves them with it (`SeatSpot`, `seatSpots`,
+  `findSeatSpot` in `shared/src/index.ts`).
 
 Add or change drinks, ingredients and machines in `shared/src/menu.ts`; shift length, pace and star thresholds per venue in `shared/src/venues.ts`.
 

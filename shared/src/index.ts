@@ -69,6 +69,8 @@ export const Messages = {
   SellTile: "sell_tile",
   /** Get out of bed (sent when a player lying down tries to walk). */
   LeaveBed: "leave_bed",
+  /** Stand up from a chair (sent when a player sitting down tries to walk). */
+  LeaveSeat: "leave_seat",
   /** Start a fishing session at the pond (refused during a shift). */
   StartFishing: "start_fishing",
   /** Drop the hook straight down from the player's position. */
@@ -420,11 +422,12 @@ export function findNearestStationDef(p: Vec2, facing?: string): StationDef | un
   return best;
 }
 
-/** What the action key would act on: a station, a table where seated customers wait for drinks, or a bed. */
+/** What the action key would act on: a station, a table where seated customers wait for drinks, a bed, or a seat. */
 export type InteractTarget =
   | { type: "station"; def: StationDef }
   | { type: "table"; table: PlacedDecoration }
-  | { type: "bed"; bed: BedSpot };
+  | { type: "bed"; bed: BedSpot }
+  | { type: "seat"; seat: SeatSpot };
 
 // ---------------------------------------------------------------- Beds
 
@@ -497,16 +500,58 @@ export function bedExitPoint(bed: BedSpot, tiles?: TileGetter): Vec2 {
   return resolveCollisions({ x: bed.x, y: (box?.bottom ?? bed.y) + PLAYER_RADIUS + 4 }, tiles);
 }
 
+// ---------------------------------------------------------------- Seats (chairs)
+
 /**
- * Nearest station, table or bed within INTERACT_RANGE (same rule on server and client).
- * `tables` = only the tables that can be served right now (see tablesWaiting); `beds` = the shop's beds.
- * `facing` biases the station pick (see stationScore); tables and beds keep plain distances.
+ * A chair a player can sit on: furniture in the shop / restaurant (id = decoration id). Shaped like a
+ * placed decoration (see BedSpot) so footprintBox and the exit maths work the same way.
+ */
+export interface SeatSpot extends PlacedDecoration {
+  /** Where the sitter's position is kept while sitting: the seat surface, near the footprint's bottom. */
+  sit: Vec2;
+  /** Drawing depth of the seat's artwork (the sitter is drawn just above it). */
+  depth: number;
+}
+
+const isSeat = (kind: string) => getDecorationDef(kind)?.role === "seat";
+
+function shopSeatSpot(d: PlacedDecoration): SeatSpot {
+  const box = footprintBox(d);
+  const bottom = box?.bottom ?? d.y;
+  return { id: d.id, kind: d.kind, x: d.x, y: d.y, rotation: d.rotation, sit: { x: d.x, y: bottom - 10 }, depth: d.y };
+}
+
+/** Every seat players can sit on: shop / restaurant furniture (yard props are never seats). */
+export function seatSpots(decorations: Iterable<PlacedDecoration>): SeatSpot[] {
+  const seats: SeatSpot[] = [];
+  for (const d of decorations) if (isSeat(d.kind)) seats.push(shopSeatSpot(d));
+  return seats;
+}
+
+/** The seat with this id, or undefined if it's gone (sold, replaced). */
+export function findSeatSpot(id: string, decorations: Iterable<PlacedDecoration>): SeatSpot | undefined {
+  for (const d of decorations) if (d.id === id && isSeat(d.kind)) return shopSeatSpot(d);
+  return undefined;
+}
+
+/** Where a player getting off `seat` stands: just in front of it (then pushed out of stations / walls). */
+export function seatExitPoint(seat: SeatSpot, tiles?: TileGetter): Vec2 {
+  const box = footprintBox(seat);
+  return resolveCollisions({ x: seat.x, y: (box?.bottom ?? seat.y) + PLAYER_RADIUS + 4 }, tiles);
+}
+
+/**
+ * Nearest station, table, bed or seat within INTERACT_RANGE (same rule on server and client).
+ * `tables` = only the tables that can be served right now (see tablesWaiting); `beds` = the shop's beds;
+ * `seats` = the chairs players can sit on (a trailing optional arg so callers adopt it one by one).
+ * `facing` biases the station pick (see stationScore); tables, beds and seats keep plain distances.
  */
 export function findInteractTarget(
   p: Vec2,
   tables: Iterable<PlacedDecoration>,
   beds: Iterable<BedSpot> = [],
   facing?: string,
+  seats: Iterable<SeatSpot> = [],
 ): InteractTarget | undefined {
   let best: InteractTarget | undefined;
   let bestDist = INTERACT_RANGE;
@@ -533,6 +578,14 @@ export function findInteractTarget(
     if (d <= bestDist) {
       bestDist = d;
       best = { type: "bed", bed };
+    }
+  }
+  for (const seat of seats) {
+    const box = footprintBox(seat);
+    const d = box ? distanceToBox(p, box) : Infinity;
+    if (d <= bestDist) {
+      bestDist = d;
+      best = { type: "seat", seat };
     }
   }
   return best;
