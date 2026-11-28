@@ -121,7 +121,7 @@ export const HOOK_RADIUS = 18;
 /** reelProgress starts here once a fish bites. */
 export const REEL_START = 0.3;
 /** reelProgress lost per second while the player isn't holding. */
-export const REEL_DECAY = 0.15;
+export const REEL_DECAY = 0.1;
 /** A bite not landed within this many seconds escapes. */
 export const REEL_TIMEOUT = 25;
 
@@ -136,13 +136,13 @@ export interface ReelDifficulty {
   jerkEvery: number;
 }
 
-/** Rarer fish: narrower zone, faster drift, more frequent jerks. */
+/** Rarer fish: narrower zone, faster drift, more frequent jerks — softened so rare+ fish stay catchable. */
 export const REEL_DIFFICULTY: Record<FishTier, ReelDifficulty> = {
-  common: { zoneWidth: 0.5, zoneSpeed: 0.15, jerkEvery: 6 },
-  uncommon: { zoneWidth: 0.42, zoneSpeed: 0.2, jerkEvery: 5 },
-  rare: { zoneWidth: 0.35, zoneSpeed: 0.25, jerkEvery: 4 },
-  epic: { zoneWidth: 0.28, zoneSpeed: 0.3, jerkEvery: 3 },
-  mythic: { zoneWidth: 0.2, zoneSpeed: 0.35, jerkEvery: 2 },
+  common: { zoneWidth: 0.6, zoneSpeed: 0.1, jerkEvery: 8 },
+  uncommon: { zoneWidth: 0.5, zoneSpeed: 0.14, jerkEvery: 7 },
+  rare: { zoneWidth: 0.42, zoneSpeed: 0.18, jerkEvery: 6 },
+  epic: { zoneWidth: 0.36, zoneSpeed: 0.22, jerkEvery: 5 },
+  mythic: { zoneWidth: 0.3, zoneSpeed: 0.26, jerkEvery: 4 },
 };
 
 /** Difficulty for `tier` with `rodLevel`; higher rods widen the zone a little (5% per level above 1). */

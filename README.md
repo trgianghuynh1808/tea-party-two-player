@@ -17,21 +17,26 @@ Open http://localhost:5173:
 
 1. Pick a username (no password; remembered by the browser).
 2. Press **Tạo phòng** to open your own room. The lobby also lists other open rooms (title, who's inside,
-   players/2), but they are private: you can look, only an invite gets you in.
-3. To bring a friend in, the host presses **Mời** in-game: it lists everyone online in the system, each with a
-   **Mời** button. The invited player sees a popup with the inviter and room name — in the lobby or while
-   playing elsewhere — and **Đồng ý** joins that room (leaving whatever room they were in); **Từ chối** closes it.
+   players/2). Press **Xin vào** on someone else's room to ask its host to let you in; the host sees a
+   **Đồng ý / Từ chối** popup. Accepting lets you in straight away; declining shows the reason in the lobby
+   and you can ask again.
+3. To bring a friend in the other way, the host presses **Mời** in-game: it lists everyone online in the system,
+   each with a **Mời** button. The invited player sees a popup with the inviter and room name — in the lobby or
+   while playing elsewhere — and **Đồng ý** joins that room (leaving whatever room they were in); **Từ chối**
+   closes it.
 
 Rooms & usernames (`shared/src/lobby.ts`, `server/src/rooms/BobaShopRoom.ts`, `server/src/rooms/PresenceRoom.ts`):
 
 - A room holds at most 2 players. Each username has its own shop save (wallet + furniture). A room shows the
-  furniture of whoever opened it (the host). Both players can decorate: guests may only add new pieces, paid from
-  their own wallet; moving / turning / selling placed furniture is host-only (the refund goes to the host).
-- Rooms are private: joining needs a one-time invite token (valid 2 minutes) that only the host can send.
-  A player coming back to their own seat (dropped, or refreshing the page) doesn't need one. The e2e server
-  (`DEBUG_WARP=1`) skips the check so old tests can join by room id.
+  furniture of whoever opened it (the host). Both players can decorate: everyone may add new pieces (paid from
+  their own wallet) and move / turn / sell placed furniture (the refund goes to the host).
+- Rooms are private: joining needs a one-time invite token (valid 2 minutes) that only the host can send —
+  either with **Mời** or by approving a **Xin vào** request. A player coming back to their own seat (dropped,
+  or refreshing the page) doesn't need one. The e2e server (`DEBUG_WARP=1`) skips the check so old tests can
+  join by room id.
 - Every named client (lobby or in-game) also keeps a tiny connection to the `presence` room, so the server
-  always knows who is online — that's what the invite list and the invite popup run on.
+  always knows who is online — that's what the invite list, the invite popup, and the lobby's ask-to-join
+  requests and answers run on.
 - A name can only be used by one connected player. The same name from the same browser replaces a stale tab
   (closed but not detected yet, or open twice); from another browser it is refused while its owner is online.
 - Lost connection (closed tab, network): the player stays in the room (shown 💤) for 2 minutes
@@ -63,6 +68,11 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   lie down (head on the pillow, 💤). Works for beds in the shop and beds built in the yard. Space or walking gets
   you up in front of it. One player per bed; starting a shift, selling / erasing or moving the bed gets the sleeper
   up / moves them with it (`BedSpot`, `bedSpots`, `findBedSpot` in `shared/src/index.ts`).
+- Seats (furniture with `role: "seat"` in `shared/src/decor.ts`): stand next to a chair with empty hands and press
+  Space to sit down (the character is drawn on the seat). Works for chairs in the tea shop and the restaurant. Space
+  or walking gets you up in front of it. One player per seat; NPC customers never pick a seat a player is using;
+  starting a shift, selling or moving the seat gets the sitter up / moves them with it (`SeatSpot`, `seatSpots`,
+  `findSeatSpot` in `shared/src/index.ts`).
 
 Add or change drinks, ingredients and machines in `shared/src/menu.ts`; shift length, pace and star thresholds per venue in `shared/src/venues.ts`.
 
@@ -78,8 +88,8 @@ Add or change drinks, ingredients and machines in `shared/src/menu.ts`; shift le
   carried to a container. A container matching a dish exactly is served at the table or the take-away counter.
 - Trash empties a container but keeps it. Harder dishes appear later in the shift.
 
-- The dining room starts empty: the host furnishes it in decorate mode (guests can add new pieces paid from
-  their own wallet; everything is saved with the host's furniture).
+- The dining room starts empty: both players furnish it in decorate mode (buying with their own wallet and
+  moving / turning / selling pieces; everything is saved with the host's furniture).
   Customers sit on seats placed next to a table there; with no seats, everyone orders take-away at **Mang đi**.
 
 Menu, ingredients, cooking methods and the kitchen layout live in `shared/src/restaurant.ts`. Food art is cut
@@ -100,8 +110,11 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   running down to the hook. Space again pulls it back up (a hook that reaches the pond floor also rises); it
   climbs back at the same speed, and fish can still take it on the way up. When a fish bites, ripples spread
   around the float with a ❗ and a **Cá cắn câu!**
-  toast; **hold** Space to reel it in, keeping the tension pointer (the dark marker) inside the green safe zone:
-  it rises while you hold and falls when you let go, and reel progress only grows while it is inside. The zone
+  toast; **hold** Space to reel it in. The reel panel shows a **🐟 Tiến độ kéo cá** bar that fills as the fish
+  gets closer, and below it a **🎯 Giữ con trỏ ▮ trong vùng xanh** bar with the tension pointer (the dark marker)
+  that rises while you hold and falls when you let go — keep it inside the green safe zone, since reel progress
+  only grows while it is inside. A hint under the bars says whether you are reeling (✅ Đang kéo cá!) or losing
+  the fish (⚠️ Cá đang tuột), and the tension bar glows green inside the zone and turns red outside. The zone
   drifts back and forth and jerks to a new spot every few seconds; rarer fish get a narrower, faster zone with
   more jerks, while a better rod widens it a little. Stay outside too long and the fish escapes. A landed fish
   is sold straight into your own wallet; fishing money is never split.
@@ -165,10 +178,10 @@ WebSocket from the same origin. Then either:
 ## Decorating & saving
 
 - The host and guests press **🪑 Trang trí** between shifts (not during a shift) to enter decorate mode inside the
-  tea shop or the restaurant. Guests may only add new pieces, paid from their own wallet; the host also moves,
-  turns and sells placed furniture (the 50% refund goes to the host).
+  tea shop or the restaurant. Everyone may add new pieces (paid from their own wallet) and move, turn and sell
+  placed furniture (the 50% refund goes to the host).
 - Drag furniture from the side panel into the shop to buy it (both players, paid from the buyer's wallet).
-  The host can also drag placed furniture to move it, or drop it on **🗑** to sell it back for 50%.
+  Drag placed furniture to move it, or drop it on **🗑** to sell it back for 50%.
   Red outline = can't place there (machines, counters, other furniture). Rugs lie on the floor, so furniture can
   go on top of them.
 - The **⟳** badge on a catalog card means the piece has artwork for all four sides and can be turned: press **R**
@@ -178,8 +191,9 @@ WebSocket from the same origin. Then either:
   outdoor props, furniture): with no material picked, click a placed piece to select it, drag it to move it
   (green cell = fits, red = can't), drop it on **🗑** or press **Delete** to sell it back for 50%, **R** /
   **⟳ Xoay** to turn it (only pieces with all four side artworks can turn), and **Esc** or a click on an empty cell
-  to deselect. Only the host can select / move /
-  turn / sell; guests still build new pieces on empty cells only. The panel starts with no material picked
+  to deselect. Both players can select / move /
+  turn / sell; guests can still only build new pieces on empty cells (no replacing, no eraser). The panel starts
+  with no material picked
   (press the selected tool again to unpick it), and floors / walls / fences / doors keep the drag-to-draw tools.
   Placed pieces keep their rotation when the shop is saved and for the other player.
 - One shop per username (`server/src/shop/SharedShop.ts`, save id = hash of the name), one instance per server so

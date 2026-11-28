@@ -19,8 +19,10 @@ const formatClock = (seconds: number) => {
  * Overlay on top of the game canvas while the local player is at the pond:
  * - HUD (#fishing-hud): session clock, own catch count and earnings, rod name + the upgrade button.
  * - #fishing-start / #fishing-summary: start the session, or its results once it ended.
- * - #fishing-reel: the reel bar while a fish is on the line — the progress fill, the moving safe
- *   zone (#reel-zone) and the tension pointer (#reel-marker) — with a hold button (Space works too).
+ * - #fishing-reel: the reel UI while a fish is on the line — the labelled progress bar
+ *   (#reel-progress, its .reel-fill), the labelled tension bar (.reel-track) with the moving safe
+ *   zone (#reel-zone) and the pointer (#reel-marker), the #reel-hint status line, and a hold
+ *   button (Space works too).
  * - #fishing-toast: "a fish bit!" / "caught one!" / "it got away" flashes.
  * The panel itself sends StartFishing / UpgradeRod / Reel; the scene handles Cast / Retract.
  */
@@ -35,6 +37,8 @@ export class FishingPanel {
   /** Last jerkSeq shown on the bar: a higher one means the fish just jerked the zone. */
   private lastJerkSeq = 0;
   private summaryKey = "";
+  /** True once the player closes the results card: keeps it hidden until a new session ends. */
+  private summaryDismissed = false;
   private toastTimer?: ReturnType<typeof setTimeout>;
   private readonly timer: ReturnType<typeof setInterval>;
 
@@ -45,10 +49,12 @@ export class FishingPanel {
   private readonly upgradeBtn: HTMLButtonElement;
   private readonly startBtn: HTMLButtonElement;
   private readonly reelEl: HTMLElement;
+  private readonly progressEl: HTMLElement;
   private readonly trackEl: HTMLElement;
   private readonly reelFill: HTMLElement;
   private readonly zoneEl: HTMLElement;
   private readonly markerEl: HTMLElement;
+  private readonly hintEl: HTMLElement;
   private readonly holdBtn: HTMLButtonElement;
   private readonly summaryEl: HTMLElement;
   private readonly summaryList: HTMLElement;
@@ -89,14 +95,18 @@ export class FishingPanel {
       this.startBtn.blur();
     });
 
-    // The reel bar + hold button (touch-friendly; Space works too, see ShopScene). The track holds
-    // the progress fill plus the safe-zone minigame: the green window (#reel-zone) and the tension
-    // pointer (#reel-marker), both driven by the server's reel sim (see updateHookReel).
+    // The reel UI + hold button (touch-friendly; Space works too, see ShopScene), split into two
+    // labelled bars so each reads clearly: #reel-progress is how close the fish is (.reel-fill),
+    // .reel-track is the tension bar with the safe zone (#reel-zone) and the pointer (#reel-marker)
+    // to keep inside it, and #reel-hint says which of the two is happening (server: updateHookReel).
     this.reelFill = el("div", "reel-fill");
+    this.progressEl = $("reel-progress");
+    this.progressEl.append(this.reelFill);
     this.zoneEl = $("reel-zone");
     this.markerEl = $("reel-marker");
     this.trackEl = el("div", "reel-track");
-    this.trackEl.append(this.reelFill, this.zoneEl, this.markerEl);
+    this.trackEl.append(this.zoneEl, this.markerEl);
+    this.hintEl = $("reel-hint");
     this.holdBtn = el("button", "btn small", "🤜 GIỮ để kéo") as HTMLButtonElement;
     this.holdBtn.id = "fishing-hold";
     this.holdBtn.type = "button";
@@ -117,7 +127,14 @@ export class FishingPanel {
     this.holdBtn.addEventListener("lostpointercapture", release);
     this.reelEl = $("fishing-reel");
     this.reelEl.className = "fishing-reel";
-    this.reelEl.append(this.trackEl, this.holdBtn);
+    this.reelEl.append(
+      el("div", "reel-label", "🐟 Tiến độ kéo cá"),
+      this.progressEl,
+      el("div", "reel-label", "🎯 Giữ con trỏ ▮ trong vùng xanh"),
+      this.trackEl,
+      this.hintEl,
+      this.holdBtn,
+    );
 
     // Session summary (fishPhase "ended"): everyone's catch, then fish again.
     this.summaryList = el("ul", "stats");
@@ -125,12 +142,23 @@ export class FishingPanel {
     again.id = "fishing-again";
     again.type = "button";
     again.addEventListener("click", () => {
+      this.summaryDismissed = false; // a new session: show the card again when it ends
       this.room.send(Messages.StartFishing);
       again.blur();
     });
+    const close = el("button", "btn", "✕ Đóng") as HTMLButtonElement;
+    close.id = "fishing-close";
+    close.type = "button";
+    close.addEventListener("click", () => {
+      this.summaryDismissed = true;
+      this.update();
+      close.blur();
+    });
+    const actions = el("div", "fish-card-actions");
+    actions.append(again, close);
     this.summaryEl = $("fishing-summary");
     this.summaryEl.className = "fish-card";
-    this.summaryEl.append(el("h2", "", "🏁 Hết phiên câu!"), this.summaryList, again);
+    this.summaryEl.append(el("h2", "", "🏁 Hết phiên câu!"), this.summaryList, actions);
 
     this.toastEl = $("fishing-toast");
     this.toastEl.className = "fishing-toast";
@@ -187,7 +215,8 @@ export class FishingPanel {
     }
 
     this.startBtn.hidden = state.fishPhase === "fishing";
-    this.summaryEl.hidden = state.fishPhase !== "ended";
+    if (state.fishPhase !== "ended") this.summaryDismissed = false;
+    this.summaryEl.hidden = state.fishPhase !== "ended" || this.summaryDismissed;
     if (!this.summaryEl.hidden) this.updateSummary(state);
 
     this.reelEl.hidden = me.hookState !== "reel";
@@ -195,12 +224,18 @@ export class FishingPanel {
       this.trackEl.classList.remove("reel-jerk");
     } else {
       this.reelFill.style.width = `${Math.round(Math.min(1, Math.max(0, me.reelProgress)) * 100)}%`;
-      // Safe-zone minigame: the green window and the pointer, placed as % of the track.
+      // Tension bar: the green window and the pointer, placed as % of the track.
       const width = Math.min(1, Math.max(0, me.zoneWidth));
       const center = Math.min(1 - width / 2, Math.max(width / 2, me.zoneCenter));
       this.zoneEl.style.left = `${Math.round((center - width / 2) * 100)}%`;
       this.zoneEl.style.width = `${Math.round(width * 100)}%`;
-      this.markerEl.style.left = `${Math.round(Math.min(1, Math.max(0, me.reelPos)) * 100)}%`;
+      const pos = Math.min(1, Math.max(0, me.reelPos));
+      this.markerEl.style.left = `${Math.round(pos * 100)}%`;
+      // Same in-zone test as the server (updateHookReel): colour the bar, say what to do.
+      const inZone = Math.abs(pos - center) <= width / 2;
+      this.trackEl.classList.toggle("in-zone", inZone);
+      this.trackEl.classList.toggle("out-zone", !inZone);
+      this.hintEl.textContent = inZone ? "✅ Đang kéo cá!" : "⚠️ Cá đang tuột — giữ GIỮ để lên / thả để xuống";
       if (me.jerkSeq > this.lastJerkSeq) this.jerk();
       this.lastJerkSeq = me.jerkSeq;
     }
@@ -218,7 +253,7 @@ export class FishingPanel {
     }
     if (me.hookState !== this.lastHookState) {
       this.lastHookState = me.hookState;
-      if (me.hookState === "reel") this.toast("❗ Cá cắn câu! Giữ để kéo, giữ con trỏ trong vùng xanh");
+      if (me.hookState === "reel") this.toast("❗ Cá cắn câu! Giữ nút để con trỏ lên, thả để xuống — giữ nó trong vùng xanh");
     }
   }
 

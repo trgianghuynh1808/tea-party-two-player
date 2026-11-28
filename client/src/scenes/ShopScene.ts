@@ -29,11 +29,15 @@ import {
   pendingDrinksAt,
   planInteraction,
   planLieDown,
+  planSit,
   planServeTable,
   bedSpots,
   findBedSpot,
+  seatSpots,
+  findSeatSpot,
   getDecorationDef,
   GET_UP_LABEL,
+  STAND_UP_LABEL,
   tablesWaiting,
   stepMovement,
   describeAnyItem,
@@ -83,10 +87,14 @@ export const AREA_EVENT = "area-changed";
 const DOOR_RESEND_MS = 700;
 /** Don't send LeaveBed again while waiting for the server to get us up. */
 const LEAVE_BED_RESEND_MS = 500;
+/** Don't send LeaveSeat again while waiting for the server to stand us up. */
+const LEAVE_SEAT_RESEND_MS = 500;
 /** Lying in bed: only the head and shoulders show above the blanket (share of the body height, from the top). */
 const SLEEPER_VISIBLE_SHARE = 0.42;
 /** Lying in bed: the pillow point is this share of the body height below the top of the head (≈ head centre). */
 const SLEEPER_HEAD_CENTER_SHARE = 0.2;
+/** Sitting on a chair: the seat hides the lower body (share of the body height kept, from the top). */
+const SITTER_VISIBLE_SHARE = 0.7;
 
 /**
  * Remote players are drawn this far in the past so there are always two snapshots to interpolate between,
@@ -113,6 +121,8 @@ interface PlayerView {
   zzz: Phaser.GameObjects.Text;
   /** Bed (decoration id) this player is drawn lying in; "" = standing. */
   bedId: string;
+  /** Seat (decoration id) this player is drawn sitting on; "" = standing. */
+  seatId: string;
   heldCup: CupView;
   heldLabel: Phaser.GameObjects.Text;
   nameLabel: Phaser.GameObjects.Text;
@@ -252,6 +262,7 @@ export class ShopScene extends Phaser.Scene {
   private area?: Area;
   private lastDoorAt = 0;
   private lastLeaveBedAt = 0;
+  private lastLeaveSeatAt = 0;
   /** Walls in the yard for movement prediction (same rule as the server). */
   private readonly tiles = { get: (key: string) => this.room?.state.tiles?.get(key) };
   /** Outline around the table the action key would serve. */
@@ -521,6 +532,7 @@ export class ShopScene extends Phaser.Scene {
     for (const view of this.players.values()) {
       const c = view.container;
       if (view.bedId && this.placeSleeper(view)) continue;
+      if (view.seatId && this.placeSitter(view)) continue;
       // Local player is moved directly in handleInput(); remote players follow the snapshot buffer.
       if (!view.isLocal) this.interpolateRemote(view, renderAt);
       c.setDepth(c.y);
@@ -550,12 +562,17 @@ export class ShopScene extends Phaser.Scene {
     }
 
     const local = this.players.get(this.room.sessionId);
-    if (local?.bedId) {
-      // In bed: walking gets up (the server moves us out in front of the bed).
+    if (local && (local.bedId || local.seatId)) {
+      // In bed or on a chair: walking gets up (the server steps us out in front of it).
       const now = performance.now();
-      if ((dx !== 0 || dy !== 0) && now - this.lastLeaveBedAt > LEAVE_BED_RESEND_MS) {
-        this.lastLeaveBedAt = now;
-        this.room.send(Messages.LeaveBed);
+      if (dx !== 0 || dy !== 0) {
+        if (local.bedId && now - this.lastLeaveBedAt > LEAVE_BED_RESEND_MS) {
+          this.lastLeaveBedAt = now;
+          this.room.send(Messages.LeaveBed);
+        } else if (local.seatId && now - this.lastLeaveSeatAt > LEAVE_SEAT_RESEND_MS) {
+          this.lastLeaveSeatAt = now;
+          this.room.send(Messages.LeaveSeat);
+        }
       }
     } else if (local) {
       const moving = dx !== 0 || dy !== 0;
@@ -925,6 +942,7 @@ export class ShopScene extends Phaser.Scene {
       ring: shadow,
       zzz,
       bedId: "",
+      seatId: "",
       heldCup,
       heldLabel,
       nameLabel: name,
@@ -941,6 +959,7 @@ export class ShopScene extends Phaser.Scene {
     this.applyHeldItem(view, state.heldItem);
     this.applyName(view, state);
     this.applyBed(view, state.bedId, state.heldItem);
+    this.applySeat(view, state.seatId);
     return view;
   }
 
@@ -984,6 +1003,35 @@ export class ShopScene extends Phaser.Scene {
     return true;
   }
 
+  /**
+   * Sitting on a chair: face the viewer and show only the upper body (the seat hides the rest).
+   * Where it's drawn is updated every frame by placeSitter (the chair may move).
+   */
+  private applySeat(view: PlayerView, seatId: string) {
+    if (view.seatId === seatId) return;
+    view.seatId = seatId;
+    const { character, sprite } = view;
+    const sitting = !!seatId;
+    view.ring.setVisible(!sitting);
+    if (sitting) {
+      view.direction = "down";
+      this.setCharacterFrame(view, character.standColumn);
+      const headTop = character.feetRow - character.bodyHeight;
+      sprite.setCrop(0, 0, character.frameWidth, headTop + character.bodyHeight * SITTER_VISIBLE_SHARE);
+    } else {
+      sprite.setCrop();
+    }
+  }
+
+  /** Draw a sitter on their chair's seat surface, just above the chair. false = the chair isn't there (draw normally). */
+  private placeSitter(view: PlayerView): boolean {
+    const decorations = this.room?.state.decorations;
+    const seat = decorations && findSeatSpot(view.seatId, decorations);
+    if (!seat) return false;
+    view.container.setPosition(seat.sit.x, seat.sit.y).setDepth(seat.depth + 1);
+    return true;
+  }
+
   /** Username over the head; a player who lost connection is faded out until they come back. */
   private applyName(view: PlayerView, state: Player) {
     const name = state.name || (view.isLocal ? "Bạn" : "P2");
@@ -1015,6 +1063,7 @@ export class ShopScene extends Phaser.Scene {
 
   private onPlayerChanged(view: PlayerView, player: Player) {
     this.applyBed(view, player.bedId, player.heldItem);
+    this.applySeat(view, player.seatId);
     const teleported = player.teleportSeq !== view.teleportSeq;
     view.teleportSeq = player.teleportSeq;
     if (view.isLocal) {
@@ -1145,11 +1194,14 @@ export class ShopScene extends Phaser.Scene {
 
     const tables = state?.orders && state.decorations ? tablesWaiting(state.decorations, state.orders) : [];
     const beds = state?.decorations ? bedSpots(state.decorations, state.tiles?.entries()) : [];
-    // In bed the action key only gets up: nothing to highlight.
-    const target = local && !local.bedId ? findInteractTarget(local.container, tables, beds, this.localDirection) : undefined;
+    const seats = state?.decorations ? seatSpots(state.decorations) : [];
+    // In bed or on a chair the action key only gets up: nothing to highlight.
+    const target =
+      local && !local.bedId && !local.seatId ? findInteractTarget(local.container, tables, beds, this.localDirection, seats) : undefined;
     const def = target?.type === "station" ? target.def : undefined;
     for (const [id, view] of this.stations) view.highlight.setVisible(id === def?.id);
-    const piece = target?.type === "table" ? target.table : target?.type === "bed" ? target.bed : undefined;
+    const piece =
+      target?.type === "table" ? target.table : target?.type === "bed" ? target.bed : target?.type === "seat" ? target.seat : undefined;
     const tableBox = piece && footprintBox(piece);
     this.tableHighlight.setVisible(!!tableBox);
     if (piece && tableBox) {
@@ -1169,10 +1221,18 @@ export class ShopScene extends Phaser.Scene {
     const station = def && state?.stations?.get(def.id);
     if (player?.bedId) {
       label = GET_UP_LABEL;
+    } else if (player?.seatId) {
+      label = STAND_UP_LABEL;
     } else if (player && target?.type === "bed") {
       let occupied = false;
       state!.players.forEach((p) => (occupied ||= p.bedId === target.bed.id));
       const plan = planLieDown({ held: player.heldItem, occupied });
+      if (plan.ok) label = plan.label;
+      else reason = plan.reason;
+    } else if (player && target?.type === "seat") {
+      let occupied = false;
+      state!.players.forEach((p) => (occupied ||= p.seatId === target.seat.id));
+      const plan = planSit({ held: player.heldItem, occupied });
       if (plan.ok) label = plan.label;
       else reason = plan.reason;
     } else if (room && state?.orders && player && target?.type === "table") {

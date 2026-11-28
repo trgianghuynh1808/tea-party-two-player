@@ -58,11 +58,11 @@ export class DecorPanel {
     title.textContent = "🪑 Trang trí";
     this.moneyLabel = document.createElement("p");
     this.moneyLabel.className = "decor-money";
-    // Guests help the host decorate, paying from their own wallet; they may only add new pieces.
+    // Guests help the host decorate: they pay for new pieces from their own wallet; sell refunds go to the host.
     const guestNote = Object.assign(document.createElement("p"), {
       className: "hint",
       hidden: true,
-      textContent: `Bạn đang trang trí giúp ${room.state.hostName || "chủ phòng"}: tiền trừ vào ví của bạn, chỉ thêm đồ mới (không di chuyển, không bán).`,
+      textContent: `Bạn đang trang trí giúp ${room.state.hostName || "chủ phòng"}: tiền mua trừ vào ví của bạn, tiền bán hoàn về ví chủ phòng.`,
     });
     const help = document.createElement("p");
     help.className = "hint";

@@ -90,6 +90,11 @@ export interface InvitePayload {
   roomName: string;
   /** One-time token to pass back as JoinOptions.inviteToken. */
   token: string;
+  /**
+   * The invited player asked to join themselves (the host accepted their lobby join request):
+   * their client joins right away instead of showing the invite popup.
+   */
+  auto?: boolean;
 }
 
 /** Close code sent to a tab whose player was taken over (same name joined again elsewhere). */

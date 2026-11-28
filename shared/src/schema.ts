@@ -20,6 +20,8 @@ export class Player extends Schema {
   @type("number") shiftShare: number = 0;
   /** Bed (decoration id) the player is lying in; "" = standing. */
   @type("string") bedId: string = "";
+  /** Seat (decoration id) the player is sitting on; "" = standing. At most one of bedId / seatId is set. */
+  @type("string") seatId: string = "";
   /** Bumped when the server moves the player itself (spawn, shift start, rejected move): the client must snap. */
   @type("number") teleportSeq: number = 0;
 

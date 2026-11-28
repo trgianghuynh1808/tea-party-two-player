@@ -26,7 +26,7 @@ const GROUPS: { title: string; has: (def: BuildTileDef) => boolean }[] = [
 
 /**
  * Build mode side panel: pick a material (or the eraser), then drag over the yard (BuildController).
- * No tool is picked to start with; pressing the selected tool again unpicks it, so the host can select /
+ * No tool is picked to start with; pressing the selected tool again unpicks it, so the player can select /
  * move / rotate / sell placed props instead (same gestures as decorate mode).
  */
 export class BuildPanel {

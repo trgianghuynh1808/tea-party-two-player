@@ -66,10 +66,14 @@ import {
   findInteractTarget,
   planInteraction,
   planLieDown,
+  planSit,
   planServeTable,
   bedSpots,
   bedExitPoint,
   findBedSpot,
+  seatSpots,
+  seatExitPoint,
+  findSeatSpot,
   areaOf,
   doorAt,
   isProcess,
@@ -78,6 +82,7 @@ import {
   venueOrderDuration,
   venueSpawnInterval,
   type BedSpot,
+  type SeatSpot,
   type DebugReelModeMessage,
   type DebugWarpMessage,
   type FishDef,
@@ -93,10 +98,14 @@ import {
   type BuildTilesMessage,
   type DeliveredEvent,
   type InvitePlayerMessage,
+  type InvitePayload,
   type InviteResultEvent,
+  type JoinRequestEvent,
+  type JoinRequestResultEvent,
   type MenuItem,
   type MoveTileMessage,
   type ReelMessage,
+  type RespondJoinMessage,
   type SellTileMessage,
   type StartShiftMessage,
   type Venue,
@@ -108,7 +117,7 @@ import {
 } from "@boba/shared";
 import { BobaShopState, Decoration, Fish, Order, Player, Station } from "@boba/shared/schema";
 import { openShop, shopOf, type Piece, type SharedShop, type ShopEvent } from "../shop/SharedShop.js";
-import { registerSeatLookup, sendInvite } from "./PresenceRoom.js";
+import { registerJoinRequestHandler, registerSeatLookup, sendInvite, sendToPlayer } from "./PresenceRoom.js";
 
 const FIRST_ORDER_DELAY_SECONDS = 2;
 /** Override shift length for quick testing, e.g. SHIFT_SECONDS=20 npm run dev. */
@@ -125,6 +134,8 @@ const FISH_SYNC_SECONDS = 0.1;
 const DELIVERY_CLEAR_SECONDS = 0.8;
 /** One-time invite tokens expire after this long (see handleInvitePlayer). */
 const INVITE_EXPIRES_MS = 2 * 60 * 1000;
+/** How long the host has to answer a lobby join request before it silently expires. */
+const JOIN_REQUEST_EXPIRES_MS = 60 * 1000;
 const SPAWN_POINTS = [
   { x: 300, y: 400 },
   { x: 500, y: 400 },
@@ -181,6 +192,14 @@ const seats = new Map<string, Seat>();
 // The presence room reports which game room each online player is in: it asks the seats map owned
 // here through this callback (so PresenceRoom doesn't have to import this module back).
 registerSeatLookup((key) => seats.get(key)?.room.roomId);
+/** Live game rooms by room id: the presence room routes lobby join requests to the right one. */
+const rooms = new Map<string, BobaShopRoom>();
+// Lobby join requests (Messages.RequestJoin) arrive through the presence room: it looks the room up
+// in `rooms` above and calls back into it (again, no import cycle the other way).
+registerJoinRequestHandler((roomId, fromName, fromKey) => {
+  const room = rooms.get(roomId);
+  return room ? room.handleJoinRequest(fromName, fromKey) : "Không tìm thấy phòng";
+});
 
 export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMetadata }> {
   /**
@@ -202,6 +221,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private unsubscribeShop?: () => void;
   /** One-time invite tokens by target username key (see handleInvitePlayer / onAuth). */
   private invites = new Map<string, { token: string; expires: number }>();
+  /** Lobby players waiting for the host to let them in (username key -> when it expires). */
+  private joinRequests = new Map<string, { expires: number }>();
   /** Username key -> stop mirroring that player's wallet into their Player.money. */
   private walletSubs = new Map<string, () => void>();
   /** Every shop this room changed (flushed when the room closes). */
@@ -264,6 +285,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       const player = this.state.players.get(client.sessionId);
       if (player?.bedId) this.getUp(client.sessionId, player);
     },
+    leave_seat: (client: Client) => {
+      const player = this.state.players.get(client.sessionId);
+      if (player?.seatId) this.standUp(client.sessionId, player);
+    },
     start_shift: (client: Client, payload?: StartShiftMessage) => {
       // A shift can't run during a fishing session (the reverse guard is in handleStartFishing).
       if (this.state.fishPhase === "fishing") {
@@ -289,6 +314,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     invite_player: (client: Client, payload: InvitePlayerMessage) => {
       this.handleInvitePlayer(client, payload);
     },
+    respond_join: (client: Client, payload: RespondJoinMessage) => {
+      this.handleRespondJoin(client, payload);
+    },
     // Registered only for e2e runs (server env DEBUG_WARP=1): teleports the player anywhere.
     ...(process.env.DEBUG_WARP === "1"
       ? {
@@ -303,6 +331,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   };
 
   async onCreate(options: Partial<JoinOptions> = {}) {
+    rooms.set(this.roomId, this); // so the presence room can route lobby join requests here
     // The room shows the furniture of whoever opens it: load their shop before anyone joins.
     const host = normalizeUsername(options.username);
     if (!host) throw new ServerError(JoinError.BAD_NAME, "Tên không hợp lệ");
@@ -437,6 +466,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   async onDispose() {
+    rooms.delete(this.roomId);
     this.unsubscribeShop?.();
     for (const off of this.walletSubs.values()) off();
     this.walletSubs.clear();
@@ -477,15 +507,74 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (key === this.hostKey) return fail("Không thể mời chính mình");
     if (seats.get(key)?.room === this) return fail(`${name} đã ở trong phòng`);
     if (this.state.players.size >= MAX_PLAYERS) return fail("Phòng đã đủ người");
-    const token = randomUUID();
-    this.invites.set(key, { token, expires: Date.now() + INVITE_EXPIRES_MS });
-    // sendInvite reports the target isn't online: the token isn't left waiting for them.
-    if (!sendInvite(key, { from: this.state.hostName, roomId: this.roomId, roomName: this.state.roomName, token })) {
-      this.invites.delete(key);
-      return fail(`${name} không online`);
-    }
+    if (!this.pushInvite(key, false)) return fail(`${name} không online`);
     const result: InviteResultEvent = { target: name, ok: true };
     client.send(ServerEvents.InviteResult, result);
+  }
+
+  /**
+   * Mint a one-time invite token for `key` and push the invite to them through the presence room.
+   * Returns false when they aren't online (the token isn't left waiting for them). `auto` = they
+   * asked to join themselves (the host accepted their request), so their client joins straight
+   * away instead of showing the invite popup.
+   */
+  private pushInvite(key: string, auto: boolean): boolean {
+    const token = randomUUID();
+    this.invites.set(key, { token, expires: Date.now() + INVITE_EXPIRES_MS });
+    const invite: InvitePayload = {
+      from: this.state.hostName,
+      roomId: this.roomId,
+      roomName: this.state.roomName,
+      token,
+    };
+    if (auto) invite.auto = true;
+    if (!sendInvite(key, invite)) {
+      this.invites.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * A lobby player asked to join this room (the presence room routed it here). Returns the refusal
+   * reason, or undefined once the request is remembered and pushed to the host (JoinRequestEvent).
+   * Public only so the module-level router registered below this class can call it.
+   */
+  handleJoinRequest(fromName: string, fromKey: string): string | undefined {
+    if (seats.get(fromKey)?.room === this) return "Bạn đã ở trong phòng này rồi";
+    if (fromKey === this.hostKey) return "Đây là phòng của bạn";
+    if (this.state.players.size >= MAX_PLAYERS) return "Phòng đã đủ người";
+    const pending = this.joinRequests.get(fromKey);
+    if (pending && pending.expires >= Date.now()) return "Đang chờ chủ phòng duyệt, thử lại sau nhé";
+    // The host has to be around to answer; otherwise the asker would just wait for nothing.
+    const hostSessionId = [...this.sessionNames.entries()].find(([, key]) => key === this.hostKey)?.[0];
+    if (!hostSessionId || this.state.players.get(hostSessionId)?.online !== true) {
+      return "Chủ phòng đang không online";
+    }
+    this.joinRequests.set(fromKey, { expires: Date.now() + JOIN_REQUEST_EXPIRES_MS });
+    const event: JoinRequestEvent = { from: fromName };
+    this.clients.getById(hostSessionId)?.send(ServerEvents.JoinRequest, event);
+    return undefined;
+  }
+
+  /** The host answered a join request pushed via ServerEvents.JoinRequest (only the host may answer). */
+  private handleRespondJoin(client: Client, payload: RespondJoinMessage) {
+    if (this.sessionNames.get(client.sessionId) !== this.hostKey) return;
+    const name = normalizeUsername(typeof payload?.target === "string" ? payload.target : "");
+    if (!name) return;
+    const key = usernameKey(name);
+    const pending = this.joinRequests.get(key);
+    this.joinRequests.delete(key); // answered either way: the request is spent
+    if (!pending || pending.expires < Date.now()) return;
+    const refuse = (reason: string) => {
+      const event: JoinRequestResultEvent = { roomName: this.state.roomName, ok: false, reason };
+      sendToPlayer(key, ServerEvents.JoinRequestResult, event);
+    };
+    if (payload?.accept !== true) return refuse("Chủ phòng đã từ chối lời xin vào phòng");
+    if (seats.get(key)?.room === this) return; // they are already in
+    if (this.state.players.size >= MAX_PLAYERS) return refuse("Phòng đã đủ người");
+    // Same one-time token as an invite, but their client joins straight away (auto invite).
+    this.pushInvite(key, true);
   }
 
   /** One-time invite token for this player: consumed (deleted) when it matches and hasn't expired. */
@@ -654,6 +743,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private update(dt: number) {
     this.updateMachines(dt);
     this.updateSleepers();
+    this.updateSitters();
 
     if (this.state.phase === GamePhase.Playing) {
       this.updateOrders(dt);
@@ -691,6 +781,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       player.y = spawn.y;
       player.teleportSeq++;
       player.bedId = "";
+      player.seatId = "";
       player.heldItem = EMPTY_HAND;
       player.shiftShare = 0;
       this.resetMoveBudget(sessionId);
@@ -838,14 +929,17 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   /**
-   * Free seats per table (seats next to a table, not taken by a customer or one just leaving).
-   * `hasSeating` = false when the shop has no seat next to a table at all: customers then order take-away at the counter.
+   * Free seats per table (seats next to a table, not taken by a customer, one just leaving, or a player
+   * sitting on it). `hasSeating` = false when the shop has no seat next to a table at all: customers then
+   * order take-away at the counter.
    */
   private freeSeating(): { hasSeating: boolean; free: Map<string, string[]> } {
     // The host's furniture in the venue of the shift (tea shop or restaurant).
     const venue = this.state.venue === "restaurant" ? "restaurant" : "shop";
     const seatTable = seatTableMap([...this.state.decorations].filter((d) => areaOf(d) === venue));
     const taken = new Set(this.seatCooldowns.keys());
+    // A seat a player is sitting on isn't free either.
+    for (const p of this.state.players.values()) if (p.seatId) taken.add(p.seatId);
     for (const o of this.state.orders) for (const id of o.seats ? o.seats.split(",") : []) taken.add(id);
     const free = new Map<string, string[]>();
     for (const [seatId, tableId] of seatTable) {
@@ -1163,6 +1257,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     // Not at the pond yet: step them in (same as going through the gate) instead of refusing.
     if (areaOf(player) !== "pond") {
       player.bedId = "";
+      player.seatId = "";
       player.x = POND_ENTRY_SPAWN.x;
       player.y = POND_ENTRY_SPAWN.y;
       player.direction = "up";
@@ -1257,8 +1352,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const x = Number(payload?.x);
     const y = Number(payload?.y);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    // Lying in bed: the player doesn't move until they get up (LeaveBed / Interact).
-    if (player.bedId) return;
+    // Lying in bed or sitting on a chair: the player doesn't move until they get up (LeaveBed / LeaveSeat / Interact).
+    if (player.bedId || player.seatId) return;
 
     const now = Date.now();
     move.budget = Math.min(MOVE_BUDGET_CAP, move.budget + ((now - move.lastAt) / 1000) * PLAYER_SPEED * MOVE_BUDGET_SLACK);
@@ -1325,6 +1420,46 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     });
   }
 
+  // ---------------------------------------------------------------- Seats (chairs)
+
+  /** Sit down on `seat`: the player stays at its sit point until they stand up (clients draw them on the seat). */
+  private sitDown(sessionId: string, player: Player, seat: SeatSpot) {
+    player.seatId = seat.id;
+    player.x = seat.sit.x;
+    player.y = seat.sit.y;
+    player.direction = "down";
+    player.teleportSeq++;
+    this.resetMoveBudget(sessionId);
+  }
+
+  /** Step off in front of the seat (or stay put if the seat is gone). */
+  private standUp(sessionId: string, player: Player) {
+    const seat = this.findSeat(player.seatId);
+    player.seatId = "";
+    if (seat) {
+      const p = seatExitPoint(seat, this.state.tiles);
+      player.x = p.x;
+      player.y = p.y;
+    }
+    player.direction = "down";
+    player.teleportSeq++;
+    this.resetMoveBudget(sessionId);
+  }
+
+  private findSeat(id: string) {
+    return findSeatSpot(id, this.state.decorations);
+  }
+
+  /** Seat sold: its sitter stands up. Seat moved: its sitter moves with it. */
+  private updateSitters() {
+    this.state.players.forEach((player, sessionId) => {
+      if (!player.seatId) return;
+      const seat = this.findSeat(player.seatId);
+      if (!seat) return this.standUp(sessionId, player);
+      if (seat.sit.x !== player.x || seat.sit.y !== player.y) this.sitDown(sessionId, player, seat);
+    });
+  }
+
   /** Through a door (tea shop, restaurant, pond): from the doormat outside to inside, or from the exit inside to the yard. */
   private handleUseDoor(client: Client) {
     const player = this.state.players.get(client.sessionId);
@@ -1337,6 +1472,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const outside = at.outside;
     const spawn = outside ? at.door.insideSpawn : at.door.outsideSpawn;
     player.bedId = "";
+    player.seatId = "";
     player.x = spawn.x;
     player.y = spawn.y;
     player.direction = outside ? "up" : "down";
@@ -1377,22 +1513,18 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   /**
-   * Moving / turning a placed prop: host only (guests may only build on empty cells). The move is refused when
-   * someone stands on the target cell. Allowed during shifts too, like building.
+   * Moving / turning a placed prop: open to everyone in the room (guests may only build on empty cells).
+   * The move is refused when someone stands on the target cell. Allowed during shifts too, like building.
    */
   private handleMoveTile(client: Client, payload: MoveTileMessage) {
-    if (!this.hostShop || this.sessionNames.get(client.sessionId) !== this.hostKey) {
-      return client.send(ServerEvents.InteractFailed, { reason: `Chỉ chủ phòng (${this.state.hostName}) mới di chuyển được` });
-    }
+    if (!this.hostShop) return;
     const error = this.hostShop.moveTile(payload?.cx, payload?.cy, payload?.toCx, payload?.toCy, payload?.rotation, this.blockedCell());
     if (error) client.send(ServerEvents.InteractFailed, { reason: error });
   }
 
-  /** Selling a placed prop: host only (the refund goes to their wallet). */
+  /** Selling a placed prop: open to everyone in the room (the refund goes to the host's wallet). */
   private handleSellTile(client: Client, payload: SellTileMessage) {
-    if (!this.hostShop || this.sessionNames.get(client.sessionId) !== this.hostKey) {
-      return client.send(ServerEvents.InteractFailed, { reason: `Chỉ chủ phòng (${this.state.hostName}) mới bán được` });
-    }
+    if (!this.hostShop) return;
     const error = this.hostShop.sellTile(payload?.cx, payload?.cy);
     if (error) client.send(ServerEvents.InteractFailed, { reason: error });
   }
@@ -1404,8 +1536,16 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const fail = (reason: string) => client.send(ServerEvents.InteractFailed, { reason });
     // In bed: the action key gets up.
     if (player.bedId) return this.getUp(client.sessionId, player);
+    // Sitting on a chair: the action key stands up.
+    if (player.seatId) return this.standUp(client.sessionId, player);
     const orders = this.state.orders;
-    const target = findInteractTarget(player, tablesWaiting(this.state.decorations, orders), bedSpots(this.state.decorations, this.state.tiles.entries()), player.direction);
+    const target = findInteractTarget(
+      player,
+      tablesWaiting(this.state.decorations, orders),
+      bedSpots(this.state.decorations, this.state.tiles.entries()),
+      player.direction,
+      seatSpots(this.state.decorations),
+    );
     if (!target) return fail("Không có quầy nào gần đây");
 
     if (target.type === "bed") {
@@ -1415,6 +1555,20 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       const plan = planLieDown({ held: player.heldItem, occupied });
       if (!plan.ok) return fail(plan.reason);
       this.lieDown(client.sessionId, player, target.bed);
+      return;
+    }
+
+    if (target.type === "seat") {
+      const seatId = target.seat.id;
+      // An NPC customer is using the chair: seated there now, or just walking out of it.
+      const customerSeated =
+        this.seatCooldowns.has(seatId) || this.state.orders.some((o) => !!o.seats && o.seats.split(",").includes(seatId));
+      if (customerSeated) return fail("Ghế đang có khách");
+      let occupied = false;
+      this.state.players.forEach((p) => (occupied ||= p.seatId === seatId));
+      const plan = planSit({ held: player.heldItem, occupied });
+      if (!plan.ok) return fail(plan.reason);
+      this.sitDown(client.sessionId, player, target.seat);
       return;
     }
 
@@ -1554,19 +1708,17 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   // ---------------------------------------------------------------- Decorations (the host's furniture, paid from the acting player's wallet)
 
   /**
-   * Decorating only happens between shifts. Buying new pieces is open to everyone in the room (each pays
-   * from their own wallet); moving/selling placed pieces is host only. Returns an error message, or
-   * undefined if allowed.
+   * Decorating only happens between shifts. Buying new pieces and moving/selling placed ones are open to
+   * everyone in the room (each pays from their own wallet; sell refunds go to the host). Returns an error
+   * message, or undefined if allowed.
    */
-  private decorateBlockedReason(client: Client, hostOnly: boolean): string | undefined {
-    if (!this.hostShop || (hostOnly && this.sessionNames.get(client.sessionId) !== this.hostKey)) {
-      return `Chỉ chủ phòng (${this.state.hostName}) mới trang trí được`;
-    }
+  private decorateBlockedReason(client: Client): string | undefined {
+    if (!this.hostShop) return `Chỉ chủ phòng (${this.state.hostName}) mới trang trí được`;
     return this.state.phase === GamePhase.Playing ? "Đang trong ca, trang trí sau khi hết ca nhé" : undefined;
   }
 
   private handleBuyDecoration(client: Client, payload: { kind: string; x: number; y: number; rotation?: number }) {
-    const blocked = this.decorateBlockedReason(client, false);
+    const blocked = this.decorateBlockedReason(client);
     if (blocked) return client.send(ServerEvents.InteractFailed, { reason: blocked });
     const key = this.sessionNames.get(client.sessionId);
     if (!key) return;
@@ -1574,14 +1726,14 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (error) client.send(ServerEvents.InteractFailed, { reason: error });
   }
 
-  /** Move and/or turn a placed piece (rotation omitted = keep the current one). Host only. */
+  /** Move and/or turn a placed piece (rotation omitted = keep the current one). Open to everyone in the room. */
   private handleMoveDecoration(client: Client, payload: { id: string; x: number; y: number; rotation?: number }) {
-    const error = this.decorateBlockedReason(client, true) ?? this.hostShop!.move(payload?.id, payload?.x, payload?.y, payload?.rotation);
+    const error = this.decorateBlockedReason(client) ?? this.hostShop!.move(payload?.id, payload?.x, payload?.y, payload?.rotation);
     if (error) client.send(ServerEvents.InteractFailed, { reason: error });
   }
 
   private handleSellDecoration(client: Client, payload: { id: string }) {
-    const blocked = this.decorateBlockedReason(client, true);
+    const blocked = this.decorateBlockedReason(client);
     if (blocked) return client.send(ServerEvents.InteractFailed, { reason: blocked });
     this.hostShop!.sell(payload?.id);
   }
