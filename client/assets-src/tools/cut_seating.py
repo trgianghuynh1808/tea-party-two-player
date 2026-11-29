@@ -1,4 +1,4 @@
-"""Cut the 9 seating pieces out of the white-background sheet ../sheets/seating-sheet-2.jpg.
+"""Cut the 8 seating pieces out of the white-background sheet ../sheets/seating-sheet-2.jpg.
 
 The pieces sit side by side on flat white, so each hand-picked box only needs the white
 removed, the way cutout_white.py does it: near-white pixels flood-filled in from the box
@@ -26,7 +26,6 @@ CUTS = {
     "armchair_green": ((2, 60, 146, 242), 104),
     "sofa_leather": ((184, 60, 466, 244), 104),
     "recliner_green": ((510, 60, 670, 276), 120),
-    "armchair_black": ((32, 288, 214, 472), 100),
     "armchair_orange": ((264, 288, 410, 456), 92),
     "sofa_sky": ((442, 312, 672, 484), 96),
     "sofa_cream": ((206, 492, 466, 672), 96),

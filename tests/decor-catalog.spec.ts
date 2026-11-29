@@ -83,14 +83,40 @@ test("T2: the 51 removed items are gone from the catalog and disk, kept neighbou
   expect(existsSync("client/public/assets/decor/red_lantern_lit.png")).toBe(true);
 });
 
+// ---------------------------------------------------------------- T56 removed 9 furniture pieces
+
+const T56_REMOVED: { kind: string; image: string }[] = [
+  { kind: "armchair_cream", image: "furniture/armchair_cream.png" },
+  { kind: "dining_chair_blue", image: "furniture/dining_chair_blue.png" },
+  { kind: "sofa_blue", image: "furniture/sofa_blue.png" },
+  { kind: "armchair_black", image: "furniture/armchair_black.png" },
+  { kind: "cabinet_low_white", image: "furniture/cabinet_low_white.png" },
+  { kind: "lamp_shade_white", image: "furniture/lamp_shade_white.png" },
+  { kind: "dresser", image: "bedroom/dresser.png" },
+  { kind: "bed_blue_lamp", image: "bedroom/bed_blue_lamp.png" },
+  { kind: "nightstand_green_lamp", image: "bedroom/nightstand_green_lamp.png" },
+];
+
+test("T56 T1: the 9 removed pieces are gone from decorate and build, their art is gone, kept look-alikes remain", () => {
+  for (const { kind, image } of T56_REMOVED) {
+    expect(getDecorationDef(kind), kind).toBeUndefined();
+    expect(getBuildTile(`decor_${kind}`), kind).toBeUndefined();
+    expect(existsSync(`client/public/assets/decor/${image}`), kind).toBe(false);
+  }
+  for (const kind of ["dresser_farm", "lamp_arc_brass"]) {
+    const def = getDecorationDef(kind);
+    expect(def, kind).toBeDefined();
+    expect(getBuildTile(`decor_${kind}`), kind).toBeDefined();
+    expect(existsSync(`client/public/${def!.image}`), kind).toBe(true);
+  }
+});
+
 const NEW_FURNITURE: { kind: string; seat?: true }[] = [
-  { kind: "armchair_cream", seat: true },
   { kind: "lamp_arc_brass" },
-  { kind: "lamp_shade_white" },
   { kind: "globe" },
 ];
 
-test("T3: the 4 remaining furniture pieces are in the catalog with art on disk, only armchair_cream is a seat, and no kind is duplicated", () => {
+test("T3: the 2 remaining furniture pieces are in the catalog with art on disk and no kind is duplicated", () => {
   const kinds = DECORATION_CATALOG.map((d) => d.kind);
   for (const { kind, seat } of NEW_FURNITURE) {
     const def = getDecorationDef(kind);
@@ -339,25 +365,22 @@ test("kitchen T2: turning a kitchen piece swaps its footprint and normalizeRotat
 // ---------------------------------------------------------------- 🛋️ T32 living / seating / kitchen one-view pieces
 
 const T32_ITEMS: { kind: string; category: string; seat?: true }[] = [
-  { kind: "sofa_blue", category: "living", seat: true },
   { kind: "cabinet_glass", category: "living" },
   { kind: "armchair_green", category: "living", seat: true },
   { kind: "sofa_leather", category: "living", seat: true },
   { kind: "recliner_green", category: "living", seat: true },
-  { kind: "armchair_black", category: "living", seat: true },
   { kind: "armchair_orange", category: "living", seat: true },
   { kind: "sofa_sky", category: "living", seat: true },
   { kind: "sofa_cream", category: "living", seat: true },
   { kind: "chair_pink", category: "seating", seat: true },
   { kind: "chair_ladder", category: "seating", seat: true },
-  { kind: "dining_chair_blue", category: "seating", seat: true },
   { kind: "counter_drawers", category: "kitchen" },
   { kind: "stove_kitchen", category: "kitchen" },
   { kind: "counter_sink", category: "kitchen" },
   { kind: "fridge_grey", category: "kitchen" },
 ];
 
-test("T32 T1: the 16 new pieces are in the catalog with art on disk, right category, seats marked, and no kind duplicated", () => {
+test("T32 T1: the 13 remaining pieces are in the catalog with art on disk, right category, seats marked, and no kind duplicated", () => {
   for (const { kind, category, seat } of T32_ITEMS) {
     const def = getDecorationDef(kind);
     expect(def, kind).toBeDefined();
@@ -404,7 +427,6 @@ const T33_ITEMS: { kind: string; category: string; seat?: true }[] = [
   { kind: "table_gingham", category: "seating" },
   { kind: "chair_farm", category: "seating", seat: true },
   { kind: "bench_farm", category: "seating", seat: true },
-  { kind: "cabinet_low_white", category: "living" },
   { kind: "sofa_cow", category: "living", seat: true },
   { kind: "armchair_cow", category: "living", seat: true },
   { kind: "hutch_farm", category: "living" },
@@ -413,7 +435,7 @@ const T33_ITEMS: { kind: string; category: string; seat?: true }[] = [
   { kind: "bed_gingham", category: "bedroom" },
 ];
 
-test("T33 T1: the 22 new pieces are in the catalog with art on disk, right category, seats marked, and no kind duplicated", () => {
+test("T33 T1: the 21 remaining pieces are in the catalog with art on disk, right category, seats marked, and no kind duplicated", () => {
   for (const { kind, category, seat } of T33_ITEMS) {
     const def = getDecorationDef(kind);
     expect(def, kind).toBeDefined();

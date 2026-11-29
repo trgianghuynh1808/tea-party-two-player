@@ -7,11 +7,10 @@ in from the box edges. Drop shadows (floor colours, darker) are background too w
 Scenes: bedroom* (bedrooms), living (req-1 living room: blue wall, wood floor/skirting; wall has a
 dark trim stripe at y~148-156 and a painting at x~346..380 that the bg boxes avoid), kitchen-scene
 (req-2 kitchen: white subway tiles behind the counter row, a corn basket hanging over the drawer
-cabinet and a kettle on the stove that the boxes cut below, a vase on the fridge, and the dining
-chair between the table legs cleaned up with erase boxes), kitchen-pro (T33 req-1: restaurant steel
-kitchen on white-brick wall/grey floor - full-box cuts, wall around the prep-table crates erased),
-kitchen-pink (T33 req-3: pink kitchen on striped wall/pink wood floor - full-box cuts, the low
-cabinet's cluttered top surface erased).
+cabinet and a kettle on the stove that the boxes cut below, and a vase on the fridge), kitchen-pro
+(T33 req-1: restaurant steel kitchen on white-brick wall/grey floor - full-box cuts, wall around
+the prep-table crates erased), kitchen-pink (T33 req-3: pink kitchen on striped wall/pink wood
+floor - full-box cuts).
 
 Needs Pillow, NumPy and SciPy (see slice_sheet.py). From client/assets-src/tools/:
     python cut_bedroom.py ../sheets ../../public/assets/decor            # every scene
@@ -50,7 +49,6 @@ SCENES = {
             "bedroom/nightstand_lamp.png": {"box": (320, 64, 455, 292), "h": 167},
             "wall/window_wood.png": {"box": (478, 16, 598, 136), "h": 83},
             "bedroom/desk_book.png": {"box": (630, 104, 794, 288), "h": 131},
-            "bedroom/dresser.png": {"box": (795, 64, 942, 286), "h": 166},
             "bedroom/wardrobe.png": {"box": (932, 52, 1080, 286), "h": 173},
         },
     },
@@ -83,16 +81,6 @@ SCENES = {
             "rug_green.png": {"box": (228, 1060, 714, 1274), "h": 122, "fill_top": 30},
         },
     },
-    "bedroom-4": {
-        "tolerance": 6,
-        "shadows": True,
-        # Floor (gaps between the pieces), wall, the wall's foot between the nightstand and the desk.
-        "bg": [(110, 255, 170, 268), (280, 290, 305, 320), (290, 240, 305, 256), (120, 80, 200, 90), (300, 80, 330, 100), (50, 130, 98, 155), (179, 195, 202, 235)],
-        "items": {
-            "bedroom/bed_blue_lamp.png": {"box": (46, 156, 120, 252), "h": 160},
-            "bedroom/nightstand_green_lamp.png": {"box": (123, 163, 177, 230), "h": 108},
-        },
-    },
     "living": {
         # The wall is light blue with jpeg noise, dark blue bands (y~100-156, y~175),
         # a painting (x~346..380, y~140..190) and a hanging thing (x~415..450, y~205..215)
@@ -104,16 +92,13 @@ SCENES = {
         "shadows": False,
         "bg": [(280, 207, 410, 217)],
         "items": {
-            # erase = the neighbour furniture poking into the box's top-left corner.
-            "furniture/sofa_blue.png": {"box": (242, 218, 486, 362), "h": 88, "erase": [(242, 218, 250, 226)]},
             # Full-box cut below the black shadow line at the crown's top.
             "furniture/cabinet_glass.png": {"box": (485, 178, 620, 368), "h": 180},
         },
     },
     "kitchen-scene": {
         # The counter row pieces are full-box cuts (nothing to flood: the white tiles
-        # would eat the stove/sink/fridge whites), so no shared bg at all; the dining
-        # chair brings its own floor + shadow palette through extra_bg.
+        # would eat the stove/sink/fridge whites), so no shared bg at all.
         "tolerance": 12,
         "bg": [],
         "items": {
@@ -125,14 +110,6 @@ SCENES = {
             "kitchen/counter_sink.png": {"box": (368, 164, 552, 268), "h": 120},
             # Vase on top overlaps the front down to y~124: cut below it.
             "kitchen/fridge_grey.png": {"box": (554, 125, 645, 268), "h": 140},
-            # Chair between the table legs: erase the table top band and the leg-side gaps.
-            # The shadow sample must stay below the chair legs (y>621) or it eats them.
-            "furniture/dining_chair_blue.png": {
-                "box": (342, 529, 392, 617),
-                "h": 80,
-                "extra_bg": [(310, 505, 420, 524), (345, 628, 390, 640)],
-                "erase": [(342, 529, 392, 543), (342, 594, 348, 617), (376, 594, 392, 617)],
-            },
         },
     },
     "kitchen-pro": {
@@ -166,8 +143,7 @@ SCENES = {
     },
     "kitchen-pink": {
         # req-3 pink kitchen (striped wall / pink wood floor): the white pieces sit on
-        # a busy floor, so again full-box cuts with hand-checked edges; the low cabinet
-        # has small clutter on its top which is erased away as the task asks.
+        # a busy floor, so again full-box cuts with hand-checked edges.
         "tolerance": 12,
         "bg": [],
         "items": {
@@ -183,13 +159,6 @@ SCENES = {
             "furniture/dining_table_pink.png": {"box": (426, 895, 623, 984), "h": 112},
             # White bench: seat edge y1010.., dark skirting y1047..48, red legs to ~y1079.
             "furniture/bench_white.png": {"box": (447, 1010, 601, 1080), "h": 60},
-            # Low white cabinet: white body y714..760 in wood frames (x58..61/x206..212),
-            # plinth y762..764; the whole cluttered top surface y690..713 is erased.
-            "furniture/cabinet_low_white.png": {
-                "box": (58, 690, 213, 765),
-                "h": 88,
-                "erase": [(58, 690, 213, 714)],
-            },
         },
     },
 }

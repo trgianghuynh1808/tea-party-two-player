@@ -1,4 +1,4 @@
-"""Cut the 4 front-facing furniture pieces from the sheets in ../sheets/furniture/.
+"""Cut the 3 front-facing furniture pieces from the sheets in ../sheets/furniture/.
 
     /tmp/cut-venv/bin/python cut_furniture.py   # needs Pillow, NumPy, SciPy
 
@@ -24,9 +24,7 @@ OUTLINE = (61, 44, 41)
 # name -> (sheet, [left, top, right, bottom], on-screen height H)
 CUTS = [
     ("lamp_arc_brass", "a", (767, 456, 916, 895), 110),
-    ("lamp_shade_white", "a", (2582, 368, 2686, 658), 100),
     ("globe", "a", (2213, 727, 2354, 937), 60),
-    ("armchair_cream", "c", (675, 624, 790, 823), 76),
 ]
 
 

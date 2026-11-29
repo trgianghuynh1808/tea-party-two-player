@@ -222,16 +222,12 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     { ...decor("stool", "Đôn gỗ", 35, "stool", 28, 24, 40, 0xa1887f), role: "seat" },
     // Built by client/assets-src/tools/build_table_view.py (front view only: the table is round, so it doesn't turn).
     table(decor("table", "Bàn khách", 90, "wicker_table", 44, 26, 48, 0x8d6e63)),
-    // Cut from client/assets-src/sheets/furniture/ by client/assets-src/tools/cut_furniture.py (front-facing pieces only).
-    { ...decor("armchair_cream", "Ghế bành kem", 85, "furniture/armchair_cream", 30, 26, 76, 0xc29a78), role: "seat" },
     // 4-view furniture from client/assets-src/sheets/views/ (build_furniture_views.py).
     viewsDecor("sofa_lilac", "Sofa tím oải hương", 160, 88, 36, 44, 0xb9a3d6),
     table(viewsDecor("dining_table", "Bàn ăn trái cây", 110, 70, 40, 60)),
     // Cut from the req-5 white sheet (client/assets-src/sheets/seating-sheet-2.jpg) by cut_seating.py.
     { ...decor("chair_pink", "Ghế hồng", 40, "furniture/chair_pink", 22, 20, 46), role: "seat" },
     { ...decor("chair_ladder", "Ghế thang trắng", 40, "furniture/chair_ladder", 22, 20, 42), role: "seat" },
-    // Cut from the req-2 kitchen scene by cut_bedroom.py.
-    { ...decor("dining_chair_blue", "Ghế ăn đệm xanh", 45, "furniture/dining_chair_blue", 26, 24, 40), role: "seat" },
     // T33: dining_table_pink + bench_white from the req-3 pink kitchen scene (cut_bedroom.py),
     // table_gingham + chair_farm + bench_farm from the req-2 farm sheet (cut_farm.py).
     decor("dining_table_pink", "Bàn ăn khăn sọc hồng", 120, "furniture/dining_table_pink", 60, 30, 56),
@@ -241,21 +237,17 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     { ...decor("bench_farm", "Ghế băng gỗ", 50, "furniture/bench_farm", 40, 20, 30), role: "seat" },
   ]),
   ...inCategory("living", [
-    // Living room set: sofa_blue + cabinet_glass cut from the req-1 living room scene by
+    // Living room set: cabinet_glass cut from the req-1 living room scene by
     // cut_bedroom.py, the rest from the req-5 white sheet by cut_seating.py — one
     // front-facing artwork each (rotation "none").
-    { ...decor("sofa_blue", "Sofa xanh dương", 150, "furniture/sofa_blue", 68, 28, 44), role: "seat" },
     decor("cabinet_glass", "Tủ kính hai cánh", 140, "furniture/cabinet_glass", 62, 24, 90),
     { ...decor("armchair_green", "Ghế bành xanh lá", 80, "furniture/armchair_green", 40, 28, 52), role: "seat" },
     { ...decor("sofa_leather", "Sofa da ba chỗ", 200, "furniture/sofa_leather", 84, 28, 52), role: "seat" },
     { ...decor("recliner_green", "Ghế thư giãn xanh lá", 110, "furniture/recliner_green", 36, 28, 60), role: "seat" },
-    { ...decor("armchair_black", "Ghế bành đen", 90, "furniture/armchair_black", 46, 28, 50), role: "seat" },
     { ...decor("armchair_orange", "Ghế bành cam", 85, "furniture/armchair_orange", 40, 26, 46), role: "seat" },
     { ...decor("sofa_sky", "Sofa xanh trời", 150, "furniture/sofa_sky", 62, 28, 48), role: "seat" },
     { ...decor("sofa_cream", "Sofa kem", 160, "furniture/sofa_cream", 66, 28, 48), role: "seat" },
-    // T33: cabinet_low_white from the req-3 pink kitchen scene (cut_bedroom.py), the cowhide
-    // set + hutch from the req-2 farm sheet (cut_farm.py).
-    decor("cabinet_low_white", "Tủ thấp trắng", 100, "furniture/cabinet_low_white", 52, 24, 44),
+    // T33: the cowhide set + hutch from the req-2 farm sheet (cut_farm.py).
     { ...decor("sofa_cow", "Sofa da bò", 200, "furniture/sofa_cow", 84, 28, 60), role: "seat" },
     { ...decor("armchair_cow", "Ghế bành da bò", 90, "furniture/armchair_cow", 40, 28, 56), role: "seat" },
     decor("hutch_farm", "Tủ trưng bày gỗ", 130, "furniture/hutch_farm", 48, 24, 80),
@@ -265,7 +257,6 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     bed(decor("bed_red", "Giường chăn đỏ", 150, "bedroom/bed", 44, 56, 91, 0xb4202a), 0.5, 0.3),
     decor("nightstand_lamp", "Tủ đầu giường có đèn", 90, "bedroom/nightstand_lamp", 50, 26, 84, 0xb07a66),
     decor("desk_book", "Bàn học có sách", 100, "bedroom/desk_book", 60, 26, 65, 0xb07a66),
-    decor("dresser", "Tủ ngăn kéo", 120, "bedroom/dresser", 54, 26, 83, 0x8a4b3d),
     decor("wardrobe", "Tủ quần áo", 140, "bedroom/wardrobe", 54, 26, 86, 0x8a4b3d),
     // bedroom-2-original.png
     decor("grandfather_clock", "Đồng hồ quả lắc", 130, "bedroom/grandfather_clock", 40, 20, 90, 0x7a4a2a),
@@ -277,9 +268,6 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     bed(decor("bed_red_2", "Giường chăn đỏ thẫm", 150, "bedroom/bed_red_2", 50, 70, 100, 0xa82410), 0.5, 0.22),
     decor("chest_small", "Rương nhỏ", 35, "bedroom/chest_small", 30, 20, 32, 0x7a3a1e),
     decor("music_stand", "Giá nhạc", 45, "bedroom/music_stand", 24, 14, 52, 0x10241e),
-    // bedroom-4-original.png
-    bed(decor("bed_blue_lamp", "Giường chăn xanh có đèn", 160, "bedroom/bed_blue_lamp", 60, 50, 80, 0x3d7bd0), 0.56, 0.2),
-    decor("nightstand_green_lamp", "Tủ đầu giường đèn lá", 80, "bedroom/nightstand_green_lamp", 42, 22, 54, 0x7a3f3a),
     // Cut from client/assets-src/sheets/furniture/ by client/assets-src/tools/cut_furniture.py (front-facing pieces only).
     decor("globe", "Quả địa cầu", 80, "furniture/globe", 26, 22, 60),
     // 4-view furniture from client/assets-src/sheets/views/ (build_furniture_views.py).
@@ -305,7 +293,6 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     decor("floor_lamp_blue", "Đèn cây chụp xanh", 70, "bedroom/floor_lamp_blue", 24, 16, 80, 0x7ec8f0),
     // Cut from client/assets-src/sheets/furniture/ by client/assets-src/tools/cut_furniture.py (front-facing pieces only).
     decor("lamp_arc_brass", "Đèn sàn cong đồng", 70, "furniture/lamp_arc_brass", 20, 16, 110, 0xb08968),
-    decor("lamp_shade_white", "Đèn sàn chụp trắng", 65, "furniture/lamp_shade_white", 20, 16, 100),
   ]),
   ...inCategory("rugs", [
     // Furniture can stand on them.
