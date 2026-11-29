@@ -20,16 +20,19 @@ const formatClock = (seconds: number) => {
  * - HUD (#fishing-hud): session clock, own catch count and earnings, rod name + the upgrade button.
  * - #fishing-start / #fishing-summary: start the session, or its results once it ended.
  * - #fishing-reel: the reel UI while a fish is on the line — the labelled progress bar
- *   (#reel-progress, its .reel-fill), the labelled tension bar (.reel-track) with the moving safe
+ *   (#reel-progress, its .reel-fill), the labelled control bar (.reel-track) with the moving safe
  *   zone (#reel-zone) and the pointer (#reel-marker), the #reel-hint status line, and a hold
- *   button (Space works too).
+ *   button (Space works too). Both the bar and the button hold (bindHold): press runs the pointer
+ *   right, release lets it drift left.
  * - #fishing-toast: "a fish bit!" / "caught one!" / "it got away" flashes.
  * The panel itself sends StartFishing / UpgradeRod / Reel; the scene handles Cast / Retract.
  */
 export class FishingPanel {
   private area: Area = "shop";
-  /** True while the hold button is pressed (only Reel { holding } on change, like Space). */
+  /** True while a hold is on (bar, button or Space; Reel { holding } only on change, like Space). */
   private holding = false;
+  /** The pointer that owns the hold right now, if any — one at a time, bar and button share it. */
+  private activePointer: { id: number; target: HTMLElement } | null = null;
   private lastCatchSeq = 0;
   private lastEscapeSeq = 0;
   /** Last hookState seen for the local player: a switch to "reel" means a fish bit. */
@@ -96,9 +99,11 @@ export class FishingPanel {
     });
 
     // The reel UI + hold button (touch-friendly; Space works too, see ShopScene), split into two
-    // labelled bars so each reads clearly: #reel-progress is how close the fish is (.reel-fill),
-    // .reel-track is the tension bar with the safe zone (#reel-zone) and the pointer (#reel-marker)
-    // to keep inside it, and #reel-hint says which of the two is happening (server: updateHookReel).
+    // labelled bars so each reads clearly: #reel-progress is how close the fish is (.reel-fill) and
+    // only grows while the pointer is in the zone; .reel-track is the control bar with the safe
+    // zone (#reel-zone) and the pointer (#reel-marker) — pressing it (bindHold, like the button)
+    // runs the pointer right, releasing drifts it left; #reel-hint says which of the two is
+    // happening (server: updateHookReel).
     this.reelFill = el("div", "reel-fill");
     this.progressEl = $("reel-progress");
     this.progressEl.append(this.reelFill);
@@ -110,27 +115,14 @@ export class FishingPanel {
     this.holdBtn = el("button", "btn small", "🤜 GIỮ để kéo") as HTMLButtonElement;
     this.holdBtn.id = "fishing-hold";
     this.holdBtn.type = "button";
-    this.holdBtn.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      this.holdBtn.setPointerCapture(e.pointerId);
-      if (this.holding) return;
-      this.holding = true;
-      this.room.send(Messages.Reel, { holding: true });
-    });
-    const release = () => {
-      if (!this.holding) return;
-      this.holding = false;
-      this.room.send(Messages.Reel, { holding: false });
-    };
-    this.holdBtn.addEventListener("pointerup", release);
-    this.holdBtn.addEventListener("pointercancel", release);
-    this.holdBtn.addEventListener("lostpointercapture", release);
+    this.bindHold(this.trackEl);
+    this.bindHold(this.holdBtn);
     this.reelEl = $("fishing-reel");
     this.reelEl.className = "fishing-reel";
     this.reelEl.append(
-      el("div", "reel-label", "🐟 Tiến độ kéo cá"),
+      el("div", "reel-label", "🐟 Tiến độ kéo cá (chỉ tăng trong vùng xanh)"),
       this.progressEl,
-      el("div", "reel-label", "🎯 Giữ con trỏ ▮ trong vùng xanh"),
+      el("div", "reel-label", "🎯 Giữ thanh: con trỏ ▶ phải · thả: ◀ trái"),
       this.trackEl,
       this.hintEl,
       this.holdBtn,
@@ -168,9 +160,57 @@ export class FishingPanel {
     this.timer = setInterval(() => this.update(), UPDATE_MS);
   }
 
+  /**
+   * Press-and-hold wiring shared by the control bar and the hold button: the first pointer that
+   * presses owns the hold; other pointers are ignored until it goes away. The press is captured on
+   * the element, so its pointerup / pointercancel / lostpointercapture arrive even outside it.
+   */
+  private bindHold(target: HTMLElement) {
+    target.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); // no text selection, no focus steal on the bar
+      if (this.activePointer) return;
+      target.setPointerCapture(e.pointerId);
+      this.activePointer = { id: e.pointerId, target };
+      target.classList.add("reel-held");
+      if (this.holding) return;
+      this.holding = true;
+      this.room.send(Messages.Reel, { holding: true });
+    });
+    const release = (e: PointerEvent) => {
+      if (this.activePointer?.id !== e.pointerId) return; // a stale or foreign pointer
+      this.dropActivePointer();
+      if (!this.holding) return;
+      this.holding = false;
+      this.room.send(Messages.Reel, { holding: false });
+    };
+    target.addEventListener("pointerup", release);
+    target.addEventListener("pointercancel", release);
+    target.addEventListener("lostpointercapture", release);
+  }
+
+  /** Forget the owning pointer: drop its capture and the pressed look (no message). */
+  private dropActivePointer() {
+    const active = this.activePointer;
+    if (!active) return;
+    this.activePointer = null;
+    active.target.classList.remove("reel-held");
+    try {
+      active.target.releasePointerCapture(active.id);
+    } catch {
+      // up / cancel already released it, or the element is gone (destroy)
+    }
+  }
+
+  /** No fish on the line / leaving the pond / panel gone: drop the pointer + hold silently. */
+  private clearHold() {
+    this.dropActivePointer();
+    this.holding = false; // our hold can't matter outside a reel
+  }
+
   destroy() {
     clearInterval(this.timer);
     clearTimeout(this.toastTimer);
+    this.clearHold();
     this.root.hidden = true;
     this.root.replaceChildren();
   }
@@ -180,7 +220,7 @@ export class FishingPanel {
     this.area = area;
     this.root.hidden = area !== "pond";
     if (area !== "pond") {
-      this.holding = false; // our hold can't matter outside the pond
+      this.clearHold(); // our hold can't matter outside the pond
       return;
     }
     // Coming back: don't replay old toasts.
@@ -235,12 +275,12 @@ export class FishingPanel {
       const inZone = Math.abs(pos - center) <= width / 2;
       this.trackEl.classList.toggle("in-zone", inZone);
       this.trackEl.classList.toggle("out-zone", !inZone);
-      this.hintEl.textContent = inZone ? "✅ Đang kéo cá!" : "⚠️ Cá đang tuột — giữ GIỮ để lên / thả để xuống";
+      this.hintEl.textContent = inZone ? "✅ Đang kéo cá!" : "⚠️ Cá đang tuột — giữ ▶ phải / thả ◀ trái";
       if (me.jerkSeq > this.lastJerkSeq) this.jerk();
       this.lastJerkSeq = me.jerkSeq;
     }
-    // The fish got away / was landed: the hold button releases with it.
-    if (me.hookState !== "reel") this.holding = false;
+    // The fish got away / was landed: the hold (pointer) releases with it.
+    if (me.hookState !== "reel") this.clearHold();
 
     if (me.catchSeq !== this.lastCatchSeq) {
       this.lastCatchSeq = me.catchSeq;
@@ -253,7 +293,7 @@ export class FishingPanel {
     }
     if (me.hookState !== this.lastHookState) {
       this.lastHookState = me.hookState;
-      if (me.hookState === "reel") this.toast("❗ Cá cắn câu! Giữ nút để con trỏ lên, thả để xuống — giữ nó trong vùng xanh");
+      if (me.hookState === "reel") this.toast("❗ Cá cắn câu! Giữ thanh để kéo ▶ phải, thả ◀ trái (trong vùng xanh)");
     }
   }
 

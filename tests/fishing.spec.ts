@@ -991,3 +991,56 @@ test("T50 T2: the pointer outside the safe zone turns the bar red and warns, the
   await expect(page.locator(".reel-track")).toHaveClass(/in-zone/);
   await expect(page.locator("#reel-hint")).toContainText("Đang kéo");
 });
+
+// ------------------------------------------------- T54: hold directly on the reel control bar
+
+test("T54 T1: holding the reel bar runs the pointer right, releasing outside runs it back", async ({ page }) => {
+  test.setTimeout(90_000);
+  await joinAsHost(page, uniqueUser());
+  await enterPond(page);
+  await send(page, "start_fishing");
+  await expect.poll(async () => (await snap(page)).fishPhase).toBe("fishing");
+  // Real minigame for the next bite: a fixed 0..0.3 zone, the pointer starts at 0.5 (outside it).
+  await send(page, "debug_reel_mode", { real: true });
+
+  await castUntilBite(page);
+  await expect.poll(async () => (await snap(page)).me.hookState, { timeout: 10_000 }).toBe("reel");
+  await expect(page.locator("#fishing-reel")).toBeVisible();
+  await expect.poll(async () => (await snap(page)).me.zoneWidth).toBeCloseTo(0.3, 5);
+
+  const track = page.locator(".reel-track");
+  const marker = page.locator("#reel-marker");
+  const markerPct = () =>
+    marker.evaluate((node) => (parseFloat((node as HTMLElement).style.left) || 0) / 100);
+
+  const box = await track.boundingBox();
+  expect(box).not.toBeNull();
+  if (!box) return;
+  const centerX = box.x + box.width / 2;
+  const centerY = box.y + box.height / 2;
+
+  let pressed = false;
+  try {
+    // 1. Press and hold the bar itself (not the button, no Reel through the test hook): the pointer
+    //    rises right, away from the 0..0.3 zone, so the bar turns out-zone.
+    await page.mouse.move(centerX, centerY);
+    await page.mouse.down();
+    pressed = true;
+
+    await expect.poll(async () => (await snap(page)).me.reelPos, { timeout: 5_000 }).toBeGreaterThan(0.65);
+    await expect.poll(markerPct, { timeout: 2_000 }).toBeGreaterThan(0.65);
+    await expect(track).toHaveClass(/out-zone/);
+
+    // 2. Drag off the bar and release there: the captured hold still ends, so the pointer falls left
+    //    back into the zone and the bar turns in-zone.
+    await page.mouse.move(box.x + box.width + 120, centerY);
+    await page.mouse.up();
+    pressed = false;
+
+    await expect.poll(async () => (await snap(page)).me.reelPos, { timeout: 5_000 }).toBeLessThan(0.25);
+    await expect.poll(markerPct, { timeout: 2_000 }).toBeLessThan(0.25);
+    await expect(track).toHaveClass(/in-zone/);
+  } finally {
+    if (pressed) await page.mouse.up();
+  }
+});

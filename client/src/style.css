@@ -1246,7 +1246,9 @@ h1 {
   transition: width 0.1s linear;
 }
 
-/* The tension bar: keep the pointer inside the moving safe zone. */
+/* The control bar: keep the pointer inside the moving safe zone. It is also a hold control
+   (press = reel right, release = drift left), so like the hold button it opts back into hit
+   testing and blocks scrolling, text selection and the iOS long-press callout. */
 .reel-track {
   position: relative;
   width: 100%;
@@ -1255,6 +1257,12 @@ h1 {
   border-radius: 8px;
   background: #eee3d3;
   overflow: hidden;
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
 }
 
 /* Pointer inside / outside the safe zone: bright green vs red border. */
@@ -1266,6 +1274,16 @@ h1 {
 .reel-track.out-zone {
   border-color: #d9453a;
   box-shadow: 0 0 6px rgba(217, 69, 58, 0.55);
+}
+
+/* Pressed feedback: whichever element owns the hold shows it while the pointer is down. */
+.reel-track.reel-held {
+  background: #dcead4;
+}
+
+.fishing-reel button.reel-held {
+  filter: brightness(0.94);
+  transform: translateY(1px);
 }
 
 /* The safe zone: the green window the pointer must stay inside (left/width set from state). */
@@ -1320,6 +1338,7 @@ h1 {
   width: auto;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
   touch-action: none;
 }
 

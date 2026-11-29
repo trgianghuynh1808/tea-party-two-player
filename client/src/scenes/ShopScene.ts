@@ -646,6 +646,7 @@ export class ShopScene extends Phaser.Scene {
     cam.setBounds(box.x, box.y, box.width, box.height);
     cam.centerOn(local.container.x, local.container.y);
     this.lastActionKey = ""; // refresh the action hint
+    if (this.shiftText && this.room) this.updateShiftText(this.room.state);
     this.game.events.emit(AREA_EVENT, area);
   }
 
@@ -1120,6 +1121,8 @@ export class ShopScene extends Phaser.Scene {
   }
 
   private updateShiftText(state: BobaShopState) {
+    // At the pond the fishing panel owns the top-right HUD; hide the unrelated shift status.
+    this.shiftText.setVisible(!(this.area === "pond" && state.phase !== GamePhase.Playing));
     if (state.phase === GamePhase.Playing) {
       const t = Math.ceil(state.shiftTimeLeft);
       const mmss = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
