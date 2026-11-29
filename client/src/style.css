@@ -55,6 +55,13 @@ body.in-game {
   transform: translateY(1px);
 }
 
+/* The centred fishing start button must not shift when pressed, so keep its
+   translateX and show the press feedback with brightness instead. */
+.fishing-start:active:not(:disabled) {
+  transform: translateX(-50%);
+  filter: brightness(0.9);
+}
+
 .btn:disabled {
   opacity: 0.55;
   cursor: wait;
