@@ -110,11 +110,14 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   running down to the hook. Space again pulls it back up (a hook that reaches the pond floor also rises); it
   climbs back at the same speed, and fish can still take it on the way up. When a fish bites, ripples spread
   around the float with a ❗ and a **Cá cắn câu!**
-  toast; **hold** Space to reel it in. The reel panel shows a **🐟 Tiến độ kéo cá** bar that fills as the fish
-  gets closer, and below it a **🎯 Giữ con trỏ ▮ trong vùng xanh** bar with the tension pointer (the dark marker)
-  that rises while you hold and falls when you let go — keep it inside the green safe zone, since reel progress
-  only grows while it is inside. A hint under the bars says whether you are reeling (✅ Đang kéo cá!) or losing
-  the fish (⚠️ Cá đang tuột), and the tension bar glows green inside the zone and turns red outside. The zone
+  toast; hold Space, the **🤜 GIỮ để kéo** button, or press-and-hold directly on the control bar to reel it in.
+  The reel panel has two separate bars: **🐟 Tiến độ kéo cá (chỉ tăng trong vùng xanh)** fills as the fish gets
+  closer, and **🎯 Giữ thanh: con trỏ ▶ phải · thả: ◀ trái** is the control bar with the moving green safe zone
+  and the tension pointer (the dark marker). Holding (on the control bar, the button or Space) makes the pointer
+  run right; releasing lets it drift left — keep it inside the green zone, since reel progress only grows there.
+  The control bar gets a pressed tint while you hold it. A hint under the bars says whether you are reeling
+  (✅ Đang kéo cá!) or losing the fish (⚠️ Cá đang tuột — giữ ▶ phải / thả ◀ trái), and the control bar glows
+  green inside the zone and turns red outside. The zone
   drifts back and forth and jerks to a new spot every few seconds; rarer fish get a narrower, faster zone with
   more jerks, while a better rod widens it a little. Stay outside too long and the fish escapes. A landed fish
   is sold straight into your own wallet; fishing money is never split.
@@ -146,8 +149,8 @@ Phones always play in landscape (`client/src/forceLandscape.ts`):
 The game area scales to fit the screen; the side panel shows the orders, and cooking guides (**?**) open as pop-ups.
 In build mode one finger either builds or steers: the **🚶 Đi lại / 🔨 Xây tiếp** button (top right of the game)
 switches between dragging to build and the joystick. Picking a material switches back to building.
-At the pond, the action button casts / pulls the hook back; hold the **🤜 GIỮ để kéo** button (or the action
-button) and keep the pointer in the green safe zone to reel a biting fish.
+At the pond, the action button casts / pulls the hook back (it does not reel). To reel a biting fish, press and
+hold the control bar with the green safe zone or the **🤜 GIỮ để kéo** button, and keep the pointer inside the zone.
 
 To test on a phone, open the Vite **Network** URL (e.g. `http://192.168.x.x:5173`) on the same Wi-Fi.
 
@@ -239,9 +242,11 @@ pieces and can delete them, unless a shop still owns one.
 
 - WASD / arrow keys: move
 - Space: interact with the nearest station (highlighted). The hint at the bottom right shows what Space will do.
-- At the pond: Space casts the hook / pulls it back (the hook then rises, and can still hook a fish on the way up);
-  hold Space to reel a biting fish and keep the pointer in the green safe zone (the action button works the same).
-  You can also start a session from the yard with the **🎣 Câu cá** card in the shift picker.
+- At the pond: Space casts the hook / pulls it back (the hook then rises, and can still hook a fish on the way up).
+  To reel a biting fish, hold Space or press-and-hold the control bar with the green safe zone (mouse or touch) —
+  the pointer runs right while held and drifts left when released; the **🤜 GIỮ để kéo** button does the same.
+  The action button only casts / retracts. You can also start a session from the yard with the **🎣 Câu cá** card
+  in the shift picker.
 - Decorate / build modes: **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
   side artworks can turn), **Delete** sells the selected yard piece, **Esc** (or a click on an empty cell) deselects.
 - Touch devices: touch anywhere on the left half for a floating joystick (8 directions); the round button on the right is the action button and shows what it will do. Add `?touch=1` to the URL to force touch controls on desktop.
