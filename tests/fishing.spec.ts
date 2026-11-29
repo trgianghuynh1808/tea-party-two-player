@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { mkdir } from "node:fs/promises";
 import {
   DOCK,
   FISH,
@@ -1043,4 +1044,61 @@ test("T54 T1: holding the reel bar runs the pointer right, releasing outside run
   } finally {
     if (pressed) await page.mouse.up();
   }
+});
+
+// ------------------------------------------------- T55: the start button must not move under the press
+
+test("T55 T1: Bắt đầu câu stays put while pressed and starts the session when released", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 480 });
+  await joinAsHost(page, uniqueUser());
+  await enterPond(page);
+
+  const start = page.locator("#fishing-start");
+  await expect(start).toBeVisible();
+  expect((await snap(page)).fishPhase).not.toBe("fishing");
+
+  const box = await start.boundingBox();
+  expect(box).not.toBeNull();
+  if (!box) return;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+
+  await mkdir(".agents/screenshots", { recursive: true });
+  await page.screenshot({ path: ".agents/screenshots/task-55-fishing-start.png" });
+
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  try {
+    // Recompute the pressed style, then finish any CSS transition it started.
+    await start.evaluate((node) => {
+      void getComputedStyle(node).transform;
+      for (const animation of node.getAnimations()) {
+        try {
+          animation.finish();
+        } catch {
+          animation.cancel();
+        }
+      }
+    });
+
+    // 1. The button keeps its box while it is held down.
+    const held = await start.boundingBox();
+    expect(held).not.toBeNull();
+    if (held) {
+      expect(Math.abs(held.x - box.x), "x drift").toBeLessThanOrEqual(1);
+      expect(Math.abs(held.y - box.y), "y drift").toBeLessThanOrEqual(1);
+      expect(Math.abs(held.width - box.width), "width drift").toBeLessThanOrEqual(1);
+      expect(Math.abs(held.height - box.height), "height drift").toBeLessThanOrEqual(1);
+    }
+
+    // 2. The original press point is still on the button.
+    const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id ?? "", { x, y });
+    expect(hit).toBe("fishing-start");
+  } finally {
+    await page.mouse.up();
+  }
+
+  // 3. Releasing at the same spot runs the click: the session opens and the button hides.
+  await expect.poll(async () => (await snap(page)).fishPhase, { timeout: 10_000 }).toBe("fishing");
+  await expect(start).toBeHidden();
 });
