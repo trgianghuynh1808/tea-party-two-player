@@ -26,12 +26,14 @@ export type Direction = "up" | "down" | "left" | "right";
 export * from "./characters";
 
 export * from "./menu";
-import { STATIONS, WALL_BOTTOM, type StationDef } from "./menu";
+import { STATIONS, WALL_BOTTOM, GamePhase, type StationDef } from "./menu";
 /** The restaurant's kitchen, menu and dining room; venue rules (tea shop / restaurant). */
 export * from "./restaurant";
 export * from "./venues";
 /** The fishing pond: species, rods, reel maths. */
 export * from "./fishing";
+/** The vegetable garden: crops, pots, pests, workers and birds. */
+export * from "./farm";
 import { RESTAURANT_STATIONS } from "./restaurant";
 import type { Venue } from "./venues";
 
@@ -81,6 +83,9 @@ export const Messages = {
   Retract: "retract",
   /** Buy the next rod level with the sender's own wallet. */
   UpgradeRod: "upgrade_rod",
+  /** A garden action (till / sow / water / harvest / catch_pest, or host-only buying, hiring, selling,
+   *  pot upgrades): payload narrowed by `parseFarmAction` to the FarmAction union (distinguished by `action`). */
+  FarmAction: "farm_action",
   /** Invite an online player into this room (host only): { target } = invitee's name. */
   InvitePlayer: "invite_player",
   /** Presence room: a lobby player asks the host of that room to let them in: RequestJoinMessage. */
@@ -235,6 +240,8 @@ export * from "./world";
 import {
   BUILD_TILE,
   DOCK,
+  FARM,
+  FARM_GATE,
   OUTDOOR,
   PROP_ART_DROP,
   POND_BUILDING,
@@ -254,7 +261,7 @@ import {
 export * from "./customDecor";
 export * from "./seating";
 import { distanceToBox, footprintBox } from "./seating";
-import { getDecorationDef, type PlacedDecoration } from "./decor";
+import { footprintOf, getDecorationDef, type PlacedDecoration } from "./decor";
 
 // ---- Shared movement (used by server simulation and client prediction) ----
 
@@ -317,6 +324,8 @@ export function resolveCollisions(pos: Vec2, tiles?: TileGetter): Vec2 {
   if (area === "yard") return resolveYardCollisions(pos, tiles);
   // At the pond, players stay on the wooden dock (no stations, no back wall).
   if (area === "pond") return resolveDockCollisions(pos);
+  // In the garden, players walk anywhere inside the fence.
+  if (area === "farm") return resolveFarmCollisions(pos);
   let { x, y } = pos;
 
   for (const s of area === "shop" ? STATIONS : RESTAURANT_STATIONS) {
@@ -332,7 +341,7 @@ export function resolveCollisions(pos: Vec2, tiles?: TileGetter): Vec2 {
 
 function resolveYardCollisions(pos: Vec2, tiles?: TileGetter): Vec2 {
   let { x, y } = pos;
-  for (const b of [SHOP_BUILDING, RESTAURANT_BUILDING, POND_BUILDING]) ({ x, y } = pushOutOfRect(x, y, b.left, b.top, b.right, b.bottom));
+  for (const b of [SHOP_BUILDING, RESTAURANT_BUILDING, POND_BUILDING, FARM_GATE]) ({ x, y } = pushOutOfRect(x, y, b.left, b.top, b.right, b.bottom));
   if (tiles) {
     // Only the cells the player circle can touch.
     const c0 = Math.floor((x - PLAYER_RADIUS - YARD.x) / BUILD_TILE);
@@ -354,6 +363,13 @@ function resolveYardCollisions(pos: Vec2, tiles?: TileGetter): Vec2 {
 function resolveDockCollisions(pos: Vec2): Vec2 {
   const x = Math.max(DOCK.left + PLAYER_RADIUS, Math.min(DOCK.right - PLAYER_RADIUS, pos.x));
   const y = Math.max(DOCK.top + PLAYER_RADIUS, Math.min(DOCK.bottom - PLAYER_RADIUS, pos.y));
+  return { x, y };
+}
+
+/** In the garden, players walk on the fenced ground only (clamped inside it). */
+function resolveFarmCollisions(pos: Vec2): Vec2 {
+  const x = Math.max(FARM.x + PLAYER_RADIUS, Math.min(FARM.x + FARM.width - PLAYER_RADIUS, pos.x));
+  const y = Math.max(FARM.y + PLAYER_RADIUS, Math.min(FARM.y + FARM.height - PLAYER_RADIUS, pos.y));
   return { x, y };
 }
 
@@ -503,14 +519,23 @@ export function bedExitPoint(bed: BedSpot, tiles?: TileGetter): Vec2 {
 // ---------------------------------------------------------------- Seats (chairs)
 
 /**
- * A chair a player can sit on: furniture in the shop / restaurant (id = decoration id). Shaped like a
- * placed decoration (see BedSpot) so footprintBox and the exit maths work the same way.
+ * A chair a player can sit on: furniture in the shop / restaurant (id = decoration id), or a furniture
+ * prop built in the yard (id = YARD_SEAT_PREFIX + its cell). Shaped like a placed decoration
+ * (see BedSpot) so footprintBox and the exit maths work the same way.
  */
 export interface SeatSpot extends PlacedDecoration {
   /** Where the sitter's position is kept while sitting: the seat surface, near the footprint's bottom. */
   sit: Vec2;
   /** Drawing depth of the seat's artwork (the sitter is drawn just above it). */
   depth: number;
+}
+
+/** Per-cell id of a yard prop seat, same shape as yard beds (see YARD_BED_PREFIX). */
+export const YARD_SEAT_PREFIX = "yard:";
+
+/** Read access to the synced prop-facings map (tileRotations, see buildRotationCount). */
+export interface RotationGetter {
+  get(key: string): number | undefined;
 }
 
 const isSeat = (kind: string) => getDecorationDef(kind)?.role === "seat";
@@ -521,15 +546,67 @@ function shopSeatSpot(d: PlacedDecoration): SeatSpot {
   return { id: d.id, kind: d.kind, x: d.x, y: d.y, rotation: d.rotation, sit: { x: d.x, y: bottom - 10 }, depth: d.y };
 }
 
-/** Every seat players can sit on: shop / restaurant furniture (yard props are never seats). */
-export function seatSpots(decorations: Iterable<PlacedDecoration>): SeatSpot[] {
+/** The yard prop on structure tile `key`, if it's a seat. */
+function yardSeatSpot(key: string, buildKind: string | undefined, rotation?: number): SeatSpot | undefined {
+  const decorKind = getBuildTile(buildKind)?.decor;
+  const cell = parseTileKey(key);
+  const def = decorKind ? getDecorationDef(decorKind) : undefined;
+  if (!def || def.role !== "seat" || !cell || cell.layer !== "structure") return undefined;
+  // Same place YardView draws the prop: bottom-centred on its anchor, facing its synced facing.
+  const at = propAnchor(cell.cx, cell.cy);
+  const bottom = at.y + PROP_ART_DROP;
+  const { height } = footprintOf(def, rotation ?? 0);
+  return {
+    id: `${YARD_SEAT_PREFIX}${cell.cx},${cell.cy}`,
+    kind: def.kind,
+    x: at.x,
+    y: bottom - height / 2,
+    rotation: rotation ?? 0,
+    sit: { x: at.x, y: bottom - 10 },
+    depth: at.y,
+  };
+}
+
+/** Every seat players can sit on: shop / restaurant furniture plus yard prop seats (never NPC spots). */
+export function seatSpots(
+  decorations: Iterable<PlacedDecoration>,
+  tiles?: Iterable<[string, string]>,
+  rotations?: RotationGetter,
+): SeatSpot[] {
   const seats: SeatSpot[] = [];
   for (const d of decorations) if (isSeat(d.kind)) seats.push(shopSeatSpot(d));
+  for (const [key, kind] of tiles ?? []) {
+    if (!kind.startsWith("decor_")) continue;
+    const seat = yardSeatSpot(key, kind, rotations?.get(key));
+    if (seat) seats.push(seat);
+  }
   return seats;
 }
 
-/** The seat with this id, or undefined if it's gone (sold, replaced). */
-export function findSeatSpot(id: string, decorations: Iterable<PlacedDecoration>): SeatSpot | undefined {
+/**
+ * Whether players may sit on `seat` right now: indoor seats (shop / restaurant) are locked while a
+ * shift is running, even when that shift plays at the other venue. Yard seats are unaffected.
+ */
+export function isPlayerSeatEnabled(seat: SeatSpot, phase: string): boolean {
+  if (phase === GamePhase.Playing) {
+    const area = areaOf(seat);
+    if (area === "shop" || area === "restaurant") return false;
+  }
+  return true;
+}
+
+/** The seat with this id, or undefined if it's gone (sold, erased, replaced). */
+export function findSeatSpot(
+  id: string,
+  decorations: Iterable<PlacedDecoration>,
+  tiles?: TileGetter,
+  rotations?: RotationGetter,
+): SeatSpot | undefined {
+  if (id.startsWith(YARD_SEAT_PREFIX)) {
+    const [cx, cy] = id.slice(YARD_SEAT_PREFIX.length).split(",").map(Number);
+    const key = tileKey(cx, cy, "structure");
+    return yardSeatSpot(key, tiles?.get(key), rotations?.get(key));
+  }
   for (const d of decorations) if (d.id === id && isSeat(d.kind)) return shopSeatSpot(d);
   return undefined;
 }

@@ -769,6 +769,188 @@ h1 {
   color: #8a7a76;
 }
 
+/* ---------------------------------------------------------------- Farm (garden sidebar panel) */
+
+.farm-panel h2 {
+  margin: 10px 0 8px;
+  font-size: 15px;
+}
+
+.farm-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.farm-tab {
+  flex: 1;
+  padding: 6px 4px;
+  border: 2px solid #d8cbb9;
+  border-radius: 8px;
+  background: #fff;
+  color: #3d2c29;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.farm-tab.selected {
+  border-color: #2a9d8f;
+  background: #e0f2ef;
+  font-weight: 700;
+}
+
+.farm-note {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #8a7a76;
+}
+
+.farm-msg {
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.farm-msg.ok {
+  background: #e0f2ef;
+  color: #1f6f66;
+}
+
+.farm-msg.bad {
+  background: #fde2e2;
+  color: #b3261e;
+}
+
+.farm-target {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
+.farm-plots {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.farm-plot {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  padding: 6px;
+  border: 2px solid #d8cbb9;
+  border-radius: 8px;
+  background: #fff;
+  color: #3d2c29;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.farm-plot.selected {
+  border-color: #e76f51;
+  background: #fff4ef;
+}
+
+.farm-plot strong {
+  font-size: 13px;
+}
+
+.farm-plot .farm-plot-state {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #6b5b57;
+}
+
+.farm-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: #eee2d4;
+  overflow: hidden;
+}
+
+.farm-bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: #2a9d8f;
+}
+
+.farm-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.farm-section {
+  margin-top: 10px;
+}
+
+.farm-section h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.farm-section .btn,
+.farm-actions .btn {
+  width: 100%;
+}
+
+.farm-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.farm-row .btn {
+  flex: 1;
+}
+
+.farm-row .farm-count {
+  flex: none;
+  min-width: 46px;
+  text-align: right;
+  font-size: 12.5px;
+  color: #2a9d8f;
+  font-weight: 700;
+}
+
+.farm-hire {
+  display: block;
+  width: 100%;
+  margin-bottom: 6px;
+}
+
+.farm-store-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.farm-store-row .farm-store-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.farm-store-row .farm-count {
+  flex: none;
+  min-width: 22px;
+  text-align: right;
+  font-weight: 700;
+  color: #3d2c29;
+}
+
+.farm-store-row .btn {
+  flex: none;
+}
+
 /* ---------------------------------------------------------------- Cooking guide (modal) */
 
 .guide {

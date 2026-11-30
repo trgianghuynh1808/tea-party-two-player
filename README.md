@@ -2,7 +2,7 @@
 
 2-player online co-op boba tea shop game (npm workspaces monorepo).
 
-- `server/` — Node.js + TypeScript + Colyseus 0.18 (`BobaShopRoom`: 2 players per room; `PresenceRoom`: who is online, used for invites; `SharedShop`: money + furniture shared by all rooms)
+- `server/` — Node.js + TypeScript + Colyseus 0.18 (`BobaShopRoom`: 2 players per room; `PresenceRoom`: who is online, used for invites; `SharedShop`: money + furniture + garden shared by all rooms)
 - `client/` — Vite + TypeScript + Phaser 3.90 (placeholder shapes, no assets yet)
 - `shared/` — constants, station layout, movement code and Colyseus Schema used by both sides
 
@@ -51,6 +51,7 @@ To play from another machine on the same LAN, open the **Network** URL printed b
 - At the end of the shift you get 1–3 stars based on shift earnings ($120 / $260 / $420), plus served/missed stats. The shift's earnings (minus penalties) are split equally between the players in the room
   and added to each player's wallet; leftover dollars go one each to the first players, and no wallet goes below $0.
   Leaving mid-shift forfeits your share. Wallets carry over between shifts and rooms.
+- When the shift ends, everyone's hands are emptied in both the tea shop and the restaurant; items already on counters, machines or shelves stay where they are.
 - The counters (**Bàn**) in the middle hold one cup each: put a cup down / pick it up with Space to pass it to your teammate.
 - Customers order drinks (see the **Đơn hàng** panel). Each order has a timer; serve it before it runs out.
 - Every drink has its own recipe (ordered steps), shown on its order card; the **?** next to it opens a step-by-step
@@ -69,10 +70,13 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   you up in front of it. One player per bed; starting a shift, selling / erasing or moving the bed gets the sleeper
   up / moves them with it (`BedSpot`, `bedSpots`, `findBedSpot` in `shared/src/index.ts`).
 - Seats (furniture with `role: "seat"` in `shared/src/decor.ts`): stand next to a chair with empty hands and press
-  Space to sit down (the character is drawn on the seat). Works for chairs in the tea shop and the restaurant. Space
-  or walking gets you up in front of it. One player per seat; NPC customers never pick a seat a player is using;
-  starting a shift, selling or moving the seat gets the sitter up / moves them with it (`SeatSpot`, `seatSpots`,
-  `findSeatSpot` in `shared/src/index.ts`).
+  Space to sit down (the character is drawn on the seat). Works for chairs in the tea shop and the restaurant, and for
+  chairs built in the yard. Space or walking gets you up in front of it. One player per seat; NPC customers never pick
+  a seat a player is using; starting a shift, selling / erasing or moving the seat gets the sitter up / moves them with
+  it. While a shift is running the indoor chairs (tea shop and restaurant, whichever venue the shift plays at) are
+  locked: no outline, no sit hint and no sitting — station and table service still work; after the shift ends they can
+  be used again. Yard chairs stay usable during a shift (`SeatSpot`, `seatSpots`, `findSeatSpot`,
+  `isPlayerSeatEnabled` in `shared/src/index.ts`).
 
 Add or change drinks, ingredients and machines in `shared/src/menu.ts`; shift length, pace and star thresholds per venue in `shared/src/venues.ts`.
 
@@ -137,6 +141,27 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   `client/public/assets/pond/<name>.png`; the rod sprite comes from `client/assets-src/tools/cut_rod.py` into
   `client/public/assets/rod.png`.
 
+### Vegetable garden
+
+- Outside, the street's right end (opposite the fishing gate) has the **🌱 Vườn rau** gate; its doormat leads into
+  a garden next to the pond.
+- The garden has six plots bought one by one, plus a shop counter and a warehouse block. Everything is done in the
+  **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** sidebar panel while you are in the garden: pick a plot, then the actions
+  available at its phase (⛏️ sới đất, 🌱 gieo hạt, 💧 tưới, 🐛 bắt sâu, 🧺 thu hoạch, ⬆️ nâng chậu).
+- A plot needs a pot before sowing; the pot's crop decides which seed is planted. Lettuce and carrot have their own
+  pot and pest. A watered crop grows through seed → sprout → mature → ripe (5/5/12s; a higher pot level grows
+  faster); an unwatered plot waits at "đã gieo, chờ tưới".
+- Pests appear while the plant is mature; catching one puts it in the shared warehouse. A pot upgrade spends one
+  pest of the plot's crop (65% / 35% for level 2 / 3) and only loses that pest on a failed attempt — the pot never
+  drops a level.
+- The garden belongs to the host: the host buys plots / pots / seeds, hires workers, buys the bird and sells the
+  harvest (money goes to the host's wallet). Both players may till, sow, water, harvest and catch pests.
+- Leaving the garden does not stop it: hired workers each repeat one task and the bird catches pests on their
+  timers. Deadlines are absolute, so the server catches up on reopening the shop even if no room existed in
+  between. The garden is saved with the host's shop (plots, pots, crop phases, warehouse, workers, bird).
+- The garden is not a shift and has no furniture, so build / decorate modes are off there. Numbers live in
+  `shared/src/farm.ts`; rendering is in `client/src/scenes/FarmView.ts` and the panel in `client/src/ui/FarmPanel.ts`.
+
 ## Mobile
 
 Phones always play in landscape (`client/src/forceLandscape.ts`):
@@ -151,6 +176,8 @@ In build mode one finger either builds or steers: the **🚶 Đi lại / 🔨 X�
 switches between dragging to build and the joystick. Picking a material switches back to building.
 At the pond, the action button casts / pulls the hook back (it does not reel). To reel a biting fish, press and
 hold the control bar with the green safe zone or the **🤜 GIỮ để kéo** button, and keep the pointer inside the zone.
+In the garden the sidebar panel is the only input: tap the **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** tabs, the plot
+cards and the action buttons; the action button does nothing there.
 
 To test on a phone, open the Vite **Network** URL (e.g. `http://192.168.x.x:5173`) on the same Wi-Fi.
 
@@ -200,16 +227,20 @@ WebSocket from the same origin. Then either:
   (press the selected tool again to unpick it), and floors / walls / fences / doors keep the drag-to-draw tools.
   Placed pieces keep their rotation when the shop is saved and for the other player.
 - One shop per username (`server/src/shop/SharedShop.ts`, save id = hash of the name), one instance per server so
-  every room using it (as host's furniture or as a player's wallet) sees the same state. Money + furniture are saved (debounced ~1 s after each change, and when a room
-  closes) and restored when the server starts its first room. (Kept in memory: assumes one server process.)
+  every room using it (as host's furniture or as a player's wallet) sees the same state. Money + furniture + the
+  garden are saved (debounced ~1 s after each change, and when a room closes) and restored when the server starts
+  its first room. (Kept in memory: assumes one server process.)
 - Where saves go:
   - **Upstash Redis** when `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are set. Use this in the
     cloud: Render free wipes its disk on every restart, sleep and deploy.
   - Otherwise JSON files in `server/data/shops/` (`DATA_DIR` env to change the folder) — fine locally.
   - The server logs which one it uses at startup (`Saving shops to …`).
 - Database (`server/src/persistence/ShopStore.ts`): a **users** collection (name, createdAt, lastSeenAt, `shopId`)
-  and a **shops** collection (money + furniture). A user record is created the first time a name joins, and links
-  to that user's shop by `shopId`. Redis keys: `boba:user:<id>`, `boba:shop:<shopId>`; files: `data/users/`, `data/shops/`.
+  and a **shops** collection (money + furniture + garden). A user record is created the first time a name joins, and
+  links to that user's shop by `shopId`. Redis keys: `boba:user:<id>`, `boba:shop:<shopId>`; files: `data/users/`,
+  `data/shops/`. The garden's absolute deadlines are replayed on restore (`SharedShop.tickFarm` → `advanceFarm`), so
+  crops, workers and the bird catch up while the shop was closed without processing the same span twice
+  (`farm.processedAt`).
 - Admin API for backups / restores, enabled when `ADMIN_TOKEN` is set (header `Authorization: Bearer <token>`):
   - `GET /admin/users/<name>`: user record + shop (money + furniture).
   - `PUT /admin/users/<name>/shop` with a shop save as JSON body (`{"money": 100, "decorations": [...]}`): replaces
@@ -247,6 +278,8 @@ pieces and can delete them, unless a shop still owns one.
   the pointer runs right while held and drifts left when released; the **🤜 GIỮ để kéo** button does the same.
   The action button only casts / retracts. You can also start a session from the yard with the **🎣 Câu cá** card
   in the shift picker.
+- In the garden: click a plot in the **🌱 Vườn** tab, then the action buttons; buy, hire and sell in the
+  **🛒 Cửa hàng** / **🏚️ Nhà kho** tabs. The action key does nothing there.
 - Decorate / build modes: **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
   side artworks can turn), **Delete** sells the selected yard piece, **Esc** (or a click on an empty cell) deselects.
 - Touch devices: touch anywhere on the left half for a floating joystick (8 directions); the round button on the right is the action button and shows what it will do. Add `?touch=1` to the URL to force touch controls on desktop.

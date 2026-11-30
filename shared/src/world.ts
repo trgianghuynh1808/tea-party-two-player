@@ -109,17 +109,44 @@ export const POND_EXIT_ZONE: Rect = { left: POND.x + 24, top: 110, right: POND.x
 /** Where a player walking into the pond appears (far from the exit mat, so it doesn't bounce back). */
 export const POND_ENTRY_SPAWN = { x: POND.x + 480, y: 110 };
 
-/** Where a position is: inside the tea shop, inside the restaurant, at the pond, or outdoors. */
-export type Area = "shop" | "restaurant" | "yard" | "pond";
+// ---------------------------------------------------------------- Vegetable garden (a fourth place, right of the pond)
+//
+// The garden's gate stands on the street's right end, the opposite side from the pond's gate, off the
+// build grid. Inside, the garden is another fixed 960×600 box next to the others (see FARM).
+
+/** The garden's gate seen from outside (blocks movement), like the other street buildings. */
+export const FARM_GATE: Rect = { left: -300, top: YARD.y + 40, right: -40, bottom: YARD.y + 320 };
+export const FARM_GATE_DOOR_X = (FARM_GATE.left + FARM_GATE.right) / 2;
+/** Stepping on the doormat in front of the gate goes to the garden. */
+export const FARM_ENTER_ZONE: Rect = {
+  left: FARM_GATE_DOOR_X - 26,
+  top: FARM_GATE.bottom,
+  right: FARM_GATE_DOOR_X + 26,
+  bottom: FARM_GATE.bottom + 28,
+};
+/** Where a player coming out of the garden appears (off the doormat, like the other doors). */
+export const FARM_YARD_SPAWN = { x: FARM_GATE_DOOR_X, y: FARM_GATE.bottom + 70 };
+
+/** The garden's interior (world px): a fixed 960×600 view, like the pond's. */
+export const FARM = { x: 4200, y: 0, width: 960, height: 600 } as const;
+/** Inside: the way out is a doormat on the bottom-left of the garden. */
+export const FARM_EXIT_ZONE: Rect = { left: FARM.x + 24, top: 560, right: FARM.x + 96, bottom: 590 };
+/** Where a player walking into the garden appears (far from the exit mat, so it doesn't bounce back). */
+export const FARM_ENTRY_SPAWN = { x: FARM.x + 480, y: 120 };
+
+/** Where a position is: inside the tea shop, inside the restaurant, at the pond, in the garden, or outdoors. */
+export type Area = "shop" | "restaurant" | "yard" | "pond" | "farm";
 export function areaOf(p: { x: number; y: number }): Area {
   if (isInYard(p)) return "yard";
+  // The garden sits beyond the pond, so it must be classified before the pond's threshold.
+  if (p.x >= FARM.x - 200) return "farm";
   if (p.x >= POND.x - 200) return "pond";
   return p.x >= RESTAURANT.x - 200 ? "restaurant" : "shop";
 }
 
 /** A door between outdoors and a building: the doormats on both sides and where you appear. */
 export interface DoorDef {
-  inside: "shop" | "restaurant" | "pond";
+  inside: "shop" | "restaurant" | "pond" | "farm";
   enter: Rect;
   exit: Rect;
   insideSpawn: { x: number; y: number };
@@ -140,6 +167,13 @@ export const DOORS: DoorDef[] = [
     exit: POND_EXIT_ZONE,
     insideSpawn: POND_ENTRY_SPAWN,
     outsideSpawn: POND_YARD_SPAWN,
+  },
+  {
+    inside: "farm",
+    enter: FARM_ENTER_ZONE,
+    exit: FARM_EXIT_ZONE,
+    insideSpawn: FARM_ENTRY_SPAWN,
+    outsideSpawn: FARM_YARD_SPAWN,
   },
 ];
 

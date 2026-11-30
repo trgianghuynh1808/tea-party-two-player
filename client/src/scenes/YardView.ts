@@ -4,6 +4,9 @@ import {
   BUILD_TILE,
   BUILD_TILES,
   CONNECT,
+  FARM_ENTER_ZONE,
+  FARM_GATE,
+  FARM_GATE_DOOR_X,
   OUTDOOR,
   POND_BUILDING,
   POND_DOOR_X,
@@ -148,6 +151,7 @@ export class YardView {
     this.drawRestaurantLot();
     this.drawRestaurantFront();
     this.drawPondFront();
+    this.drawFarmFront();
 
     // A change also changes how the neighbours connect (walls) or trim their floor: redraw the 3x3 block.
     const $ = Callbacks.get(room);
@@ -479,6 +483,76 @@ export class YardView {
       if (!this.scene.textures.exists("decor-lantern_lit")) continue;
       const img = this.scene.add.image(px, beamTop + 30, "decor-lantern_lit").setOrigin(0.5, 0);
       img.setScale(40 / img.height).setDepth(b.bottom + 6);
+    }
+  }
+
+  // ---------------------------------------------------------------- The garden's gate, right end of the street
+
+  /** A wooden arch gate to the vegetable garden, opposite the pond's gate (code art). */
+  private drawFarmFront() {
+    const b = FARM_GATE;
+    const g = this.scene.add.graphics().setDepth(b.bottom);
+    const door = FARM_GATE_DOOR_X;
+    const w = b.right - b.left;
+
+    // A little veg bed in front of the gate (below the arrival spawn), so the gate says what's inside.
+    const bedCy = b.bottom + 110;
+    g.fillStyle(0x6d4c41).fillRoundedRect(door - 110, bedCy - 22, 220, 44, 10);
+    g.fillStyle(0x7d5641).fillRect(door - 102, bedCy - 14, 204, 28);
+    g.lineStyle(2, 0x3d2c29, 0.6).strokeRoundedRect(door - 110, bedCy - 22, 220, 44, 10);
+    for (const [x, plant] of [
+      [door - 62, "🥬"],
+      [door, "🥕"],
+      [door + 62, "🥬"],
+    ] as const) {
+      this.scene.add.text(x, bedCy, plant, { fontSize: "18px" }).setOrigin(0.5).setDepth(b.bottom + 1);
+    }
+
+    // Two wooden posts and a beam on top: an open arch you can see through.
+    const postW = 22;
+    const beamTop = b.top + 34;
+    for (const px of [b.left + 26, b.right - 26 - postW]) {
+      g.fillStyle(0x6d4c41).fillRect(px, beamTop, postW, b.bottom - beamTop);
+      g.fillStyle(0x8d5a3b).fillRect(px, beamTop, postW, 10).fillRect(px, b.bottom - 10, postW, 10);
+      g.lineStyle(2, 0x4a332a, 0.6).strokeRect(px, beamTop, postW, b.bottom - beamTop);
+    }
+    g.fillStyle(0x8d5a3b).fillRect(b.left + 12, b.top + 8, w - 24, beamTop - b.top - 8);
+    g.fillStyle(0x6d4c41);
+    for (let x = b.left + 12; x < b.right - 12; x += 22) g.fillRect(x, b.top + 8, 3, beamTop - b.top - 8);
+    g.lineStyle(2, 0x4a332a, 0.6).strokeRect(b.left + 12, b.top + 8, w - 24, beamTop - b.top - 8);
+
+    // Sign hanging from the beam (smaller than the pond's: this gate is narrower).
+    g.fillStyle(0x3d2c29).fillRoundedRect(door - 92, b.top + 34, 184, 40, 10);
+    g.lineStyle(3, 0xd4a373).strokeRoundedRect(door - 92, b.top + 34, 184, 40, 10);
+    this.scene.add
+      .text(door, b.top + 54, "🥕 Vườn rau", { fontFamily: "sans-serif", fontSize: "18px", fontStyle: "bold", color: "#fdf6ec" })
+      .setOrigin(0.5)
+      .setDepth(b.bottom + 1);
+
+    // Doormat in front of the gate.
+    const mat = FARM_ENTER_ZONE;
+    this.scene.add
+      .rectangle((mat.left + mat.right) / 2, (mat.top + mat.bottom) / 2 + 2, mat.right - mat.left, mat.bottom - mat.top - 4, 0x6a994e)
+      .setStrokeStyle(2, 0x386641)
+      .setDepth(FLOOR_DEPTH + 2);
+    this.scene.add
+      .text(door, mat.bottom + 14, "Bước lên thảm để vào vườn", {
+        fontFamily: "sans-serif",
+        fontSize: "12px",
+        color: "#3d2c29",
+        backgroundColor: "#fdf6ecd9",
+        padding: { x: 4, y: 1 },
+      })
+      .setOrigin(0.5)
+      .setDepth(FLOOR_DEPTH + 3);
+
+    // Potted veggies by the posts.
+    for (const [px, plant] of [
+      [b.left + 40, "🥬"],
+      [b.right - 40, "🥕"],
+    ] as const) {
+      g.fillStyle(0xb5654a).fillRoundedRect(px - 9, b.bottom - 14, 18, 14, 3);
+      this.scene.add.text(px, b.bottom - 16, plant, { fontSize: "14px" }).setOrigin(0.5).setDepth(b.bottom + 2);
     }
   }
 

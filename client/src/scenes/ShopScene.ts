@@ -3,6 +3,7 @@ import { Callbacks, type Room } from "@colyseus/sdk";
 import {
   EMPTY_HAND,
   CHARACTERS,
+  FARM,
   GamePhase,
   StationType,
   Messages,
@@ -35,6 +36,7 @@ import {
   findBedSpot,
   seatSpots,
   findSeatSpot,
+  isPlayerSeatEnabled,
   getDecorationDef,
   GET_UP_LABEL,
   STAND_UP_LABEL,
@@ -61,6 +63,7 @@ import { DecorController, bedPillowPoint, preloadDecorTextures } from "./DecorCo
 import { CustomerController } from "./CustomerController";
 import { YardView, preloadBuildTextures } from "./YardView";
 import { PondView, preloadPondTextures } from "./PondView";
+import { FarmView } from "./FarmView";
 import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
 import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
@@ -257,6 +260,7 @@ export class ShopScene extends Phaser.Scene {
   private customers?: CustomerController;
   private yard?: YardView;
   private pond?: PondView;
+  private farmView?: FarmView;
   private build?: BuildController;
   /** Area the camera currently shows (undefined until the local player exists). */
   private area?: Area;
@@ -265,6 +269,8 @@ export class ShopScene extends Phaser.Scene {
   private lastLeaveSeatAt = 0;
   /** Walls in the yard for movement prediction (same rule as the server). */
   private readonly tiles = { get: (key: string) => this.room?.state.tiles?.get(key) };
+  /** Facings of yard props (shared seat maths reads them, see findSeatSpot). */
+  private readonly tileRotations = { get: (key: string) => this.room?.state.tileRotations?.get(key) };
   /** Outline around the table the action key would serve. */
   private tableHighlight!: Phaser.GameObjects.Rectangle;
 
@@ -389,6 +395,7 @@ export class ShopScene extends Phaser.Scene {
       this.customers?.destroy();
       this.yard?.destroy();
       this.pond?.destroy();
+      this.farmView?.destroy();
       this.build?.destroy();
     });
 
@@ -410,6 +417,8 @@ export class ShopScene extends Phaser.Scene {
       const view = this.players.get(id);
       return view ? { x: view.container.x, y: view.container.y } : undefined;
     });
+    // The garden's interior (plots, pots, crops, pests, automation), redrawn from state.farm.
+    this.farmView = new FarmView(this, room);
 
     $.onAdd("players", (player, sessionId) => {
       const view = this.createPlayerView(player, sessionId === room.sessionId);
@@ -540,6 +549,7 @@ export class ShopScene extends Phaser.Scene {
     }
     this.customers?.update(dt);
     this.pond?.update(dt);
+    this.farmView?.render(dt);
     this.updateArea();
 
     this.updateStationHighlight();
@@ -592,6 +602,8 @@ export class ShopScene extends Phaser.Scene {
     if (this.area === "pond") {
       // At the pond the action key works the rod (touch reels with the fishing panel's hold button).
       this.handlePondAction(k.isDown("Space"), pressedSpace || tappedAction);
+    } else if (this.area === "farm") {
+      // In the garden every action lives in the farm panel: the action key does nothing here.
     } else if (pressedSpace || tappedAction) {
       this.room.send(Messages.Interact);
     }
@@ -642,7 +654,9 @@ export class ShopScene extends Phaser.Scene {
           ? RESTAURANT
           : area === "pond"
             ? POND
-            : { x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT };
+            : area === "farm"
+              ? FARM
+              : { x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT };
     cam.setBounds(box.x, box.y, box.width, box.height);
     cam.centerOn(local.container.x, local.container.y);
     this.lastActionKey = ""; // refresh the action hint
@@ -1027,7 +1041,7 @@ export class ShopScene extends Phaser.Scene {
   /** Draw a sitter on their chair's seat surface, just above the chair. false = the chair isn't there (draw normally). */
   private placeSitter(view: PlayerView): boolean {
     const decorations = this.room?.state.decorations;
-    const seat = decorations && findSeatSpot(view.seatId, decorations);
+    const seat = decorations && findSeatSpot(view.seatId, decorations, this.tiles, this.tileRotations);
     if (!seat) return false;
     view.container.setPosition(seat.sit.x, seat.sit.y).setDepth(seat.depth + 1);
     return true;
@@ -1121,8 +1135,8 @@ export class ShopScene extends Phaser.Scene {
   }
 
   private updateShiftText(state: BobaShopState) {
-    // At the pond the fishing panel owns the top-right HUD; hide the unrelated shift status.
-    this.shiftText.setVisible(!(this.area === "pond" && state.phase !== GamePhase.Playing));
+    // At the pond and in the garden their own panels own the top-right HUD; hide the shift status.
+    this.shiftText.setVisible(!((this.area === "pond" || this.area === "farm") && state.phase !== GamePhase.Playing));
     if (state.phase === GamePhase.Playing) {
       const t = Math.ceil(state.shiftTimeLeft);
       const mmss = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
@@ -1195,9 +1209,23 @@ export class ShopScene extends Phaser.Scene {
       return;
     }
 
+    // In the garden the farm panel owns every action: no stations, no tables, no hint keys.
+    if (this.area === "farm") {
+      for (const view of this.stations.values()) view.highlight.setVisible(false);
+      this.tableHighlight.setVisible(false);
+      if (this.lastActionKey === "farm") return;
+      this.lastActionKey = "farm";
+      this.touch?.setAction("🥕");
+      this.actionHint.setText("🥕 Chăm cây bằng bảng bên phải").setColor("#2a9d8f").setVisible(!this.touch);
+      return;
+    }
+
     const tables = state?.orders && state.decorations ? tablesWaiting(state.decorations, state.orders) : [];
     const beds = state?.decorations ? bedSpots(state.decorations, state.tiles?.entries()) : [];
-    const seats = state?.decorations ? seatSpots(state.decorations) : [];
+    // Indoor seats are locked during a shift: no outline, no sit hint (isPlayerSeatEnabled). Yard prop seats stay open.
+    const seats = state?.decorations
+      ? seatSpots(state.decorations, state.tiles?.entries(), this.tileRotations).filter((s) => isPlayerSeatEnabled(s, state.phase))
+      : [];
     // In bed or on a chair the action key only gets up: nothing to highlight.
     const target =
       local && !local.bedId && !local.seatId ? findInteractTarget(local.container, tables, beds, this.localDirection, seats) : undefined;
@@ -1208,8 +1236,10 @@ export class ShopScene extends Phaser.Scene {
     const tableBox = piece && footprintBox(piece);
     this.tableHighlight.setVisible(!!tableBox);
     if (piece && tableBox) {
-      // The art rises above its footprint: outline the whole piece.
-      const artHeight = target?.type === "bed" ? (getDecorationDef(piece.kind)?.imageHeight ?? 52) : 52;
+      // The art rises above its footprint: outline the whole piece. Beds and seats (indoor and yard
+      // prop seats alike) are measured at their real art height instead of a fixed box.
+      const artHeight =
+        target?.type === "bed" || target?.type === "seat" ? (getDecorationDef(piece.kind)?.imageHeight ?? 52) : 52;
       const top = tableBox.bottom - Math.max(artHeight, tableBox.bottom - tableBox.top);
       this.tableHighlight
         .setPosition((tableBox.left + tableBox.right) / 2, (top + tableBox.bottom) / 2)

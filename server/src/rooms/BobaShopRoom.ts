@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Room, ServerError, type Client, type Deferred } from "colyseus";
+import type { MapSchema } from "@colyseus/schema";
 import {
   ALL_STATIONS,
   BURN_SECONDS,
@@ -41,6 +42,7 @@ import {
   pendingDrinkIds,
   pendingDrinksAt,
   pendingOrderDrinkIds,
+  parseFarmAction,
   pickCustomerKind,
   pickFishSpecies,
   reelDifficulty,
@@ -74,6 +76,7 @@ import {
   seatSpots,
   seatExitPoint,
   findSeatSpot,
+  isPlayerSeatEnabled,
   areaOf,
   doorAt,
   isProcess,
@@ -85,6 +88,7 @@ import {
   type SeatSpot,
   type DebugReelModeMessage,
   type DebugWarpMessage,
+  type FarmSave,
   type FishDef,
   PLAYER_SPEED,
   resolveCollisions,
@@ -115,7 +119,7 @@ import {
   type PositionMessage,
   type RoomMetadata,
 } from "@boba/shared";
-import { BobaShopState, Decoration, Fish, Order, Player, Station } from "@boba/shared/schema";
+import { BobaShopState, Decoration, FarmPlot, FarmWorker, Fish, Order, Player, Station } from "@boba/shared/schema";
 import { openShop, shopOf, type Piece, type SharedShop, type ShopEvent } from "../shop/SharedShop.js";
 import { registerJoinRequestHandler, registerSeatLookup, sendInvite, sendToPlayer } from "./PresenceRoom.js";
 
@@ -136,6 +140,11 @@ const DELIVERY_CLEAR_SECONDS = 0.8;
 const INVITE_EXPIRES_MS = 2 * 60 * 1000;
 /** How long the host has to answer a lobby join request before it silently expires. */
 const JOIN_REQUEST_EXPIRES_MS = 60 * 1000;
+/**
+ * The garden ticks this often (sparse on purpose, not 60/s): its deadlines are absolute unix ms, so
+ * one tick per second is plenty to keep phases, workers and the bird moving (see tickFarm).
+ */
+const FARM_TICK_SECONDS = 1;
 const SPAWN_POINTS = [
   { x: 300, y: 400 },
   { x: 500, y: 400 },
@@ -159,6 +168,12 @@ function shuffle<T>(items: T[]): T[] {
     [a[i], a[j]] = [a[j], a[i]];
   }
   return a;
+}
+
+/** Copy a {cropId: count} record into a synced number map (keys that vanished are removed). */
+function syncCounts(target: MapSchema<number>, counts: Record<string, number>): void {
+  for (const id of [...target.keys()]) if (!(id in counts)) target.delete(id);
+  for (const [id, count] of Object.entries(counts)) target.set(id, count);
 }
 
 interface MoveBudget {
@@ -227,6 +242,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private walletSubs = new Map<string, () => void>();
   /** Every shop this room changed (flushed when the room closes). */
   private touchedShops = new Set<SharedShop>();
+  /** Seconds until the next sparse garden tick (see update / tickFarm). */
+  private farmTickLeft = FARM_TICK_SECONDS;
 
   private moveBudgets = new Map<string, MoveBudget>();
   private deliveryTimers = new Map<string, number>();
@@ -311,6 +328,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     upgrade_rod: (client: Client) => {
       this.handleUpgradeRod(client);
     },
+    farm_action: (client: Client, payload: unknown) => {
+      this.handleFarmAction(client, payload);
+    },
     invite_player: (client: Client, payload: InvitePlayerMessage) => {
       this.handleInvitePlayer(client, payload);
     },
@@ -340,6 +360,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.hostShop = hostShop;
     this.touchedShops.add(hostShop);
     this.mirrorShop();
+    // The garden kept growing since the last room: catch it up, then mirror it ("farm" events keep it live).
+    hostShop.tickFarm();
+    this.mirrorFarm(hostShop.farm);
     this.unsubscribeShop = hostShop.subscribe((event) => this.onShopEvent(event));
 
     this.state.hostName = host;
@@ -694,6 +717,41 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     for (const [key, rot] of this.hostShop?.tileRotations ?? []) this.state.tileRotations.set(key, rot);
   }
 
+  /** Copy the host's garden into this room's synced state (FarmState mirrors FarmSave). */
+  private mirrorFarm(farm: FarmSave) {
+    const mirror = this.state.farm;
+    // Plots never appear or disappear: create the rows once, then copy fields (small schema diffs).
+    while (mirror.plots.length < farm.plots.length) mirror.plots.push(new FarmPlot());
+    farm.plots.forEach((plot, i) => {
+      const row = mirror.plots[i];
+      row.id = plot.id;
+      row.owned = plot.owned;
+      row.tilled = plot.tilled;
+      row.potSpecies = plot.pot?.species ?? "";
+      row.potLevel = plot.pot?.level ?? 0;
+      row.cropSpecies = plot.crop?.species ?? "";
+      row.cropPhase = plot.crop?.phase ?? "";
+      row.phaseEndsAt = plot.crop?.phaseEndsAt ?? 0;
+      row.pest = plot.pest;
+      row.pestCooldownUntil = plot.pestCooldownUntil;
+    });
+    syncCounts(mirror.vegetables, farm.storage.vegetables);
+    syncCounts(mirror.seeds, farm.storage.seeds);
+    syncCounts(mirror.pests, farm.storage.pests);
+    // Workers are rare to change: rebuilt wholesale (a tiny list).
+    mirror.workers.clear();
+    for (const worker of farm.workers) {
+      const row = new FarmWorker();
+      row.task = worker.task;
+      row.species = worker.species ?? "";
+      row.nextActAt = worker.nextActAt;
+      mirror.workers.push(row);
+    }
+    mirror.birdLevel = farm.birdLevel;
+    mirror.birdNextAt = farm.birdNextAt;
+    mirror.processedAt = farm.processedAt;
+  }
+
   private onShopEvent(event: ShopEvent) {
     const list = this.state.decorations;
     switch (event.type) {
@@ -727,6 +785,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
           else this.state.tileRotations.set(key, rot);
         }
         return;
+      case "farm":
+        this.mirrorFarm(event.farm);
+        return;
     }
   }
 
@@ -752,6 +813,13 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     }
 
     this.updateFishing(dt);
+
+    // The garden runs on absolute deadlines: one sparse tick per second keeps it (and catch-up) moving.
+    this.farmTickLeft -= dt;
+    if (this.farmTickLeft <= 0) {
+      this.farmTickLeft = FARM_TICK_SECONDS;
+      this.hostShop?.tickFarm();
+    }
 
     // Delivered drinks disappear from the counter after a short delay.
     for (const [stationId, remaining] of this.deliveryTimers) {
@@ -802,6 +870,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.state.shiftTimeLeft = 0;
     // Customers still waiting at closing time are not counted as missed.
     this.state.orders.clear();
+    // Closing time clears whatever each player is holding; placed items stay where they are.
+    this.state.players.forEach((player) => {
+      player.heldItem = EMPTY_HAND;
+    });
     this.splitEarnings();
   }
 
@@ -1313,6 +1385,28 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (error) client.send(ServerEvents.InteractFailed, { reason: error });
   }
 
+  /**
+   * One garden action (Messages.FarmAction): only a player standing in the garden may act. The
+   * payload is narrowed against the catalog (parseFarmAction: plot / crop / task / count), and the
+   * host rights come from the session table, never from the message. Tending is open to everyone;
+   * transactions (buying, hiring, selling, pot upgrades) are refused for guests by runFarmAction,
+   * which changes the host's wallet and garden together and mirrors both through shop events.
+   */
+  private handleFarmAction(client: Client, payload: unknown) {
+    const player = this.state.players.get(client.sessionId);
+    if (!player || areaOf(player) !== "farm") return;
+    const action = parseFarmAction(payload);
+    if (!action) return client.send(ServerEvents.InteractFailed, { reason: "Không rõ thao tác vườn" });
+    const isHost = this.sessionNames.get(client.sessionId) === this.hostKey;
+    const result = this.hostShop!.runFarmAction(action, isHost);
+    // The room's message channel doubles as the outcome line (e.g. pot upgrade success / failure text).
+    if (result.ok) {
+      if (result.message) client.send(ServerEvents.InteractFailed, { reason: result.message });
+    } else {
+      client.send(ServerEvents.InteractFailed, { reason: result.reason });
+    }
+  }
+
   /** Test-only (server env DEBUG_WARP=1): put the player anywhere, e.g. onto the pond's doormat. */
   private handleDebugWarp(client: Client, payload: DebugWarpMessage) {
     const player = this.state.players.get(client.sessionId);
@@ -1447,10 +1541,13 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   private findSeat(id: string) {
-    return findSeatSpot(id, this.state.decorations);
+    return findSeatSpot(id, this.state.decorations, this.state.tiles, this.state.tileRotations);
   }
 
-  /** Seat sold: its sitter stands up. Seat moved: its sitter moves with it. */
+  /**
+   * Seat sold, erased or replaced by a non-seat (a yard prop seat moved to another cell counts too,
+   * its per-cell id no longer resolves): its sitter stands up. A moved shop seat carries its sitter.
+   */
   private updateSitters() {
     this.state.players.forEach((player, sessionId) => {
       if (!player.seatId) return;
@@ -1460,7 +1557,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     });
   }
 
-  /** Through a door (tea shop, restaurant, pond): from the doormat outside to inside, or from the exit inside to the yard. */
+  /** Through a door (tea shop, restaurant, pond, garden): from the doormat outside to inside, or from the exit inside to the yard. */
   private handleUseDoor(client: Client) {
     const player = this.state.players.get(client.sessionId);
     if (!player) return;
@@ -1544,7 +1641,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       tablesWaiting(this.state.decorations, orders),
       bedSpots(this.state.decorations, this.state.tiles.entries()),
       player.direction,
-      seatSpots(this.state.decorations),
+      // Seats are filtered by shift phase before picking a target: indoor seats are locked while a
+      // shift runs (isPlayerSeatEnabled) while yard prop seats stay open; customer chairs are separate.
+      seatSpots(this.state.decorations, this.state.tiles.entries(), this.state.tileRotations).filter(
+        (seat) => isPlayerSeatEnabled(seat, this.state.phase),
+      ),
     );
     if (!target) return fail("Không có quầy nào gần đây");
 

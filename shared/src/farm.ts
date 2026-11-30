@@ -1,0 +1,284 @@
+// The vegetable garden next to the fishing pond: crop catalog, pots, pests, workers and birds.
+// Balancing numbers live here so the server (simulation, validation) and the client (labels, prices)
+// agree on the rules. Ids are saved in shop files and synced to clients: keep existing ones when editing.
+
+// ---------------------------------------------------------------- Crops
+
+/** One crop species the garden can grow (each has its own pot type and its own pest). */
+export interface FarmCropDef {
+  id: string;
+  /** Player-facing name (Vietnamese). */
+  name: string;
+  /** Seed price at the farm shop (must be > 0). */
+  seedPrice: number;
+  /** Price paid for one harvested vegetable sold from the warehouse (must be > 0). */
+  sellPrice: number;
+  /** Pest that infests this crop's mature plants; caught pests upgrade this crop's pots. */
+  pestId: string;
+  /** Player-facing pest name (Vietnamese). */
+  pestName: string;
+  /** Price of a level-1 pot for this crop (must be > 0). */
+  potPrice: number;
+}
+
+/** Every crop. Ids are saved / synced: keep existing ones when editing. */
+export const FARM_CROPS: readonly FarmCropDef[] = [
+  { id: "lettuce", name: "Xà lách", seedPrice: 5, sellPrice: 12, pestId: "sau_xa_lach", pestName: "Sâu xà lách", potPrice: 20 },
+  { id: "carrot", name: "Cà rốt", seedPrice: 8, sellPrice: 20, pestId: "sau_ca_rot", pestName: "Sâu cà rốt", potPrice: 30 },
+];
+
+export const getFarmCrop = (id: string | undefined): FarmCropDef | undefined =>
+  FARM_CROPS.find((c) => c.id === id);
+
+// ---------------------------------------------------------------- Plots, pots, growth
+
+/** The garden has this many plots, bought one by one from the farm shop. */
+export const FARM_PLOT_COUNT = 6;
+/** Price of each plot by id (must all be > 0). */
+export const FARM_PLOT_PRICES: readonly number[] = [40, 60, 90, 130, 180, 250];
+
+/** Growth phases of one crop: "sown" = planted, waiting for water; the rest grow after watering. */
+export type FarmCropPhase = "sown" | "seed" | "sprout" | "mature" | "ripe";
+
+/** Seconds of each growth segment after watering: seed → sprout → mature → ripe. */
+export const FARM_GROWTH_SECONDS = { seed: 5, sprout: 5, mature: 12 } as const;
+
+/** Player-facing phase names (Vietnamese). */
+export const FARM_PHASE_LABELS: Record<FarmCropPhase, string> = {
+  sown: "Đã gieo, chờ tưới",
+  seed: "Hạt",
+  sprout: "Cây non",
+  mature: "Trưởng thành",
+  ripe: "Chín, thu hoạch được",
+};
+
+/** Pots: level 1..3. Higher levels grow the same crop faster (duration multiplier, index = level - 1). */
+export const FARM_POT_MAX_LEVEL = 3;
+export const FARM_POT_GROWTH_FACTOR: readonly number[] = [1, 0.8, 0.6];
+
+/** Growth duration multiplier of a pot level (unknown levels fall back to 1). */
+export const farmPotFactor = (level: number): number =>
+  Number.isInteger(level) && level >= 1 && level <= FARM_POT_MAX_LEVEL ? FARM_POT_GROWTH_FACTOR[level - 1] : 1;
+
+/**
+ * P(success) of upgrading a pot TO the given level (2 or 3). Each attempt spends 1 pest of the pot's
+ * crop; a failed attempt only loses that pest, the pot never drops a level.
+ */
+export const FARM_POT_UPGRADE_CHANCE: Readonly<Record<number, number>> = { 2: 0.65, 3: 0.35 };
+
+/** P(success) of upgrading to `toLevel` (undefined = no such upgrade step). */
+export const farmPotUpgradeChance = (toLevel: number): number | undefined =>
+  Number.isInteger(toLevel) ? FARM_POT_UPGRADE_CHANCE[toLevel] : undefined;
+
+/** After a pest is caught, the plot grows no new pest for this long (seconds). */
+export const FARM_PEST_RESPAWN_SECONDS = 4;
+
+/** Seconds of one growing phase with a pot's speed factor (progress bars use this on both sides). */
+export const farmPhaseSeconds = (phase: FarmCropPhase, potLevel: number): number =>
+  (phase === "seed" ? FARM_GROWTH_SECONDS.seed : phase === "sprout" ? FARM_GROWTH_SECONDS.sprout : FARM_GROWTH_SECONDS.mature) *
+  farmPotFactor(potLevel);
+
+// ---------------------------------------------------------------- Birds
+
+/** The farm bird: catches pests into the shared storage, higher levels catch faster. */
+export interface FarmBirdDef {
+  /** 1..3, bought in order. */
+  level: number;
+  name: string;
+  /** Price of this level at the farm shop (must be > 0). */
+  price: number;
+  /** Seconds between two catches; higher levels catch faster. */
+  catchSeconds: number;
+}
+
+export const FARM_BIRDS: readonly FarmBirdDef[] = [
+  { level: 1, name: "Chim sẻ", price: 200, catchSeconds: 12 },
+  { level: 2, name: "Chim sáo", price: 450, catchSeconds: 8 },
+  { level: 3, name: "Chim ưng", price: 900, catchSeconds: 5 },
+];
+
+export const FARM_BIRD_MAX_LEVEL = FARM_BIRDS.length;
+
+export const getFarmBird = (level: number): FarmBirdDef | undefined => FARM_BIRDS.find((b) => b.level === level);
+
+// ---------------------------------------------------------------- Workers
+
+/** What a hired worker does; each worker is assigned exactly one task. */
+export type FarmWorkerTask = "till" | "sow" | "water" | "harvest";
+
+/** Task order (also the stable tie-break when several workers act at the same time). */
+export const FARM_WORKER_TASKS: readonly FarmWorkerTask[] = ["till", "sow", "water", "harvest"];
+
+/** Player-facing task names (Vietnamese). */
+export const FARM_WORKER_TASK_LABELS: Record<FarmWorkerTask, string> = {
+  till: "Sới đất",
+  sow: "Gieo hạt",
+  water: "Tưới nước",
+  harvest: "Thu hoạch",
+};
+
+/** Hiring one worker (host-only transaction). */
+export const FARM_WORKER_HIRE_PRICE = 150;
+/** Seconds between two acts of the same worker. */
+export const FARM_WORKER_ACT_SECONDS = 6;
+
+/** At most this many seeds per purchase (payload cap). */
+export const FARM_SEED_BUY_MAX = 20;
+
+/** At most this many simulated events per advanceFarm call, so catch-up stays bounded. */
+export const FARM_MAX_EVENTS_PER_TICK = 500;
+
+// ---------------------------------------------------------------- Save shapes
+
+/** The pot standing on a plot: which crop it grows and its level. */
+export interface FarmPotSave {
+  /** Crop id (see FARM_CROPS): sowing always uses this crop's seeds. */
+  species: string;
+  /** 1..FARM_POT_MAX_LEVEL. */
+  level: number;
+}
+
+/** A crop growing on a plot. Deadlines are absolute unix ms. */
+export interface FarmCropSave {
+  /** Crop id (see FARM_CROPS). */
+  species: string;
+  /** "sown" waits for watering; the other phases advance through absolute deadlines. */
+  phase: FarmCropPhase;
+  /** When this phase ends (unix ms; 0 while "sown"). */
+  phaseEndsAt: number;
+}
+
+export interface FarmPlotSave {
+  /** Plot index 0..FARM_PLOT_COUNT-1 (stable: prices and the UI are ordered by it). */
+  id: number;
+  /** false until the host buys the plot at the farm shop. */
+  owned: boolean;
+  /** Set by tilling, cleared by harvesting (the plot keeps its pot). */
+  tilled: boolean;
+  pot: FarmPotSave | null;
+  crop: FarmCropSave | null;
+  /** true while a pest sits on the crop (it only appears during the "mature" phase). */
+  pest: boolean;
+  /** unix ms before which no new pest may appear on this plot (cooldown after a catch). */
+  pestCooldownUntil: number;
+}
+
+/** One hired worker: a task (the sower also picks its crop) and its next act deadline. */
+export interface FarmWorkerSave {
+  task: FarmWorkerTask;
+  /** Sow workers: crop id they plant (see FARM_CROPS); other tasks have none. */
+  species?: string;
+  /** Next act deadline (absolute unix ms). */
+  nextActAt: number;
+}
+
+/** Warehouse counts, all keyed by crop id. */
+export interface FarmStorageSave {
+  /** Harvested vegetables waiting to be sold. */
+  vegetables: Record<string, number>;
+  /** Seeds ready to sow. */
+  seeds: Record<string, number>;
+  /** Caught pests, spent on pot upgrades. */
+  pests: Record<string, number>;
+}
+
+/** The whole garden, saved per host with their shop. All timestamps are absolute unix ms. */
+export interface FarmSave {
+  plots: FarmPlotSave[];
+  storage: FarmStorageSave;
+  workers: FarmWorkerSave[];
+  /** Bird level 0 (none) .. FARM_BIRD_MAX_LEVEL. */
+  birdLevel: number;
+  /** Next bird catch deadline (absolute unix ms). */
+  birdNextAt: number;
+  /** The garden's simulated time is processed up to here (see advanceFarm). */
+  processedAt: number;
+}
+
+/** A fresh garden: every plot unbought, empty storage, no workers, no bird. */
+export function emptyFarmSave(now = 0): FarmSave {
+  return {
+    plots: Array.from({ length: FARM_PLOT_COUNT }, (_, id) => ({
+      id,
+      owned: false,
+      tilled: false,
+      pot: null,
+      crop: null,
+      pest: false,
+      pestCooldownUntil: 0,
+    })),
+    storage: { vegetables: {}, seeds: {}, pests: {} },
+    workers: [],
+    birdLevel: 0,
+    birdNextAt: 0,
+    processedAt: now,
+  };
+}
+
+/** The plot with this id (undefined = out of range). */
+export const farmPlotAt = (save: FarmSave, id: number): FarmPlotSave | undefined =>
+  save.plots.find((p) => p.id === id);
+
+// ---------------------------------------------------------------- Actions (client -> server)
+
+/**
+ * One farm action (see Messages.FarmAction). Transactions (buying, hiring, selling, pot upgrades) are
+ * host-only; tending (till / sow / water / harvest / catch_pest) is open to every player in the garden.
+ * Sowing doesn't pick a crop: the plot's pot decides what grows there.
+ */
+export type FarmAction =
+  | { action: "buy_plot"; plot: number }
+  | { action: "buy_pot"; plot: number; species: string }
+  | { action: "buy_seed"; species: string; count: number }
+  | { action: "till"; plot: number }
+  | { action: "sow"; plot: number }
+  | { action: "water"; plot: number }
+  | { action: "harvest"; plot: number }
+  | { action: "catch_pest"; plot: number }
+  | { action: "upgrade_pot"; plot: number }
+  | { action: "hire_worker"; task: FarmWorkerTask; species?: string }
+  | { action: "buy_bird" }
+  | { action: "sell"; species: string; count: number };
+
+/** Narrow an untrusted payload to a valid FarmAction (ids / tasks / counts checked against the catalog). */
+export function parseFarmAction(payload: unknown): FarmAction | undefined {
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const p = payload as Record<string, unknown>;
+  const validPlot = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0 && v < FARM_PLOT_COUNT;
+  const validCrop = (v: unknown): v is string => typeof v === "string" && !!getFarmCrop(v);
+  const validBuyCount = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= FARM_SEED_BUY_MAX;
+  switch (p.action) {
+    case "buy_plot":
+      return validPlot(p.plot) ? { action: "buy_plot", plot: p.plot } : undefined;
+    case "buy_pot":
+      return validPlot(p.plot) && validCrop(p.species)
+        ? { action: "buy_pot", plot: p.plot, species: p.species }
+        : undefined;
+    case "buy_seed":
+      return validCrop(p.species) && validBuyCount(p.count)
+        ? { action: "buy_seed", species: p.species, count: p.count }
+        : undefined;
+    case "till":
+    case "sow":
+    case "water":
+    case "harvest":
+    case "catch_pest":
+    case "upgrade_pot":
+      return validPlot(p.plot) ? { action: p.action, plot: p.plot } : undefined;
+    case "hire_worker": {
+      const task = FARM_WORKER_TASKS.find((t) => t === p.task);
+      if (!task) return undefined;
+      // Sow workers plant one chosen crop; the other tasks don't take one.
+      if (task === "sow") return validCrop(p.species) ? { action: "hire_worker", task, species: p.species } : undefined;
+      return { action: "hire_worker", task };
+    }
+    case "buy_bird":
+      return { action: "buy_bird" };
+    case "sell":
+      return validCrop(p.species) && Number.isInteger(p.count) && (p.count as number) >= 1
+        ? { action: "sell", species: p.species, count: p.count as number }
+        : undefined;
+    default:
+      return undefined;
+  }
+}

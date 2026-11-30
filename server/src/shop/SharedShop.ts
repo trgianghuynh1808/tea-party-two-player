@@ -5,6 +5,7 @@ import {
   buildRefund,
   areaOf,
   cellsForTool,
+  emptyFarmSave,
   getBuildTile,
   isBlocking,
   normalizeTileRotation,
@@ -22,10 +23,13 @@ import {
   encodeCaught,
   getFish,
   parseCaught,
+  type FarmAction,
+  type FarmSave,
   type PlacedDecoration,
   type ShopSave,
 } from "@boba/shared";
 import { loadShop, saveShop, upsertUser } from "../persistence/ShopStore.js";
+import { advanceFarm, applyFarmAction, type FarmActionResult } from "./Farm.js";
 
 /** Wait this long after the last change before writing the save (batches rapid edits). */
 const SAVE_DEBOUNCE_MS = 1000;
@@ -74,7 +78,12 @@ export type ShopEvent =
   /** Prop facings changed: [tileKey, rotation] pairs, null = no prop on the key anymore. */
   | { type: "tileRotations"; changes: [string, number | null][] }
   /** The caught-species log changed (see encodeCaught / parseCaught). */
-  | { type: "caught"; log: string };
+  | { type: "caught"; log: string }
+  /**
+   * The garden changed (catch-up, an action or a sparse tick). `farm` is the shop's live save: read it
+   * synchronously (the next tick may mutate it further).
+   */
+  | { type: "farm"; farm: FarmSave };
 
 /**
  * One player's shop (money + furniture), shared by every room that uses it: the room the player
@@ -88,6 +97,11 @@ export class SharedShop {
   rodLevel = 1;
   /** Caught-species log ("sổ cá"): species id -> times landed (see encodeCaught / parseCaught), saved with the shop. */
   caught: Record<string, number> = {};
+  /**
+   * The vegetable garden (see shared/src/farm.ts), saved with the shop. Open rooms advance it sparsely
+   * with tickFarm and mirror it from "farm" events; actions go through runFarmAction.
+   */
+  farm: FarmSave = emptyFarmSave();
   readonly pieces: Piece[] = [];
   /** Yard buildings: tileKey -> tile kind. */
   readonly tiles = new Map<string, string>();
@@ -172,6 +186,43 @@ export class SharedShop {
     this.caught[id] = (this.caught[id] ?? 0) + 1;
     this.emit({ type: "caught", log: encodeCaught(this.caught) });
     this.scheduleSave();
+  }
+
+  /**
+   * Validate and apply one garden action (see applyFarmAction). The garden is advanced to now first
+   * (catch-up), then the wallet and the garden change together as one save; a refused action changes
+   * nothing. Returns the action's result: ok carries the new wallet and an optional player-facing
+   * message, a failure carries the reason.
+   */
+  runFarmAction(action: FarmAction, isHost: boolean): FarmActionResult {
+    this.tickFarm();
+    const result = applyFarmAction(this.farm, action, Date.now(), { money: this.money, isHost });
+    if (!result.ok) return result;
+    if (result.money !== this.money) {
+      this.money = result.money;
+      this.emit({ type: "money", money: this.money });
+    }
+    this.emit({ type: "farm", farm: this.farm });
+    this.scheduleSave();
+    return result;
+  }
+
+  /**
+   * Advance the garden to `now`: offline catch-up and the sparse tick open rooms run. Two rooms
+   * ticking the same shop never double the garden's progress: they share this one instance, and
+   * advanceFarm never re-processes a span (the processedAt marker only ever moves forward).
+   */
+  tickFarm(now: number = Date.now()): void {
+    const before = this.farmFingerprint();
+    advanceFarm(this.farm, now);
+    if (this.farmFingerprint() === before) return;
+    this.emit({ type: "farm", farm: this.farm });
+    this.scheduleSave();
+  }
+
+  /** The garden minus its processed marker: two equal fingerprints mean nothing observable changed. */
+  private farmFingerprint(): string {
+    return JSON.stringify({ ...this.farm, processedAt: undefined });
   }
 
   /**
@@ -438,7 +489,7 @@ export class SharedShop {
     return undefined;
   }
 
-  /** Current money + furniture, in the save format (e.g. for a backup). */
+  /** Current money + furniture + garden, in the save format (e.g. for a backup). */
   snapshot(): ShopSave {
     return {
       version: 1,
@@ -448,6 +499,7 @@ export class SharedShop {
       tiles: Object.fromEntries(this.tiles),
       tileRotations: Object.fromEntries(this.tileRotations),
       caught: { ...this.caught },
+      farm: this.farm,
     };
   }
 
@@ -467,6 +519,7 @@ export class SharedShop {
     this.emit({ type: "tiles", changes: [...removedTiles, ...this.tiles] });
     this.emit({ type: "tileRotations", changes: [...removedRotations, ...this.tileRotations] });
     this.emit({ type: "money", money: this.money });
+    this.emit({ type: "farm", farm: this.farm });
     this.scheduleSave();
     await this.flush();
     return dropped;
@@ -505,14 +558,18 @@ export class SharedShop {
     const save = await loadShop(this.shopId);
     if (!save) return;
     this.apply(save);
+    // The garden kept growing while nobody was around: catch it up as the shop opens.
+    this.tickFarm();
     console.log(`[SharedShop] restored ${this.shopId}: $${this.money}, ${this.pieces.length} decorations`);
   }
 
-  /** Load a save's money + rod + furniture into memory (pieces must be empty). Returns how many pieces were dropped. */
+  /** Load a save's money + rod + furniture + garden into memory (pieces must be empty). Returns how many pieces were dropped. */
   private apply(save: ShopSave): number {
     this.money = save.money;
     // Old saves have no rod level: the starting rod (level 1).
     this.rodLevel = save.rodLevel ?? 1;
+    // Old saves have no garden: starts empty (parseShopSave already rebuilt and filtered it).
+    this.farm = save.farm ?? emptyFarmSave();
     for (const [key, kind] of Object.entries(save.tiles ?? {})) this.tiles.set(key, kind);
     // Old saves have no facings: props keep facing front (rotation 0).
     for (const [key, rot] of Object.entries(save.tileRotations ?? {})) {
