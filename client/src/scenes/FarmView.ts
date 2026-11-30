@@ -15,18 +15,24 @@ import {
   type FarmCropPhase,
 } from "@boba/shared";
 import type { BobaShopState, FarmPlot } from "@boba/shared/schema";
-import { farmArtKey } from "./farmArt";
+import { FARM_SOIL_TILLED_KEY, farmArtKey, farmPotArtKey } from "./farmArt";
 
 const GROUND_DEPTH = -1000;
 const SOIL_DEPTH = -960;
 /** Labels, plants and marks lie flat on the ground: players always draw on top of them. */
 const TAG_DEPTH = -940;
+/** Pot / plant art sits just under the tags (and above the soil) so a tall crop never hides the state label. */
+const PLANT_DEPTH = TAG_DEPTH - 0.5;
 
 /** One plot's soil patch: 3 columns × 2 rows, with room to walk between them. */
 const PLOT_W = 160;
 const PLOT_H = 110;
 /** The pot / plant sprite stands on this row, above the phase bar. */
 const PLANT_BASE_Y = 20;
+/** Uniform zoom of the pot / plant art (and the legacy emoji) on the map, anchored at the pot base. */
+const PLANT_SCALE = 1.25;
+/** Legacy emoji centre, scaled from the pot base like the sprite. */
+const PLANT_EMOJI_Y = PLANT_BASE_Y - (PLANT_BASE_Y + 2) * PLANT_SCALE;
 const plotSpot = (i: number) => ({
   x: FARM.x + 250 + (i % 3) * 220,
   y: 210 + Math.floor(i / 3) * 170,
@@ -40,6 +46,8 @@ const CROP_EMOJI: Record<string, string> = { lettuce: "🥬", carrot: "🥕" };
 interface PlotView {
   frame: Phaser.GameObjects.Rectangle;
   soil: Phaser.GameObjects.Rectangle;
+  /** Repeating tilled-soil tile over the soil, only shown for owned tilled / planted plots. */
+  soilTile?: Phaser.GameObjects.TileSprite;
   /** "Ô N" in the top-left corner. */
   tag: Phaser.GameObjects.Text;
   /** Phase / price / "cần tưới" in the top-right corner. */
@@ -99,18 +107,13 @@ export class FarmView {
     const now = Date.now();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.renderPlot(i, farm.plots[i], now);
 
-    // The automation line: one slot per task (the sower also says which crop it plants).
+    // The automation line: one slot per task.
     for (let slot = 0; slot < this.workerTags.length; slot++) {
       const task = FARM_WORKER_TASKS[slot];
       const worker = farm.workers.find((w) => w.task === task);
       const tag = this.workerTags[slot];
       tag.setAlpha(worker ? 1 : 0.45);
-      if (worker) {
-        const crop = task === "sow" ? getFarmCrop(worker.species)?.name : undefined;
-        tag.setText(`👷 ${FARM_WORKER_TASK_LABELS[task]}${crop ? ` (${crop})` : ""}`);
-      } else {
-        tag.setText(`👤 ${FARM_WORKER_TASK_LABELS[task]}: chưa thuê`);
-      }
+      tag.setText(worker ? `👷 ${FARM_WORKER_TASK_LABELS[task]}` : `👤 ${FARM_WORKER_TASK_LABELS[task]}: chưa thuê`);
     }
     const bird = getFarmBird(farm.birdLevel);
     this.birdTag.setAlpha(bird ? 1 : 0.45).setText(bird ? `🐦 ${bird.name} · bắt mỗi ${bird.catchSeconds}s` : "🐦 Chưa có chim");
@@ -124,6 +127,7 @@ export class FarmView {
     for (const v of this.plots) {
       v.frame.destroy();
       v.soil.destroy();
+      v.soilTile?.destroy();
       v.tag.destroy();
       v.state.destroy();
       v.potTag.destroy();
@@ -196,6 +200,19 @@ export class FarmView {
     };
     const frame = add(this.scene.add.rectangle(at.x, at.y, PLOT_W, PLOT_H).setStrokeStyle(3, 0x3d2c29).setDepth(SOIL_DEPTH));
     const soil = add(this.scene.add.rectangle(at.x, at.y, PLOT_W - 6, PLOT_H - 6, 0x9c7457).setDepth(SOIL_DEPTH));
+    // The tilled-soil tile, repeated over the inner area with one uniform scale on both axes so
+    // the furrows stay crisp. The flat soil colour above stays as the fallback / other states.
+    let soilTile: Phaser.GameObjects.TileSprite | undefined;
+    if (this.scene.textures.exists(FARM_SOIL_TILLED_KEY)) {
+      this.scene.textures.get(FARM_SOIL_TILLED_KEY).setFilter(Phaser.Textures.FilterMode.NEAREST);
+      soilTile = add(
+        this.scene.add
+          .tileSprite(at.x, at.y, PLOT_W - 6, PLOT_H - 6, FARM_SOIL_TILLED_KEY)
+          .setTileScale(2, 2)
+          .setVisible(false)
+          .setDepth(SOIL_DEPTH),
+      );
+    }
     const tag = add(
       this.scene.add
         .text(at.x - PLOT_W / 2 + 8, at.y - PLOT_H / 2 + 6, `Ô ${i + 1}`, {
@@ -232,10 +249,11 @@ export class FarmView {
       this.scene.add
         .image(at.x, at.y + PLANT_BASE_Y, "__DEFAULT")
         .setOrigin(0.5, 1)
+        .setScale(PLANT_SCALE)
         .setVisible(false)
-        .setDepth(TAG_DEPTH),
+        .setDepth(PLANT_DEPTH),
     );
-    const plant = add(this.scene.add.text(at.x, at.y - 2, "", { fontSize: "24px" }).setOrigin(0.5).setDepth(TAG_DEPTH));
+    const plant = add(this.scene.add.text(at.x, at.y + PLANT_EMOJI_Y, "", { fontSize: "24px" }).setOrigin(0.5).setDepth(PLANT_DEPTH));
     const pest = add(this.scene.add.text(at.x, at.y - 38, "🐛", { fontSize: "16px" }).setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
     const barBg = add(this.scene.add.rectangle(at.x - (PLOT_W - 20) / 2, at.y + 30, PLOT_W - 20, 7, 0xf1e6d6).setOrigin(0, 0.5).setDepth(TAG_DEPTH));
     const bar = add(this.scene.add.rectangle(at.x - (PLOT_W - 20) / 2, at.y + 30, 0, 7, 0x2a9d8f).setOrigin(0, 0.5).setDepth(TAG_DEPTH));
@@ -245,13 +263,13 @@ export class FarmView {
         .setOrigin(1, 0.5)
         .setDepth(TAG_DEPTH),
     );
-    return { frame, soil, tag, state, potTag, plantImage, plant, pest, barBg, bar, left };
+    return { frame, soil, soilTile, tag, state, potTag, plantImage, plant, pest, barBg, bar, left };
   }
 
   private renderPlot(i: number, plot: FarmPlot | undefined, now: number) {
     const v = this.plots[i];
     if (!plot) {
-      for (const obj of [v.soil, v.state, v.potTag, v.plantImage, v.plant, v.pest, v.barBg, v.bar, v.left]) obj.setVisible(false);
+      for (const obj of [v.soil, v.soilTile, v.state, v.potTag, v.plantImage, v.plant, v.pest, v.barBg, v.bar, v.left]) obj?.setVisible(false);
       v.frame.setVisible(false);
       v.tag.setVisible(false);
       return;
@@ -268,35 +286,37 @@ export class FarmView {
     else if (plot.cropSpecies) v.soil.setFillStyle(0x6d4c41, 1);
     else if (plot.tilled) v.soil.setFillStyle(0x7d5641, 1);
     else v.soil.setFillStyle(0x9c7457, 1);
+    v.soilTile?.setVisible(plot.owned && (plot.tilled || !!plot.cropSpecies));
     v.frame.setStrokeStyle(3, plot.owned ? 0x3d2c29 : 0x8a7a76, plot.owned ? 1 : 0.5);
 
-    // The pot (or the hint that the plot needs one before sowing).
-    if (plot.potSpecies) {
-      const potCrop = getFarmCrop(plot.potSpecies);
-      v.potTag.setVisible(true).setText(`🪴 ${potCrop?.name ?? plot.potSpecies} ${ROMAN[Math.min(Math.max(potLevel, 1), ROMAN.length) - 1]}`);
+    // The pot's level tag (a legacy pot also names the retired crop its marker unlocks).
+    if (potLevel > 0) {
+      const marker = plot.potSpecies ? getFarmCrop(plot.potSpecies)?.name ?? plot.potSpecies : "";
+      v.potTag.setVisible(true).setText(`🪴 Chậu ${ROMAN[Math.min(Math.max(potLevel, 1), ROMAN.length) - 1]}${marker ? ` (${marker})` : ""}`);
     } else {
       v.potTag.setVisible(plot.owned).setText("Chưa có chậu");
     }
 
-    // The pot / plant picture: the T64 species' sprite, bottom-anchored over the soil. No crop
-    // or "sown" (waiting for water) shows the empty pot, so harvesting returns the pot image.
-    // Legacy crops have no sprites and keep their emoji.
+    // The pot / plant picture, bottom-anchored over the soil: the growing crop's own sprite when
+    // it has one, else the shared pot in the level's colour with the crop's emoji on top (legacy
+    // species have no sprites). No crop or "sown" (waiting for water) shows the empty pot, so
+    // harvesting returns the pot image.
     const phase = (plot.cropPhase || "") as FarmCropPhase;
-    const artKey = plot.potSpecies
-      ? farmArtKey(plot.potSpecies, plot.cropSpecies && phase !== "sown" ? phase : "", potLevel)
-      : undefined;
-    if (artKey && this.scene.textures.exists(artKey)) {
+    const growing = !!plot.cropSpecies && phase !== "sown";
+    const cropKey = growing ? farmArtKey(plot.cropSpecies, phase, potLevel) : undefined;
+    const hasCropArt = !!cropKey && this.scene.textures.exists(cropKey);
+    const artKey = hasCropArt ? cropKey : potLevel > 0 ? farmPotArtKey(potLevel) : undefined;
+    if (artKey) {
       if (v.plantImage.texture.key !== artKey) v.plantImage.setTexture(artKey);
       v.plantImage.setVisible(true);
-      v.plant.setVisible(false);
     } else {
       v.plantImage.setVisible(false);
-      if (plot.cropSpecies && phase !== "sown") {
-        const emoji = phase === "ripe" ? CROP_EMOJI[plot.cropSpecies] ?? "🥗" : PHASE_PLANT[phase] ?? "";
-        v.plant.setVisible(true).setText(emoji || "•").setFontSize(phase === "seed" ? 14 : phase === "sprout" ? 18 : 24);
-      } else {
-        v.plant.setVisible(false);
-      }
+    }
+    if (growing && !hasCropArt) {
+      const emoji = phase === "ripe" ? CROP_EMOJI[plot.cropSpecies] ?? "🥗" : PHASE_PLANT[phase] ?? "";
+      v.plant.setVisible(true).setText(emoji || "•").setFontSize((phase === "seed" ? 14 : phase === "sprout" ? 18 : 24) * PLANT_SCALE);
+    } else {
+      v.plant.setVisible(false);
     }
 
     // Top-right state line.

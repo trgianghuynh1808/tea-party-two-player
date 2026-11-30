@@ -1,5 +1,5 @@
 import type { Room } from "@colyseus/sdk";
-import { Messages } from "@boba/shared";
+import { Messages, type FarmToolAction } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 
 /** URL param that turns on the e2e test hook (`?test=1`). */
@@ -13,6 +13,7 @@ type StationLabelScene = {
   stationLabelTexts(): string[];
   pondRodInfo(sessionId: string): { visible: boolean; lineColor: number } | null;
   pondRenderInfo(sessionId: string): { hookY: number | null; fish: { id: string; x: number }[]; biteFx: number } | null;
+  farmToolInfo(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null;
 };
 
 /**
@@ -38,6 +39,9 @@ export type GameTestHook = {
    *  every fish's drawn x and how many bite effects have fired, so tests can assert smooth motion
    *  frame by frame. */
   pondRender(): { hookY: number | null; fish: { id: string; x: number }[]; biteFx: number } | null;
+  /** The garden tool a player (any session) is holding right now, from the sprite actually shown;
+   *  null while hidden, without a scene or for an unknown sessionId. */
+  farmTool(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null;
 };
 
 declare global {
@@ -61,5 +65,6 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     stationLabels: () => getShopScene()?.stationLabelTexts() ?? [],
     pondRod: () => getShopScene()?.pondRodInfo(room.sessionId) ?? null,
     pondRender: () => getShopScene()?.pondRenderInfo(room.sessionId) ?? null,
+    farmTool: (sessionId) => getShopScene()?.farmToolInfo(sessionId) ?? null,
   };
 }

@@ -62,6 +62,7 @@ import {
   defaultCharacterOf,
   getCharacter,
   isGender,
+  isFarmToolAction,
   normalizeRoomTitle,
   normalizeUsername,
   usernameKey,
@@ -727,7 +728,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       row.id = plot.id;
       row.owned = plot.owned;
       row.tilled = plot.tilled;
-      row.potSpecies = plot.pot?.species ?? "";
+      // potSpecies is only the legacy-compat marker now; the pot itself is potLevel > 0.
+      row.potSpecies = plot.pot?.legacySeedSpecies ?? "";
       row.potLevel = plot.pot?.level ?? 0;
       row.cropSpecies = plot.crop?.species ?? "";
       row.cropPhase = plot.crop?.phase ?? "";
@@ -743,7 +745,6 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     for (const worker of farm.workers) {
       const row = new FarmWorker();
       row.task = worker.task;
-      row.species = worker.species ?? "";
       row.nextActAt = worker.nextActAt;
       mirror.workers.push(row);
     }
@@ -1402,6 +1403,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     // The room's message channel doubles as the outcome line (e.g. pot upgrade success / failure text).
     if (result.ok) {
       if (result.message) client.send(ServerEvents.InteractFailed, { reason: result.message });
+      // A successful tending move briefly shows the matching tool on the doer for the whole room.
+      // sessionId comes from the server's client, never from the message payload.
+      if (isFarmToolAction(action.action)) {
+        this.broadcast(ServerEvents.FarmToolUsed, { sessionId: client.sessionId, action: action.action });
+      }
     } else {
       client.send(ServerEvents.InteractFailed, { reason: result.reason });
     }

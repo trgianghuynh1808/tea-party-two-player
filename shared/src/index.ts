@@ -183,6 +183,8 @@ export const ServerEvents = {
   JoinRequest: "join_request",
   /** Presence room -> the asker: outcome of their join request, payload JoinRequestResultEvent. */
   JoinRequestResult: "join_request_result",
+  /** Game room: a garden tending action succeeded, payload FarmToolUsedEvent. */
+  FarmToolUsed: "farm_tool_used",
 } as const;
 
 export interface DeliveredEvent {
@@ -231,6 +233,25 @@ export interface JoinRequestResultEvent {
   ok: boolean;
   /** Why it didn't work, e.g. "Phòng đã đủ người", "Chủ phòng đã từ chối lời xin vào phòng". */
   reason?: string;
+}
+
+/** The four garden tending actions that briefly show a tool in the doer's hand. */
+export type FarmToolAction = "till" | "sow" | "water" | "harvest";
+
+/** Those four actions as a list: hoe (till), shovel (sow), watering can (water), scythe (harvest). */
+export const FARM_TOOL_ACTIONS: readonly FarmToolAction[] = ["till", "sow", "water", "harvest"];
+
+/** True when a farm action's tag is one of the four tending moves that show a tool. */
+export function isFarmToolAction(action: string): action is FarmToolAction {
+  return FARM_TOOL_ACTIONS.includes(action as FarmToolAction);
+}
+
+/** ServerEvents.FarmToolUsed: a tending action (and only that) succeeded in the garden. */
+export interface FarmToolUsedEvent {
+  /** sessionId of the player who did the action (from the server's client, never the message). */
+  sessionId: string;
+  /** Which tool to show: hoe (till), shovel (sow), watering can (water), scythe (harvest). */
+  action: FarmToolAction;
 }
 
 export * from "./decor";
