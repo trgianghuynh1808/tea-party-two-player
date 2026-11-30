@@ -918,7 +918,13 @@ h1 {
 
 .farm-actions select:disabled {
   opacity: 0.55;
-  cursor: wait;
+  cursor: not-allowed;
+}
+
+/* Unavailable farm controls are disabled, not loading: show the forbidden cursor
+   instead of the shared .btn:disabled wait cursor. */
+.farm-panel .btn:disabled {
+  cursor: not-allowed;
 }
 
 /* Pot / seed buttons preview their sprite: the thumbnail is fixed-size and the label
