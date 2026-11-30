@@ -51,9 +51,9 @@ interface PlotView {
 
 /**
  * The garden's interior, a fixed 960×600 view next to the others: fenced grass with six soil plots
- * (pot, crop by phase, pest mark and a phase progress bar each), the shop counter and the warehouse
- * as labelled blocks, the automation line (hired workers + the bird) and the exit mat. Everything is
- * drawn from state.farm every frame — labelled placeholder art (task file: khối màu có nhãn).
+ * (pot, crop by phase, pest mark and a phase progress bar each), the vegetable stock counter, the
+ * automation line (hired workers + the bird) and the exit mat. Everything is drawn from state.farm
+ * every frame — labelled placeholder art (task file: khối màu có nhãn).
  */
 export class FarmView {
   private readonly plots: PlotView[] = [];
@@ -69,7 +69,7 @@ export class FarmView {
     private readonly room: Room<BobaShopState>,
   ) {
     this.drawGround();
-    this.drawStalls();
+    this.drawStockTag();
     this.drawExit();
     for (const task of FARM_WORKER_TASKS) {
       const tag = this.scene.add
@@ -150,30 +150,13 @@ export class FarmView {
     this.disposables.push(g);
   }
 
-  /** The shop counter and the warehouse: labelled blocks (all buying / selling happens in the panel). */
-  private drawStalls() {
-    const g = this.scene.add.graphics().setDepth(SOIL_DEPTH);
-    for (const [top, label, sub] of [
-      [73, "🛒 Cửa hàng vườn", "mua bằng bảng bên phải"],
-      [455, "🏚️ Nhà kho", "xem và bán rau trong bảng"],
-    ] as const) {
-      g.fillStyle(0x9c7457).fillRoundedRect(FARM.x + 715, top, 170, 74, 8);
-      g.lineStyle(3, 0x6d4c41).strokeRoundedRect(FARM.x + 715, top, 170, 74, 8);
-      const title = this.scene.add
-        .text(FARM.x + 800, top + 26, label, { fontFamily: "sans-serif", fontSize: "14px", fontStyle: "bold", color: "#fdf6ec" })
-        .setOrigin(0.5)
-        .setDepth(TAG_DEPTH);
-      const hint = this.scene.add
-        .text(FARM.x + 800, top + 48, sub, { fontFamily: "sans-serif", fontSize: "10px", color: "#f6efe6" })
-        .setOrigin(0.5)
-        .setDepth(TAG_DEPTH);
-      this.disposables.push(title, hint);
-    }
+  /** The vegetable stock counter (all buying / selling happens in the panel). */
+  private drawStockTag() {
     this.storeTag = this.scene.add
       .text(FARM.x + 800, 545, "Trống", { fontFamily: "sans-serif", fontSize: "11px", fontStyle: "bold", color: "#3d2c29", backgroundColor: "#fdf6eccc", padding: { x: 4, y: 2 } })
       .setOrigin(0.5)
       .setDepth(TAG_DEPTH);
-    this.disposables.push(g, this.storeTag);
+    this.disposables.push(this.storeTag);
   }
 
   /** The exit mat on the bottom-left (doorAt picks it up, same as every other interior). */
