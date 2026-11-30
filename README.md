@@ -160,18 +160,22 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   (sprout → seedling → young → grown). The shop's pot button and seed rows show the same pictures as thumbnails.
 - Lettuce and carrot are legacy crops: their pots are no longer sold, but an old garden keeps working — standing
   pots still grow (any seed fits them now) and can be tended, upgraded, harvested and sold. Lettuce seeds are
-  retired for good: the shop never sells them again, even with a lettuce marker pot; the leftover lettuce seeds
-  already in the shared store can still be sown from the picker (and the hired sower still uses them). Carrot
-  keeps the marker rule: its seeds stay buyable while the garden still holds a pot carrying that species'
+  retired for good: the shop never sells them again, even with a lettuce marker pot, and opening an old garden
+  drops any lettuce seeds still in its shared store (no refund), so neither a player nor the hired sower can sow
+  them. Plants already growing, harvested lettuce, pests, pots and the wallet stay untouched. Carrot keeps the
+  marker rule: its seeds stay buyable (and sowable) while the garden still holds a pot carrying that species'
   compatibility marker. The panel hides a legacy species once neither its marker pot nor any of its stock is
   left; legacy crops keep their emoji art over the shared pot (the sprite pack has no lettuce or carrot).
-- Pests appear while the plant is mature; catching one puts it in the shared warehouse. A pot upgrade spends one
-  caught pest — the planted crop's own kind first, else the first kind in store (65% / 35% for level 2 / 3) and
-  only loses that pest on a failed attempt — the pot never drops a level.
+- Pests appear while the plant is mature; catching one puts it in the shared warehouse. ⬆️ nâng chậu opens a
+  preview first: the picked plot, the current → next pot picture with their level labels (I → II …), the pest
+  and how many ("Nguyên liệu: 1 …"), "Tiền cần: $0" and the success rate. Nothing is spent until **Xác nhận**;
+  **Hủy** (or Esc, or leaving the garden) just closes it. An upgrade costs no money: it spends one caught pest —
+  the planted crop's own kind first, else the first kind in store (65% / 35% for level 2 / 3) and only loses that
+  pest on a failed attempt — the pot never drops a level.
 - The garden belongs to the host: the host buys plots / pots / seeds, hires workers, buys the bird and sells the
   harvest (money goes to the host's wallet). Both players may till, sow, water, harvest and catch pests.
 - The shop's **Nhân viên** section offers four slots — **Sới đất**, **Gieo hạt**, **Tưới nước**, **Thu hoạch** —
-  at $150 each, at most one worker per task (each button shows its task's name, on the map too). Every worker
+  at $150 each, at most one worker per task (each button shows its task's name). Every worker
   repeats its own task every 6s, even while nobody is in the garden. The sower never buys anything: each turn it
   takes the first species that still has a seed in the shared store (catalog order, nha đam first) and sows it
   into the first owned, tilled, free plot with a pot; out of seeds or plots it just waits for its next turn. A

@@ -654,6 +654,7 @@ export class ShopScene extends Phaser.Scene {
     const area = areaOf(local.container);
     if (area === this.area) return;
     this.area = area;
+    this.statusText.setVisible(area !== "farm");
     const cam = this.cameras.main;
     const box =
       area === "yard"
@@ -1263,7 +1264,7 @@ export class ShopScene extends Phaser.Scene {
       if (this.lastActionKey === "farm") return;
       this.lastActionKey = "farm";
       this.touch?.setAction("🥕");
-      this.actionHint.setText("🥕 Chăm cây bằng bảng bên phải").setColor("#2a9d8f").setVisible(!this.touch);
+      this.actionHint.setVisible(false);
       return;
     }
 

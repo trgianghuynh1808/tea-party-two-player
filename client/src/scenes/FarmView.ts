@@ -5,13 +5,9 @@ import {
   FARM_EXIT_ZONE,
   FARM_PLOT_COUNT,
   FARM_PLOT_PRICES,
-  FARM_WORKER_TASKS,
-  FARM_WORKER_TASK_LABELS,
   FARM_CROPS,
   FARM_PHASE_LABELS,
   farmPhaseSeconds,
-  getFarmBird,
-  getFarmCrop,
   type FarmCropPhase,
 } from "@boba/shared";
 import type { BobaShopState, FarmPlot } from "@boba/shared/schema";
@@ -27,12 +23,23 @@ const PLANT_DEPTH = TAG_DEPTH - 0.5;
 /** One plot's soil patch: 3 columns × 2 rows, with room to walk between them. */
 const PLOT_W = 160;
 const PLOT_H = 110;
-/** The pot / plant sprite stands on this row, above the phase bar. */
+/** The pot / plant sprite stands on this row. */
 const PLANT_BASE_Y = 20;
 /** Uniform zoom of the pot / plant art (and the legacy emoji) on the map, anchored at the pot base. */
-const PLANT_SCALE = 1.25;
+const PLANT_SCALE = 1.5;
 /** Legacy emoji centre, scaled from the pot base like the sprite. */
 const PLANT_EMOJI_Y = PLANT_BASE_Y - (PLANT_BASE_Y + 2) * PLANT_SCALE;
+/**
+ * Plot labels live in the gap just under each plot's bottom border (inside the 60 px row gap):
+ * row 1 = "Ô N" + state/price, row 2 = pot name + pest mark, row 3 = phase bar + countdown.
+ */
+const LABEL_ROW1_Y = PLOT_H / 2 + 9;
+const LABEL_ROW2_Y = PLOT_H / 2 + 23;
+const LABEL_ROW3_Y = PLOT_H / 2 + 37;
+/** Progress bar width, leaving the countdown text its own room on the right, inside the plot width. */
+const BAR_W = PLOT_W - 64;
+/** Bar's left edge, relative to the plot centre. */
+const BAR_X = -PLOT_W / 2 + 4;
 const plotSpot = (i: number) => ({
   x: FARM.x + 250 + (i % 3) * 220,
   y: 210 + Math.floor(i / 3) * 170,
@@ -64,15 +71,12 @@ interface PlotView {
 
 /**
  * The garden's interior, a fixed 960×600 view next to the others: fenced grass with six soil plots
- * (pot, crop by phase, pest mark and a phase progress bar each), the vegetable stock counter, the
- * automation line (hired workers + the bird) and the exit mat. Everything is drawn from state.farm
- * every frame — labelled placeholder art (task file: khối màu có nhãn).
+ * (pot, crop by phase, pest mark and a phase progress bar each), the vegetable stock counter and the
+ * exit mat. Everything is drawn from state.farm every frame — labelled placeholder art (task file:
+ * khối màu có nhãn).
  */
 export class FarmView {
   private readonly plots: PlotView[] = [];
-  /** One slot per worker task, in task order. */
-  private readonly workerTags: Phaser.GameObjects.Text[] = [];
-  private birdTag!: Phaser.GameObjects.Text;
   private storeTag!: Phaser.GameObjects.Text;
   private readonly disposables: Phaser.GameObjects.GameObject[] = [];
   private time = 0;
@@ -84,19 +88,6 @@ export class FarmView {
     this.drawGround();
     this.drawStockTag();
     this.drawExit();
-    for (const task of FARM_WORKER_TASKS) {
-      const tag = this.scene.add
-        .text(FARM.x + 36 + this.workerTags.length * 150, 36, "", { fontFamily: "sans-serif", fontSize: "11px", color: "#3d2c29" })
-        .setOrigin(0, 0.5)
-        .setDepth(TAG_DEPTH);
-      this.workerTags.push(tag);
-      this.disposables.push(tag);
-    }
-    this.birdTag = this.scene.add
-      .text(FARM.x + 648, 36, "", { fontFamily: "sans-serif", fontSize: "11px", color: "#3d2c29" })
-      .setOrigin(0, 0.5)
-      .setDepth(TAG_DEPTH);
-    this.disposables.push(this.birdTag);
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.plots.push(this.createPlotView(i));
   }
 
@@ -106,17 +97,6 @@ export class FarmView {
     const farm = this.room.state.farm;
     const now = Date.now();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.renderPlot(i, farm.plots[i], now);
-
-    // The automation line: one slot per task.
-    for (let slot = 0; slot < this.workerTags.length; slot++) {
-      const task = FARM_WORKER_TASKS[slot];
-      const worker = farm.workers.find((w) => w.task === task);
-      const tag = this.workerTags[slot];
-      tag.setAlpha(worker ? 1 : 0.45);
-      tag.setText(worker ? `👷 ${FARM_WORKER_TASK_LABELS[task]}` : `👤 ${FARM_WORKER_TASK_LABELS[task]}: chưa thuê`);
-    }
-    const bird = getFarmBird(farm.birdLevel);
-    this.birdTag.setAlpha(bird ? 1 : 0.45).setText(bird ? `🐦 ${bird.name} · bắt mỗi ${bird.catchSeconds}s` : "🐦 Chưa có chim");
 
     const stock = FARM_CROPS.map((c) => `${CROP_EMOJI[c.id] ?? "🥗"} ${farm.vegetables.get(c.id) ?? 0}`).join(" · ");
     this.storeTag.setText(stock || "Trống");
@@ -215,33 +195,33 @@ export class FarmView {
     }
     const tag = add(
       this.scene.add
-        .text(at.x - PLOT_W / 2 + 8, at.y - PLOT_H / 2 + 6, `Ô ${i + 1}`, {
+        .text(at.x - PLOT_W / 2 + 2, at.y + LABEL_ROW1_Y, `Ô ${i + 1}`, {
           fontFamily: "sans-serif",
-          fontSize: "12px",
+          fontSize: "11px",
           fontStyle: "bold",
           color: "#3d2c29",
           backgroundColor: "#fdf6eccc",
           padding: { x: 3, y: 1 },
         })
-        .setOrigin(0, 0)
+        .setOrigin(0, 0.5)
         .setDepth(TAG_DEPTH),
     );
     const state = add(
       this.scene.add
-        .text(at.x + PLOT_W / 2 - 8, at.y - PLOT_H / 2 + 6, "", {
+        .text(at.x + PLOT_W / 2 - 2, at.y + LABEL_ROW1_Y, "", {
           fontFamily: "sans-serif",
-          fontSize: "11px",
+          fontSize: "10px",
           color: "#3d2c29",
           backgroundColor: "#fdf6eccc",
           padding: { x: 3, y: 1 },
         })
-        .setOrigin(1, 0)
+        .setOrigin(1, 0.5)
         .setDepth(TAG_DEPTH),
     );
     const potTag = add(
       this.scene.add
-        .text(at.x - PLOT_W / 2 + 8, at.y + PLOT_H / 2 - 8, "", { fontFamily: "sans-serif", fontSize: "11px", color: "#fdf6ec", backgroundColor: "#3d2c29cc", padding: { x: 3, y: 1 } })
-        .setOrigin(0, 1)
+        .text(at.x - PLOT_W / 2 + 2, at.y + LABEL_ROW2_Y, "", { fontFamily: "sans-serif", fontSize: "10px", color: "#fdf6ec", backgroundColor: "#3d2c29cc", padding: { x: 3, y: 1 } })
+        .setOrigin(0, 0.5)
         .setDepth(TAG_DEPTH),
     );
     // One reused image per plot: the pot / plant sprite, bottom-anchored (pot base on PLANT_BASE_Y).
@@ -254,12 +234,12 @@ export class FarmView {
         .setDepth(PLANT_DEPTH),
     );
     const plant = add(this.scene.add.text(at.x, at.y + PLANT_EMOJI_Y, "", { fontSize: "24px" }).setOrigin(0.5).setDepth(PLANT_DEPTH));
-    const pest = add(this.scene.add.text(at.x, at.y - 38, "🐛", { fontSize: "16px" }).setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
-    const barBg = add(this.scene.add.rectangle(at.x - (PLOT_W - 20) / 2, at.y + 30, PLOT_W - 20, 7, 0xf1e6d6).setOrigin(0, 0.5).setDepth(TAG_DEPTH));
-    const bar = add(this.scene.add.rectangle(at.x - (PLOT_W - 20) / 2, at.y + 30, 0, 7, 0x2a9d8f).setOrigin(0, 0.5).setDepth(TAG_DEPTH));
+    const pest = add(this.scene.add.text(at.x + PLOT_W / 2 - 2, at.y + LABEL_ROW2_Y, "🐛", { fontSize: "12px" }).setOrigin(1, 0.5).setDepth(TAG_DEPTH).setVisible(false));
+    const barBg = add(this.scene.add.rectangle(at.x + BAR_X, at.y + LABEL_ROW3_Y, BAR_W, 6, 0xf1e6d6).setOrigin(0, 0.5).setDepth(TAG_DEPTH));
+    const bar = add(this.scene.add.rectangle(at.x + BAR_X, at.y + LABEL_ROW3_Y, 0, 6, 0x2a9d8f).setOrigin(0, 0.5).setDepth(TAG_DEPTH));
     const left = add(
       this.scene.add
-        .text(at.x + PLOT_W / 2 - 8, at.y + 30, "", { fontFamily: "sans-serif", fontSize: "11px", color: "#3d2c29", backgroundColor: "#fdf6eccc", padding: { x: 3, y: 1 } })
+        .text(at.x + PLOT_W / 2 - 2, at.y + LABEL_ROW3_Y, "", { fontFamily: "sans-serif", fontSize: "10px", color: "#3d2c29", backgroundColor: "#fdf6eccc", padding: { x: 3, y: 1 } })
         .setOrigin(1, 0.5)
         .setDepth(TAG_DEPTH),
     );
@@ -289,10 +269,9 @@ export class FarmView {
     v.soilTile?.setVisible(plot.owned && (plot.tilled || !!plot.cropSpecies));
     v.frame.setStrokeStyle(3, plot.owned ? 0x3d2c29 : 0x8a7a76, plot.owned ? 1 : 0.5);
 
-    // The pot's level tag (a legacy pot also names the retired crop its marker unlocks).
+    // The pot's level tag.
     if (potLevel > 0) {
-      const marker = plot.potSpecies ? getFarmCrop(plot.potSpecies)?.name ?? plot.potSpecies : "";
-      v.potTag.setVisible(true).setText(`🪴 Chậu ${ROMAN[Math.min(Math.max(potLevel, 1), ROMAN.length) - 1]}${marker ? ` (${marker})` : ""}`);
+      v.potTag.setVisible(true).setText(`🪴 Chậu ${ROMAN[Math.min(Math.max(potLevel, 1), ROMAN.length) - 1]}`);
     } else {
       v.potTag.setVisible(plot.owned).setText("Chưa có chậu");
     }
@@ -325,9 +304,9 @@ export class FarmView {
     else if (plot.tilled) v.state.setText("Đã sới, chờ gieo").setColor("#3d2c29");
     else v.state.setText("Đất trống").setColor("#8a7a76");
 
-    // The pest: a wiggling bug over the mature plant.
+    // The pest: a wiggling bug on the pot-name row, beside the pot tag.
     v.pest.setVisible(plot.pest);
-    if (plot.pest) v.pest.setY(plotSpot(i).y - 38 + Math.sin(this.time * 6) * 4);
+    if (plot.pest) v.pest.setY(plotSpot(i).y + LABEL_ROW2_Y + Math.sin(this.time * 6) * 4);
 
     // The phase progress bar (absolute deadline, the same maths as the panel).
     if (plot.cropSpecies && (phase === "seed" || phase === "sprout" || phase === "mature") && plot.phaseEndsAt > 0) {
@@ -335,11 +314,11 @@ export class FarmView {
       const left = Math.max(0, plot.phaseEndsAt - now);
       const pct = dur > 0 ? Math.min(1, 1 - left / dur) : 1;
       v.barBg.setVisible(true);
-      v.bar.setVisible(true).width = Math.max(3, pct * (PLOT_W - 20));
+      v.bar.setVisible(true).width = Math.max(3, pct * BAR_W);
       v.left.setVisible(true).setText(`còn ${Math.ceil(left / 1000)}s`);
     } else if (plot.cropSpecies && phase === "ripe") {
       v.barBg.setVisible(true);
-      v.bar.setVisible(true).width = PLOT_W - 20;
+      v.bar.setVisible(true).width = BAR_W;
       v.left.setVisible(true).setText("Thu!");
     } else if (plot.cropSpecies && phase === "sown") {
       v.barBg.setVisible(false);
