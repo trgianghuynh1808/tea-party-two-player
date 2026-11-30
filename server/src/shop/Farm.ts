@@ -20,6 +20,7 @@ import {
   farmUpgradePestSpecies,
   getFarmBird,
   getFarmCrop,
+  isFarmSeedRetired,
   type FarmAction,
   type FarmPlotSave,
   type FarmSave,
@@ -92,9 +93,14 @@ export function applyFarmAction(
     case "buy_seed": {
       const crop = getFarmCrop(action.species);
       if (!crop) return fail("Không có giống này");
-      // Legacy seeds keep selling only while a pot carrying that species' marker still stands.
+      // Retired seeds are never sold again (T67); legacy ones keep selling only while a pot
+      // carrying that species' marker still stands.
       if (!canUseFarmShopCrop(crop, hasPotOf(save, crop.id)))
-        return fail(`Hạt ${crop.name} là giống cũ, chỉ bán khi vườn còn chậu ${crop.name}`);
+        return fail(
+          isFarmSeedRetired(crop)
+            ? `Đã ngừng bán hạt ${crop.name}`
+            : `Hạt ${crop.name} là giống cũ, chỉ bán khi vườn còn chậu ${crop.name}`,
+        );
       const total = crop.seedPrice * action.count;
       if (ctx.money < total) return fail("Không đủ tiền");
       save.storage.seeds[crop.id] = (save.storage.seeds[crop.id] ?? 0) + action.count;
@@ -169,9 +175,14 @@ export function applyFarmAction(
       if (save.workers.some((w) => w.task === action.task)) return fail("Đã có nhân viên làm việc này");
       const crop = action.task === "sow" ? getFarmCrop(action.species) : undefined;
       if (action.task === "sow" && !crop) return fail("Phải chọn giống để gieo");
-      // A legacy sower is only hireable while a pot carrying that species' marker still stands.
+      // A retired crop's sower is never hired again (T67); a legacy one only while a pot
+      // carrying that species' marker still stands.
       if (crop && !canUseFarmShopCrop(crop, hasPotOf(save, crop.id)))
-        return fail(`Người gieo ${crop.name} chỉ thuê được khi vườn còn chậu ${crop.name}`);
+        return fail(
+          isFarmSeedRetired(crop)
+            ? `Đã ngừng tuyển người gieo ${crop.name}`
+            : `Người gieo ${crop.name} chỉ thuê được khi vườn còn chậu ${crop.name}`,
+        );
       if (ctx.money < FARM_WORKER_HIRE_PRICE) return fail("Không đủ tiền");
       save.workers.push({
         task: action.task,

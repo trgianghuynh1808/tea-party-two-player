@@ -20,7 +20,8 @@ export interface FarmCropDef {
   /**
    * true for the retired launch crops (task T64): new pots of them are no longer sold, but
    * old gardens keep everything — a pot carrying this species' compatibility marker keeps its
-   * seeds sellable and its sower hireable (see canUseFarmShopCrop / FarmPotSave.legacySeedSpecies).
+   * seeds sellable and its sower hireable (see canUseFarmShopCrop / FarmPotSave.legacySeedSpecies),
+   * unless the crop is fully retired (see isFarmSeedRetired), which overrides the marker.
    */
   legacy?: boolean;
 }
@@ -46,10 +47,19 @@ export const getFarmCrop = (id: string | undefined): FarmCropDef | undefined =>
   FARM_CROPS.find((c) => c.id === id);
 
 /**
- * Whether the shop may still sell this crop's seeds (and hire its sower): every current crop
- * qualifies, a legacy one only while the garden still holds a pot carrying its compatibility marker.
+ * true for the crop whose seeds are retired for good (task T67): the shop never sells its seeds
+ * nor hires its sower again, even in an old garden that still holds the species' marker pot.
+ * Stored seeds can still be sown, its plants tended and its vegetables sold.
  */
-export const canUseFarmShopCrop = (crop: FarmCropDef, hasLegacyPot: boolean): boolean => !crop.legacy || hasLegacyPot;
+export const isFarmSeedRetired = (crop: FarmCropDef): boolean => crop.id === "lettuce";
+
+/**
+ * Whether the shop may still sell this crop's seeds (and hire its sower): every current crop
+ * qualifies, a legacy one only while the garden still holds a pot carrying its compatibility
+ * marker — a fully retired crop (isFarmSeedRetired) never qualifies, marker or not.
+ */
+export const canUseFarmShopCrop = (crop: FarmCropDef, hasLegacyPot: boolean): boolean =>
+  !isFarmSeedRetired(crop) && (!crop.legacy || hasLegacyPot);
 
 // ---------------------------------------------------------------- Plots, pots, growth
 
@@ -170,8 +180,8 @@ export interface FarmPotSave {
   level: number;
   /**
    * Only on pots saved before pots were split from crops (T68), and only when their species is
-   * retired (`legacy`): the marker keeps that crop's seeds sellable and its sower hireable.
-   * Always absent on new pots.
+   * retired (`legacy`): the marker keeps that crop's seeds sellable and its sower hireable —
+   * unless the crop is fully retired (isFarmSeedRetired). Always absent on new pots.
    */
   legacySeedSpecies?: string;
 }

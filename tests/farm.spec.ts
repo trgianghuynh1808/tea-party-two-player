@@ -23,7 +23,7 @@ import { joinAsHost, shopFile, writeShopSave } from "./helpers";
  * - T2 checks the host-only rights (UI + direct messages) and that the two clients stay in sync.
  * - T3 catches the garden up offline (4 workers + a level-3 bird), checks the save and reopens it
  *   without duplicating the harvest — on a legacy lettuce garden, which must keep working (its
- *   pot/sower stay lettuce, seeds can still be bought for it, only new lettuce pots are retired).
+ *   pot/sower stay lettuce, the leftover seed is used, only new lettuce seeds/sowers/pots are retired).
  * Timing comes from the shared catalog; the spec waits on state patches / deadlines with expect.poll
  * instead of sleeping for the growth phases.
  */
@@ -523,6 +523,46 @@ test("T2: guest sows into the shared pot — rights, seed pick and a shared view
   }
 });
 
+test("T67 T1: a retired lettuce seed and sower are gone from the shop, and direct replies refuse them", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const user = uniqueUser();
+  // A legacy garden: plot 0 owned with an old {species, level} lettuce pot and one leftover seed.
+  const farm = emptyFarmSave(Date.now());
+  farm.plots[0].owned = true;
+  Object.assign(farm.plots[0], { pot: { species: "lettuce", level: 2 } });
+  farm.storage.seeds = { lettuce: 1 };
+  await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
+
+  await joinAsHost(page, user);
+  await enterFarm(page);
+  await page.locator('.farm-tab[data-tab="shop"]').click();
+
+  // The retired species has no seed row and no sower hire button, even with its marker pot and seed.
+  await expect(page.locator(`.farm-buy-seeds[data-species="${lettuce.id}"]`)).toHaveCount(0);
+  await expect(page.locator(`.farm-hire[data-task="sow"][data-species="${lettuce.id}"]`)).toHaveCount(0);
+  await expect(page.locator(`.farm-buy-seeds[data-species="${aloe.id}"]`)).toBeVisible();
+  await expect(page.locator(`.farm-buy-seeds[data-species="${aloe.id}"]`)).toBeEnabled();
+  await expect.poll(async () => (await snap(page)).me.money).toBe(200);
+
+  // Directly buying the retired seed is refused before any money or seed moves.
+  await send(page, "farm_action", { action: "buy_seed", species: lettuce.id, count: 1 });
+  await expect(page.locator("#farm-msg")).toContainText("ngừng bán");
+  let after = await snap(page);
+  expect(after.me.money).toBe(200);
+  expect(countOf(after.farm.seeds, lettuce.id)).toBe(1);
+  expect(after.farm.workers).toHaveLength(0);
+
+  // Hiring a sower for it is refused too, keeping the wallet and the worker list unchanged.
+  await send(page, "farm_action", { action: "hire_worker", task: "sow", species: lettuce.id });
+  await expect(page.locator("#farm-msg")).toContainText("ngừng tuyển");
+  after = await snap(page);
+  expect(after.me.money).toBe(200);
+  expect(countOf(after.farm.seeds, lettuce.id)).toBe(1);
+  expect(after.farm.workers).toHaveLength(0);
+});
+
 test("T3: workers and the bird keep going offline, the save keeps the result and reopening does not repeat it", async ({
   page,
 }) => {
@@ -582,10 +622,11 @@ test("T3: workers and the bird keep going offline, the save keeps the result and
   expect(saved.farm.birdLevel).toBe(3);
   expect(saved.farm.processedAt).toBeGreaterThan(base);
 
-  // The old pot still unlocks lettuce seeds, but a fresh lettuce pot is never for sale.
+  // The old pot still keeps the leftover seed usable from the picker, but lettuce seeds and
+  // sowers are no longer offered (T67 T1 covers the shop checks) and no fresh lettuce pot exists.
   await page.locator('.farm-tab[data-tab="shop"]').click();
-  await expect(page.locator(`.farm-buy-seeds[data-species="${lettuce.id}"]`)).toBeVisible();
-  await expect(page.locator(`.farm-buy-seeds[data-species="${lettuce.id}"]`)).toBeEnabled();
+  await expect(page.locator(`.farm-buy-seeds[data-species="${lettuce.id}"]`)).toHaveCount(0);
+  await expect(page.locator(`.farm-hire[data-task="sow"][data-species="${lettuce.id}"]`)).toHaveCount(0);
   await expect(page.locator(`.farm-buy-pot[data-species="${lettuce.id}"]`)).toHaveCount(0);
 
   // The warehouse offers the harvested lettuce for sale.

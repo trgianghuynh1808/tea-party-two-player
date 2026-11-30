@@ -19,6 +19,7 @@ import {
   farmUpgradePestSpecies,
   getFarmBird,
   getFarmCrop,
+  isFarmSeedRetired,
   type Area,
   type FarmCropDef,
   type FarmCropPhase,
@@ -205,6 +206,9 @@ export class FarmPanel {
     const seeds = el("div", "farm-section");
     seeds.append(el("h3", "", "Hạt giống"));
     for (const crop of FARM_CROPS) {
+      // A retired species (isFarmSeedRetired) is gone from the shop for good: no seed row at all,
+      // marker pot or leftover seeds notwithstanding (old gardens sow those from the picker).
+      if (isFarmSeedRetired(crop)) continue;
       const row = el("div", "farm-row");
       const btn = el("button", "btn small farm-buy-seeds") as HTMLButtonElement;
       btn.type = "button";
@@ -229,8 +233,9 @@ export class FarmPanel {
     const workers = el("div", "farm-section");
     workers.append(el("h3", "", `Nhân viên · $${FARM_WORKER_HIRE_PRICE}/người`));
     for (const task of FARM_WORKER_TASKS) {
-      // The sower is hired per crop ("người gieo chọn giống"); the other tasks take no pick.
-      const targets = task === "sow" ? FARM_CROPS : [undefined];
+      // The sower is hired per crop ("người gieo chọn giống"), except retired species whose sower
+      // is never offered again; the other tasks take no pick.
+      const targets = task === "sow" ? FARM_CROPS.filter((c) => !isFarmSeedRetired(c)) : [undefined];
       for (const crop of targets) {
         const label = crop ? `Gieo ${crop.name}` : FARM_WORKER_TASK_LABELS[task];
         const btn = el("button", "btn small farm-hire") as HTMLButtonElement;
@@ -493,6 +498,8 @@ export class FarmPanel {
             : "Đặt chậu lên ô đang chọn — gieo giống nào cũng được";
 
     for (const crop of FARM_CROPS) {
+      // Sync with the constructor: retired species have no row at all, so skip (never touch a node).
+      if (isFarmSeedRetired(crop)) continue;
       const btn = this.buySeedsBtns.get(crop.id)!;
       const label = this.seedLabels.get(crop.id)!;
       const have = farm.seeds.get(crop.id) ?? 0;
