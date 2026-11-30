@@ -951,6 +951,35 @@ h1 {
   flex: none;
 }
 
+/* Vegetables have two sell buttons, so name + count sit on the first row and
+   the buttons share the second row; the row must shrink inside the compact
+   side panel instead of overflowing. */
+.farm-store-row[data-kind="vegetables"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.farm-store-row[data-kind="vegetables"] .farm-store-name {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.farm-store-row[data-kind="vegetables"] .farm-count {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.farm-store-row[data-kind="vegetables"] .btn {
+  grid-row: 2;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  white-space: normal;
+  line-height: 1.2;
+}
+
 /* ---------------------------------------------------------------- Cooking guide (modal) */
 
 .guide {
