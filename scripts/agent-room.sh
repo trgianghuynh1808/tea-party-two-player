@@ -78,10 +78,17 @@ MAX_TURNS_PLAN="40"
 # Ai lên/sửa plan: "claude" (mặc định) hoặc "opencode" (dùng PLAN_MODEL, vd openai/<model>; lỗi thì tự rơi về Claude). Đổi nhanh: /config plan_engine opencode
 PLAN_ENGINE="claude"
 PLAN_MODEL=""
+# Sau mỗi lần Tech Lead merge một task vào staging, đẩy staging lên GitHub để link commit của ticket (trên dashboard) mở được ngay.
+# "false" = commit chỉ ở staging local, link mở được sau /ship (lúc main được push)
+PUSH_STAGING="false"
 # Giữ máy thức khi phòng chạy (macOS caffeinate). "false" = để máy tự ngủ.
 KEEP_AWAKE="true"
-# /task tách task: "lines" (mỗi dòng một task, không tốn Claude) hoặc "claude" (Manager tách)
-AUTO_SPLIT="lines"
+# Báo Telegram khi máy dùng pin dưới ngưỡng % này (0 = tắt)
+BATTERY_WARN="40"
+# /task tách task: "lines" (mỗi dòng một task, không tốn Claude), "claude" (Manager tách) hoặc "smart" (như lines, nhưng một dòng dài
+# từ SPLIT_MIN_CHARS ký tự được Tech Lead đọc code rồi tách thành các task có thứ tự phụ thuộc: task sau dùng kết quả task trước)
+AUTO_SPLIT="smart"
+SPLIT_MIN_CHARS="300"
 # Sau /ship, giữ lại bao nhiêu task đã ship gần nhất trên board (phần cũ hơn được gỡ và ghi vào Activity Log)
 KEEP_SHIPPED="5"
 # Tin thường (không có lệnh): "false" = trả lời mẫu, "true" = để Claude Manager trả lời (tốn quota)
