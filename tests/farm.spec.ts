@@ -408,14 +408,55 @@ test("T1: one pot, two species (buy separately, pick the seed at sow time, re-so
   await expect.poll(async () => countOf((await snap(page)).farm.pests, echeveria.id)).toBe(1);
   await expect.poll(async () => (await snap(page)).farm.plots[0].pest).toBe(false);
 
-  // Upgrading spends that pest: either the pot levels up or the attempt fails (the pot never drops).
-  const levelBefore = (await snap(page)).farm.plots[0].potLevel;
+  // T77: Nâng chậu previews first. The popup shows the frozen facts (plot, pot I -> II, the one
+  // stored pest, $0, 65%) and Hủy closes it without spending anything.
+  const beforeUpgrade = await snap(page);
+  const levelBefore = beforeUpgrade.farm.plots[0].potLevel;
+  expect(levelBefore).toBe(1);
+  expect(countOf(beforeUpgrade.farm.pests, echeveria.id)).toBe(1);
+  const moneyBeforeUpgrade = beforeUpgrade.me.money;
+
   await expect(page.locator("#farm-upgrade")).toBeEnabled();
   await page.locator("#farm-upgrade").click();
-  await expect(page.locator("#farm-msg")).toContainText(/lên cấp|thất bại/);
+  const popup = page.locator("#farm-upgrade-popup");
+  await expect(popup).toBeVisible();
+  await expect(popup).toContainText("Ô 1");
+  await expect(popup).toContainText("Chậu I");
+  await expect(page.locator("#farm-upgrade-popup .farm-upgrade-cost").first()).toContainText("1 Sâu sen đá Echeveria");
+  await expect(popup).toContainText("Tiền cần: $0");
+  await expect(popup).toContainText("Tỉ lệ thành công: 65%");
+  await expect(popup.locator(".farm-upgrade-level")).toHaveText(["I", "II"]);
+
+  // Both pot images are the shared sprites for level I (terracotta) and level II (pink), loaded.
+  const potFrom = page.locator("#farm-upgrade-img-from");
+  const potTo = page.locator("#farm-upgrade-img-to");
+  await expect(potFrom).toHaveAttribute("src", /aloe-pot-terracotta\.png$/);
+  await expect(potTo).toHaveAttribute("src", /aloe-pot-pink\.png$/);
+  for (const img of [potFrom, potTo]) {
+    await expect(img).toHaveJSProperty("complete", true);
+    await expect.poll(() => img.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);
+  }
+
+  await page.locator("#farm-upgrade-cancel").click();
+  await expect(popup).toBeHidden();
+  const afterCancel = await snap(page);
+  expect(afterCancel.farm.plots[0].potLevel).toBe(levelBefore);
+  expect(countOf(afterCancel.farm.pests, echeveria.id)).toBe(1);
+  expect(afterCancel.me.money).toBe(moneyBeforeUpgrade);
+
+  // Opening again and confirming spends that pest: either the pot levels up or the attempt fails
+  // (the pot never drops), and the wallet stays put either way.
+  await page.locator("#farm-upgrade").click();
+  await expect(popup).toBeVisible();
+  await page.locator("#farm-upgrade-confirm").click();
+  await expect(popup).toBeHidden();
+  const result = page.locator("#farm-msg");
+  await expect(result).toContainText(/lên cấp|thất bại/);
+  const outcome = (await result.textContent()) ?? "";
+  await expect.poll(async () => countOf((await snap(page)).farm.pests, echeveria.id)).toBe(0);
   const upgraded = await snap(page);
-  expect(countOf(upgraded.farm.pests, echeveria.id)).toBe(0);
-  expect([levelBefore, levelBefore + 1]).toContain(upgraded.farm.plots[0].potLevel);
+  expect(upgraded.me.money).toBe(moneyBeforeUpgrade);
+  expect(upgraded.farm.plots[0].potLevel).toBe(/lên cấp/.test(outcome) ? levelBefore + 1 : levelBefore);
   const potLevelAfter = upgraded.farm.plots[0].potLevel;
 
   // Wait for the ripe phase on the absolute deadline, then harvest exactly one echeveria.

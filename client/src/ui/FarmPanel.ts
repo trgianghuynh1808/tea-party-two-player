@@ -50,6 +50,9 @@ const CROP_EMOJI: Record<string, string> = { lettuce: "🥬", carrot: "🥕" };
  * The buttons are built once and only their text / disabled / bar width change per render, so a
  * button the player is focused on is never torn down by a patch. Errors and pot upgrade results
  * arrive on the room's InteractFailed channel and are shown in #farm-msg.
+ * Nâng chậu previews in a fixed dialog (#farm-upgrade-popup) before anything is spent (T77):
+ * Hủy / Esc / leaving the garden only close it; Xác nhận closes it, re-checks the frozen facts
+ * against live state and then sends one upgrade_pot for the frozen plot.
  */
 export class FarmPanel {
   private area: Area = "shop";
@@ -72,6 +75,19 @@ export class FarmPanel {
   private readonly catchBtn = el("button", "btn small") as HTMLButtonElement;
   private readonly harvestBtn = el("button", "btn small") as HTMLButtonElement;
   private readonly upgradeBtn = el("button", "btn small") as HTMLButtonElement;
+  // Pot upgrade preview (T77): the dialog #farm-upgrade opens instead of sending right away.
+  /** Facts frozen when the dialog opened; Xác nhận re-checks them against live state. */
+  private upgradeSnap?: { plot: number; level: number; pestId: string };
+  private readonly upgradeDialog: HTMLElement;
+  private readonly upgradeTargetEl: HTMLElement;
+  private readonly upgradeImgFrom: HTMLImageElement;
+  private readonly upgradeImgTo: HTMLImageElement;
+  private readonly upgradeLevelFrom: HTMLElement;
+  private readonly upgradeLevelTo: HTMLElement;
+  private readonly upgradePestEl: HTMLElement;
+  private readonly upgradeChanceEl: HTMLElement;
+  private readonly upgradeCancel: HTMLButtonElement;
+  private readonly upgradeConfirm: HTMLButtonElement;
   /** The species the Gieo hạt button sows: picked from the store's seeds, kept valid across renders. */
   private readonly seedSelect = el("select") as HTMLSelectElement;
   private seedPick = "";
@@ -179,7 +195,8 @@ export class FarmPanel {
     wire(this.waterBtn, () => ({ action: "water", plot: picked() }));
     wire(this.catchBtn, () => ({ action: "catch_pest", plot: picked() }));
     wire(this.harvestBtn, () => ({ action: "harvest", plot: picked() }));
-    wire(this.upgradeBtn, () => ({ action: "upgrade_pot", plot: picked() }));
+    // The upgrade only previews first (T77); Xác nhận in the dialog sends for the frozen plot.
+    this.upgradeBtn.addEventListener("click", () => this.openUpgradeDialog());
     // Grid order: sới | tưới, chọn hạt | gieo, bắt sâu | thu hoạch, nâng chậu.
     actions.append(this.tillBtn, this.waterBtn, this.seedSelect, this.sowBtn, this.catchBtn, this.harvestBtn, this.upgradeBtn);
     garden.append(el("h2", "", "Ô đất & cây"), plotsEl, actions);
@@ -298,7 +315,67 @@ export class FarmPanel {
     store.append(el("h2", "", "Nhà kho"), veg, stock);
     this.pages.store = store;
 
-    this.root.replaceChildren(tabsEl, this.noteEl, this.msgEl, garden, shop, store);
+    // Pot upgrade preview (T77): a fixed overlay over the game. #farm-upgrade fills it from the
+    // current state; Hủy / Esc only close it, Xác nhận re-checks and then sends one upgrade_pot.
+    this.upgradeDialog = el("div", "farm-upgrade-popup");
+    this.upgradeDialog.id = "farm-upgrade-popup";
+    this.upgradeDialog.hidden = true;
+    const upgradeCard = el("div", "farm-upgrade-card");
+    upgradeCard.setAttribute("role", "dialog");
+    upgradeCard.setAttribute("aria-modal", "true");
+    this.upgradeTargetEl = el("p", "farm-upgrade-target");
+    const pots = el("div", "farm-upgrade-pots");
+    const potFrom = el("figure", "farm-upgrade-pot");
+    this.upgradeImgFrom = el("img");
+    this.upgradeImgFrom.id = "farm-upgrade-img-from";
+    this.upgradeImgFrom.alt = "Chậu hiện tại";
+    this.upgradeLevelFrom = el("figcaption", "farm-upgrade-level");
+    potFrom.append(this.upgradeImgFrom, this.upgradeLevelFrom);
+    const potArrow = el("span", "farm-upgrade-arrow", "→");
+    const potTo = el("figure", "farm-upgrade-pot");
+    this.upgradeImgTo = el("img");
+    this.upgradeImgTo.id = "farm-upgrade-img-to";
+    this.upgradeImgTo.alt = "Chậu sau khi nâng";
+    this.upgradeLevelTo = el("figcaption", "farm-upgrade-level");
+    potTo.append(this.upgradeImgTo, this.upgradeLevelTo);
+    pots.append(potFrom, potArrow, potTo);
+    this.upgradePestEl = el("p", "farm-upgrade-cost");
+    // An attempt spends only the stored pest; the upgrade itself never charges the wallet.
+    const upgradeMoney = el("p", "farm-upgrade-cost", "Tiền cần: $0");
+    this.upgradeChanceEl = el("p", "farm-upgrade-cost");
+    const upgradeActions = el("div", "farm-upgrade-actions");
+    this.upgradeCancel = el("button", "btn", "Hủy") as HTMLButtonElement;
+    this.upgradeCancel.id = "farm-upgrade-cancel";
+    this.upgradeCancel.type = "button";
+    this.upgradeCancel.addEventListener("click", () => this.closeUpgradeDialog(true));
+    this.upgradeConfirm = el("button", "btn primary", "Xác nhận") as HTMLButtonElement;
+    this.upgradeConfirm.id = "farm-upgrade-confirm";
+    this.upgradeConfirm.type = "button";
+    this.upgradeConfirm.addEventListener("click", () => this.confirmUpgrade());
+    upgradeActions.append(this.upgradeCancel, this.upgradeConfirm);
+    // While open the focus stays inside: Tab round-trips the two buttons, Escape is Hủy.
+    this.upgradeDialog.addEventListener("keydown", (e) => {
+      if (this.upgradeDialog.hidden) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.closeUpgradeDialog(true);
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        (document.activeElement === this.upgradeConfirm ? this.upgradeCancel : this.upgradeConfirm).focus();
+      }
+    });
+    upgradeCard.append(
+      el("h2", "", "⬆️ Nâng chậu"),
+      this.upgradeTargetEl,
+      pots,
+      this.upgradePestEl,
+      upgradeMoney,
+      this.upgradeChanceEl,
+      upgradeActions,
+    );
+    this.upgradeDialog.append(upgradeCard);
+
+    this.root.replaceChildren(tabsEl, this.noteEl, this.msgEl, garden, shop, store, this.upgradeDialog);
     this.timer = setInterval(() => this.render(), UPDATE_MS);
 
     // The room's message channel also carries the garden's outcome lines (errors + pot upgrades).
@@ -311,11 +388,14 @@ export class FarmPanel {
   /** The local player moved: the panel only lives in the garden. */
   setArea(area: Area) {
     this.area = area;
+    // Leaving the garden only closes an open preview; nothing is ever sent from here (T77).
+    if (area !== "farm") this.closeUpgradeDialog(false);
     this.root.hidden = area !== "farm";
     if (area === "farm") this.render();
   }
 
   destroy() {
+    this.closeUpgradeDialog(false);
     clearInterval(this.timer);
     clearTimeout(this.msgTimer);
     this.root.hidden = true;
@@ -421,21 +501,86 @@ export class FarmPanel {
     this.harvestBtn.disabled = !(plot.cropSpecies && plot.cropPhase === "ripe");
     this.harvestBtn.title = this.harvestBtn.disabled ? "Cây chưa chín" : "Thu 1 cây vào nhà kho";
 
-    // An upgrade spends 1 stored pest — the planted crop's own first — same maths as the server.
+    // The button, its preview dialog and the confirm re-check share one upgrade plan (T77).
+    const plan = this.upgradePlan(plot, host);
+    this.upgradeBtn.disabled = !plan.can;
+    this.upgradeBtn.title = plan.title;
+  }
+
+  /**
+   * The picked plot's next pot upgrade, shared by the button (disabled + title), the preview
+   * dialog and the confirm re-check (T77): same pot / host / max-level / stored-pest maths as
+   * the server's upgrade_pot branch.
+   */
+  private upgradePlan(plot: FarmPlot | undefined, host: boolean) {
+    const level = plot?.potLevel ?? 0;
+    // Any stored pest works: the planted crop's own first, then the first stored (FARM_CROPS order).
     const pests: Record<string, number> = {};
-    for (const c of FARM_CROPS) pests[c.id] = farm.pests.get(c.id) ?? 0;
-    const pestCrop = getFarmCrop(farmUpgradePestSpecies(plot.cropSpecies, pests));
+    for (const c of FARM_CROPS) pests[c.id] = this.room.state.farm.pests.get(c.id) ?? 0;
+    const pest = getFarmCrop(farmUpgradePestSpecies(plot?.cropSpecies, pests));
+    const toLevel = level + 1;
+    const chance = farmPotUpgradeChance(toLevel);
     const maxed = level >= FARM_POT_MAX_LEVEL;
-    this.upgradeBtn.disabled = !hasPot || !host || maxed || !pestCrop;
-    this.upgradeBtn.title = !hasPot
+    const can = level > 0 && host && !maxed && !!pest && chance !== undefined;
+    const title = level < 1
       ? "Ô chưa có chậu"
       : !host
         ? "Chỉ chủ vườn nâng chậu"
         : maxed
           ? "Chậu đã cấp cao nhất"
-          : !pestCrop
+          : !pest
             ? "Chưa bắt được sâu nào (bắt sâu để nâng chậu)"
-            : `Cơ hội ${Math.round((farmPotUpgradeChance(level + 1) ?? 0) * 100)}% lên cấp ${level + 1}, tốn 1 sâu ${pestCrop.pestName}`;
+            : `Cơ hội ${Math.round((chance ?? 0) * 100)}% lên cấp ${toLevel}, tốn 1 sâu ${pest.pestName}`;
+    return { level, toLevel, chance, pest, can, title };
+  }
+
+  /**
+   * Open the preview for the picked plot (T77). The dialog freezes what it shows — the periodic
+   * render never rewrites it — and Xác nhận re-checks everything against live state before sending.
+   */
+  private openUpgradeDialog() {
+    if (this.area !== "farm" || !this.upgradeDialog.hidden) return;
+    const me = this.room.state.players.get(this.room.sessionId);
+    const plot = this.room.state.farm.plots[this.selectedPlot];
+    const plan = this.upgradePlan(plot, !!me?.host);
+    if (!plan.can || !plan.pest) return;
+    const roman = (level: number) => ROMAN[Math.min(Math.max(level, 1), ROMAN.length) - 1];
+    this.upgradeSnap = { plot: this.selectedPlot, level: plan.level, pestId: plan.pest.id };
+    this.upgradeTargetEl.textContent = `Ô ${this.selectedPlot + 1} · Chậu ${roman(plan.level)}`;
+    this.upgradeImgFrom.src = farmPotArtUrl(plan.level);
+    this.upgradeImgTo.src = farmPotArtUrl(plan.toLevel);
+    this.upgradeLevelFrom.textContent = roman(plan.level);
+    this.upgradeLevelTo.textContent = roman(plan.toLevel);
+    this.upgradePestEl.textContent = `Nguyên liệu: 1 ${plan.pest.pestName}`;
+    this.upgradeChanceEl.textContent = `Tỉ lệ thành công: ${Math.round((plan.chance ?? 0) * 100)}%`;
+    this.upgradeDialog.hidden = false;
+    this.upgradeCancel.focus();
+  }
+
+  /** Close without sending anything (Hủy / Esc / leaving the garden / destroy). */
+  private closeUpgradeDialog(restoreFocus: boolean) {
+    this.upgradeSnap = undefined;
+    if (this.upgradeDialog.hidden) return;
+    this.upgradeDialog.hidden = true;
+    // Back to the button that opened it, but only while it can still open a fresh preview.
+    if (restoreFocus && this.area === "farm" && !this.upgradeBtn.disabled) this.upgradeBtn.focus();
+  }
+
+  /**
+   * Xác nhận (T77): the dialog closes first, then the frozen facts are re-read — if the rights,
+   * the pot, its level, the pest species or the upgrade step itself changed, nothing is sent.
+   */
+  private confirmUpgrade() {
+    const snap = this.upgradeSnap;
+    this.closeUpgradeDialog(true);
+    if (!snap) return;
+    const me = this.room.state.players.get(this.room.sessionId);
+    const plan = this.upgradePlan(this.room.state.farm.plots[snap.plot], !!me?.host);
+    if (!plan.can || plan.level !== snap.level || plan.pest?.id !== snap.pestId) {
+      this.showMsg("Tình trạng ô đã thay đổi, hãy mở lại để xem thông tin mới.");
+      return;
+    }
+    this.room.send(Messages.FarmAction, { action: "upgrade_pot", plot: snap.plot });
   }
 
   /** Rebuild the picker's options only when the stored seeds change; keep the current pick selected. */
