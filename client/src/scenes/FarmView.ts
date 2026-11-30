@@ -11,7 +11,6 @@ import {
   FARM_PHASE_LABELS,
   farmPhaseSeconds,
   getFarmBird,
-  getFarmCrop,
   type FarmCropPhase,
 } from "@boba/shared";
 import type { BobaShopState, FarmPlot } from "@boba/shared/schema";
@@ -289,10 +288,9 @@ export class FarmView {
     v.soilTile?.setVisible(plot.owned && (plot.tilled || !!plot.cropSpecies));
     v.frame.setStrokeStyle(3, plot.owned ? 0x3d2c29 : 0x8a7a76, plot.owned ? 1 : 0.5);
 
-    // The pot's level tag (a legacy pot also names the retired crop its marker unlocks).
+    // The pot's level tag.
     if (potLevel > 0) {
-      const marker = plot.potSpecies ? getFarmCrop(plot.potSpecies)?.name ?? plot.potSpecies : "";
-      v.potTag.setVisible(true).setText(`🪴 Chậu ${ROMAN[Math.min(Math.max(potLevel, 1), ROMAN.length) - 1]}${marker ? ` (${marker})` : ""}`);
+      v.potTag.setVisible(true).setText(`🪴 Chậu ${ROMAN[Math.min(Math.max(potLevel, 1), ROMAN.length) - 1]}`);
     } else {
       v.potTag.setVisible(plot.owned).setText("Chưa có chậu");
     }

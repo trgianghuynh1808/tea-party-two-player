@@ -351,10 +351,8 @@ export class FarmPanel {
     let pct = 0;
     if (plot) {
       const level = plot.potLevel ?? 0;
-      // The pot's level and the crop's name are two separate facts now (the sown seed picks
-      // the species); a legacy pot also names the retired crop its marker still unlocks.
-      const marker = plot.potSpecies ? getFarmCrop(plot.potSpecies)?.name ?? plot.potSpecies : "";
-      const pot = level > 0 ? ` · Chậu ${ROMAN[Math.min(level, ROMAN.length) - 1]}${marker ? ` (${marker})` : ""}` : "";
+      // The pot's level and the crop's name are two separate facts now (the sown seed picks the species).
+      const pot = level > 0 ? ` · Chậu ${ROMAN[Math.min(level, ROMAN.length) - 1]}` : "";
       const cropName = plot.cropSpecies ? getFarmCrop(plot.cropSpecies)?.name ?? plot.cropSpecies : "";
       if (!plot.owned) text = `Chưa mua · $${FARM_PLOT_PRICES[i] ?? "?"}`;
       else if (plot.cropSpecies && plot.cropPhase) {
