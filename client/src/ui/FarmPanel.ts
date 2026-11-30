@@ -45,7 +45,7 @@ const CROP_EMOJI: Record<string, string> = { lettuce: "🥬", carrot: "🥕" };
  *   tưới, bắt sâu, thu hoạch (open to everyone in the garden), the seed picker + gieo (any
  *   species still in the shared store grows in the plot's pot) and nâng chậu (host only).
  * - 🛒 Cửa hàng: buy the picked plot, one shared pot for it, seeds, workers (one per task; the
- *   sower plants the crop it was hired with) and the next bird — all host-only.
+ *   sower picks seeds from the shared store on its own) and the next bird — all host-only.
  * - 🏚️ Nhà kho: how much of everything is stored; sell vegetables (host only, money to the host).
  * The buttons are built once and only their text / disabled / bar width change per render, so a
  * button the player is focused on is never torn down by a patch. Errors and pot upgrade results
@@ -233,20 +233,15 @@ export class FarmPanel {
     const workers = el("div", "farm-section");
     workers.append(el("h3", "", `Nhân viên · $${FARM_WORKER_HIRE_PRICE}/người`));
     for (const task of FARM_WORKER_TASKS) {
-      // The sower is hired per crop ("người gieo chọn giống"), except retired species whose sower
-      // is never offered again; the other tasks take no pick.
-      const targets = task === "sow" ? FARM_CROPS.filter((c) => !isFarmSeedRetired(c)) : [undefined];
-      for (const crop of targets) {
-        const label = crop ? `Gieo ${crop.name}` : FARM_WORKER_TASK_LABELS[task];
-        const btn = el("button", "btn small farm-hire") as HTMLButtonElement;
-        btn.type = "button";
-        btn.dataset.task = task;
-        btn.dataset.label = label;
-        if (crop) btn.dataset.species = crop.id;
-        wire(btn, () => ({ action: "hire_worker", task, ...(crop ? { species: crop.id } : {}) }));
-        this.hireBtns.push(btn);
-        workers.append(btn);
-      }
+      // One hire button per task (T70): no species pick, the sower uses the shared seed store.
+      const label = FARM_WORKER_TASK_LABELS[task];
+      const btn = el("button", "btn small farm-hire") as HTMLButtonElement;
+      btn.type = "button";
+      btn.dataset.task = task;
+      btn.dataset.label = label;
+      wire(btn, () => ({ action: "hire_worker", task }));
+      this.hireBtns.push(btn);
+      workers.append(btn);
     }
     const birds = el("div", "farm-section");
     birds.append(el("h3", "", "Chim bắt sâu"));
@@ -520,10 +515,9 @@ export class FarmPanel {
     for (const btn of this.hireBtns) {
       const task = btn.dataset.task as FarmWorkerTask;
       const label = btn.dataset.label ?? FARM_WORKER_TASK_LABELS[task];
-      const crop = btn.dataset.species ? getFarmCrop(btn.dataset.species) : undefined;
-      const shopOk = !crop || canUseFarmShopCrop(crop, this.hasPot(crop.id));
+      // Hiring only hinges on the host's right, the price and an empty slot (T70).
       const hired = farm.workers.some((w) => w.task === task);
-      btn.disabled = !host || hired || money < FARM_WORKER_HIRE_PRICE || !shopOk;
+      btn.disabled = !host || hired || money < FARM_WORKER_HIRE_PRICE;
       btn.textContent = hired ? `✓ ${label}` : `Thuê: ${label} · $${FARM_WORKER_HIRE_PRICE}`;
       btn.title = !host
         ? "Chỉ chủ vườn thuê nhân viên"
@@ -531,9 +525,7 @@ export class FarmPanel {
           ? "Công đoạn này đã có người làm"
           : money < FARM_WORKER_HIRE_PRICE
             ? "Không đủ tiền"
-            : !shopOk
-              ? `Giống cũ, chỉ thuê khi vườn còn chậu ${crop!.name}`
-              : `Nhân viên tự ${label.toLowerCase()} mỗi ${FARM_WORKER_ACT_SECONDS}s, kể cả khi bạn thoát`;
+            : `Nhân viên tự ${label.toLowerCase()} mỗi ${FARM_WORKER_ACT_SECONDS}s, kể cả khi bạn thoát`;
     }
 
     const next = getFarmBird(farm.birdLevel + 1);

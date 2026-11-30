@@ -7,10 +7,14 @@ import {
   FARM_EXIT_ZONE,
   FARM_PLOT_PRICES,
   FARM_POT_PRICE,
+  FARM_WORKER_HIRE_PRICE,
+  FARM_WORKER_TASKS,
+  FARM_WORKER_TASK_LABELS,
   YARD,
   emptyFarmSave,
   type FarmSave,
   type FarmToolAction,
+  type FarmWorkerSave,
 } from "@boba/shared";
 import { joinAsHost, shopFile, writeShopSave } from "./helpers";
 
@@ -21,9 +25,10 @@ import { joinAsHost, shopFile, writeShopSave } from "./helpers";
  *   T64 made the shop sell the new succulent catalogue, so it buys an aloe pot + seed (lettuce
  *   pots retired) and checks the rendered thumbnails.
  * - T2 checks the host-only rights (UI + direct messages) and that the two clients stay in sync.
- * - T3 catches the garden up offline (4 workers + a level-3 bird), checks the save and reopens it
+ * - T70 T1: four hire slots (one per task), one sower takes both species from the shared seed store.
+ * - T70 T2 catches the garden up offline (4 workers + a level-3 bird), checks the save and reopens it
  *   without duplicating the harvest — on a legacy lettuce garden, which must keep working (its
- *   pot/sower stay lettuce, the leftover seed is used, only new lettuce seeds/sowers/pots are retired).
+ *   pot keeps its marker, the leftover seed is used, only new lettuce seeds/pots are retired).
  * Timing comes from the shared catalog; the spec waits on state patches / deadlines with expect.poll
  * instead of sleeping for the growth phases.
  */
@@ -50,7 +55,7 @@ type PlotSnap = {
   phaseEndsAt: number;
   pest: boolean;
 };
-type WorkerSnap = { task: string; species: string };
+type WorkerSnap = { task: string };
 type Snap = {
   me: { x: number; y: number; money: number; host: boolean };
   farm: {
@@ -79,7 +84,7 @@ const snap = (page: Page): Promise<Snap> =>
       phaseEndsAt: number;
       pest: boolean;
     };
-    type W = { task: string; species: string };
+    type W = { task: string };
     type CountMap = { forEach(cb: (value: number, key: string) => void): void };
     const g = (
       window as unknown as {
@@ -123,7 +128,7 @@ const snap = (page: Page): Promise<Snap> =>
       }),
     );
     const workers: W[] = [];
-    g.state.farm.workers.forEach((worker) => workers.push({ task: worker.task, species: worker.species }));
+    g.state.farm.workers.forEach((worker) => workers.push({ task: worker.task }));
     return {
       me: { x: me.x, y: me.y, money: me.money, host: me.host },
       farm: {
@@ -277,9 +282,12 @@ function offlineFarmSave(base: number): FarmSave {
   // lettuce species into the compatibility marker.
   Object.assign(farm.plots[0], { pot: { species: "lettuce", level: 2 } });
   farm.storage.seeds = { lettuce: 1 };
+  // A pre-T70 sower was saved with the species it handled: the extra field stays in the JSON but
+  // is ignored on load, so the worker keeps its task and schedule and picks seeds on its own.
+  const legacySower = Object.assign({ task: "sow" as const, nextActAt: base }, { species: "lettuce" });
   farm.workers = [
     { task: "till", nextActAt: base },
-    { task: "sow", species: "lettuce", nextActAt: base },
+    legacySower as FarmWorkerSave,
     { task: "water", nextActAt: base },
     { task: "harvest", nextActAt: base },
   ];
@@ -523,7 +531,94 @@ test("T2: guest sows into the shared pot — rights, seed pick and a shared view
   }
 });
 
-test("T67 T1: a retired lettuce seed and sower are gone from the shop, and direct replies refuse them", async ({
+test("T70 T1: four task slots and one sower takes two species from the shared seed store", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const user = uniqueUser();
+  const base = Date.now();
+  // Two owned plots with a level-1 pot each, no seeds and no workers; just enough money to hire one
+  // worker ($150) and buy one seed of each species ($5 + $5).
+  const farm = emptyFarmSave(base);
+  farm.plots[0].owned = true;
+  farm.plots[0].pot = { level: 1 };
+  farm.plots[1].owned = true;
+  farm.plots[1].pot = { level: 1 };
+  await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
+
+  await joinAsHost(page, user);
+  await enterFarm(page);
+  await page.locator('.farm-tab[data-tab="shop"]').click();
+
+  // Exactly four hire buttons, one per task, with its own label and no species pick.
+  const hires = page.locator(".farm-hire");
+  await expect(hires).toHaveCount(4);
+  const buttons = await hires.evaluateAll((nodes) =>
+    nodes.map((node) => ({
+      task: (node as HTMLElement).dataset.task ?? "",
+      species: (node as HTMLElement).dataset.species ?? "",
+      text: node.textContent ?? "",
+    })),
+  );
+  expect(buttons.map((button) => button.task).sort()).toEqual([...FARM_WORKER_TASKS].sort());
+  for (const task of FARM_WORKER_TASKS) {
+    expect(buttons.filter((button) => button.text.includes(FARM_WORKER_TASK_LABELS[task]))).toHaveLength(1);
+  }
+  expect(buttons.every((button) => button.species === "")).toBe(true);
+
+  // Hire the sower once: the wallet pays one hire price and the button reports the task as taken.
+  const sowHire = page.locator('.farm-hire[data-task="sow"]');
+  await sowHire.click();
+  await expect.poll(async () => (await snap(page)).me.money).toBe(200 - FARM_WORKER_HIRE_PRICE);
+  await expect(sowHire).toContainText(`✓ ${FARM_WORKER_TASK_LABELS.sow}`);
+  await expect(sowHire).toBeDisabled();
+  let afterHire = await snap(page);
+  expect(afterHire.farm.workers).toHaveLength(1);
+  expect(afterHire.farm.workers[0].task).toBe("sow");
+
+  // Hiring the same task again is refused: no second worker and no second charge.
+  await send(page, "farm_action", { action: "hire_worker", task: "sow" });
+  await expect(page.locator("#farm-msg")).toContainText("Đã có nhân viên");
+  afterHire = await snap(page);
+  expect(afterHire.me.money).toBe(200 - FARM_WORKER_HIRE_PRICE);
+  expect(afterHire.farm.workers).toHaveLength(1);
+
+  // One seed of each species goes into the shared store (one sower for both).
+  await page.locator(`.farm-buy-seeds[data-species="${aloe.id}"]`).click();
+  await page.locator(`.farm-buy-seeds[data-species="${echeveria.id}"]`).click();
+  const afterBuys = 200 - FARM_WORKER_HIRE_PRICE - aloe.seedPrice - echeveria.seedPrice;
+  await expect.poll(async () => (await snap(page)).me.money).toBe(afterBuys);
+  await expect.poll(async () => countOf((await snap(page)).farm.seeds, aloe.id)).toBe(1);
+  await expect.poll(async () => countOf((await snap(page)).farm.seeds, echeveria.id)).toBe(1);
+
+  // Till both pots: the sower takes the seeds itself in FARM_CROPS order, one per turn.
+  await send(page, "farm_action", { action: "till", plot: 0 });
+  await send(page, "farm_action", { action: "till", plot: 1 });
+  await expect
+    .poll(async () => {
+      const state = await snap(page);
+      return state.farm.plots[0].tilled && state.farm.plots[1].tilled;
+    })
+    .toBe(true);
+  await expect
+    .poll(
+      async () => {
+        const state = await snap(page);
+        return `${state.farm.plots[0].cropSpecies}:${state.farm.plots[1].cropSpecies}`;
+      },
+      { timeout: 20_000 },
+    )
+    .toBe(`${aloe.id}:${echeveria.id}`);
+  const sowed = await snap(page);
+  expect(sowed.farm.plots[0].cropPhase).toBe("sown");
+  expect(sowed.farm.plots[1].cropPhase).toBe("sown");
+  expect(countOf(sowed.farm.seeds, aloe.id)).toBe(0);
+  expect(countOf(sowed.farm.seeds, echeveria.id)).toBe(0);
+  expect(sowed.me.money).toBe(afterBuys);
+  expect(sowed.farm.workers).toHaveLength(1);
+});
+
+test("T67 T1: a retired lettuce seed is gone from the shop and direct replies refuse it", async ({
   page,
 }) => {
   test.setTimeout(60_000);
@@ -539,9 +634,8 @@ test("T67 T1: a retired lettuce seed and sower are gone from the shop, and direc
   await enterFarm(page);
   await page.locator('.farm-tab[data-tab="shop"]').click();
 
-  // The retired species has no seed row and no sower hire button, even with its marker pot and seed.
+  // The retired species has no seed row, even with its marker pot and leftover seed.
   await expect(page.locator(`.farm-buy-seeds[data-species="${lettuce.id}"]`)).toHaveCount(0);
-  await expect(page.locator(`.farm-hire[data-task="sow"][data-species="${lettuce.id}"]`)).toHaveCount(0);
   await expect(page.locator(`.farm-buy-seeds[data-species="${aloe.id}"]`)).toBeVisible();
   await expect(page.locator(`.farm-buy-seeds[data-species="${aloe.id}"]`)).toBeEnabled();
   await expect.poll(async () => (await snap(page)).me.money).toBe(200);
@@ -549,21 +643,13 @@ test("T67 T1: a retired lettuce seed and sower are gone from the shop, and direc
   // Directly buying the retired seed is refused before any money or seed moves.
   await send(page, "farm_action", { action: "buy_seed", species: lettuce.id, count: 1 });
   await expect(page.locator("#farm-msg")).toContainText("ngừng bán");
-  let after = await snap(page);
-  expect(after.me.money).toBe(200);
-  expect(countOf(after.farm.seeds, lettuce.id)).toBe(1);
-  expect(after.farm.workers).toHaveLength(0);
-
-  // Hiring a sower for it is refused too, keeping the wallet and the worker list unchanged.
-  await send(page, "farm_action", { action: "hire_worker", task: "sow", species: lettuce.id });
-  await expect(page.locator("#farm-msg")).toContainText("ngừng tuyển");
-  after = await snap(page);
+  const after = await snap(page);
   expect(after.me.money).toBe(200);
   expect(countOf(after.farm.seeds, lettuce.id)).toBe(1);
   expect(after.farm.workers).toHaveLength(0);
 });
 
-test("T3: workers and the bird keep going offline, the save keeps the result and reopening does not repeat it", async ({
+test("T70 T2: an old sower keeps working offline, the save keeps the result and reopening does not repeat it", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -579,17 +665,18 @@ test("T3: workers and the bird keep going offline, the save keeps the result and
   const caughtUp = await snap(page);
   expect(countOf(caughtUp.farm.seeds, lettuce.id)).toBe(0);
   expect(countOf(caughtUp.farm.pests, lettuce.id)).toBeGreaterThanOrEqual(1);
+  // The pre-T70 sower was saved with its species; on load it keeps its task and schedule and
+  // picks the leftover seed from the shared store like any other sower.
   expect(caughtUp.farm.workers.map((worker) => worker.task).sort()).toEqual(["harvest", "sow", "till", "water"]);
   expect(caughtUp.farm.birdLevel).toBe(3);
   // Nothing is sold automatically: the wallet stays put and the vegetable stays in the warehouse.
   expect(caughtUp.me.money).toBe(200);
   expect(countOf(caughtUp.farm.vegetables, lettuce.id)).toBe(1);
-  // The legacy pot keeps its level; its old species becomes the compatibility marker, and its sower stays.
+  // The legacy pot keeps its level; its old species becomes the compatibility marker.
   expect(caughtUp.farm.plots[0].potLevel).toBe(2);
   expect(caughtUp.farm.plots[0].potSpecies).toBe(lettuce.id);
-  expect(caughtUp.farm.workers.find((worker) => worker.task === "sow")?.species).toBe(lettuce.id);
 
-  // The save reflects the catch-up counts and a processed marker past the old deadlines.
+  // The save reflects the catch-up counts, all four tasks and a processed marker past the old deadlines.
   await expect
     .poll(
       async () => {
@@ -609,7 +696,7 @@ test("T3: workers and the bird keep going offline, the save keeps the result and
     money: number;
     farm: {
       storage: { vegetables: Record<string, number>; seeds: Record<string, number>; pests: Record<string, number> };
-      workers: unknown[];
+      workers: { task: string }[];
       birdLevel: number;
       processedAt: number;
     };
@@ -619,14 +706,14 @@ test("T3: workers and the bird keep going offline, the save keeps the result and
   expect(saved.farm.storage.vegetables.lettuce).toBe(countOf(state.farm.vegetables, lettuce.id));
   expect(countOf(saved.farm.storage.pests, lettuce.id)).toBe(countOf(state.farm.pests, lettuce.id));
   expect(saved.farm.workers).toHaveLength(4);
+  expect(saved.farm.workers.map((worker) => worker.task).sort()).toEqual(["harvest", "sow", "till", "water"]);
   expect(saved.farm.birdLevel).toBe(3);
   expect(saved.farm.processedAt).toBeGreaterThan(base);
 
-  // The old pot still keeps the leftover seed usable from the picker, but lettuce seeds and
-  // sowers are no longer offered (T67 T1 covers the shop checks) and no fresh lettuce pot exists.
+  // The old pot still keeps the leftover seed usable from the picker, but lettuce seeds are no
+  // longer offered (T67 T1 covers the shop checks) and no fresh lettuce pot exists.
   await page.locator('.farm-tab[data-tab="shop"]').click();
   await expect(page.locator(`.farm-buy-seeds[data-species="${lettuce.id}"]`)).toHaveCount(0);
-  await expect(page.locator(`.farm-hire[data-task="sow"][data-species="${lettuce.id}"]`)).toHaveCount(0);
   await expect(page.locator(`.farm-buy-pot[data-species="${lettuce.id}"]`)).toHaveCount(0);
 
   // The warehouse offers the harvested lettuce for sale.

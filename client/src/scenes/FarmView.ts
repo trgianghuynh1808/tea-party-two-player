@@ -101,18 +101,13 @@ export class FarmView {
     const now = Date.now();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.renderPlot(i, farm.plots[i], now);
 
-    // The automation line: one slot per task (the sower also says which crop it plants).
+    // The automation line: one slot per task.
     for (let slot = 0; slot < this.workerTags.length; slot++) {
       const task = FARM_WORKER_TASKS[slot];
       const worker = farm.workers.find((w) => w.task === task);
       const tag = this.workerTags[slot];
       tag.setAlpha(worker ? 1 : 0.45);
-      if (worker) {
-        const crop = task === "sow" ? getFarmCrop(worker.species)?.name : undefined;
-        tag.setText(`👷 ${FARM_WORKER_TASK_LABELS[task]}${crop ? ` (${crop})` : ""}`);
-      } else {
-        tag.setText(`👤 ${FARM_WORKER_TASK_LABELS[task]}: chưa thuê`);
-      }
+      tag.setText(worker ? `👷 ${FARM_WORKER_TASK_LABELS[task]}` : `👤 ${FARM_WORKER_TASK_LABELS[task]}: chưa thuê`);
     }
     const bird = getFarmBird(farm.birdLevel);
     this.birdTag.setAlpha(bird ? 1 : 0.45).setText(bird ? `🐦 ${bird.name} · bắt mỗi ${bird.catchSeconds}s` : "🐦 Chưa có chim");

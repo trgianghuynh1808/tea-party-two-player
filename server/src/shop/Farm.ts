@@ -4,6 +4,7 @@
 
 import {
   FARM_BIRDS,
+  FARM_CROPS,
   FARM_GROWTH_SECONDS,
   FARM_MAX_EVENTS_PER_TICK,
   FARM_PEST_RESPAWN_SECONDS,
@@ -53,7 +54,7 @@ const HOST_ONLY = new Set<FarmAction["action"]>([
 const fail = (reason: string): FarmActionResult => ({ ok: false, reason });
 const ok = (money: number, message?: string): FarmActionResult => ({ ok: true, money, ...(message ? { message } : {}) });
 
-/** Whether any pot still carries this legacy species' marker (its seeds / sower stay purchasable). */
+/** Whether any pot still carries this legacy species' marker (its seeds stay purchasable). */
 const hasPotOf = (save: FarmSave, species: string): boolean =>
   save.plots.some((p) => p.pot?.legacySeedSpecies === species);
 
@@ -171,24 +172,11 @@ export function applyFarmAction(
       return ok(ctx.money, `Nâng thất bại, mất 1 sâu ${pestCrop.pestName}.`);
     }
     case "hire_worker": {
+      // One hire per task, no species pick (T70): the sower takes seeds from the shared store.
       if (!FARM_WORKER_TASKS.includes(action.task)) return fail("Không có việc này");
       if (save.workers.some((w) => w.task === action.task)) return fail("Đã có nhân viên làm việc này");
-      const crop = action.task === "sow" ? getFarmCrop(action.species) : undefined;
-      if (action.task === "sow" && !crop) return fail("Phải chọn giống để gieo");
-      // A retired crop's sower is never hired again (T67); a legacy one only while a pot
-      // carrying that species' marker still stands.
-      if (crop && !canUseFarmShopCrop(crop, hasPotOf(save, crop.id)))
-        return fail(
-          isFarmSeedRetired(crop)
-            ? `Đã ngừng tuyển người gieo ${crop.name}`
-            : `Người gieo ${crop.name} chỉ thuê được khi vườn còn chậu ${crop.name}`,
-        );
       if (ctx.money < FARM_WORKER_HIRE_PRICE) return fail("Không đủ tiền");
-      save.workers.push({
-        task: action.task,
-        ...(action.task === "sow" ? { species: action.species } : {}),
-        nextActAt: now + FARM_WORKER_ACT_SECONDS * 1000,
-      });
+      save.workers.push({ task: action.task, nextActAt: now + FARM_WORKER_ACT_SECONDS * 1000 });
       return ok(ctx.money - FARM_WORKER_HIRE_PRICE);
     }
     case "buy_bird": {
@@ -294,9 +282,11 @@ function runWorker(save: FarmSave, worker: FarmWorkerSave, at: number): void {
       break;
     }
     case "sow": {
-      // The sower plants its chosen crop into any free pot (pots are shared) and waits when out of seeds.
-      const species = worker.species;
-      if (!species || (save.storage.seeds[species] ?? 0) < 1) break;
+      // The sower takes the first crop that still has a seed (FARM_CROPS order) from the shared
+      // store, never buying anything, and sows it into the first owned, tilled, free plot with a
+      // pot; out of seeds or plots it just waits for its next turn.
+      const species = FARM_CROPS.find((c) => (save.storage.seeds[c.id] ?? 0) >= 1)?.id;
+      if (!species) break;
       const plot = save.plots.find((p) => p.owned && p.tilled && !p.crop && p.pot);
       if (!plot) break;
       save.storage.seeds[species] -= 1;

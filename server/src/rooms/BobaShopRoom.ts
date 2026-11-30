@@ -745,7 +745,6 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     for (const worker of farm.workers) {
       const row = new FarmWorker();
       row.task = worker.task;
-      row.species = worker.species ?? "";
       row.nextActAt = worker.nextActAt;
       mirror.workers.push(row);
     }

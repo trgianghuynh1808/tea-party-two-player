@@ -116,7 +116,7 @@ export class FarmPlot extends Schema {
   /** Set by tilling, cleared by harvesting (the plot keeps its pot). */
   @type("boolean") tilled: boolean = false;
   /**
-   * Compatibility marker of a pre-T68 pot: the retired (legacy) crop whose seeds and sower it
+   * Compatibility marker of a pre-T68 pot: the retired (legacy) crop whose seeds it
    * still unlocks ("" = none). The pot itself is identified by potLevel > 0 — it has no species.
    */
   @type("string") potSpecies: string = "";
@@ -138,8 +138,6 @@ export class FarmPlot extends Schema {
 export class FarmWorker extends Schema {
   /** FarmWorkerTask ("till" | "sow" | "water" | "harvest"). */
   @type("string") task: string = "";
-  /** Sow workers: crop id they plant ("" for the other tasks). */
-  @type("string") species: string = "";
   /** Next act deadline (absolute unix ms). */
   @type("number") nextActAt: number = 0;
 }

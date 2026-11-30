@@ -327,7 +327,7 @@ function parseFarmSave(data: unknown): FarmSave {
     plot.tilled = entry.tilled === true;
     if (isRecord(entry.pot)) {
       // Pots saved before T68 carried the crop they grew. The level always survives; only a
-      // retired (legacy) species becomes the compatibility marker (seed / sower rights), read
+      // retired (legacy) species becomes the compatibility marker (seed shop rights), read
       // from the old `species` field or the new `legacySeedSpecies` one.
       const level = clampInt(entry.pot.level, 1, FARM_POT_MAX_LEVEL, 1);
       const marker =
@@ -362,10 +362,9 @@ function parseFarmSave(data: unknown): FarmSave {
       if (!isRecord(entry)) continue;
       const task = FARM_WORKER_TASKS.find((t) => t === entry.task);
       if (!task) continue;
-      const species = typeof entry.species === "string" && getFarmCrop(entry.species) ? entry.species : undefined;
-      // Sow workers plant a chosen crop; one saved without a valid crop could never act, so it is dropped.
-      if (task === "sow" && !species) continue;
-      farm.workers.push({ task, ...(species ? { species } : {}), nextActAt: validTime(entry.nextActAt) });
+      // Workers are species-free since T70: an old save's `species` field is ignored, so a sower
+      // saved before the change keeps its task and schedule (it picks seeds on its own now).
+      farm.workers.push({ task, nextActAt: validTime(entry.nextActAt) });
     }
   }
   farm.birdLevel = clampInt(data.birdLevel, 0, FARM_BIRD_MAX_LEVEL, 0);

@@ -20,8 +20,9 @@ export interface FarmCropDef {
   /**
    * true for the retired launch crops (task T64): new pots of them are no longer sold, but
    * old gardens keep everything — a pot carrying this species' compatibility marker keeps its
-   * seeds sellable and its sower hireable (see canUseFarmShopCrop / FarmPotSave.legacySeedSpecies),
-   * unless the crop is fully retired (see isFarmSeedRetired), which overrides the marker.
+   * seeds sellable (see canUseFarmShopCrop / FarmPotSave.legacySeedSpecies), unless the crop
+   * is fully retired (see isFarmSeedRetired), which overrides the marker. Stored seeds can
+   * always still be sown, marker or not.
    */
   legacy?: boolean;
 }
@@ -48,15 +49,16 @@ export const getFarmCrop = (id: string | undefined): FarmCropDef | undefined =>
 
 /**
  * true for the crop whose seeds are retired for good (task T67): the shop never sells its seeds
- * nor hires its sower again, even in an old garden that still holds the species' marker pot.
+ * again, even in an old garden that still holds the species' marker pot.
  * Stored seeds can still be sown, its plants tended and its vegetables sold.
  */
 export const isFarmSeedRetired = (crop: FarmCropDef): boolean => crop.id === "lettuce";
 
 /**
- * Whether the shop may still sell this crop's seeds (and hire its sower): every current crop
- * qualifies, a legacy one only while the garden still holds a pot carrying its compatibility
- * marker — a fully retired crop (isFarmSeedRetired) never qualifies, marker or not.
+ * Whether the shop may still sell this crop's seeds: every current crop qualifies, a legacy one
+ * only while the garden still holds a pot carrying its compatibility marker — a fully retired
+ * crop (isFarmSeedRetired) never qualifies, marker or not. This rules the seed SHOP only:
+ * seeds already in the shared store can always be sown (workers pick them up on their own).
  */
 export const canUseFarmShopCrop = (crop: FarmCropDef, hasLegacyPot: boolean): boolean =>
   !isFarmSeedRetired(crop) && (!crop.legacy || hasLegacyPot);
@@ -180,8 +182,8 @@ export interface FarmPotSave {
   level: number;
   /**
    * Only on pots saved before pots were split from crops (T68), and only when their species is
-   * retired (`legacy`): the marker keeps that crop's seeds sellable and its sower hireable —
-   * unless the crop is fully retired (isFarmSeedRetired). Always absent on new pots.
+   * retired (`legacy`): the marker keeps that crop's seeds sellable — unless the crop is fully
+   * retired (isFarmSeedRetired). Always absent on new pots.
    */
   legacySeedSpecies?: string;
 }
@@ -211,11 +213,9 @@ export interface FarmPlotSave {
   pestCooldownUntil: number;
 }
 
-/** One hired worker: a task (the sower also picks its crop) and its next act deadline. */
+/** One hired worker: its task and its next act deadline. */
 export interface FarmWorkerSave {
   task: FarmWorkerTask;
-  /** Sow workers: crop id they plant (see FARM_CROPS); other tasks have none. */
-  species?: string;
   /** Next act deadline (absolute unix ms). */
   nextActAt: number;
 }
@@ -284,7 +284,7 @@ export type FarmAction =
   | { action: "harvest"; plot: number }
   | { action: "catch_pest"; plot: number }
   | { action: "upgrade_pot"; plot: number }
-  | { action: "hire_worker"; task: FarmWorkerTask; species?: string }
+  | { action: "hire_worker"; task: FarmWorkerTask }
   | { action: "buy_bird" }
   | { action: "sell"; species: string; count: number };
 
@@ -315,11 +315,9 @@ export function parseFarmAction(payload: unknown): FarmAction | undefined {
     case "upgrade_pot":
       return validPlot(p.plot) ? { action: p.action, plot: p.plot } : undefined;
     case "hire_worker": {
+      // One hire per task (T70); a legacy client's extra `species` field is simply ignored.
       const task = FARM_WORKER_TASKS.find((t) => t === p.task);
-      if (!task) return undefined;
-      // Sow workers plant one chosen crop; the other tasks don't take one.
-      if (task === "sow") return validCrop(p.species) ? { action: "hire_worker", task, species: p.species } : undefined;
-      return { action: "hire_worker", task };
+      return task ? { action: "hire_worker", task } : undefined;
     }
     case "buy_bird":
       return { action: "buy_bird" };
