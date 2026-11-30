@@ -72,8 +72,10 @@ To play from another machine on the same LAN, open the **Network** URL printed b
 - Seats (furniture with `role: "seat"` in `shared/src/decor.ts`): stand next to a chair with empty hands and press
   Space to sit down (the character is drawn on the seat). Works for chairs in the tea shop and the restaurant. Space
   or walking gets you up in front of it. One player per seat; NPC customers never pick a seat a player is using;
-  starting a shift, selling or moving the seat gets the sitter up / moves them with it (`SeatSpot`, `seatSpots`,
-  `findSeatSpot` in `shared/src/index.ts`).
+  starting a shift, selling or moving the seat gets the sitter up / moves them with it. While a shift is running the
+  indoor chairs (tea shop and restaurant, whichever venue the shift plays at) are locked: no outline, no sit hint and
+  no sitting — station and table service still work; after the shift ends they can be used again (`SeatSpot`,
+  `seatSpots`, `findSeatSpot`, `isPlayerSeatEnabled` in `shared/src/index.ts`).
 
 Add or change drinks, ingredients and machines in `shared/src/menu.ts`; shift length, pace and star thresholds per venue in `shared/src/venues.ts`.
 

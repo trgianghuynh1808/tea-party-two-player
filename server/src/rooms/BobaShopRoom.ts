@@ -76,6 +76,7 @@ import {
   seatSpots,
   seatExitPoint,
   findSeatSpot,
+  isPlayerSeatEnabled,
   areaOf,
   doorAt,
   isProcess,
@@ -1637,7 +1638,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       tablesWaiting(this.state.decorations, orders),
       bedSpots(this.state.decorations, this.state.tiles.entries()),
       player.direction,
-      seatSpots(this.state.decorations),
+      // Indoor seats are locked during a shift (isPlayerSeatEnabled); customer chairs are separate.
+      seatSpots(this.state.decorations).filter((seat) => isPlayerSeatEnabled(seat, this.state.phase)),
     );
     if (!target) return fail("Không có quầy nào gần đây");
 

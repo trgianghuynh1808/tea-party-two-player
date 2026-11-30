@@ -36,6 +36,7 @@ import {
   findBedSpot,
   seatSpots,
   findSeatSpot,
+  isPlayerSeatEnabled,
   getDecorationDef,
   GET_UP_LABEL,
   STAND_UP_LABEL,
@@ -1219,7 +1220,8 @@ export class ShopScene extends Phaser.Scene {
 
     const tables = state?.orders && state.decorations ? tablesWaiting(state.decorations, state.orders) : [];
     const beds = state?.decorations ? bedSpots(state.decorations, state.tiles?.entries()) : [];
-    const seats = state?.decorations ? seatSpots(state.decorations) : [];
+    // Indoor seats are locked during a shift: no outline, no sit hint (isPlayerSeatEnabled).
+    const seats = state?.decorations ? seatSpots(state.decorations).filter((s) => isPlayerSeatEnabled(s, state.phase)) : [];
     // In bed or on a chair the action key only gets up: nothing to highlight.
     const target =
       local && !local.bedId && !local.seatId ? findInteractTarget(local.container, tables, beds, this.localDirection, seats) : undefined;

@@ -1,6 +1,15 @@
 import { rm } from "node:fs/promises";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { DECOR_GRID, DECOR_ROOMS, SHOP_ENTRY_SPAWN, canPlaceDecoration, getDecorationDef } from "@boba/shared";
+import {
+  DECOR_GRID,
+  DECOR_ROOMS,
+  RESTAURANT_ENTRY_SPAWN,
+  SHOP_ENTRY_SPAWN,
+  canPlaceDecoration,
+  findInteractTarget,
+  getDecorationDef,
+  type SeatSpot,
+} from "@boba/shared";
 import { joinAsHost, shopFile, userFile } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
 
@@ -9,7 +18,10 @@ import { TEST_SERVER_URL } from "./ports";
  * - T1: the action key sits the player on a nearby chair, movement is ignored while seated, and
  *   leave_seat stands them up in front of it.
  * - T2: only one player fits on a chair; the second is refused until the first stands up.
+ * - T59 T1: shop and restaurant chairs accept sitting outside a shift, but not while one is running.
  */
+
+type Venue = "shop" | "restaurant";
 
 const SERVER = TEST_SERVER_URL;
 const ADMIN_TOKEN = "test-admin-token";
@@ -27,6 +39,8 @@ type GameHook = {
   room: { roomId: string; sessionId: string };
   send(type: string, payload?: unknown): void;
   state: {
+    phase: string;
+    venue: string;
     players: Map<string, PlayerState>;
     decorations: Iterable<PlacedState>;
   };
@@ -41,6 +55,11 @@ const me = (page: Page) =>
     return p
       ? { x: p.x, y: p.y, seatId: p.seatId, heldItem: p.heldItem, direction: p.direction, teleportSeq: p.teleportSeq }
       : null;
+  });
+const roomPhase = (page: Page) =>
+  page.evaluate(() => {
+    const state = (window as { __GAME__?: GameHook }).__GAME__?.state;
+    return { phase: state?.phase ?? "", venue: state?.venue ?? "" };
   });
 const decorationsOf = (page: Page) =>
   page.evaluate(() => {
@@ -59,17 +78,18 @@ async function setMoney(request: APIRequestContext, name: string, money: number)
   expect(patch.status()).toBe(200);
 }
 
-/** A free spot for `kind` in the tea shop (copy of guest-decorate.spec's helpers). */
+/** A free spot for `kind` in `venue` (copy of guest-decorate.spec's helpers). */
 function decorSpot(
   kind: string,
   others: PlacedState[],
   rotation = 0,
   ignoreId?: string,
   avoid?: { x: number; y: number },
+  venue: Venue = "shop",
 ): { x: number; y: number } {
   const def = getDecorationDef(kind);
   expect(def, kind).toBeDefined();
-  const room = DECOR_ROOMS[0];
+  const room = DECOR_ROOMS.find((r) => r.area === venue)!;
   const area = def!.layer === "wall" ? room.wall : room.floor;
   // The server snaps positions to DECOR_GRID, so only offer grid-aligned spots (the wall box starts at y=4).
   const startX = Math.ceil(area.minX / DECOR_GRID) * DECOR_GRID;
@@ -77,7 +97,11 @@ function decorSpot(
   for (let y = startY; y <= area.maxY; y += DECOR_GRID)
     for (let x = startX; x <= area.maxX; x += DECOR_GRID) {
       if (avoid && x === avoid.x && y === avoid.y) continue;
-      if (canPlaceDecoration(kind, x, y, others, ignoreId, rotation)) return { x, y };
+      if (!canPlaceDecoration(kind, x, y, others, ignoreId, rotation)) continue;
+      // Only take a spot the action key actually picks over a nearby station when standing below it.
+      const seat = { id: "candidate", kind, x, y, rotation } as SeatSpot;
+      if (findInteractTarget({ x, y: y + 24 }, [], [], "up", [seat])?.type !== "seat") continue;
+      return { x, y };
     }
   throw new Error(`no free spot for ${kind}`);
 }
@@ -90,9 +114,9 @@ async function joinAsGuest(page: Page, roomId: string, username: string): Promis
   await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
 }
 
-/** Buy `kind` at the first free shop spot and return the placed decoration. */
-async function placeChair(page: Page): Promise<PlacedState> {
-  const spot = decorSpot("chair_pink", []);
+/** Buy a chair at the first free spot in `venue` and return the placed decoration. */
+async function placeChair(page: Page, venue: Venue = "shop"): Promise<PlacedState> {
+  const spot = decorSpot("chair_pink", [], 0, undefined, undefined, venue);
   await send(page, "buy_decoration", { kind: "chair_pink", x: spot.x, y: spot.y });
   await expect.poll(async () => (await decorationsOf(page)).length).toBe(1);
   const chair = (await decorationsOf(page)).find((d) => d.kind === "chair_pink");
@@ -192,5 +216,44 @@ test("T2: only one player can sit on a chair; the second is refused until it is 
     await rm(userFile(hostName), { force: true });
     await rm(shopFile(guestName), { force: true });
     await rm(userFile(guestName), { force: true });
+  }
+});
+
+test("T59 T1: shop and restaurant chairs only accept sitting outside a shift", async ({ browser, request }) => {
+  for (const venue of ["shop", "restaurant"] as const) {
+    const name = uniqueUser();
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    try {
+      await joinAsHost(page, name);
+      await setMoney(request, name, 5000);
+      await send(page, "debug_warp", venue === "restaurant" ? RESTAURANT_ENTRY_SPAWN : SHOP_ENTRY_SPAWN);
+      const chair = await placeChair(page, venue);
+
+      // Outside a shift the chair is a normal seat.
+      await warpNextToSeat(page, chair);
+      await send(page, "interact");
+      await expect
+        .poll(async () => (await me(page))?.seatId, { message: `${venue} chair sits before a shift` })
+        .toBe(chair.id);
+
+      // Opening a shift stands the player up; sitting on the same chair is then refused.
+      await send(page, "start_shift", { venue });
+      await expect
+        .poll(async () => (await roomPhase(page)).phase, { message: `${venue} shift starts` })
+        .toBe("playing");
+      expect((await roomPhase(page)).venue).toBe(venue);
+      expect((await me(page))?.seatId).toBe("");
+
+      await warpNextToSeat(page, chair);
+      await send(page, "interact");
+      await page.waitForTimeout(500);
+      expect((await roomPhase(page)).phase).toBe("playing");
+      expect((await me(page))?.seatId, `${venue} chair stays locked during a shift`).toBe("");
+    } finally {
+      await context.close();
+      await rm(shopFile(name), { force: true });
+      await rm(userFile(name), { force: true });
+    }
   }
 });

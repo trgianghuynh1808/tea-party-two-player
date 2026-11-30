@@ -26,7 +26,7 @@ export type Direction = "up" | "down" | "left" | "right";
 export * from "./characters";
 
 export * from "./menu";
-import { STATIONS, WALL_BOTTOM, type StationDef } from "./menu";
+import { STATIONS, WALL_BOTTOM, GamePhase, type StationDef } from "./menu";
 /** The restaurant's kitchen, menu and dining room; venue rules (tea shop / restaurant). */
 export * from "./restaurant";
 export * from "./venues";
@@ -542,6 +542,18 @@ export function seatSpots(decorations: Iterable<PlacedDecoration>): SeatSpot[] {
   const seats: SeatSpot[] = [];
   for (const d of decorations) if (isSeat(d.kind)) seats.push(shopSeatSpot(d));
   return seats;
+}
+
+/**
+ * Whether players may sit on `seat` right now: indoor seats (shop / restaurant) are locked while a
+ * shift is running, even when that shift plays at the other venue. Yard seats are unaffected.
+ */
+export function isPlayerSeatEnabled(seat: SeatSpot, phase: string): boolean {
+  if (phase === GamePhase.Playing) {
+    const area = areaOf(seat);
+    if (area === "shop" || area === "restaurant") return false;
+  }
+  return true;
 }
 
 /** The seat with this id, or undefined if it's gone (sold, replaced). */
