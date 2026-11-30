@@ -269,6 +269,8 @@ export class ShopScene extends Phaser.Scene {
   private lastLeaveSeatAt = 0;
   /** Walls in the yard for movement prediction (same rule as the server). */
   private readonly tiles = { get: (key: string) => this.room?.state.tiles?.get(key) };
+  /** Facings of yard props (shared seat maths reads them, see findSeatSpot). */
+  private readonly tileRotations = { get: (key: string) => this.room?.state.tileRotations?.get(key) };
   /** Outline around the table the action key would serve. */
   private tableHighlight!: Phaser.GameObjects.Rectangle;
 
@@ -1039,7 +1041,7 @@ export class ShopScene extends Phaser.Scene {
   /** Draw a sitter on their chair's seat surface, just above the chair. false = the chair isn't there (draw normally). */
   private placeSitter(view: PlayerView): boolean {
     const decorations = this.room?.state.decorations;
-    const seat = decorations && findSeatSpot(view.seatId, decorations);
+    const seat = decorations && findSeatSpot(view.seatId, decorations, this.tiles, this.tileRotations);
     if (!seat) return false;
     view.container.setPosition(seat.sit.x, seat.sit.y).setDepth(seat.depth + 1);
     return true;
@@ -1220,8 +1222,10 @@ export class ShopScene extends Phaser.Scene {
 
     const tables = state?.orders && state.decorations ? tablesWaiting(state.decorations, state.orders) : [];
     const beds = state?.decorations ? bedSpots(state.decorations, state.tiles?.entries()) : [];
-    // Indoor seats are locked during a shift: no outline, no sit hint (isPlayerSeatEnabled).
-    const seats = state?.decorations ? seatSpots(state.decorations).filter((s) => isPlayerSeatEnabled(s, state.phase)) : [];
+    // Indoor seats are locked during a shift: no outline, no sit hint (isPlayerSeatEnabled). Yard prop seats stay open.
+    const seats = state?.decorations
+      ? seatSpots(state.decorations, state.tiles?.entries(), this.tileRotations).filter((s) => isPlayerSeatEnabled(s, state.phase))
+      : [];
     // In bed or on a chair the action key only gets up: nothing to highlight.
     const target =
       local && !local.bedId && !local.seatId ? findInteractTarget(local.container, tables, beds, this.localDirection, seats) : undefined;
@@ -1232,8 +1236,10 @@ export class ShopScene extends Phaser.Scene {
     const tableBox = piece && footprintBox(piece);
     this.tableHighlight.setVisible(!!tableBox);
     if (piece && tableBox) {
-      // The art rises above its footprint: outline the whole piece.
-      const artHeight = target?.type === "bed" ? (getDecorationDef(piece.kind)?.imageHeight ?? 52) : 52;
+      // The art rises above its footprint: outline the whole piece. Beds and seats (indoor and yard
+      // prop seats alike) are measured at their real art height instead of a fixed box.
+      const artHeight =
+        target?.type === "bed" || target?.type === "seat" ? (getDecorationDef(piece.kind)?.imageHeight ?? 52) : 52;
       const top = tableBox.bottom - Math.max(artHeight, tableBox.bottom - tableBox.top);
       this.tableHighlight
         .setPosition((tableBox.left + tableBox.right) / 2, (top + tableBox.bottom) / 2)

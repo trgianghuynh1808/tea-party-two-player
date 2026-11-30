@@ -1,13 +1,23 @@
 import { rm } from "node:fs/promises";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import {
+  ARRIVAL_SPAWN_POINTS,
   DECOR_GRID,
   DECOR_ROOMS,
   RESTAURANT_ENTRY_SPAWN,
   SHOP_ENTRY_SPAWN,
+  YARD,
+  YARD_COLS,
+  YARD_ROWS,
+  YARD_SEAT_PREFIX,
+  YARD_SPAWN,
+  areaOf,
+  canBuildCell,
   canPlaceDecoration,
   findInteractTarget,
   getDecorationDef,
+  propAnchor,
+  tileKey,
   type SeatSpot,
 } from "@boba/shared";
 import { joinAsHost, shopFile, userFile } from "./helpers";
@@ -19,6 +29,7 @@ import { TEST_SERVER_URL } from "./ports";
  *   leave_seat stands them up in front of it.
  * - T2: only one player fits on a chair; the second is refused until the first stands up.
  * - T59 T1: shop and restaurant chairs accept sitting outside a shift, but not while one is running.
+ * - T60 T1: a chair built in the yard can be sat on before and during a shift, and selling it frees the sitter.
  */
 
 type Venue = "shop" | "restaurant";
@@ -44,6 +55,7 @@ type GameHook = {
     players: Map<string, PlayerState>;
     decorations: Iterable<PlacedState>;
   };
+  tiles(): Record<string, string>;
 };
 
 const playersSize = (page: Page) =>
@@ -68,6 +80,7 @@ const decorationsOf = (page: Page) =>
   });
 const send = (page: Page, type: string, payload?: unknown) =>
   page.evaluate(([t, p]) => (window as { __GAME__?: GameHook }).__GAME__?.send(t, p), [type, payload] as const);
+const tilesOf = (page: Page) => page.evaluate(() => (window as { __GAME__?: GameHook }).__GAME__?.tiles() ?? {});
 
 /** Give a user money through the admin API (mirrors live into an open room). */
 async function setMoney(request: APIRequestContext, name: string, money: number): Promise<void> {
@@ -124,10 +137,10 @@ async function placeChair(page: Page, venue: Venue = "shop"): Promise<PlacedStat
   return chair!;
 }
 
-/** Drop the player just below the chair's footprint (within INTERACT_RANGE of it), facing the chair. */
-async function warpNextToSeat(page: Page, chair: PlacedState): Promise<void> {
-  await send(page, "debug_warp", { x: chair.x, y: chair.y + 24 });
-  await expect.poll(async () => (await me(page))?.y).toBe(chair.y + 24);
+/** Drop the player 24 px below `at` (a seat's centre or a yard prop's anchor), facing up at it. */
+async function warpNextToSeat(page: Page, at: { x: number; y: number }): Promise<void> {
+  await send(page, "debug_warp", { x: at.x, y: at.y + 24 });
+  await expect.poll(async () => (await me(page))?.y).toBe(at.y + 24);
   // Let the client settle after the teleport, then face up at the chair: the action key picks the chair
   // instead of a station that happens to sit in front of the default "down" facing.
   await page.waitForTimeout(150);
@@ -137,6 +150,24 @@ async function warpNextToSeat(page: Page, chair: PlacedState): Promise<void> {
     if (p) g!.send("position", { x: p.x, y: p.y, direction: "up", teleportSeq: p.teleportSeq });
   });
   await expect.poll(async () => (await me(page))?.direction).toBe("up");
+}
+
+/**
+ * A free yard cell (canBuildCell) far from the shop door and spawns, where the point 24 px below the
+ * prop's anchor is still inside the yard (the debug warp does not resolve collisions).
+ */
+function yardSeatCell(): { cx: number; cy: number } {
+  const spawns = [YARD_SPAWN, ...ARRIVAL_SPAWN_POINTS];
+  for (let cy = 0; cy < YARD_ROWS; cy++)
+    for (let cx = 0; cx < YARD_COLS; cx++) {
+      if (!canBuildCell(cx, cy)) continue;
+      const at = propAnchor(cx, cy);
+      const below = { x: at.x, y: at.y + 24 };
+      if (areaOf(below) !== "yard" || below.y > YARD.y + YARD.height) continue;
+      if (spawns.some((s) => Math.hypot(below.x - s.x, below.y - s.y) < 200)) continue;
+      return { cx, cy };
+    }
+  throw new Error("no free yard cell for a chair");
 }
 
 test("T1: sitting on a chair locks movement and leave_seat stands the player up", async ({ page, request }) => {
@@ -255,5 +286,48 @@ test("T59 T1: shop and restaurant chairs only accept sitting outside a shift", a
       await rm(shopFile(name), { force: true });
       await rm(userFile(name), { force: true });
     }
+  }
+});
+
+test("T60 T1: a yard chair can be sat on before and during a shift, and selling it frees the sitter", async ({
+  page,
+  request,
+}) => {
+  const name = uniqueUser();
+  try {
+    await joinAsHost(page, name);
+    await setMoney(request, name, 5000);
+
+    const { cx, cy } = yardSeatCell();
+    const key = tileKey(cx, cy, "structure");
+    const seatId = `${YARD_SEAT_PREFIX}${cx},${cy}`;
+    const at = propAnchor(cx, cy);
+
+    await send(page, "build_tiles", { tool: "decor_chair_pink", x0: cx, y0: cy, x1: cx, y1: cy, rotation: 0 });
+    await expect.poll(async () => (await tilesOf(page))[key]).toBe("decor_chair_pink");
+
+    // Outside a shift the yard chair is a normal seat.
+    await warpNextToSeat(page, at);
+    await send(page, "interact");
+    await expect.poll(async () => (await me(page))?.seatId).toBe(seatId);
+    await send(page, "leave_seat");
+    await expect.poll(async () => (await me(page))?.seatId).toBe("");
+
+    // A shift moves everyone inside the shop; the yard chair still works when they walk back out.
+    await send(page, "start_shift", { venue: "shop" });
+    await expect.poll(async () => (await roomPhase(page)).phase).toBe("playing");
+    expect((await me(page))?.seatId).toBe("");
+    await warpNextToSeat(page, at);
+    await send(page, "interact");
+    await expect.poll(async () => (await me(page))?.seatId).toBe(seatId);
+
+    // Selling the chair while seated frees the sitter through the tick, with the shift still running.
+    await send(page, "sell_tile", { cx, cy });
+    await expect.poll(async () => (await tilesOf(page))[key]).toBeUndefined();
+    await expect.poll(async () => (await me(page))?.seatId).toBe("");
+    expect((await roomPhase(page)).phase).toBe("playing");
+  } finally {
+    await rm(shopFile(name), { force: true });
+    await rm(userFile(name), { force: true });
   }
 });

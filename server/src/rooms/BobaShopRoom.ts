@@ -1541,10 +1541,13 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   private findSeat(id: string) {
-    return findSeatSpot(id, this.state.decorations);
+    return findSeatSpot(id, this.state.decorations, this.state.tiles, this.state.tileRotations);
   }
 
-  /** Seat sold: its sitter stands up. Seat moved: its sitter moves with it. */
+  /**
+   * Seat sold, erased or replaced by a non-seat (a yard prop seat moved to another cell counts too,
+   * its per-cell id no longer resolves): its sitter stands up. A moved shop seat carries its sitter.
+   */
   private updateSitters() {
     this.state.players.forEach((player, sessionId) => {
       if (!player.seatId) return;
@@ -1638,8 +1641,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       tablesWaiting(this.state.decorations, orders),
       bedSpots(this.state.decorations, this.state.tiles.entries()),
       player.direction,
-      // Indoor seats are locked during a shift (isPlayerSeatEnabled); customer chairs are separate.
-      seatSpots(this.state.decorations).filter((seat) => isPlayerSeatEnabled(seat, this.state.phase)),
+      // Seats are filtered by shift phase before picking a target: indoor seats are locked while a
+      // shift runs (isPlayerSeatEnabled) while yard prop seats stay open; customer chairs are separate.
+      seatSpots(this.state.decorations, this.state.tiles.entries(), this.state.tileRotations).filter(
+        (seat) => isPlayerSeatEnabled(seat, this.state.phase),
+      ),
     );
     if (!target) return fail("Không có quầy nào gần đây");
 
