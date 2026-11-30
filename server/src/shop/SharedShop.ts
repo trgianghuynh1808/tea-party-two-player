@@ -15,7 +15,9 @@ import {
   canPlaceDecoration,
   footprintOf,
   getDecorationDef,
+  getFarmCrop,
   getRod,
+  isFarmSeedRetired,
   normalizeRotation,
   refundFor,
   snapToGrid,
@@ -558,9 +560,26 @@ export class SharedShop {
     const save = await loadShop(this.shopId);
     if (!save) return;
     this.apply(save);
+    // Retired seed species are dropped before the workers' offline catch-up, so they can't sow them.
+    if (this.purgeRetiredSeeds()) this.scheduleSave();
     // The garden kept growing while nobody was around: catch it up as the shop opens.
     this.tickFarm();
     console.log(`[SharedShop] restored ${this.shopId}: $${this.money}, ${this.pieces.length} decorations`);
+  }
+
+  /**
+   * Remove stored seeds of fully retired crops (see isFarmSeedRetired). Plants, harvested vegetables,
+   * pests, pots and the other species stay untouched. Returns true when at least one entry was removed.
+   */
+  private purgeRetiredSeeds(): boolean {
+    let removed = false;
+    for (const species of Object.keys(this.farm.storage.seeds)) {
+      const crop = getFarmCrop(species);
+      if (!crop || !isFarmSeedRetired(crop)) continue;
+      delete this.farm.storage.seeds[species];
+      removed = true;
+    }
+    return removed;
   }
 
   /** Load a save's money + rod + furniture + garden into memory (pieces must be empty). Returns how many pieces were dropped. */

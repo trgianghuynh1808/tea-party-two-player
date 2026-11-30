@@ -160,9 +160,10 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   (sprout → seedling → young → grown). The shop's pot button and seed rows show the same pictures as thumbnails.
 - Lettuce and carrot are legacy crops: their pots are no longer sold, but an old garden keeps working — standing
   pots still grow (any seed fits them now) and can be tended, upgraded, harvested and sold. Lettuce seeds are
-  retired for good: the shop never sells them again, even with a lettuce marker pot; the leftover lettuce seeds
-  already in the shared store can still be sown from the picker (and the hired sower still uses them). Carrot
-  keeps the marker rule: its seeds stay buyable while the garden still holds a pot carrying that species'
+  retired for good: the shop never sells them again, even with a lettuce marker pot, and opening an old garden
+  drops any lettuce seeds still in its shared store (no refund), so neither a player nor the hired sower can sow
+  them. Plants already growing, harvested lettuce, pests, pots and the wallet stay untouched. Carrot keeps the
+  marker rule: its seeds stay buyable (and sowable) while the garden still holds a pot carrying that species'
   compatibility marker. The panel hides a legacy species once neither its marker pot nor any of its stock is
   left; legacy crops keep their emoji art over the shared pot (the sprite pack has no lettuce or carrot).
 - Pests appear while the plant is mature; catching one puts it in the shared warehouse. A pot upgrade spends one

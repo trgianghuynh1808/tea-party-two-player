@@ -282,6 +282,8 @@ export class FarmPanel {
     stock.append(el("h3", "", "Hạt & sâu"));
     for (const kind of ["seeds", "pests"] as const) {
       for (const crop of FARM_CROPS) {
+        // Retired seed species have no seed row (T76); their vegetables and pests rows stay.
+        if (kind === "seeds" && isFarmSeedRetired(crop)) continue;
         const row = el("div", "farm-store-row");
         row.dataset.kind = kind;
         row.dataset.species = crop.id;
@@ -544,8 +546,10 @@ export class FarmPanel {
       // A legacy species keeps its rows only while a pot carrying its marker stands in the
       // garden or something of it is still stored; fresh gardens show just the current species.
       const keep = !crop.legacy || this.hasPot(crop.id);
+      // Retired seed species have no seed row at all, so updating it is skipped (T76).
+      const seedRow = this.storeRows.get(`seeds:${crop.id}`);
       this.storeRows.get(`vegetables:${crop.id}`)!.hidden = !keep && veg < 1;
-      this.storeRows.get(`seeds:${crop.id}`)!.hidden = !keep && seeds < 1;
+      if (seedRow) seedRow.hidden = !keep && seeds < 1;
       this.storeRows.get(`pests:${crop.id}`)!.hidden = !keep && pests < 1;
       this.storeCounts.get(`vegetables:${crop.id}`)!.textContent = String(veg);
       const sell = this.sellBtns.get(crop.id)!;
@@ -556,7 +560,7 @@ export class FarmPanel {
       sellAll.disabled = !host || veg < 1;
       sellAll.textContent = `Bán hết (${veg})`;
       sellAll.title = !host ? "Chỉ chủ vườn bán cây" : `Bán ${veg} ${crop.name} khỏi kho`;
-      this.storeCounts.get(`seeds:${crop.id}`)!.textContent = String(seeds);
+      if (seedRow) this.storeCounts.get(`seeds:${crop.id}`)!.textContent = String(seeds);
       this.storeCounts.get(`pests:${crop.id}`)!.textContent = String(pests);
     }
   }

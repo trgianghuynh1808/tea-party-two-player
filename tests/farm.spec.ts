@@ -26,9 +26,11 @@ import { joinAsHost, shopFile, writeShopSave } from "./helpers";
  *   pots retired) and checks the rendered thumbnails.
  * - T2 checks the host-only rights (UI + direct messages) and that the two clients stay in sync.
  * - T70 T1: four hire slots (one per task), one sower takes both species from the shared seed store.
- * - T70 T2 catches the garden up offline (4 workers + a level-3 bird), checks the save and reopens it
- *   without duplicating the harvest — on a legacy lettuce garden, which must keep working (its
- *   pot keeps its marker, the leftover seed is used, only new lettuce seeds/pots are retired).
+ * - T76 T1: opening an old garden drops its stored lettuce seeds (picker, warehouse, shop, direct
+ *   messages) while the marker pot and the other species stay.
+ * - T76 T2 catches the garden up offline (4 workers + a level-3 bird) on a legacy lettuce garden with
+ *   a pre-sown plant: the plant is harvested once, the sower gets no retired seed, and reopening the
+ *   garden neither repeats the harvest nor brings the seeds back.
  * Timing comes from the shared catalog; the spec waits on state patches / deadlines with expect.poll
  * instead of sleeping for the growth phases.
  */
@@ -274,14 +276,26 @@ const expectNoFarmTool = async (pages: Page[], sessionId: string): Promise<void>
     .toBe(true);
 };
 
-/** A save whose garden already grew offline: one legacy lettuce pot (old {species, level} shape) + seed, all four workers and a bird. */
+/**
+ * A save whose garden already grew offline: one legacy lettuce pot (old {species, level} shape) with a
+ * pre-sown plant, a second tilled plot with an empty pot, all four workers, a bird and 3 retired seeds.
+ */
 function offlineFarmSave(base: number): FarmSave {
   const farm = emptyFarmSave(base - 1000);
-  farm.plots[0].owned = true;
   // Pre-T68 save: the pot carried its crop; parseFarmSave keeps the level and turns the retired
-  // lettuce species into the compatibility marker.
-  Object.assign(farm.plots[0], { pot: { species: "lettuce", level: 2 } });
-  farm.storage.seeds = { lettuce: 1 };
+  // lettuce species into the compatibility marker. The plant was sown before opening the garden.
+  farm.plots[0].owned = true;
+  farm.plots[0].tilled = true;
+  Object.assign(farm.plots[0], {
+    pot: { species: "lettuce", level: 2 },
+    crop: { species: "lettuce", phase: "sown" as const, phaseEndsAt: 0 },
+  });
+  // A second, empty plot: the sower would need a seed to plant there.
+  farm.plots[1].owned = true;
+  farm.plots[1].tilled = true;
+  farm.plots[1].pot = { level: 1 };
+  // Only retired seeds are stored: the purge on open must empty them before the sower acts.
+  farm.storage.seeds = { lettuce: 3 };
   // A pre-T70 sower was saved with the species it handled: the extra field stays in the JSON but
   // is ignored on load, so the worker keeps its task and schedule and picks seeds on its own.
   const legacySower = Object.assign({ task: "sow" as const, nextActAt: base }, { species: "lettuce" });
@@ -618,65 +632,113 @@ test("T70 T1: four task slots and one sower takes two species from the shared se
   expect(sowed.farm.workers).toHaveLength(1);
 });
 
-test("T67 T1: a retired lettuce seed is gone from the shop and direct replies refuse it", async ({
+test("T76 T1: opening an old garden drops its retired lettuce seeds but keeps the rest", async ({
   page,
 }) => {
   test.setTimeout(60_000);
   const user = uniqueUser();
-  // A legacy garden: plot 0 owned with an old {species, level} lettuce pot and one leftover seed.
+  // A legacy garden: plot 0 bought, tilled, an old {species, level} lettuce pot, 3 lettuce + 2 aloe seeds.
   const farm = emptyFarmSave(Date.now());
   farm.plots[0].owned = true;
+  farm.plots[0].tilled = true;
   Object.assign(farm.plots[0], { pot: { species: "lettuce", level: 2 } });
-  farm.storage.seeds = { lettuce: 1 };
+  farm.storage.seeds = { lettuce: 3, aloe: 2 };
   await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
 
   await joinAsHost(page, user);
   await enterFarm(page);
-  await page.locator('.farm-tab[data-tab="shop"]').click();
 
-  // The retired species has no seed row, even with its marker pot and leftover seed.
+  // The picker lists only seeds still in the shared store: aloe stays, the purged lettuce does not.
+  const options = page.locator("#farm-seed-select option");
+  await expect.poll(async () => options.evaluateAll((nodes) => nodes.map((node) => (node as HTMLOptionElement).value))).toContain(aloe.id);
+  expect(
+    await options.evaluateAll((nodes) => nodes.map((node) => (node as HTMLOptionElement).value)),
+  ).not.toContain(lettuce.id);
+
+  // Warehouse: the retired seed row is not generated at all (even with the marker pot), aloe still shows 2.
+  await page.locator('.farm-tab[data-tab="store"]').click();
+  await expect(page.locator(`.farm-store-row[data-kind="seeds"][data-species="${lettuce.id}"]`)).toHaveCount(0);
+  await expect(page.locator(`.farm-store-row[data-kind="seeds"][data-species="${aloe.id}"] .farm-count`)).toHaveText("2");
+
+  // Shop: no lettuce seed button; aloe's stays visible and enabled.
+  await page.locator('.farm-tab[data-tab="shop"]').click();
   await expect(page.locator(`.farm-buy-seeds[data-species="${lettuce.id}"]`)).toHaveCount(0);
   await expect(page.locator(`.farm-buy-seeds[data-species="${aloe.id}"]`)).toBeVisible();
   await expect(page.locator(`.farm-buy-seeds[data-species="${aloe.id}"]`)).toBeEnabled();
-  await expect.poll(async () => (await snap(page)).me.money).toBe(200);
 
-  // Directly buying the retired seed is refused before any money or seed moves.
+  // The purge is saved even with no worker: the local JSON loses the lettuce entry before any action.
+  type SavedSeeds = { farm?: { storage?: { seeds?: Record<string, number> } } };
+  const savedSeeds = async (): Promise<Record<string, number> | undefined> => {
+    try {
+      const save = JSON.parse(await readFile(shopFile(user), "utf8")) as SavedSeeds;
+      return save.farm?.storage?.seeds;
+    } catch {
+      return undefined;
+    }
+  };
+  await expect
+    .poll(async () => {
+      const seeds = await savedSeeds();
+      return seeds ? "lettuce" in seeds : true;
+    }, { timeout: 10_000 })
+    .toBe(false);
+  expect((await savedSeeds())?.aloe).toBe(2);
+
+  // The synced state agrees: no lettuce seed, both aloe seeds still there.
+  const opened = await snap(page);
+  expect(countOf(opened.farm.seeds, lettuce.id)).toBe(0);
+  expect(countOf(opened.farm.seeds, aloe.id)).toBe(2);
+
+  // Directly buying the retired seed is refused: the shop no longer sells it.
   await send(page, "farm_action", { action: "buy_seed", species: lettuce.id, count: 1 });
   await expect(page.locator("#farm-msg")).toContainText("ngừng bán");
+
+  // Directly sowing it is refused too: the shared store has no seed left.
+  await send(page, "farm_action", { action: "sow", plot: 0, species: lettuce.id });
+  await expect(page.locator("#farm-msg")).toContainText("Hết hạt");
+
+  // Nothing else moved: wallet, the empty tilled plot with its level-2 marker pot, and the aloe seeds.
   const after = await snap(page);
   expect(after.me.money).toBe(200);
-  expect(countOf(after.farm.seeds, lettuce.id)).toBe(1);
-  expect(after.farm.workers).toHaveLength(0);
+  expect(after.farm.plots[0].cropSpecies).toBe("");
+  expect(after.farm.plots[0].potLevel).toBe(2);
+  expect(after.farm.plots[0].potSpecies).toBe(lettuce.id);
+  expect(countOf(after.farm.seeds, lettuce.id)).toBe(0);
+  expect(countOf(after.farm.seeds, aloe.id)).toBe(2);
+  const saved = await savedSeeds();
+  expect(saved?.lettuce).toBeUndefined();
+  expect(saved?.aloe).toBe(2);
 });
 
-test("T70 T2: an old sower keeps working offline, the save keeps the result and reopening does not repeat it", async ({
+test("T76 T2: a pre-sown lettuce is harvested offline, the retired seed never returns and reopening repeats nothing", async ({
   page,
 }) => {
   test.setTimeout(120_000);
   const user = uniqueUser();
-  // Deadlines 2 minutes in the past: enough for one farm cycle (till -> sow -> water -> ripe -> harvest).
+  // Deadlines 2 minutes in the past: enough for one farm cycle (water -> ripe -> harvest) and a few acts.
   const base = Date.now() - 120_000;
   await writeShopSave(user, { version: 1, money: 200, decorations: [], farm: offlineFarmSave(base) });
 
   await joinAsHost(page, user);
   await enterFarm(page);
 
+  // Only the pre-sown plant yields: the sower has no seed left, so plot 1 stays empty.
   await expect.poll(async () => countOf((await snap(page)).farm.vegetables, lettuce.id), { timeout: 20_000 }).toBe(1);
   const caughtUp = await snap(page);
   expect(countOf(caughtUp.farm.seeds, lettuce.id)).toBe(0);
   expect(countOf(caughtUp.farm.pests, lettuce.id)).toBeGreaterThanOrEqual(1);
-  // The pre-T70 sower was saved with its species; on load it keeps its task and schedule and
-  // picks the leftover seed from the shared store like any other sower.
   expect(caughtUp.farm.workers.map((worker) => worker.task).sort()).toEqual(["harvest", "sow", "till", "water"]);
   expect(caughtUp.farm.birdLevel).toBe(3);
   // Nothing is sold automatically: the wallet stays put and the vegetable stays in the warehouse.
   expect(caughtUp.me.money).toBe(200);
   expect(countOf(caughtUp.farm.vegetables, lettuce.id)).toBe(1);
+  expect(caughtUp.farm.plots[1].cropSpecies).toBe("");
+  expect(caughtUp.farm.plots[1].potLevel).toBe(1);
   // The legacy pot keeps its level; its old species becomes the compatibility marker.
   expect(caughtUp.farm.plots[0].potLevel).toBe(2);
   expect(caughtUp.farm.plots[0].potSpecies).toBe(lettuce.id);
 
-  // The save reflects the catch-up counts, all four tasks and a processed marker past the old deadlines.
+  // The save reflects the catch-up counts (and no retired seeds), all four tasks and a processed marker.
   await expect
     .poll(
       async () => {
@@ -704,26 +766,27 @@ test("T70 T2: an old sower keeps working offline, the save keeps the result and 
   const state = await snap(page);
   expect(saved.money).toBe(200);
   expect(saved.farm.storage.vegetables.lettuce).toBe(countOf(state.farm.vegetables, lettuce.id));
+  expect(saved.farm.storage.seeds.lettuce).toBeUndefined();
   expect(countOf(saved.farm.storage.pests, lettuce.id)).toBe(countOf(state.farm.pests, lettuce.id));
   expect(saved.farm.workers).toHaveLength(4);
   expect(saved.farm.workers.map((worker) => worker.task).sort()).toEqual(["harvest", "sow", "till", "water"]);
   expect(saved.farm.birdLevel).toBe(3);
   expect(saved.farm.processedAt).toBeGreaterThan(base);
 
-  // The old pot still keeps the leftover seed usable from the picker, but lettuce seeds are no
-  // longer offered (T67 T1 covers the shop checks) and no fresh lettuce pot exists.
+  // No fresh lettuce seed or pot exists (T76 T1 covers the shop checks); the picker has no lettuce.
   await page.locator('.farm-tab[data-tab="shop"]').click();
   await expect(page.locator(`.farm-buy-seeds[data-species="${lettuce.id}"]`)).toHaveCount(0);
   await expect(page.locator(`.farm-buy-pot[data-species="${lettuce.id}"]`)).toHaveCount(0);
 
-  // The warehouse offers the harvested lettuce for sale.
+  // The warehouse offers the harvested lettuce for sale, but keeps no retired seed row.
   await page.locator('.farm-tab[data-tab="store"]').click();
   await expect(
     page.locator(`.farm-store-row[data-kind="vegetables"][data-species="${lettuce.id}"]`),
   ).toBeVisible();
   await expect(page.locator(`.farm-sell[data-species="${lettuce.id}"]`)).toBeEnabled();
+  await expect(page.locator(`.farm-store-row[data-kind="seeds"][data-species="${lettuce.id}"]`)).toHaveCount(0);
 
-  // Leave, then open the same garden again: the harvest is not repeated (workers may only till again).
+  // Leave, then open the same garden again: the harvest is not repeated and the seed does not come back.
   const before = {
     vegetables: countOf(state.farm.vegetables, lettuce.id),
     pests: countOf(state.farm.pests, lettuce.id),
