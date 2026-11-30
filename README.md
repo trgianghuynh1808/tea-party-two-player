@@ -171,7 +171,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - The garden belongs to the host: the host buys plots / pots / seeds, hires workers, buys the bird and sells the
   harvest (money goes to the host's wallet). Both players may till, sow, water, harvest and catch pests.
 - The shop's **Nhân viên** section offers four slots — **Sới đất**, **Gieo hạt**, **Tưới nước**, **Thu hoạch** —
-  at $150 each, at most one worker per task (each button shows its task's name, on the map too). Every worker
+  at $150 each, at most one worker per task (each button shows its task's name). Every worker
   repeats its own task every 6s, even while nobody is in the garden. The sower never buys anything: each turn it
   takes the first species that still has a seed in the shared store (catalog order, nha đam first) and sows it
   into the first owned, tilled, free plot with a pot; out of seeds or plots it just waits for its next turn. A

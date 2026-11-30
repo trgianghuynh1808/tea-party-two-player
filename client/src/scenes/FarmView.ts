@@ -5,12 +5,9 @@ import {
   FARM_EXIT_ZONE,
   FARM_PLOT_COUNT,
   FARM_PLOT_PRICES,
-  FARM_WORKER_TASKS,
-  FARM_WORKER_TASK_LABELS,
   FARM_CROPS,
   FARM_PHASE_LABELS,
   farmPhaseSeconds,
-  getFarmBird,
   type FarmCropPhase,
 } from "@boba/shared";
 import type { BobaShopState, FarmPlot } from "@boba/shared/schema";
@@ -63,15 +60,12 @@ interface PlotView {
 
 /**
  * The garden's interior, a fixed 960×600 view next to the others: fenced grass with six soil plots
- * (pot, crop by phase, pest mark and a phase progress bar each), the vegetable stock counter, the
- * automation line (hired workers + the bird) and the exit mat. Everything is drawn from state.farm
- * every frame — labelled placeholder art (task file: khối màu có nhãn).
+ * (pot, crop by phase, pest mark and a phase progress bar each), the vegetable stock counter and the
+ * exit mat. Everything is drawn from state.farm every frame — labelled placeholder art (task file:
+ * khối màu có nhãn).
  */
 export class FarmView {
   private readonly plots: PlotView[] = [];
-  /** One slot per worker task, in task order. */
-  private readonly workerTags: Phaser.GameObjects.Text[] = [];
-  private birdTag!: Phaser.GameObjects.Text;
   private storeTag!: Phaser.GameObjects.Text;
   private readonly disposables: Phaser.GameObjects.GameObject[] = [];
   private time = 0;
@@ -83,19 +77,6 @@ export class FarmView {
     this.drawGround();
     this.drawStockTag();
     this.drawExit();
-    for (const task of FARM_WORKER_TASKS) {
-      const tag = this.scene.add
-        .text(FARM.x + 36 + this.workerTags.length * 150, 36, "", { fontFamily: "sans-serif", fontSize: "11px", color: "#3d2c29" })
-        .setOrigin(0, 0.5)
-        .setDepth(TAG_DEPTH);
-      this.workerTags.push(tag);
-      this.disposables.push(tag);
-    }
-    this.birdTag = this.scene.add
-      .text(FARM.x + 648, 36, "", { fontFamily: "sans-serif", fontSize: "11px", color: "#3d2c29" })
-      .setOrigin(0, 0.5)
-      .setDepth(TAG_DEPTH);
-    this.disposables.push(this.birdTag);
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.plots.push(this.createPlotView(i));
   }
 
@@ -105,17 +86,6 @@ export class FarmView {
     const farm = this.room.state.farm;
     const now = Date.now();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.renderPlot(i, farm.plots[i], now);
-
-    // The automation line: one slot per task.
-    for (let slot = 0; slot < this.workerTags.length; slot++) {
-      const task = FARM_WORKER_TASKS[slot];
-      const worker = farm.workers.find((w) => w.task === task);
-      const tag = this.workerTags[slot];
-      tag.setAlpha(worker ? 1 : 0.45);
-      tag.setText(worker ? `👷 ${FARM_WORKER_TASK_LABELS[task]}` : `👤 ${FARM_WORKER_TASK_LABELS[task]}: chưa thuê`);
-    }
-    const bird = getFarmBird(farm.birdLevel);
-    this.birdTag.setAlpha(bird ? 1 : 0.45).setText(bird ? `🐦 ${bird.name} · bắt mỗi ${bird.catchSeconds}s` : "🐦 Chưa có chim");
 
     const stock = FARM_CROPS.map((c) => `${CROP_EMOJI[c.id] ?? "🥗"} ${farm.vegetables.get(c.id) ?? 0}`).join(" · ");
     this.storeTag.setText(stock || "Trống");
