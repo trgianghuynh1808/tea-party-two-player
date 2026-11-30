@@ -21,12 +21,18 @@ const GROUND_DEPTH = -1000;
 const SOIL_DEPTH = -960;
 /** Labels, plants and marks lie flat on the ground: players always draw on top of them. */
 const TAG_DEPTH = -940;
+/** Pot / plant art sits just under the tags (and above the soil) so a tall crop never hides the state label. */
+const PLANT_DEPTH = TAG_DEPTH - 0.5;
 
 /** One plot's soil patch: 3 columns × 2 rows, with room to walk between them. */
 const PLOT_W = 160;
 const PLOT_H = 110;
 /** The pot / plant sprite stands on this row, above the phase bar. */
 const PLANT_BASE_Y = 20;
+/** Uniform zoom of the pot / plant art (and the legacy emoji) on the map, anchored at the pot base. */
+const PLANT_SCALE = 1.25;
+/** Legacy emoji centre, scaled from the pot base like the sprite. */
+const PLANT_EMOJI_Y = PLANT_BASE_Y - (PLANT_BASE_Y + 2) * PLANT_SCALE;
 const plotSpot = (i: number) => ({
   x: FARM.x + 250 + (i % 3) * 220,
   y: 210 + Math.floor(i / 3) * 170,
@@ -243,10 +249,11 @@ export class FarmView {
       this.scene.add
         .image(at.x, at.y + PLANT_BASE_Y, "__DEFAULT")
         .setOrigin(0.5, 1)
+        .setScale(PLANT_SCALE)
         .setVisible(false)
-        .setDepth(TAG_DEPTH),
+        .setDepth(PLANT_DEPTH),
     );
-    const plant = add(this.scene.add.text(at.x, at.y - 2, "", { fontSize: "24px" }).setOrigin(0.5).setDepth(TAG_DEPTH));
+    const plant = add(this.scene.add.text(at.x, at.y + PLANT_EMOJI_Y, "", { fontSize: "24px" }).setOrigin(0.5).setDepth(PLANT_DEPTH));
     const pest = add(this.scene.add.text(at.x, at.y - 38, "🐛", { fontSize: "16px" }).setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
     const barBg = add(this.scene.add.rectangle(at.x - (PLOT_W - 20) / 2, at.y + 30, PLOT_W - 20, 7, 0xf1e6d6).setOrigin(0, 0.5).setDepth(TAG_DEPTH));
     const bar = add(this.scene.add.rectangle(at.x - (PLOT_W - 20) / 2, at.y + 30, 0, 7, 0x2a9d8f).setOrigin(0, 0.5).setDepth(TAG_DEPTH));
@@ -307,7 +314,7 @@ export class FarmView {
     }
     if (growing && !hasCropArt) {
       const emoji = phase === "ripe" ? CROP_EMOJI[plot.cropSpecies] ?? "🥗" : PHASE_PLANT[phase] ?? "";
-      v.plant.setVisible(true).setText(emoji || "•").setFontSize(phase === "seed" ? 14 : phase === "sprout" ? 18 : 24);
+      v.plant.setVisible(true).setText(emoji || "•").setFontSize((phase === "seed" ? 14 : phase === "sprout" ? 18 : 24) * PLANT_SCALE);
     } else {
       v.plant.setVisible(false);
     }
