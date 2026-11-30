@@ -5,7 +5,6 @@ import {
   FARM_EXIT_ZONE,
   FARM_PLOT_COUNT,
   FARM_PLOT_PRICES,
-  FARM_CROPS,
   FARM_PHASE_LABELS,
   farmPhaseSeconds,
   type FarmCropPhase,
@@ -71,13 +70,11 @@ interface PlotView {
 
 /**
  * The garden's interior, a fixed 960×600 view next to the others: fenced grass with six soil plots
- * (pot, crop by phase, pest mark and a phase progress bar each), the vegetable stock counter and the
- * exit mat. Everything is drawn from state.farm every frame — labelled placeholder art (task file:
- * khối màu có nhãn).
+ * (pot, crop by phase, pest mark and a phase progress bar each) and the exit mat. Everything is
+ * drawn from state.farm every frame — labelled placeholder art (task file: khối màu có nhãn).
  */
 export class FarmView {
   private readonly plots: PlotView[] = [];
-  private storeTag!: Phaser.GameObjects.Text;
   private readonly disposables: Phaser.GameObjects.GameObject[] = [];
   private time = 0;
 
@@ -86,7 +83,6 @@ export class FarmView {
     private readonly room: Room<BobaShopState>,
   ) {
     this.drawGround();
-    this.drawStockTag();
     this.drawExit();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.plots.push(this.createPlotView(i));
   }
@@ -97,9 +93,6 @@ export class FarmView {
     const farm = this.room.state.farm;
     const now = Date.now();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.renderPlot(i, farm.plots[i], now);
-
-    const stock = FARM_CROPS.map((c) => `${CROP_EMOJI[c.id] ?? "🥗"} ${farm.vegetables.get(c.id) ?? 0}`).join(" · ");
-    this.storeTag.setText(stock || "Trống");
   }
 
   destroy() {
@@ -138,15 +131,6 @@ export class FarmView {
       g.fillStyle(0x8d5a3b).fillRect(px, py, 6, 10);
     }
     this.disposables.push(g);
-  }
-
-  /** The vegetable stock counter (all buying / selling happens in the panel). */
-  private drawStockTag() {
-    this.storeTag = this.scene.add
-      .text(FARM.x + 800, 545, "Trống", { fontFamily: "sans-serif", fontSize: "11px", fontStyle: "bold", color: "#3d2c29", backgroundColor: "#fdf6eccc", padding: { x: 4, y: 2 } })
-      .setOrigin(0.5)
-      .setDepth(TAG_DEPTH);
-    this.disposables.push(this.storeTag);
   }
 
   /** The exit mat on the bottom-left (doorAt picks it up, same as every other interior). */
