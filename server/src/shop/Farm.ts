@@ -12,6 +12,7 @@ import {
   FARM_WORKER_ACT_SECONDS,
   FARM_WORKER_HIRE_PRICE,
   FARM_WORKER_TASKS,
+  canUseFarmShopCrop,
   farmPlotAt,
   farmPotFactor,
   farmPotUpgradeChance,
@@ -49,6 +50,9 @@ const HOST_ONLY = new Set<FarmAction["action"]>([
 const fail = (reason: string): FarmActionResult => ({ ok: false, reason });
 const ok = (money: number, message?: string): FarmActionResult => ({ ok: true, money, ...(message ? { message } : {}) });
 
+/** Whether any plot of the garden still holds a pot of this species (legacy seeds/sowers need one). */
+const hasPotOf = (save: FarmSave, species: string): boolean => save.plots.some((p) => p.pot?.species === species);
+
 /**
  * Apply one client action at `now`. Everything is validated before anything is mutated, so a refused
  * action leaves the save (and the wallet) untouched. The save is edited in place; the returned
@@ -76,6 +80,8 @@ export function applyFarmAction(
       const plot = farmPlotAt(save, action.plot);
       const crop = getFarmCrop(action.species);
       if (!plot || !crop) return fail("Không tìm thấy ô đất này");
+      // Legacy crops are retired from the shop: their pots are never sold again, existing ones stay.
+      if (crop.legacy) return fail(`Chậu ${crop.name} là giống cũ, không còn bán mới`);
       if (!plot.owned) return fail("Phải mua ô đất trước");
       if (plot.pot) return fail("Ô này đã có chậu rồi");
       if (ctx.money < crop.potPrice) return fail("Không đủ tiền");
@@ -85,6 +91,9 @@ export function applyFarmAction(
     case "buy_seed": {
       const crop = getFarmCrop(action.species);
       if (!crop) return fail("Không có giống này");
+      // Legacy seeds keep selling only while a pot of the same species still stands in the garden.
+      if (!canUseFarmShopCrop(crop, hasPotOf(save, crop.id)))
+        return fail(`Hạt ${crop.name} là giống cũ, chỉ bán khi vườn còn chậu ${crop.name}`);
       const total = crop.seedPrice * action.count;
       if (ctx.money < total) return fail("Không đủ tiền");
       save.storage.seeds[crop.id] = (save.storage.seeds[crop.id] ?? 0) + action.count;
@@ -154,7 +163,11 @@ export function applyFarmAction(
     case "hire_worker": {
       if (!FARM_WORKER_TASKS.includes(action.task)) return fail("Không có việc này");
       if (save.workers.some((w) => w.task === action.task)) return fail("Đã có nhân viên làm việc này");
-      if (action.task === "sow" && !getFarmCrop(action.species)) return fail("Phải chọn giống để gieo");
+      const crop = action.task === "sow" ? getFarmCrop(action.species) : undefined;
+      if (action.task === "sow" && !crop) return fail("Phải chọn giống để gieo");
+      // A legacy sower is only hireable while a pot of its species still stands in the garden.
+      if (crop && !canUseFarmShopCrop(crop, hasPotOf(save, crop.id)))
+        return fail(`Người gieo ${crop.name} chỉ thuê được khi vườn còn chậu ${crop.name}`);
       if (ctx.money < FARM_WORKER_HIRE_PRICE) return fail("Không đủ tiền");
       save.workers.push({
         task: action.task,

@@ -64,6 +64,7 @@ import { CustomerController } from "./CustomerController";
 import { YardView, preloadBuildTextures } from "./YardView";
 import { PondView, preloadPondTextures } from "./PondView";
 import { FarmView } from "./FarmView";
+import { preloadFarmTextures } from "./farmArt";
 import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
 import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
@@ -322,6 +323,7 @@ export class ShopScene extends Phaser.Scene {
     preloadDecorTextures(this);
     preloadBuildTextures(this);
     preloadPondTextures(this);
+    preloadFarmTextures(this);
   }
 
   init(data: ShopSceneData) {

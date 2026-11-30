@@ -900,6 +900,36 @@ h1 {
   width: 100%;
 }
 
+/* Pot / seed buttons preview their sprite: the thumbnail is fixed-size and the label
+   span takes the rest, wrapping instead of overflowing the compact sidebar. */
+.farm-buy-pot,
+.farm-buy-seeds {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+}
+
+.farm-buy-pot .farm-thumb {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.farm-buy-seeds .farm-thumb {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+
+.farm-buy-label {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.2;
+}
+
 .farm-row {
   display: flex;
   align-items: center;
@@ -909,6 +939,7 @@ h1 {
 
 .farm-row .btn {
   flex: 1;
+  min-width: 0;
 }
 
 .farm-row .farm-count {

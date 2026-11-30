@@ -15,10 +15,13 @@ import { joinAsHost, shopFile, writeShopSave } from "./helpers";
 /**
  * Vegetable garden e2e (task .agents/tasks/2026-11-29-task-57-...):
  * - T1 plays a whole crop by hand: buy plot / pot / seed, till, sow, water, catch the pest, try a
- *   pot upgrade, harvest and check the warehouse, then leave through the exit mat.
+ *   pot upgrade, harvest, check the warehouse, sell the harvest and leave through the exit mat.
+ *   T64 made the shop sell the new succulent catalogue, so it buys an aloe pot + seed (lettuce
+ *   pots retired) and checks the rendered thumbnails.
  * - T2 checks the host-only rights (UI + direct messages) and that the two clients stay in sync.
  * - T3 catches the garden up offline (4 workers + a level-3 bird), checks the save and reopens it
- *   without duplicating the harvest.
+ *   without duplicating the harvest — on a legacy lettuce garden, which must keep working (its
+ *   pot/sower stay lettuce, seeds can still be bought for it, only new lettuce pots are retired).
  * Timing comes from the shared catalog; the spec waits on state patches / deadlines with expect.poll
  * instead of sleeping for the growth phases.
  */
@@ -28,6 +31,8 @@ let userSeq = 0;
 const uniqueUser = () => `farm-${Date.now().toString(36)}-${userSeq++}`;
 
 const lettuce = FARM_CROPS.find((crop) => crop.id === "lettuce")!;
+/** T64: the current catalogue's stand-in for "buy a new pot" cases (lettuce/carrot are legacy). */
+const aloe = FARM_CROPS.find((crop) => crop.id === "aloe")!;
 
 type PlotSnap = {
   id: number;
@@ -177,7 +182,7 @@ const roomIdOf = (page: Page): Promise<string> =>
 
 const countOf = (counts: Record<string, number>, id: string) => counts[id] ?? 0;
 
-/** A save whose garden already grew offline: one lettuce pot + seed, all four workers and a bird. */
+/** A save whose garden already grew offline: one legacy lettuce pot + seed, all four workers and a bird. */
 function offlineFarmSave(base: number): FarmSave {
   const farm = emptyFarmSave(base - 1000);
   farm.plots[0].owned = true;
@@ -207,22 +212,41 @@ test("T1: manual loop (plot, pot, seed, till, sow, water, pest, pot upgrade, har
   await enterFarm(page);
   await expect.poll(async () => (await snap(page)).me.money).toBe(200);
 
-  // Buy the first plot, its lettuce pot and one seed from the shop tab.
+  // Buy the first plot, its aloe pot and one seed from the shop tab.
   await page.locator('.farm-tab[data-tab="shop"]').click();
+
+  // Only the 10 new succulents/cacti are on offer: no fresh lettuce/carrot pot or seed row.
+  await expect(page.locator(".farm-buy-pot")).toHaveCount(10);
+  await expect(page.locator(".farm-buy-seeds:visible")).toHaveCount(10);
+  await expect(page.locator('.farm-buy-pot[data-species="lettuce"]')).toHaveCount(0);
+  await expect(page.locator('.farm-buy-pot[data-species="carrot"]')).toHaveCount(0);
+  await expect(page.locator('.farm-buy-seeds[data-species="lettuce"]')).toBeHidden();
+  await expect(page.locator('.farm-buy-seeds[data-species="carrot"]')).toBeHidden();
+
+  // The aloe thumbnail (empty cream pot) and the grown-plant seed preview both load a real sprite.
+  for (const selector of [
+    `.farm-buy-pot[data-species="${aloe.id}"] img`,
+    `.farm-buy-seeds[data-species="${aloe.id}"] img`,
+  ]) {
+    const thumb = page.locator(selector);
+    await expect(thumb).toHaveJSProperty("complete", true);
+    await expect.poll(() => thumb.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  }
+
   await page.locator("#farm-buy-plot").click();
   await expect.poll(async () => (await snap(page)).me.money).toBe(200 - FARM_PLOT_PRICES[0]);
   await expect.poll(async () => (await snap(page)).farm.plots[0].owned).toBe(true);
 
-  await page.locator(`.farm-buy-pot[data-species="${lettuce.id}"]`).click();
+  await page.locator(`.farm-buy-pot[data-species="${aloe.id}"]`).click();
   await expect
     .poll(async () => (await snap(page)).me.money)
-    .toBe(200 - FARM_PLOT_PRICES[0] - lettuce.potPrice);
-  await expect.poll(async () => (await snap(page)).farm.plots[0].potSpecies).toBe(lettuce.id);
+    .toBe(200 - FARM_PLOT_PRICES[0] - aloe.potPrice);
+  await expect.poll(async () => (await snap(page)).farm.plots[0].potSpecies).toBe(aloe.id);
 
-  await page.locator(`.farm-buy-seeds[data-species="${lettuce.id}"]`).click();
-  const afterBuys = 200 - FARM_PLOT_PRICES[0] - lettuce.potPrice - lettuce.seedPrice;
+  await page.locator(`.farm-buy-seeds[data-species="${aloe.id}"]`).click();
+  const afterBuys = 200 - FARM_PLOT_PRICES[0] - aloe.potPrice - aloe.seedPrice;
   await expect.poll(async () => (await snap(page)).me.money).toBe(afterBuys);
-  await expect.poll(async () => countOf((await snap(page)).farm.seeds, lettuce.id)).toBe(1);
+  await expect.poll(async () => countOf((await snap(page)).farm.seeds, aloe.id)).toBe(1);
 
   await page.locator('.farm-tab[data-tab="garden"]').click();
 
@@ -230,7 +254,7 @@ test("T1: manual loop (plot, pot, seed, till, sow, water, pest, pot upgrade, har
   await send(page, "farm_action", { action: "sow", plot: 0 });
   await expect(page.locator("#farm-msg")).toContainText("sới");
   const refusedSow = await snap(page);
-  expect(countOf(refusedSow.farm.seeds, lettuce.id)).toBe(1);
+  expect(countOf(refusedSow.farm.seeds, aloe.id)).toBe(1);
   expect(refusedSow.farm.plots[0].cropSpecies).toBe("");
 
   await expect(page.locator("#farm-till")).toBeEnabled();
@@ -240,7 +264,7 @@ test("T1: manual loop (plot, pot, seed, till, sow, water, pest, pot upgrade, har
   await expect(page.locator("#farm-sow")).toBeEnabled();
   await page.locator("#farm-sow").click();
   await expect.poll(async () => (await snap(page)).farm.plots[0].cropPhase).toBe("sown");
-  await expect.poll(async () => countOf((await snap(page)).farm.seeds, lettuce.id)).toBe(0);
+  await expect.poll(async () => countOf((await snap(page)).farm.seeds, aloe.id)).toBe(0);
 
   await expect(page.locator("#farm-water")).toBeEnabled();
   await page.locator("#farm-water").click();
@@ -255,7 +279,7 @@ test("T1: manual loop (plot, pot, seed, till, sow, water, pest, pot upgrade, har
   await expect.poll(async () => (await snap(page)).farm.plots[0].pest, { timeout: 10_000 }).toBe(true);
   await expect(page.locator("#farm-catch")).toBeEnabled();
   await page.locator("#farm-catch").click();
-  await expect.poll(async () => countOf((await snap(page)).farm.pests, lettuce.id)).toBe(1);
+  await expect.poll(async () => countOf((await snap(page)).farm.pests, aloe.id)).toBe(1);
   await expect.poll(async () => (await snap(page)).farm.plots[0].pest).toBe(false);
 
   // Upgrading spends the pest: either the pot levels up or the attempt fails (the pot never drops).
@@ -264,24 +288,31 @@ test("T1: manual loop (plot, pot, seed, till, sow, water, pest, pot upgrade, har
   await page.locator("#farm-upgrade").click();
   await expect(page.locator("#farm-msg")).toContainText(/lên cấp|thất bại/);
   const upgraded = await snap(page);
-  expect(countOf(upgraded.farm.pests, lettuce.id)).toBe(0);
+  expect(countOf(upgraded.farm.pests, aloe.id)).toBe(0);
   expect([levelBefore, levelBefore + 1]).toContain(upgraded.farm.plots[0].potLevel);
 
   // Wait for the ripe phase on the absolute deadline, then harvest exactly one vegetable.
   await expect.poll(async () => (await snap(page)).farm.plots[0].cropPhase, { timeout: 20_000 }).toBe("ripe");
   await expect(page.locator("#farm-harvest")).toBeEnabled();
   await page.locator("#farm-harvest").click();
-  await expect.poll(async () => countOf((await snap(page)).farm.vegetables, lettuce.id)).toBe(1);
+  await expect.poll(async () => countOf((await snap(page)).farm.vegetables, aloe.id)).toBe(1);
   const harvested = (await snap(page)).farm.plots[0];
   expect(harvested.cropSpecies).toBe("");
   expect(harvested.tilled).toBe(false);
-  expect(harvested.potSpecies).toBe(lettuce.id);
+  expect(harvested.potSpecies).toBe(aloe.id);
 
   // The warehouse shows the harvest, and the panel only lives in the garden.
   await page.locator('.farm-tab[data-tab="store"]').click();
   await expect(
-    page.locator(`.farm-store-row[data-kind="vegetables"][data-species="${lettuce.id}"] .farm-count`),
+    page.locator(`.farm-store-row[data-kind="vegetables"][data-species="${aloe.id}"] .farm-count`),
   ).toHaveText("1");
+
+  // Selling the harvested aloe pays exactly its sell price into the wallet before selling.
+  const beforeSell = (await snap(page)).me.money;
+  expect(beforeSell).toBe(afterBuys);
+  await page.locator(`.farm-sell[data-species="${aloe.id}"]`).click();
+  await expect.poll(async () => (await snap(page)).me.money).toBe(beforeSell + aloe.sellPrice);
+  await expect.poll(async () => countOf((await snap(page)).farm.vegetables, aloe.id)).toBe(0);
 
   await exitFarm(page);
 });
@@ -292,9 +323,9 @@ test("T2: host-only trading, guest tending and a shared view", async ({ browser 
   const guestUser = uniqueUser();
   const base = Date.now();
   const hostFarm = emptyFarmSave(base);
-  hostFarm.storage.vegetables = { lettuce: 1 };
+  hostFarm.storage.vegetables = { aloe: 1 };
 
-  // Seed both wallets before either shop is opened; the host already has one harvested lettuce.
+  // Seed both wallets before either shop is opened; the host already has one harvested aloe.
   await writeShopSave(hostUser, { version: 1, money: 200, decorations: [], farm: hostFarm });
   await writeShopSave(guestUser, { version: 1, money: 200, decorations: [] });
 
@@ -311,25 +342,25 @@ test("T2: host-only trading, guest tending and a shared view", async ({ browser 
     // The guest's trading buttons are disabled, and direct messages are refused without changing anything.
     await guest.locator('.farm-tab[data-tab="shop"]').click();
     await expect(guest.locator("#farm-buy-plot")).toBeDisabled();
-    await expect(guest.locator(`.farm-buy-pot[data-species="${lettuce.id}"]`)).toBeDisabled();
+    await expect(guest.locator(`.farm-buy-pot[data-species="${aloe.id}"]`)).toBeDisabled();
     await send(guest, "farm_action", { action: "buy_plot", plot: 0 });
     await expect(guest.locator("#farm-msg")).toContainText("chủ vườn");
-    await send(guest, "farm_action", { action: "sell", species: lettuce.id, count: 1 });
+    await send(guest, "farm_action", { action: "sell", species: aloe.id, count: 1 });
     await expect(guest.locator("#farm-msg")).toContainText("chủ vườn");
     const refused = await snap(host);
     expect(refused.me.money).toBe(200);
-    expect(countOf(refused.farm.vegetables, lettuce.id)).toBe(1);
+    expect(countOf(refused.farm.vegetables, aloe.id)).toBe(1);
     expect(refused.farm.plots[0].owned).toBe(false);
 
     // The host buys the plot and its pot; the guest sees the same garden.
     await host.locator('.farm-tab[data-tab="shop"]').click();
     await host.locator("#farm-buy-plot").click();
     await expect.poll(async () => (await snap(host)).farm.plots[0].owned).toBe(true);
-    await host.locator(`.farm-buy-pot[data-species="${lettuce.id}"]`).click();
-    await expect.poll(async () => (await snap(host)).farm.plots[0].potSpecies).toBe(lettuce.id);
-    const afterBuys = 200 - FARM_PLOT_PRICES[0] - lettuce.potPrice;
+    await host.locator(`.farm-buy-pot[data-species="${aloe.id}"]`).click();
+    await expect.poll(async () => (await snap(host)).farm.plots[0].potSpecies).toBe(aloe.id);
+    const afterBuys = 200 - FARM_PLOT_PRICES[0] - aloe.potPrice;
     await expect.poll(async () => (await snap(host)).me.money).toBe(afterBuys);
-    await expect.poll(async () => (await snap(guest)).farm.plots[0].potSpecies).toBe(lettuce.id);
+    await expect.poll(async () => (await snap(guest)).farm.plots[0].potSpecies).toBe(aloe.id);
 
     // Tending is open to the guest, and the host's copy updates too.
     await guest.locator('.farm-tab[data-tab="garden"]').click();
@@ -338,22 +369,22 @@ test("T2: host-only trading, guest tending and a shared view", async ({ browser 
     await expect.poll(async () => (await snap(guest)).farm.plots[0].tilled).toBe(true);
     await expect.poll(async () => (await snap(host)).farm.plots[0].tilled).toBe(true);
 
-    // Selling is host-only: the guest's sell button is disabled while the host sells the stored lettuce.
+    // Selling is host-only: the guest's sell button is disabled while the host sells the stored aloe.
     await guest.locator('.farm-tab[data-tab="store"]').click();
-    await expect(guest.locator(`.farm-sell[data-species="${lettuce.id}"]`)).toBeDisabled();
+    await expect(guest.locator(`.farm-sell[data-species="${aloe.id}"]`)).toBeDisabled();
 
     await host.locator('.farm-tab[data-tab="store"]').click();
-    await host.locator(`.farm-sell[data-species="${lettuce.id}"]`).click();
-    const afterSell = afterBuys + lettuce.sellPrice;
+    await host.locator(`.farm-sell[data-species="${aloe.id}"]`).click();
+    const afterSell = afterBuys + aloe.sellPrice;
     await expect.poll(async () => (await snap(host)).me.money).toBe(afterSell);
-    await expect.poll(async () => countOf((await snap(host)).farm.vegetables, lettuce.id)).toBe(0);
+    await expect.poll(async () => countOf((await snap(host)).farm.vegetables, aloe.id)).toBe(0);
     await expect.poll(async () => (await snap(guest)).me.money).toBe(200);
 
     // Selling again after the warehouse is empty adds nothing.
-    await send(host, "farm_action", { action: "sell", species: lettuce.id, count: 1 });
+    await send(host, "farm_action", { action: "sell", species: aloe.id, count: 1 });
     await expect(host.locator("#farm-msg")).toContainText("rau");
     expect((await snap(host)).me.money).toBe(afterSell);
-    expect(countOf((await snap(host)).farm.vegetables, lettuce.id)).toBe(0);
+    expect(countOf((await snap(host)).farm.vegetables, aloe.id)).toBe(0);
   } finally {
     await hostCtx.close();
     await guestCtx.close();
@@ -381,6 +412,9 @@ test("T3: workers and the bird keep going offline, the save keeps the result and
   // Nothing is sold automatically: the wallet stays put and the vegetable stays in the warehouse.
   expect(caughtUp.me.money).toBe(200);
   expect(countOf(caughtUp.farm.vegetables, lettuce.id)).toBe(1);
+  // The legacy pot and its sower are kept as lettuce.
+  expect(caughtUp.farm.plots[0].potSpecies).toBe(lettuce.id);
+  expect(caughtUp.farm.workers.find((worker) => worker.task === "sow")?.species).toBe(lettuce.id);
 
   // The save reflects the catch-up counts and a processed marker past the old deadlines.
   await expect
@@ -414,6 +448,19 @@ test("T3: workers and the bird keep going offline, the save keeps the result and
   expect(saved.farm.workers).toHaveLength(4);
   expect(saved.farm.birdLevel).toBe(3);
   expect(saved.farm.processedAt).toBeGreaterThan(base);
+
+  // The old pot still unlocks lettuce seeds, but a fresh lettuce pot is never for sale.
+  await page.locator('.farm-tab[data-tab="shop"]').click();
+  await expect(page.locator(`.farm-buy-seeds[data-species="${lettuce.id}"]`)).toBeVisible();
+  await expect(page.locator(`.farm-buy-seeds[data-species="${lettuce.id}"]`)).toBeEnabled();
+  await expect(page.locator(`.farm-buy-pot[data-species="${lettuce.id}"]`)).toHaveCount(0);
+
+  // The warehouse offers the harvested lettuce for sale.
+  await page.locator('.farm-tab[data-tab="store"]').click();
+  await expect(
+    page.locator(`.farm-store-row[data-kind="vegetables"][data-species="${lettuce.id}"]`),
+  ).toBeVisible();
+  await expect(page.locator(`.farm-sell[data-species="${lettuce.id}"]`)).toBeEnabled();
 
   // Leave, then open the same garden again: the harvest is not repeated (workers may only till again).
   const before = {

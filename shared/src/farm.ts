@@ -19,16 +19,39 @@ export interface FarmCropDef {
   pestName: string;
   /** Price of a level-1 pot for this crop (must be > 0). */
   potPrice: number;
+  /**
+   * true for the retired launch crops (task T64): new pots of them are no longer sold, but
+   * old gardens keep everything — their pots may still be tended, upgraded and re-seeded
+   * while one stands in the garden (see canUseFarmShopCrop).
+   */
+  legacy?: boolean;
 }
 
-/** Every crop. Ids are saved / synced: keep existing ones when editing. */
+/** Every crop, new species first (the shop lists them in this order). Ids are saved / synced: keep existing ones when editing. */
 export const FARM_CROPS: readonly FarmCropDef[] = [
-  { id: "lettuce", name: "Xà lách", seedPrice: 5, sellPrice: 12, pestId: "sau_xa_lach", pestName: "Sâu xà lách", potPrice: 20 },
-  { id: "carrot", name: "Cà rốt", seedPrice: 8, sellPrice: 20, pestId: "sau_ca_rot", pestName: "Sâu cà rốt", potPrice: 30 },
+  { id: "aloe", name: "Nha đam", seedPrice: 5, sellPrice: 12, pestId: "sau_nha_dam", pestName: "Sâu nha đam", potPrice: 20 },
+  { id: "echeveria", name: "Sen đá Echeveria", seedPrice: 5, sellPrice: 12, pestId: "sau_echeveria", pestName: "Sâu sen đá Echeveria", potPrice: 20 },
+  { id: "haworthia", name: "Sen đá Haworthia", seedPrice: 5, sellPrice: 12, pestId: "sau_haworthia", pestName: "Sâu sen đá Haworthia", potPrice: 20 },
+  { id: "jade-plant", name: "Kim tiền", seedPrice: 5, sellPrice: 12, pestId: "sau_kim_tien", pestName: "Sâu kim tiền", potPrice: 20 },
+  { id: "small-succulent", name: "Sen đá nhỏ", seedPrice: 5, sellPrice: 12, pestId: "sau_sen_da_nho", pestName: "Sâu sen đá nhỏ", potPrice: 20 },
+  { id: "barrel-cactus", name: "Xương rồng tròn", seedPrice: 5, sellPrice: 12, pestId: "sau_xuong_rong_tron", pestName: "Sâu xương rồng tròn", potPrice: 20 },
+  { id: "saguaro-cactus", name: "Xương rồng saguaro", seedPrice: 5, sellPrice: 12, pestId: "sau_saguaro", pestName: "Sâu xương rồng saguaro", potPrice: 20 },
+  { id: "bunny-ear-cactus", name: "Xương rồng thỏ", seedPrice: 5, sellPrice: 12, pestId: "sau_xuong_rong_tho", pestName: "Sâu xương rồng thỏ", potPrice: 20 },
+  { id: "christmas-cactus", name: "Xương rồng Noel", seedPrice: 5, sellPrice: 12, pestId: "sau_xuong_rong_noel", pestName: "Sâu xương rồng Noel", potPrice: 20 },
+  { id: "string-of-pearls", name: "Chuỗi ngọc", seedPrice: 5, sellPrice: 12, pestId: "sau_chuoi_ngoc", pestName: "Sâu chuỗi ngọc", potPrice: 20 },
+  // Launch crops, kept for old gardens: lookup, ids, prices and saved data stay unchanged.
+  { id: "lettuce", name: "Xà lách", seedPrice: 5, sellPrice: 12, pestId: "sau_xa_lach", pestName: "Sâu xà lách", potPrice: 20, legacy: true },
+  { id: "carrot", name: "Cà rốt", seedPrice: 8, sellPrice: 20, pestId: "sau_ca_rot", pestName: "Sâu cà rốt", potPrice: 30, legacy: true },
 ];
 
 export const getFarmCrop = (id: string | undefined): FarmCropDef | undefined =>
   FARM_CROPS.find((c) => c.id === id);
+
+/**
+ * Whether the shop may still sell this crop's seeds (and hire its sower): every current crop
+ * qualifies, a legacy one only while the garden still holds a pot of the same species.
+ */
+export const canUseFarmShopCrop = (crop: FarmCropDef, hasMatchingPot: boolean): boolean => !crop.legacy || hasMatchingPot;
 
 // ---------------------------------------------------------------- Plots, pots, growth
 
