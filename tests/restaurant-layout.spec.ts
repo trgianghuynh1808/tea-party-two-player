@@ -374,6 +374,79 @@ async function joinRoomAsGuest(page: Page, roomId: string, username: string): Pr
   await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
 }
 
+const shopStation = (id: string): StationDef => {
+  const def = STATIONS.find((s) => s.id === id);
+  if (!def) throw new Error(`missing station ${id}`);
+  return def;
+};
+
+/** The slice of the synced room state the shift-end spec reads from one browser session. */
+async function roomSnapshot(page: Page) {
+  return page.evaluate(() => {
+    type PlayerState = { x: number; y: number; heldItem: string; direction: string };
+    type State = {
+      phase: string;
+      shiftTimeLeft: number;
+      venue: string;
+      players: {
+        forEach(cb: (player: PlayerState, id: string) => void): void;
+        get(id: string): PlayerState;
+      };
+      stations: { forEach(cb: (station: { item: string }, id: string) => void): void };
+    };
+    const game = (window as unknown as { __GAME__: { room: { sessionId: string }; state: State } }).__GAME__;
+    const self = game.state.players.get(game.room.sessionId);
+    const players: { id: string; heldItem: string }[] = [];
+    game.state.players.forEach((player, id) => players.push({ id, heldItem: player.heldItem }));
+    const stations: Record<string, string> = {};
+    game.state.stations.forEach((station, id) => {
+      stations[id] = station.item;
+    });
+    return {
+      phase: game.state.phase,
+      shiftTimeLeft: game.state.shiftTimeLeft,
+      venue: game.state.venue,
+      self: { x: self.x, y: self.y, heldItem: self.heldItem, direction: self.direction },
+      players,
+      stations,
+    };
+  });
+}
+
+const sendToGame = (page: Page, type: string, payload?: unknown) =>
+  page.evaluate(
+    ({ type, payload }) =>
+      (window as unknown as { __GAME__: { send(t: string, p?: unknown): void } }).__GAME__.send(type, payload),
+    { type, payload },
+  );
+
+/** Test-only teleport, then report the facing (`debug_warp` keeps the old direction). */
+async function warpFacing(page: Page, x: number, y: number, direction: Direction): Promise<void> {
+  await sendToGame(page, "debug_warp", { x, y });
+  await expect
+    .poll(async () => {
+      const snap = await roomSnapshot(page);
+      return { x: Math.round(snap.self.x), y: Math.round(snap.self.y) };
+    })
+    .toEqual({ x: Math.round(x), y: Math.round(y) });
+  // Let the client settle on the teleport, then face the station, so its own report doesn't overwrite it.
+  await page.waitForTimeout(150);
+  await page.evaluate((dir) => {
+    const game = (
+      window as unknown as {
+        __GAME__: {
+          room: { sessionId: string };
+          state: { players: { get(id: string): { x: number; y: number; teleportSeq: number } } };
+          send(t: string, p?: unknown): void;
+        };
+      }
+    ).__GAME__;
+    const self = game.state.players.get(game.room.sessionId);
+    game.send("position", { x: self.x, y: self.y, direction: dir, teleportSeq: self.teleportSeq });
+  }, direction);
+  await expect.poll(async () => (await roomSnapshot(page)).self.direction).toBe(direction);
+}
+
 /** Walk the local player along local-coordinate waypoints inside the restaurant via `window.__GAME__`. */
 async function walkRestaurantPath(page: Page, waypoints: [number, number][], dir: Direction = "up"): Promise<void> {
   await page.evaluate(
@@ -628,6 +701,114 @@ test('T1: empty counters show no "Bàn" label while functional stations keep the
   const labels = await stationLabels();
   expect(labels.some((label) => label.includes("Bàn")), "no counter keeps its Bàn label").toBe(false);
   expect(labels.some((label) => label.includes("Giao hàng")), "functional stations keep their label").toBe(true);
+});
+
+test("T58 T1: both venues clear every held item when the shift ends, keeping a cup on the counter", async ({ browser }) => {
+  test.setTimeout(285_000);
+  const restaurantHostCtx = await browser.newContext();
+  const restaurantGuestCtx = await browser.newContext();
+  const shopHostCtx = await browser.newContext();
+  try {
+    const restaurantHost = await restaurantHostCtx.newPage();
+    const restaurantGuest = await restaurantGuestCtx.newPage();
+    const shopHost = await shopHostCtx.newPage();
+
+    await joinAsHost(restaurantHost, uniqueUser("p1"));
+    const roomId = await restaurantHost.evaluate(
+      () => (window as unknown as { __GAME__: { room: { roomId: string } } }).__GAME__.room.roomId,
+    );
+    await joinRoomAsGuest(restaurantGuest, roomId, uniqueUser("p2"));
+    await joinAsHost(shopHost, uniqueUser("p3"));
+
+    // Both shifts run side by side, so the full suite waits one clock (240s by default) instead of two.
+    await sendToGame(restaurantHost, "start_shift", { venue: "restaurant" });
+    await sendToGame(shopHost, "start_shift", { venue: "shop" });
+    const waitPlaying = (page: Page, venue: string) =>
+      page.waitForFunction(
+        (v) => {
+          const state = (
+            window as unknown as { __GAME__?: { state?: { phase?: string; venue?: string } } }
+          ).__GAME__?.state;
+          return state?.phase === "playing" && state.venue === v;
+        },
+        venue,
+        { timeout: 20_000, polling: 200 },
+      );
+    await Promise.all([waitPlaying(restaurantHost, "restaurant"), waitPlaying(shopHost, "shop")]);
+
+    const potatoCrate = station("r_crate_potato");
+    const eggCrate = station("r_crate_egg");
+    const cupShelf = shopStation("cup_shelf");
+    const counter1 = shopStation("counter_1");
+    const cupShelf2 = shopStation("cup_shelf_2");
+    const potatoStand = { x: potatoCrate.x, y: potatoCrate.y + potatoCrate.height / 2 + 22 };
+    const eggStand = { x: eggCrate.x, y: eggCrate.y - eggCrate.height / 2 - 22 };
+    const cupStand = { x: cupShelf.x + cupShelf.width / 2 + 22, y: cupShelf.y };
+    const counterStand = { x: counter1.x, y: counter1.y + counter1.height / 2 + 22 };
+    const cup2Stand = { x: cupShelf2.x - cupShelf2.width / 2 - 22, y: cupShelf2.y };
+
+    // Each stand must pick its own station on distance alone (the facing bias then only helps).
+    expect(findNearestStationDef(potatoStand, "up")?.id).toBe("r_crate_potato");
+    expect(findNearestStationDef(eggStand, "down")?.id).toBe("r_crate_egg");
+    expect(findNearestStationDef(cupStand, "left")?.id).toBe("cup_shelf");
+    expect(findNearestStationDef(counterStand, "up")?.id).toBe("counter_1");
+    expect(findNearestStationDef(cup2Stand, "right")?.id).toBe("cup_shelf_2");
+
+    // Restaurant: each player picks up an ingredient before the clock runs out.
+    await warpFacing(restaurantHost, potatoStand.x, potatoStand.y, "up");
+    await warpFacing(restaurantGuest, eggStand.x, eggStand.y, "down");
+    await sendToGame(restaurantHost, "interact");
+    await expect.poll(async () => (await roomSnapshot(restaurantHost)).self.heldItem).toBe("food:potato");
+    await sendToGame(restaurantGuest, "interact");
+    await expect.poll(async () => (await roomSnapshot(restaurantGuest)).self.heldItem).toBe("food:egg");
+
+    // Tea shop: leave one cup on counter_1, then pick up a second cup from the other shelf.
+    await warpFacing(shopHost, cupStand.x, cupStand.y, "left");
+    await sendToGame(shopHost, "interact");
+    await expect.poll(async () => (await roomSnapshot(shopHost)).self.heldItem).toBe("cup");
+    await warpFacing(shopHost, counterStand.x, counterStand.y, "up");
+    await sendToGame(shopHost, "interact");
+    await expect.poll(async () => (await roomSnapshot(shopHost)).stations["counter_1"]).toBe("cup");
+    await expect.poll(async () => (await roomSnapshot(shopHost)).self.heldItem).toBe("");
+    await warpFacing(shopHost, cup2Stand.x, cup2Stand.y, "right");
+    await sendToGame(shopHost, "interact");
+    await expect.poll(async () => (await roomSnapshot(shopHost)).self.heldItem).toBe("cup");
+
+    // Before closing time: one ingredient per restaurant hand, a cup in the shop hand and on the counter.
+    expect((await roomSnapshot(restaurantHost)).players.map((p) => p.heldItem).sort()).toEqual([
+      "food:egg",
+      "food:potato",
+    ]);
+    const shopBefore = await roomSnapshot(shopHost);
+    expect(shopBefore.self.heldItem).toBe("cup");
+    expect(shopBefore.stations["counter_1"]).toBe("cup");
+
+    // Let both clocks run out on their own: no new shift is started.
+    const waitEnded = (page: Page) =>
+      page.waitForFunction(
+        () => (window as unknown as { __GAME__?: { state?: { phase?: string } } }).__GAME__?.state?.phase === "ended",
+        undefined,
+        { timeout: 260_000, polling: 500 },
+      );
+    await Promise.all([waitEnded(restaurantHost), waitEnded(shopHost)]);
+
+    // Both restaurant sessions see both hands empty; the square keeps its cup.
+    for (const page of [restaurantHost, restaurantGuest]) {
+      const snap = await roomSnapshot(page);
+      expect(snap.phase).toBe("ended");
+      expect(snap.shiftTimeLeft).toBe(0);
+      expect(snap.players.map((p) => p.heldItem)).toEqual(["", ""]);
+    }
+    const shopAfter = await roomSnapshot(shopHost);
+    expect(shopAfter.phase).toBe("ended");
+    expect(shopAfter.shiftTimeLeft).toBe(0);
+    expect(shopAfter.self.heldItem).toBe("");
+    expect(shopAfter.stations["counter_1"]).toBe("cup");
+  } finally {
+    await restaurantHostCtx.close();
+    await restaurantGuestCtx.close();
+    await shopHostCtx.close();
+  }
 });
 
 test("T3: the menu is 11 dishes, every ingredient and cooking step has a crate and a machine, no spare crates", () => {

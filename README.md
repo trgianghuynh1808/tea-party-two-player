@@ -51,6 +51,7 @@ To play from another machine on the same LAN, open the **Network** URL printed b
 - At the end of the shift you get 1–3 stars based on shift earnings ($120 / $260 / $420), plus served/missed stats. The shift's earnings (minus penalties) are split equally between the players in the room
   and added to each player's wallet; leftover dollars go one each to the first players, and no wallet goes below $0.
   Leaving mid-shift forfeits your share. Wallets carry over between shifts and rooms.
+- When the shift ends, everyone's hands are emptied in both the tea shop and the restaurant; items already on counters, machines or shelves stay where they are.
 - The counters (**Bàn**) in the middle hold one cup each: put a cup down / pick it up with Space to pass it to your teammate.
 - Customers order drinks (see the **Đơn hàng** panel). Each order has a timer; serve it before it runs out.
 - Every drink has its own recipe (ordered steps), shown on its order card; the **?** next to it opens a step-by-step

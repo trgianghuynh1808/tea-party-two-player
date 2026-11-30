@@ -869,6 +869,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.state.shiftTimeLeft = 0;
     // Customers still waiting at closing time are not counted as missed.
     this.state.orders.clear();
+    // Closing time clears whatever each player is holding; placed items stay where they are.
+    this.state.players.forEach((player) => {
+      player.heldItem = EMPTY_HAND;
+    });
     this.splitEarnings();
   }
 
