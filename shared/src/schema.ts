@@ -115,7 +115,10 @@ export class FarmPlot extends Schema {
   @type("boolean") owned: boolean = false;
   /** Set by tilling, cleared by harvesting (the plot keeps its pot). */
   @type("boolean") tilled: boolean = false;
-  /** Crop id of the pot standing on the plot ("" = no pot, see FARM_CROPS). */
+  /**
+   * Compatibility marker of a pre-T68 pot: the retired (legacy) crop whose seeds and sower it
+   * still unlocks ("" = none). The pot itself is identified by potLevel > 0 — it has no species.
+   */
   @type("string") potSpecies: string = "";
   /** Pot level 1..3 (0 = no pot). */
   @type("number") potLevel: number = 0;

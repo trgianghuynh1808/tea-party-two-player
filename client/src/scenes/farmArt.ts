@@ -83,6 +83,19 @@ export const farmArtUrl = (species: string, phase: FarmCropPhase | "", level: nu
   return key ? `${FARM_ART_DIR}/${key}.png` : undefined;
 };
 
+/**
+ * The texture key of the shared empty pot at `level` — the aloe pot in the level's colour.
+ * Every pot looks the same now (the sown seed decides the species), so the whole garden and
+ * the shop's pot thumbnail share this one sprite. Already part of FARM_ART_KEYS / preload.
+ */
+export const farmPotArtKey = (level: number): string => {
+  const color = LEVEL_COLOR[Math.min(Math.max(level, 1), LEVEL_COLOR.length - 1)];
+  return `aloe-pot-${color}`;
+};
+
+/** The shared empty pot's URL (the shop's pot button thumbnail uses this). */
+export const farmPotArtUrl = (level: number): string => `${FARM_ART_DIR}/${farmPotArtKey(level)}.png`;
+
 /** Load every garden sprite once (call from the scene's preload; keys are the file stems). */
 export function preloadFarmTextures(scene: Phaser.Scene): void {
   for (const key of FARM_ART_KEYS) {

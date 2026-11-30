@@ -9,6 +9,7 @@ import {
   FARM_PEST_RESPAWN_SECONDS,
   FARM_PLOT_PRICES,
   FARM_POT_MAX_LEVEL,
+  FARM_POT_PRICE,
   FARM_WORKER_ACT_SECONDS,
   FARM_WORKER_HIRE_PRICE,
   FARM_WORKER_TASKS,
@@ -16,6 +17,7 @@ import {
   farmPlotAt,
   farmPotFactor,
   farmPotUpgradeChance,
+  farmUpgradePestSpecies,
   getFarmBird,
   getFarmCrop,
   type FarmAction,
@@ -50,8 +52,9 @@ const HOST_ONLY = new Set<FarmAction["action"]>([
 const fail = (reason: string): FarmActionResult => ({ ok: false, reason });
 const ok = (money: number, message?: string): FarmActionResult => ({ ok: true, money, ...(message ? { message } : {}) });
 
-/** Whether any plot of the garden still holds a pot of this species (legacy seeds/sowers need one). */
-const hasPotOf = (save: FarmSave, species: string): boolean => save.plots.some((p) => p.pot?.species === species);
+/** Whether any pot still carries this legacy species' marker (its seeds / sower stay purchasable). */
+const hasPotOf = (save: FarmSave, species: string): boolean =>
+  save.plots.some((p) => p.pot?.legacySeedSpecies === species);
 
 /**
  * Apply one client action at `now`. Everything is validated before anything is mutated, so a refused
@@ -78,20 +81,18 @@ export function applyFarmAction(
     }
     case "buy_pot": {
       const plot = farmPlotAt(save, action.plot);
-      const crop = getFarmCrop(action.species);
-      if (!plot || !crop) return fail("Không tìm thấy ô đất này");
-      // Legacy crops are retired from the shop: their pots are never sold again, existing ones stay.
-      if (crop.legacy) return fail(`Chậu ${crop.name} là giống cũ, không còn bán mới`);
+      if (!plot) return fail("Không tìm thấy ô đất này");
       if (!plot.owned) return fail("Phải mua ô đất trước");
       if (plot.pot) return fail("Ô này đã có chậu rồi");
-      if (ctx.money < crop.potPrice) return fail("Không đủ tiền");
-      plot.pot = { species: crop.id, level: 1 };
-      return ok(ctx.money - crop.potPrice);
+      if (ctx.money < FARM_POT_PRICE) return fail("Không đủ tiền");
+      // One shared pot: any crop grows in it, the sown seed decides the species.
+      plot.pot = { level: 1 };
+      return ok(ctx.money - FARM_POT_PRICE);
     }
     case "buy_seed": {
       const crop = getFarmCrop(action.species);
       if (!crop) return fail("Không có giống này");
-      // Legacy seeds keep selling only while a pot of the same species still stands in the garden.
+      // Legacy seeds keep selling only while a pot carrying that species' marker still stands.
       if (!canUseFarmShopCrop(crop, hasPotOf(save, crop.id)))
         return fail(`Hạt ${crop.name} là giống cũ, chỉ bán khi vườn còn chậu ${crop.name}`);
       const total = crop.seedPrice * action.count;
@@ -109,15 +110,16 @@ export function applyFarmAction(
     }
     case "sow": {
       const plot = farmPlotAt(save, action.plot);
-      if (!plot) return fail("Không tìm thấy ô đất này");
+      const crop = getFarmCrop(action.species);
+      if (!plot || !crop) return fail("Không tìm thấy ô đất này");
       if (!plot.owned) return fail("Phải mua ô đất trước");
       if (!plot.tilled) return fail("Phải sới đất trước đã");
       if (plot.crop) return fail("Ô này đang có cây");
       if (!plot.pot) return fail("Chưa có chậu trên ô này");
-      const species = plot.pot.species;
-      if ((save.storage.seeds[species] ?? 0) < 1) return fail("Hết hạt giống");
-      save.storage.seeds[species] -= 1;
-      plot.crop = { species, phase: "sown", phaseEndsAt: 0 };
+      // The chosen seed leaves the shared store; any pot grows any species.
+      if ((save.storage.seeds[crop.id] ?? 0) < 1) return fail(`Hết hạt ${crop.name}`);
+      save.storage.seeds[crop.id] -= 1;
+      plot.crop = { species: crop.id, phase: "sown", phaseEndsAt: 0 };
       return ok(ctx.money);
     }
     case "water": {
@@ -148,24 +150,26 @@ export function applyFarmAction(
       if (!plot) return fail("Không tìm thấy ô đất này");
       if (!plot.pot) return fail("Ô này chưa có chậu");
       if (plot.pot.level >= FARM_POT_MAX_LEVEL) return fail("Chậu đã cấp cao nhất");
-      const crop = getFarmCrop(plot.pot.species);
       const chance = farmPotUpgradeChance(plot.pot.level + 1);
-      if (!crop || chance === undefined) return fail("Không nâng được chậu này");
-      if ((save.storage.pests[plot.pot.species] ?? 0) < 1) return fail(`Không có sâu ${crop.pestName}`);
+      if (chance === undefined) return fail("Không nâng được chậu này");
+      // Any stored pest works: the planted crop's own first, then the first one stored (FARM_CROPS order).
+      const pestCrop = getFarmCrop(farmUpgradePestSpecies(plot.crop?.species, save.storage.pests));
+      if (!pestCrop) return fail("Chưa bắt được sâu nào để nâng chậu");
       // Spend the pest, then roll: a failure only loses the pest, the pot never drops a level.
-      save.storage.pests[plot.pot.species] -= 1;
+      save.storage.pests[pestCrop.id] -= 1;
+      const planted = getFarmCrop(plot.crop?.species);
       if (rng() < chance) {
         plot.pot.level += 1;
-        return ok(ctx.money, `Nâng chậu ${crop.name} lên cấp ${plot.pot.level}!`);
+        return ok(ctx.money, `Nâng chậu${planted ? ` ${planted.name}` : ""} lên cấp ${plot.pot.level}!`);
       }
-      return ok(ctx.money, `Nâng thất bại, mất 1 sâu ${crop.pestName}.`);
+      return ok(ctx.money, `Nâng thất bại, mất 1 sâu ${pestCrop.pestName}.`);
     }
     case "hire_worker": {
       if (!FARM_WORKER_TASKS.includes(action.task)) return fail("Không có việc này");
       if (save.workers.some((w) => w.task === action.task)) return fail("Đã có nhân viên làm việc này");
       const crop = action.task === "sow" ? getFarmCrop(action.species) : undefined;
       if (action.task === "sow" && !crop) return fail("Phải chọn giống để gieo");
-      // A legacy sower is only hireable while a pot of its species still stands in the garden.
+      // A legacy sower is only hireable while a pot carrying that species' marker still stands.
       if (crop && !canUseFarmShopCrop(crop, hasPotOf(save, crop.id)))
         return fail(`Người gieo ${crop.name} chỉ thuê được khi vườn còn chậu ${crop.name}`);
       if (ctx.money < FARM_WORKER_HIRE_PRICE) return fail("Không đủ tiền");
@@ -279,10 +283,10 @@ function runWorker(save: FarmSave, worker: FarmWorkerSave, at: number): void {
       break;
     }
     case "sow": {
-      // The sower plants its chosen crop on a pot of the same species, and waits when out of seeds.
+      // The sower plants its chosen crop into any free pot (pots are shared) and waits when out of seeds.
       const species = worker.species;
       if (!species || (save.storage.seeds[species] ?? 0) < 1) break;
-      const plot = save.plots.find((p) => p.owned && p.tilled && !p.crop && p.pot?.species === species);
+      const plot = save.plots.find((p) => p.owned && p.tilled && !p.crop && p.pot);
       if (!plot) break;
       save.storage.seeds[species] -= 1;
       plot.crop = { species, phase: "sown", phaseEndsAt: 0 };

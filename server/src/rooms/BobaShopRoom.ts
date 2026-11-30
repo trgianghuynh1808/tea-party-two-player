@@ -728,7 +728,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       row.id = plot.id;
       row.owned = plot.owned;
       row.tilled = plot.tilled;
-      row.potSpecies = plot.pot?.species ?? "";
+      // potSpecies is only the legacy-compat marker now; the pot itself is potLevel > 0.
+      row.potSpecies = plot.pot?.legacySeedSpecies ?? "";
       row.potLevel = plot.pot?.level ?? 0;
       row.cropSpecies = plot.crop?.species ?? "";
       row.cropPhase = plot.crop?.phase ?? "";

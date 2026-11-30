@@ -325,8 +325,18 @@ function parseFarmSave(data: unknown): FarmSave {
     const plot = farm.plots[entry.id];
     plot.owned = entry.owned === true;
     plot.tilled = entry.tilled === true;
-    if (isRecord(entry.pot) && typeof entry.pot.species === "string" && getFarmCrop(entry.pot.species)) {
-      plot.pot = { species: entry.pot.species, level: clampInt(entry.pot.level, 1, FARM_POT_MAX_LEVEL, 1) };
+    if (isRecord(entry.pot)) {
+      // Pots saved before T68 carried the crop they grew. The level always survives; only a
+      // retired (legacy) species becomes the compatibility marker (seed / sower rights), read
+      // from the old `species` field or the new `legacySeedSpecies` one.
+      const level = clampInt(entry.pot.level, 1, FARM_POT_MAX_LEVEL, 1);
+      const marker =
+        typeof entry.pot.legacySeedSpecies === "string" && getFarmCrop(entry.pot.legacySeedSpecies)?.legacy
+          ? entry.pot.legacySeedSpecies
+          : typeof entry.pot.species === "string" && getFarmCrop(entry.pot.species)?.legacy
+            ? entry.pot.species
+            : undefined;
+      plot.pot = marker ? { level, legacySeedSpecies: marker } : { level };
     }
     if (isRecord(entry.crop)) {
       const cropRec = entry.crop;

@@ -15,7 +15,7 @@ import {
   type FarmCropPhase,
 } from "@boba/shared";
 import type { BobaShopState, FarmPlot } from "@boba/shared/schema";
-import { FARM_SOIL_TILLED_KEY, farmArtKey } from "./farmArt";
+import { FARM_SOIL_TILLED_KEY, farmArtKey, farmPotArtKey } from "./farmArt";
 
 const GROUND_DEPTH = -1000;
 const SOIL_DEPTH = -960;
@@ -287,33 +287,34 @@ export class FarmView {
     v.soilTile?.setVisible(plot.owned && (plot.tilled || !!plot.cropSpecies));
     v.frame.setStrokeStyle(3, plot.owned ? 0x3d2c29 : 0x8a7a76, plot.owned ? 1 : 0.5);
 
-    // The pot (or the hint that the plot needs one before sowing).
-    if (plot.potSpecies) {
-      const potCrop = getFarmCrop(plot.potSpecies);
-      v.potTag.setVisible(true).setText(`🪴 ${potCrop?.name ?? plot.potSpecies} ${ROMAN[Math.min(Math.max(potLevel, 1), ROMAN.length) - 1]}`);
+    // The pot's level tag (a legacy pot also names the retired crop its marker unlocks).
+    if (potLevel > 0) {
+      const marker = plot.potSpecies ? getFarmCrop(plot.potSpecies)?.name ?? plot.potSpecies : "";
+      v.potTag.setVisible(true).setText(`🪴 Chậu ${ROMAN[Math.min(Math.max(potLevel, 1), ROMAN.length) - 1]}${marker ? ` (${marker})` : ""}`);
     } else {
       v.potTag.setVisible(plot.owned).setText("Chưa có chậu");
     }
 
-    // The pot / plant picture: the T64 species' sprite, bottom-anchored over the soil. No crop
-    // or "sown" (waiting for water) shows the empty pot, so harvesting returns the pot image.
-    // Legacy crops have no sprites and keep their emoji.
+    // The pot / plant picture, bottom-anchored over the soil: the growing crop's own sprite when
+    // it has one, else the shared pot in the level's colour with the crop's emoji on top (legacy
+    // species have no sprites). No crop or "sown" (waiting for water) shows the empty pot, so
+    // harvesting returns the pot image.
     const phase = (plot.cropPhase || "") as FarmCropPhase;
-    const artKey = plot.potSpecies
-      ? farmArtKey(plot.potSpecies, plot.cropSpecies && phase !== "sown" ? phase : "", potLevel)
-      : undefined;
-    if (artKey && this.scene.textures.exists(artKey)) {
+    const growing = !!plot.cropSpecies && phase !== "sown";
+    const cropKey = growing ? farmArtKey(plot.cropSpecies, phase, potLevel) : undefined;
+    const hasCropArt = !!cropKey && this.scene.textures.exists(cropKey);
+    const artKey = hasCropArt ? cropKey : potLevel > 0 ? farmPotArtKey(potLevel) : undefined;
+    if (artKey) {
       if (v.plantImage.texture.key !== artKey) v.plantImage.setTexture(artKey);
       v.plantImage.setVisible(true);
-      v.plant.setVisible(false);
     } else {
       v.plantImage.setVisible(false);
-      if (plot.cropSpecies && phase !== "sown") {
-        const emoji = phase === "ripe" ? CROP_EMOJI[plot.cropSpecies] ?? "🥗" : PHASE_PLANT[phase] ?? "";
-        v.plant.setVisible(true).setText(emoji || "•").setFontSize(phase === "seed" ? 14 : phase === "sprout" ? 18 : 24);
-      } else {
-        v.plant.setVisible(false);
-      }
+    }
+    if (growing && !hasCropArt) {
+      const emoji = phase === "ripe" ? CROP_EMOJI[plot.cropSpecies] ?? "🥗" : PHASE_PLANT[phase] ?? "";
+      v.plant.setVisible(true).setText(emoji || "•").setFontSize(phase === "seed" ? 14 : phase === "sprout" ? 18 : 24);
+    } else {
+      v.plant.setVisible(false);
     }
 
     // Top-right state line.

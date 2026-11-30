@@ -900,6 +900,27 @@ h1 {
   width: 100%;
 }
 
+/* The seed picker shares the action grid: same compact look as the small buttons,
+   shrinking inside its cell instead of overflowing the narrow sidebar. */
+.farm-actions select {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 2px solid #3d2c29;
+  border-radius: 10px;
+  background: #fff;
+  color: #3d2c29;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.farm-actions select:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
 /* Pot / seed buttons preview their sprite: the thumbnail is fixed-size and the label
    span takes the rest, wrapping instead of overflowing the compact sidebar. */
 .farm-buy-pot,

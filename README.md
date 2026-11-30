@@ -147,21 +147,25 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   a garden next to the pond.
 - The garden has six plots bought one by one. Everything is done in the
   **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** sidebar panel while you are in the garden: pick a plot, then the actions
-  available at its phase (⛏️ sới đất, 🌱 gieo hạt, 💧 tưới, 🐛 bắt sâu, 🧺 thu hoạch, ⬆️ nâng chậu).
-- A plot needs a pot before sowing; the pot's crop decides which seed is planted. The shop sells 10 succulents and
-  cacti — nha đam, sen đá Echeveria / Haworthia / nhỏ, kim tiền, xương rồng tròn / saguaro / thỏ / Noel, chuỗi ngọc —
-  each at $20 the pot, $5 a seed and $12 a harvested plant. A watered crop grows through seed → sprout → mature →
-  ripe (5/5/12s; a higher pot level grows faster); an unwatered plot waits at "đã gieo, chờ tưới".
-- Every pot and plant is a pixel-art sprite: the empty pot takes its level's colour (I cream, II pink, III
-  terracotta) and the plant sprite grows with each phase (sprout → seedling → young → grown). The shop's pot and
-  seed rows show the same pictures as thumbnails.
+  available at its phase (⛏️ sới đất, chọn hạt + 🌱 gieo hạt, 💧 tưới, 🐛 bắt sâu, 🧺 thu hoạch, ⬆️ nâng chậu).
+- A plot needs a pot before sowing. Pots are shared: the shop's one "Chậu dùng chung" button ($20) puts the same
+  pot on the picked plot, the sown seed decides the species, and after a harvest the same pot can grow something
+  else. Seeds are sold per species in the shop's own Hạt giống section — 10 succulents and cacti (nha đam, sen đá
+  Echeveria / Haworthia / nhỏ, kim tiền, xương rồng tròn / saguaro / thỏ / Noel, chuỗi ngọc) at $5 a seed and $12
+  a harvested plant. Sowing picks one of the species still in the shared seed store (the picker beside
+  🌱 gieo hạt); a watered crop grows through seed → sprout → mature → ripe (5/5/12s; a higher pot level grows
+  faster); an unwatered plot waits at "đã gieo, chờ tưới".
+- Every pot and plant is a pixel-art sprite: the shared pot takes its level's colour (I cream, II pink, III
+  terracotta) and a growing crop shows its own sprite on it, growing with each phase (sprout → seedling → young →
+  grown). The shop's pot button and seed rows show the same pictures as thumbnails.
 - Lettuce and carrot are legacy crops: their pots are no longer sold, but an old garden keeps working — standing
-  pots still grow and can be tended, upgraded, harvested and sold, and their seeds / sower stay buyable while the
-  garden still holds a pot of that species. The panel hides a legacy species once neither its pot nor any of its
-  stock is left; legacy plots keep their emoji art (the sprite pack has no lettuce or carrot).
+  pots still grow (any seed fits them now) and can be tended, upgraded, harvested and sold, and their seeds /
+  sower stay buyable while the garden still holds a pot carrying that species' compatibility marker. The panel
+  hides a legacy species once neither its marker pot nor any of its stock is left; legacy crops keep their emoji
+  art over the shared pot (the sprite pack has no lettuce or carrot).
 - Pests appear while the plant is mature; catching one puts it in the shared warehouse. A pot upgrade spends one
-  pest of the plot's crop (65% / 35% for level 2 / 3) and only loses that pest on a failed attempt — the pot never
-  drops a level.
+  caught pest — the planted crop's own kind first, else the first kind in store (65% / 35% for level 2 / 3) and
+  only loses that pest on a failed attempt — the pot never drops a level.
 - The garden belongs to the host: the host buys plots / pots / seeds, hires workers, buys the bird and sells the
   harvest (money goes to the host's wallet). Both players may till, sow, water, harvest and catch pests.
 - A successful tending action briefly puts the matching tool in the doer's hand — cuốc (sới đất), xẻng (gieo hạt),
