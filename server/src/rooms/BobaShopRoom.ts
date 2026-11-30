@@ -62,6 +62,7 @@ import {
   defaultCharacterOf,
   getCharacter,
   isGender,
+  isFarmToolAction,
   normalizeRoomTitle,
   normalizeUsername,
   usernameKey,
@@ -1402,6 +1403,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     // The room's message channel doubles as the outcome line (e.g. pot upgrade success / failure text).
     if (result.ok) {
       if (result.message) client.send(ServerEvents.InteractFailed, { reason: result.message });
+      // A successful tending move briefly shows the matching tool on the doer for the whole room.
+      // sessionId comes from the server's client, never from the message payload.
+      if (isFarmToolAction(action.action)) {
+        this.broadcast(ServerEvents.FarmToolUsed, { sessionId: client.sessionId, action: action.action });
+      }
     } else {
       client.send(ServerEvents.InteractFailed, { reason: result.reason });
     }

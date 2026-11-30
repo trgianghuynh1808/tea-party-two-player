@@ -164,6 +164,9 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   drops a level.
 - The garden belongs to the host: the host buys plots / pots / seeds, hires workers, buys the bird and sells the
   harvest (money goes to the host's wallet). Both players may till, sow, water, harvest and catch pests.
+- A successful tending action briefly puts the matching tool in the doer's hand — cuốc (sới đất), xẻng (gieo hạt),
+  bình tưới (tưới nước), liềm (thu hoạch) — for about 0.8s, following the character as they move or turn; both
+  players in the room see it. Catching pests stays bare-handed, and refused actions or panel trades show nothing.
 - Leaving the garden does not stop it: hired workers each repeat one task and the bird catches pests on their
   timers. Deadlines are absolute, so the server catches up on reopening the shop even if no room existed in
   between. The garden is saved with the host's shop (plots, pots, crop phases, warehouse, workers, bird).

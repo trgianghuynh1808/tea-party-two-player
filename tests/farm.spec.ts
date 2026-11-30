@@ -9,6 +9,7 @@ import {
   YARD,
   emptyFarmSave,
   type FarmSave,
+  type FarmToolAction,
 } from "@boba/shared";
 import { joinAsHost, shopFile, writeShopSave } from "./helpers";
 
@@ -181,6 +182,88 @@ const roomIdOf = (page: Page): Promise<string> =>
   page.evaluate(() => (window as unknown as { __GAME__: { room: { roomId: string } } }).__GAME__.room.roomId);
 
 const countOf = (counts: Record<string, number>, id: string) => counts[id] ?? 0;
+
+type ToolSnap = {
+  action: string;
+  textureKey: string;
+  displayWidth: number;
+  displayHeight: number;
+};
+
+const sessionIdOf = (page: Page): Promise<string> =>
+  page.evaluate(() => (window as unknown as { __GAME__: { room: { sessionId: string } } }).__GAME__.room.sessionId);
+
+/** The tool that session is holding on that page, through the test hook (null while hidden). */
+const farmTool = (page: Page, sessionId: string): Promise<ToolSnap | null> =>
+  page.evaluate((sid) => {
+    const g = (
+      window as unknown as {
+        __GAME__?: {
+          farmTool(id: string): {
+            action: string;
+            textureKey: string;
+            displayWidth: number;
+            displayHeight: number;
+          } | null;
+        };
+      }
+    ).__GAME__;
+    return g ? g.farmTool(sid) : null;
+  }, sessionId);
+
+/** Texture keys recorded in the task file for each tending action (client/src/scenes/farmToolArt.ts). */
+const TOOL_TEXTURE: Record<FarmToolAction, string> = {
+  till: "farm-tool-hoe",
+  sow: "farm-tool-shovel",
+  water: "farm-tool-watering-can",
+  harvest: "farm-tool-scythe",
+};
+
+/**
+ * Poll every page together: the doer shows the expected tool on all of them while the other player
+ * shows nothing. Captures the on-screen size inside the poll (the sprite only lasts 0.8s; no sleeps).
+ */
+const expectFarmToolOn = async (
+  pages: Page[],
+  doerSession: string,
+  otherSession: string,
+  action: FarmToolAction,
+): Promise<{ width: number; height: number }> => {
+  let seen: { width: number; height: number } | undefined;
+  await expect
+    .poll(
+      async () => {
+        const snapshots = await Promise.all(
+          pages.map(async (page) => ({
+            doer: await farmTool(page, doerSession),
+            other: await farmTool(page, otherSession),
+          })),
+        );
+        const ok = snapshots.every(
+          (shot) => shot.doer?.action === action && shot.doer.textureKey === TOOL_TEXTURE[action] && shot.other === null,
+        );
+        if (ok) {
+          seen = { width: snapshots[0].doer!.displayWidth, height: snapshots[0].doer!.displayHeight };
+        }
+        return ok;
+      },
+      { timeout: 2_000, intervals: [25, 40, 60] },
+    )
+    .toBe(true);
+  expect(Math.max(seen!.width, seen!.height)).toBeGreaterThanOrEqual(20);
+  expect(Math.max(seen!.width, seen!.height)).toBeLessThanOrEqual(26);
+  return seen!;
+};
+
+/** No page shows a tool on this session (e.g. after a refused action, or once the window passed). */
+const expectNoFarmTool = async (pages: Page[], sessionId: string): Promise<void> => {
+  await expect
+    .poll(
+      async () => (await Promise.all(pages.map((page) => farmTool(page, sessionId)))).every((tool) => tool === null),
+      { timeout: 3_000 },
+    )
+    .toBe(true);
+};
 
 /** A save whose garden already grew offline: one legacy lettuce pot + seed, all four workers and a bird. */
 function offlineFarmSave(base: number): FarmSave {
@@ -481,3 +564,77 @@ test("T3: workers and the bird keep going offline, the save keeps the result and
   expect(reopened.me.money).toBe(200);
   expect(reopened.farm.processedAt).toBeGreaterThan(base);
 });
+
+test("T65 T1: garden tools show on the doer for both players and only after successful tending", async ({
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const hostUser = uniqueUser();
+  const guestUser = uniqueUser();
+  const base = Date.now();
+  const farm = emptyFarmSave(base);
+  // Plot 0: owned aloe pot with one seed, still unsown and untilled.
+  farm.plots[0].owned = true;
+  farm.plots[0].pot = { species: aloe.id, level: 1 };
+  farm.storage.seeds = { [aloe.id]: 1 };
+  // Plot 1: a ripe aloe ready to harvest.
+  farm.plots[1].owned = true;
+  farm.plots[1].tilled = true;
+  farm.plots[1].pot = { species: aloe.id, level: 1 };
+  // phaseEndsAt must be a positive past time: parseFarmSave drops a ripe crop saved with 0.
+  farm.plots[1].crop = { species: aloe.id, phase: "ripe", phaseEndsAt: base - 1_000 };
+  await writeShopSave(hostUser, { version: 1, money: 200, decorations: [], farm });
+
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    await joinAsHost(host, hostUser);
+    await joinAsGuest(guest, await roomIdOf(host), guestUser);
+    await enterFarm(host);
+    await enterFarm(guest);
+    const hostId = await sessionIdOf(host);
+    const guestId = await sessionIdOf(guest);
+    const pages = [host, guest];
+
+    // A sow before tilling is refused: the message says so, no crop appears and no tool is held.
+    await send(guest, "farm_action", { action: "sow", plot: 0 });
+    await expect(guest.locator("#farm-msg")).toContainText("sới");
+    expect((await snap(host)).farm.plots[0].cropSpecies).toBe("");
+    await expectNoFarmTool(pages, guestId);
+    await expectNoFarmTool(pages, hostId);
+
+    // Till: the hoe shows on the guest on both pages; the host never holds anything.
+    await expect(guest.locator("#farm-till")).toBeEnabled();
+    await guest.locator("#farm-till").click();
+    await expectFarmToolOn(pages, guestId, hostId, "till");
+    await expect.poll(async () => (await snap(host)).farm.plots[0].tilled).toBe(true);
+
+    // Sow: the shovel replaces the hoe, and the seed is spent.
+    await expect(guest.locator("#farm-sow")).toBeEnabled();
+    await guest.locator("#farm-sow").click();
+    await expectFarmToolOn(pages, guestId, hostId, "sow");
+    await expect.poll(async () => (await snap(host)).farm.plots[0].cropPhase).toBe("sown");
+    expect(countOf((await snap(host)).farm.seeds, aloe.id)).toBe(0);
+
+    // Water: the watering can shows and the crop starts growing.
+    await expect(guest.locator("#farm-water")).toBeEnabled();
+    await guest.locator("#farm-water").click();
+    await expectFarmToolOn(pages, guestId, hostId, "water");
+    await expect.poll(async () => (await snap(host)).farm.plots[0].cropPhase).toBe("seed");
+
+    // Harvest the ripe plot 1: the scythe shows, the crop is gone and the warehouse has one aloe.
+    await send(guest, "farm_action", { action: "harvest", plot: 1 });
+    await expectFarmToolOn(pages, guestId, hostId, "harvest");
+    await expect.poll(async () => (await snap(host)).farm.plots[1].cropSpecies).toBe("");
+    expect(countOf((await snap(host)).farm.vegetables, aloe.id)).toBe(1);
+
+    // Once the window passes both pages hide the tool again.
+    await expectNoFarmTool(pages, guestId);
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});
+

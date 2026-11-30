@@ -4,6 +4,7 @@ import {
   EMPTY_HAND,
   CHARACTERS,
   FARM,
+  FARM_TOOL_ACTIONS,
   GamePhase,
   StationType,
   Messages,
@@ -47,6 +48,8 @@ import {
   comboBonusRate,
   DECORATION_CATALOG,
   type DeliveredEvent,
+  type FarmToolAction,
+  type FarmToolUsedEvent,
   type MachineOverflowEvent,
   type OrderExpiredEvent,
   type Area,
@@ -65,6 +68,7 @@ import { YardView, preloadBuildTextures } from "./YardView";
 import { PondView, preloadPondTextures } from "./PondView";
 import { FarmView } from "./FarmView";
 import { preloadFarmTextures } from "./farmArt";
+import { FARM_TOOL_LONG_EDGE_PX, FARM_TOOL_SECONDS, farmToolTextureKey, preloadFarmToolTextures } from "./farmToolArt";
 import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
 import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
@@ -141,7 +145,24 @@ interface PlayerView {
   lastX: number;
   lastY: number;
   walkPhase: number;
+  /** Garden tool briefly held after a successful tending action (hidden until FarmToolUsed). */
+  farmTool: Phaser.GameObjects.Image;
+  /** Which tending action the shown tool belongs to; "" while nothing is shown. */
+  farmToolAction: FarmToolAction | "";
+  /** performance.now() when the shown tool goes back into the shed. */
+  farmToolUntil: number;
 }
+
+/**
+ * Where the held tool sits in the player's container (origin = the feet's collision centre) per
+ * facing. The artwork faces right, so looking left flips it; up lifts it a little over the head.
+ */
+const FARM_TOOL_PLACEMENT: Record<string, { x: number; y: number; flip: boolean }> = {
+  down: { x: 12, y: FEET_Y - 26, flip: false },
+  up: { x: 11, y: FEET_Y - 38, flip: false },
+  left: { x: -15, y: FEET_Y - 30, flip: true },
+  right: { x: 15, y: FEET_Y - 30, flip: false },
+};
 
 
 /**
@@ -324,6 +345,7 @@ export class ShopScene extends Phaser.Scene {
     preloadBuildTextures(this);
     preloadPondTextures(this);
     preloadFarmTextures(this);
+    preloadFarmToolTextures(this);
   }
 
   init(data: ShopSceneData) {
@@ -333,6 +355,7 @@ export class ShopScene extends Phaser.Scene {
   create() {
     // Pixel-art sprites: nearest-neighbour scaling for these textures only (text stays smooth).
     for (const c of CHARACTERS) this.textures.get(characterKey(c.id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    for (const action of FARM_TOOL_ACTIONS) this.textures.get(farmToolTextureKey(action)).setFilter(Phaser.Textures.FilterMode.NEAREST);
 
     this.drawFloor();
     this.drawWall();
@@ -494,6 +517,14 @@ export class ShopScene extends Phaser.Scene {
     room.onMessage(ServerEvents.InteractFailed, (msg: { reason: string }) => {
       this.toast(msg.reason, "#e63946");
     });
+    // A successful tending action briefly shows the matching tool on the doer's hand, for
+    // everyone in the room (the server broadcasts it, sender included). Refused actions,
+    // panel transactions and automated work never send this event.
+    const offFarmTool = room.onMessage(ServerEvents.FarmToolUsed, (msg: FarmToolUsedEvent) => {
+      const view = this.players.get(msg.sessionId);
+      if (view) this.showFarmTool(view, msg.action);
+    });
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => offFarmTool());
   }
 
   /**
@@ -527,6 +558,7 @@ export class ShopScene extends Phaser.Scene {
       if (!view.isLocal) this.interpolateRemote(view, renderAt);
       c.setDepth(c.y);
       this.animateWalk(view, dt);
+      this.updateFarmTool(view);
     }
     this.customers?.update(dt);
     this.pond?.update(dt);
@@ -781,6 +813,21 @@ export class ShopScene extends Phaser.Scene {
   }
 
   /**
+   * The garden tool the player `sessionId` is holding right now, read from the sprite actually
+   * shown: null while hidden, without a scene or for an unknown sessionId.
+   */
+  farmToolInfo(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null {
+    const view = this.players.get(sessionId);
+    if (!view || view.farmToolAction === "" || !view.farmTool.visible) return null;
+    return {
+      action: view.farmToolAction,
+      textureKey: view.farmTool.texture.key,
+      displayWidth: view.farmTool.displayWidth,
+      displayHeight: view.farmTool.displayHeight,
+    };
+  }
+
+  /**
    * Restaurant: what a crate holds (its ingredient on top) and what a shelf hands out (a few plates / bowls / glasses).
    * Drawn under any item placed there (same depth, created earlier).
    */
@@ -916,7 +963,9 @@ export class ShopScene extends Phaser.Scene {
       .text(0, 0, "💤", { fontFamily: "sans-serif", fontSize: fs(16) })
       .setOrigin(0.5)
       .setVisible(false);
-    const container = this.add.container(state.x, state.y, [shadow, sprite, name, heldCup, heldLabel, zzz]);
+    // Garden tool overlay (own sprite: never mixed with heldItem cups or the fishing rod).
+    const farmTool = this.add.image(0, 0, farmToolTextureKey("till")).setOrigin(0.5).setVisible(false);
+    const container = this.add.container(state.x, state.y, [shadow, sprite, farmTool, name, heldCup, heldLabel, zzz]);
     const view: PlayerView = {
       container,
       sprite,
@@ -935,6 +984,9 @@ export class ShopScene extends Phaser.Scene {
       walkPhase: 0,
       character,
       direction: "down",
+      farmTool,
+      farmToolAction: "",
+      farmToolUntil: 0,
     };
     this.applyFacing(view, state.direction);
     this.applyHeldItem(view, state.heldItem);
@@ -1098,6 +1150,35 @@ export class ShopScene extends Phaser.Scene {
     view.heldCup.setItem(item);
     view.heldLabel.setVisible(has);
     if (has) view.heldLabel.setText(describeAnyItem(item));
+  }
+
+  /** Show `action`'s tool on the player's hand; a new action swaps the tool and restarts the timer. */
+  private showFarmTool(view: PlayerView, action: FarmToolAction) {
+    view.farmToolAction = action;
+    view.farmToolUntil = performance.now() + FARM_TOOL_SECONDS * 1000;
+    // The tool's long edge is fixed (the short side follows the image's own ratio).
+    view.farmTool
+      .setTexture(farmToolTextureKey(action))
+      .setScale(FARM_TOOL_LONG_EDGE_PX / Math.max(view.farmTool.width, view.farmTool.height));
+    this.placeFarmTool(view);
+    view.farmTool.setVisible(true);
+  }
+
+  /** Keep the shown tool at the hand: follow the facing (the artwork faces right, flip on left). */
+  private placeFarmTool(view: PlayerView) {
+    const place = FARM_TOOL_PLACEMENT[view.direction] ?? FARM_TOOL_PLACEMENT.down;
+    view.farmTool.setPosition(place.x, place.y).setFlipX(place.flip);
+  }
+
+  /** Hide the tool once it expires or its player leaves the garden; otherwise follow the facing. */
+  private updateFarmTool(view: PlayerView) {
+    if (view.farmToolAction === "") return;
+    if (performance.now() >= view.farmToolUntil || areaOf(view.container) !== "farm") {
+      view.farmToolAction = "";
+      view.farmTool.setVisible(false);
+      return;
+    }
+    this.placeFarmTool(view);
   }
 
   private updateShiftText(state: BobaShopState) {
