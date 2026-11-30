@@ -11,6 +11,9 @@ import type { FarmCropPhase } from "@boba/shared";
 
 export const FARM_ART_DIR = "assets/farm";
 
+/** The tilled-soil tile (task T66), repeated across a plot's inner area. */
+export const FARM_SOIL_TILLED_KEY = "tile-soil-tilled";
+
 /** Species id -> the asset pack's model name; most ids already match, this maps the exceptions. */
 const MODEL_OF_SPECIES: Record<string, string> = { "small-succulent": "plant-small" };
 
@@ -84,5 +87,8 @@ export const farmArtUrl = (species: string, phase: FarmCropPhase | "", level: nu
 export function preloadFarmTextures(scene: Phaser.Scene): void {
   for (const key of FARM_ART_KEYS) {
     if (!scene.textures.exists(key)) scene.load.image(key, `${FARM_ART_DIR}/${key}.png`);
+  }
+  if (!scene.textures.exists(FARM_SOIL_TILLED_KEY)) {
+    scene.load.image(FARM_SOIL_TILLED_KEY, `${FARM_ART_DIR}/tile_soil_tilled.png`);
   }
 }

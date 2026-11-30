@@ -15,7 +15,7 @@ import {
   type FarmCropPhase,
 } from "@boba/shared";
 import type { BobaShopState, FarmPlot } from "@boba/shared/schema";
-import { farmArtKey } from "./farmArt";
+import { FARM_SOIL_TILLED_KEY, farmArtKey } from "./farmArt";
 
 const GROUND_DEPTH = -1000;
 const SOIL_DEPTH = -960;
@@ -40,6 +40,8 @@ const CROP_EMOJI: Record<string, string> = { lettuce: "🥬", carrot: "🥕" };
 interface PlotView {
   frame: Phaser.GameObjects.Rectangle;
   soil: Phaser.GameObjects.Rectangle;
+  /** Repeating tilled-soil tile over the soil, only shown for owned tilled / planted plots. */
+  soilTile?: Phaser.GameObjects.TileSprite;
   /** "Ô N" in the top-left corner. */
   tag: Phaser.GameObjects.Text;
   /** Phase / price / "cần tưới" in the top-right corner. */
@@ -124,6 +126,7 @@ export class FarmView {
     for (const v of this.plots) {
       v.frame.destroy();
       v.soil.destroy();
+      v.soilTile?.destroy();
       v.tag.destroy();
       v.state.destroy();
       v.potTag.destroy();
@@ -196,6 +199,19 @@ export class FarmView {
     };
     const frame = add(this.scene.add.rectangle(at.x, at.y, PLOT_W, PLOT_H).setStrokeStyle(3, 0x3d2c29).setDepth(SOIL_DEPTH));
     const soil = add(this.scene.add.rectangle(at.x, at.y, PLOT_W - 6, PLOT_H - 6, 0x9c7457).setDepth(SOIL_DEPTH));
+    // The tilled-soil tile, repeated over the inner area with one uniform scale on both axes so
+    // the furrows stay crisp. The flat soil colour above stays as the fallback / other states.
+    let soilTile: Phaser.GameObjects.TileSprite | undefined;
+    if (this.scene.textures.exists(FARM_SOIL_TILLED_KEY)) {
+      this.scene.textures.get(FARM_SOIL_TILLED_KEY).setFilter(Phaser.Textures.FilterMode.NEAREST);
+      soilTile = add(
+        this.scene.add
+          .tileSprite(at.x, at.y, PLOT_W - 6, PLOT_H - 6, FARM_SOIL_TILLED_KEY)
+          .setTileScale(2, 2)
+          .setVisible(false)
+          .setDepth(SOIL_DEPTH),
+      );
+    }
     const tag = add(
       this.scene.add
         .text(at.x - PLOT_W / 2 + 8, at.y - PLOT_H / 2 + 6, `Ô ${i + 1}`, {
@@ -245,13 +261,13 @@ export class FarmView {
         .setOrigin(1, 0.5)
         .setDepth(TAG_DEPTH),
     );
-    return { frame, soil, tag, state, potTag, plantImage, plant, pest, barBg, bar, left };
+    return { frame, soil, soilTile, tag, state, potTag, plantImage, plant, pest, barBg, bar, left };
   }
 
   private renderPlot(i: number, plot: FarmPlot | undefined, now: number) {
     const v = this.plots[i];
     if (!plot) {
-      for (const obj of [v.soil, v.state, v.potTag, v.plantImage, v.plant, v.pest, v.barBg, v.bar, v.left]) obj.setVisible(false);
+      for (const obj of [v.soil, v.soilTile, v.state, v.potTag, v.plantImage, v.plant, v.pest, v.barBg, v.bar, v.left]) obj?.setVisible(false);
       v.frame.setVisible(false);
       v.tag.setVisible(false);
       return;
@@ -268,6 +284,7 @@ export class FarmView {
     else if (plot.cropSpecies) v.soil.setFillStyle(0x6d4c41, 1);
     else if (plot.tilled) v.soil.setFillStyle(0x7d5641, 1);
     else v.soil.setFillStyle(0x9c7457, 1);
+    v.soilTile?.setVisible(plot.owned && (plot.tilled || !!plot.cropSpecies));
     v.frame.setStrokeStyle(3, plot.owned ? 0x3d2c29 : 0x8a7a76, plot.owned ? 1 : 0.5);
 
     // The pot (or the hint that the plot needs one before sowing).
