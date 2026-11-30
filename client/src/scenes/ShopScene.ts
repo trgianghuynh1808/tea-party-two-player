@@ -278,9 +278,6 @@ export class ShopScene extends Phaser.Scene {
   private building = false;
   private buildWalking = false;
   private buildToggle?: Phaser.GameObjects.Text;
-  private controlsText!: Phaser.GameObjects.Text;
-  /** Touch only: once the joystick has steered, the move hint never comes back (build hints still show). */
-  private controlsDismissed = false;
 
   private keys!: KeyboardState;
   private touch?: TouchControls;
@@ -350,7 +347,6 @@ export class ShopScene extends Phaser.Scene {
     this.keys = new KeyboardState(["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
     if (isTouchDevice()) {
       this.touch = new TouchControls(this);
-      this.updateControlsText();
       this.actionHint.setVisible(false); // the action button shows the label instead
     }
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.touch?.destroy());
@@ -512,23 +508,6 @@ export class ShopScene extends Phaser.Scene {
         .setText(walking ? "🔨 Xây tiếp" : "🚶 Đi lại")
         .setBackgroundColor(walking ? "#e76f51" : "#457b9d");
     }
-    this.updateControlsText();
-  }
-
-  private updateControlsText() {
-    let text = "WASD/mũi tên: đi · Space: tương tác · thảm đỏ: ra sân";
-    if (this.touch) {
-      text = !this.building
-        ? "Chạm nửa trái để di chuyển · nút tròn bên phải để tương tác"
-        : this.buildWalking
-          ? "Đang đi lại: chạm nửa trái để di chuyển · bấm 🔨 Xây tiếp để xây"
-          : "Đang xây: kéo trên sân để xây · bấm 🚶 Đi lại để di chuyển";
-    } else if (this.building) {
-      text = "Kéo chuột trên sân để xây · WASD/mũi tên: đi";
-    }
-    // Touch: once the player has moved, the non-build hint stays hidden for good.
-    const hidden = !!this.touch && !this.building && this.controlsDismissed;
-    this.controlsText?.setText(text).setVisible(!hidden);
   }
 
   // ---------------------------------------------------------------- Game loop
@@ -564,11 +543,6 @@ export class ShopScene extends Phaser.Scene {
     if (this.touch && dx === 0 && dy === 0) {
       dx = this.touch.dx;
       dy = this.touch.dy;
-      // First real joystick steering outside build mode dismisses the move hint for good.
-      if (!this.building && !this.controlsDismissed && (this.touch.dx !== 0 || this.touch.dy !== 0)) {
-        this.controlsDismissed = true;
-        this.controlsText?.setVisible(false);
-      }
     }
 
     const local = this.players.get(this.room.sessionId);
@@ -867,16 +841,6 @@ export class ShopScene extends Phaser.Scene {
         padding: { x: 4, y: 2 },
       })
       .setDepth(10000).setScrollFactor(0);
-    this.controlsText = this.add
-      .text(16, WORLD_HEIGHT - 28, "", {
-        fontFamily: "sans-serif",
-        fontSize: fs(13),
-        color: "#6b5b57",
-        backgroundColor: "#fdf6ecd9",
-        padding: { x: 4, y: 2 },
-      })
-      .setDepth(10000).setScrollFactor(0);
-    this.updateControlsText();
     if (isTouchDevice()) {
       // Phones in build mode: one finger either builds or steers, so this button switches between the two.
       this.buildToggle = this.add
