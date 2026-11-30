@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canBuildCell, getBuildTile, getDecorationDef, getFish, isValidShopId, layerOf, parseTileKey, tileKey, type DecorationDef, type ShopSave } from "@boba/shared";
+import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX_LEVEL, FARM_PHASE_LABELS, FARM_PLOT_COUNT, FARM_POT_MAX_LEVEL, FARM_WORKER_TASKS, type DecorationDef, type FarmCropPhase, type FarmSave, type ShopSave } from "@boba/shared";
 
 /**
  * The game's database: three collections.
@@ -281,7 +281,87 @@ export function parseShopSave(data: unknown): ShopSave {
     tileRotations: parseTileRotations(save.tileRotations),
     // Old saves have no caught log: starts empty. Only species in FISH with integer counts >= 1 are kept.
     caught: parseCaughtLog(save.caught),
+    // Old saves have no garden: starts empty. Ids, counts, levels and deadlines are re-filtered.
+    farm: parseFarmSave(save.farm),
   };
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object";
+
+/** Finite non-negative timestamp from a save (0 when unreadable). */
+const validTime = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+
+/** Integer clamped into [min, max]; `fallback` when it isn't a finite number. */
+const clampInt = (v: unknown, min: number, max: number, fallback: number): number => {
+  if (typeof v !== "number" || !Number.isFinite(v)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(v)));
+};
+
+/** Garden phases in save order (the keys of FARM_PHASE_LABELS). */
+const FARM_PHASES = Object.keys(FARM_PHASE_LABELS) as FarmCropPhase[];
+
+/** Crop-keyed counts from a save: unknown crop ids and counts that are not integers >= 1 are dropped. */
+function parseFarmCounts(data: unknown): Record<string, number> {
+  const counts: Record<string, number> = {};
+  if (!isRecord(data)) return counts;
+  for (const [id, count] of Object.entries(data)) {
+    if (!getFarmCrop(id) || typeof count !== "number" || !Number.isInteger(count) || count < 1) continue;
+    counts[id] = count;
+  }
+  return counts;
+}
+
+/**
+ * The garden from a save: unknown ids and unreadable counts / levels / deadlines are dropped, and the
+ * plots are rebuilt 0..FARM_PLOT_COUNT-1 so the garden is always whole. A missing or unreadable garden
+ * (saves from before the farm existed) comes back empty.
+ */
+function parseFarmSave(data: unknown): FarmSave {
+  const farm = emptyFarmSave();
+  if (!isRecord(data)) return farm;
+  for (const entry of Array.isArray(data.plots) ? data.plots : []) {
+    if (!isRecord(entry) || typeof entry.id !== "number" || !Number.isInteger(entry.id)) continue;
+    if (entry.id < 0 || entry.id >= FARM_PLOT_COUNT) continue;
+    const plot = farm.plots[entry.id];
+    plot.owned = entry.owned === true;
+    plot.tilled = entry.tilled === true;
+    if (isRecord(entry.pot) && typeof entry.pot.species === "string" && getFarmCrop(entry.pot.species)) {
+      plot.pot = { species: entry.pot.species, level: clampInt(entry.pot.level, 1, FARM_POT_MAX_LEVEL, 1) };
+    }
+    if (isRecord(entry.crop)) {
+      const cropRec = entry.crop;
+      if (typeof cropRec.species === "string" && getFarmCrop(cropRec.species)) {
+        const phase = FARM_PHASES.find((p) => p === cropRec.phase);
+        // A growing crop without a readable phase end would never advance: it is dropped.
+        const endsAt = validTime(cropRec.phaseEndsAt);
+        if (phase && (phase === "sown" || endsAt > 0)) {
+          plot.crop = { species: cropRec.species, phase, phaseEndsAt: phase === "sown" ? 0 : endsAt };
+        }
+      }
+    }
+    plot.pest = entry.pest === true;
+    plot.pestCooldownUntil = validTime(entry.pestCooldownUntil);
+  }
+  if (isRecord(data.storage)) {
+    farm.storage.vegetables = parseFarmCounts(data.storage.vegetables);
+    farm.storage.seeds = parseFarmCounts(data.storage.seeds);
+    farm.storage.pests = parseFarmCounts(data.storage.pests);
+  }
+  if (Array.isArray(data.workers)) {
+    for (const entry of data.workers) {
+      if (!isRecord(entry)) continue;
+      const task = FARM_WORKER_TASKS.find((t) => t === entry.task);
+      if (!task) continue;
+      const species = typeof entry.species === "string" && getFarmCrop(entry.species) ? entry.species : undefined;
+      // Sow workers plant a chosen crop; one saved without a valid crop could never act, so it is dropped.
+      if (task === "sow" && !species) continue;
+      farm.workers.push({ task, ...(species ? { species } : {}), nextActAt: validTime(entry.nextActAt) });
+    }
+  }
+  farm.birdLevel = clampInt(data.birdLevel, 0, FARM_BIRD_MAX_LEVEL, 0);
+  farm.birdNextAt = validTime(data.birdNextAt);
+  farm.processedAt = validTime(data.processedAt);
+  return farm;
 }
 
 /** Caught-species log ("sổ cá") from a save: unknown ids and non-integer / < 1 counts are dropped. */

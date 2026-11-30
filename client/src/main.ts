@@ -49,6 +49,7 @@ import { TEST_MODE_PARAM, installTestHook, isTestMode } from "./testHook";
 import { initUpdateChecker } from "./updateChecker";
 import { FishingPanel } from "./ui/FishingPanel";
 import { FishGuide } from "./ui/FishGuide";
+import { FarmPanel } from "./ui/FarmPanel";
 import { InvitePanel } from "./ui/InvitePanel";
 import { InvitePopup } from "./ui/InvitePopup";
 import { JoinRequestPopup } from "./ui/JoinRequestPopup";
@@ -85,6 +86,7 @@ const buildRoot = $<HTMLElement>("build-panel");
 const shiftOverlayRoot = $<HTMLElement>("shift-overlay");
 const fishingPanelRoot = $<HTMLElement>("fishing-panel");
 const fishGuideRoot = $<HTMLElement>("fish-guide");
+const farmPanelRoot = $<HTMLElement>("farm-panel");
 const modal = $<HTMLElement>("modal");
 const modalTitle = $<HTMLElement>("modal-title");
 const modalBody = $<HTMLElement>("modal-body");
@@ -105,6 +107,7 @@ let ordersPanel: OrdersPanel | undefined;
 let shiftOverlay: ShiftOverlay | undefined;
 let fishingPanel: FishingPanel | undefined;
 let fishGuide: FishGuide | undefined;
+let farmPanel: FarmPanel | undefined;
 let decorPanel: DecorPanel | undefined;
 let decorating = false;
 let buildPanel: BuildPanel | undefined;
@@ -556,6 +559,8 @@ function startGame(room: Room<BobaShopState>) {
   fishingPanel = new FishingPanel(fishingPanelRoot, room);
   // The pond's fish & rod guide in the sidebar (replaces the orders list there).
   fishGuide = new FishGuide(fishGuideRoot, room);
+  // The garden's own panel: plots, shop and warehouse (shown while in the garden).
+  farmPanel = new FarmPanel(farmPanelRoot, room);
   decorPanel = new DecorPanel(
     decorRoot,
     room,
@@ -596,18 +601,21 @@ function startGame(room: Room<BobaShopState>) {
     const playing = room.state.phase === GamePhase.Playing;
     const host = room.state.hostName || "chủ phòng";
     const inYard = area === "yard";
-    // The pond is a place to fish, not to decorate.
+    // The pond and the garden are places to fish and to farm, not to decorate.
     const inPond = area === "pond";
-    decorateBtn.disabled = playing || inYard || inPond;
+    const inFarm = area === "farm";
+    decorateBtn.disabled = playing || inYard || inPond || inFarm;
     decorateBtn.title = !amHost
       ? `Trang trí giúp ${host} (ngoài giờ ca), tiền trừ ví của bạn, chỉ thêm đồ mới`
       : inYard
         ? "Vào trong tiệm trà hoặc nhà hàng để trang trí"
         : inPond
           ? "Khu câu cá không có đồ trang trí"
-          : area === "restaurant"
-            ? "Trang trí nhà hàng (ngoài giờ ca)"
-            : "Trang trí quán (ngoài giờ ca)";
+          : inFarm
+            ? "Vườn rau không có đồ trang trí"
+            : area === "restaurant"
+              ? "Trang trí nhà hàng (ngoài giờ ca)"
+              : "Trang trí quán (ngoài giờ ca)";
     if (decorateBtn.disabled && decorating) setDecorating(false);
     // Guests build on the host's land too, paid from their own wallet (empty cells only).
     buildBtn.disabled = !inYard;
@@ -624,8 +632,9 @@ function startGame(room: Room<BobaShopState>) {
     shiftOverlay?.setArea(next);
     fishingPanel?.setArea(next);
     fishGuide?.setArea(next);
-    // At the pond the fish & rod guide replaces the orders (nothing to brew there).
-    ordersRoot.hidden = next === "pond";
+    farmPanel?.setArea(next);
+    // At the pond the fish & rod guide replaces the orders; in the garden the farm panel does.
+    ordersRoot.hidden = next === "pond" || next === "farm";
   });
   $state.listen("phase", updateDecorateBtn);
   $state.listen("hostName", updateDecorateBtn);
@@ -668,6 +677,8 @@ function stopGame() {
   fishingPanel = undefined;
   fishGuide?.destroy();
   fishGuide = undefined;
+  farmPanel?.destroy();
+  farmPanel = undefined;
   ordersPanel = undefined;
   currentRoom = undefined;
 }

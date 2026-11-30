@@ -105,6 +105,60 @@ export class Fish extends Schema {
   @type("boolean") hooked: boolean = false;
 }
 
+// ---------------------------------------------------------------- Garden (see FARM_CROPS / FarmSave in @boba/shared)
+
+/** One garden plot, synced to every client (mirrors FarmPlotSave in @boba/shared). */
+export class FarmPlot extends Schema {
+  /** Plot index 0..FARM_PLOT_COUNT-1. */
+  @type("number") id: number = 0;
+  /** false until the host buys the plot at the farm shop. */
+  @type("boolean") owned: boolean = false;
+  /** Set by tilling, cleared by harvesting (the plot keeps its pot). */
+  @type("boolean") tilled: boolean = false;
+  /** Crop id of the pot standing on the plot ("" = no pot, see FARM_CROPS). */
+  @type("string") potSpecies: string = "";
+  /** Pot level 1..3 (0 = no pot). */
+  @type("number") potLevel: number = 0;
+  /** Crop id growing on the plot ("" = none). */
+  @type("string") cropSpecies: string = "";
+  /** FarmCropPhase of the growing crop ("" = none). */
+  @type("string") cropPhase: string = "";
+  /** When the current phase ends (unix ms; 0 while waiting for water). */
+  @type("number") phaseEndsAt: number = 0;
+  /** true while a pest sits on the crop (only during the "mature" phase). */
+  @type("boolean") pest: boolean = false;
+  /** unix ms before which no new pest may appear (cooldown after a catch). */
+  @type("number") pestCooldownUntil: number = 0;
+}
+
+/** One hired garden worker, synced to every client (mirrors FarmWorkerSave in @boba/shared). */
+export class FarmWorker extends Schema {
+  /** FarmWorkerTask ("till" | "sow" | "water" | "harvest"). */
+  @type("string") task: string = "";
+  /** Sow workers: crop id they plant ("" for the other tasks). */
+  @type("string") species: string = "";
+  /** Next act deadline (absolute unix ms). */
+  @type("number") nextActAt: number = 0;
+}
+
+/** The host's garden, synced to everyone in the room (mirrors FarmSave in @boba/shared). */
+export class FarmState extends Schema {
+  @type([FarmPlot]) plots = new ArraySchema<FarmPlot>();
+  /** Crop id -> harvested vegetables waiting to be sold. */
+  @type({ map: "number" }) vegetables = new MapSchema<number>();
+  /** Crop id -> seeds ready to sow. */
+  @type({ map: "number" }) seeds = new MapSchema<number>();
+  /** Crop id -> caught pests (spent on pot upgrades). */
+  @type({ map: "number" }) pests = new MapSchema<number>();
+  @type([FarmWorker]) workers = new ArraySchema<FarmWorker>();
+  /** Bird level 0 (none) .. 3; the bird catches pests into the shared storage. */
+  @type("number") birdLevel: number = 0;
+  /** Next bird catch deadline (absolute unix ms). */
+  @type("number") birdNextAt: number = 0;
+  /** The garden's simulated time is processed up to here (unix ms). */
+  @type("number") processedAt: number = 0;
+}
+
 export class BobaShopState extends Schema {
   /** Room title shown in the lobby and the side panel. */
   @type("string") roomName: string = "";
@@ -137,4 +191,7 @@ export class BobaShopState extends Schema {
   @type("number") fishTimeLeft: number = 0;
   /** Fish swimming in the pond while fishPhase === "fishing". */
   @type({ map: Fish }) fish = new MapSchema<Fish>();
+
+  // The host's garden (mirrored from their shop's farm, see FarmState)
+  @type(FarmState) farm = new FarmState();
 }

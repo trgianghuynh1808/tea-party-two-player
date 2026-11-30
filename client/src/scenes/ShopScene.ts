@@ -3,6 +3,7 @@ import { Callbacks, type Room } from "@colyseus/sdk";
 import {
   EMPTY_HAND,
   CHARACTERS,
+  FARM,
   GamePhase,
   StationType,
   Messages,
@@ -61,6 +62,7 @@ import { DecorController, bedPillowPoint, preloadDecorTextures } from "./DecorCo
 import { CustomerController } from "./CustomerController";
 import { YardView, preloadBuildTextures } from "./YardView";
 import { PondView, preloadPondTextures } from "./PondView";
+import { FarmView } from "./FarmView";
 import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
 import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
@@ -257,6 +259,7 @@ export class ShopScene extends Phaser.Scene {
   private customers?: CustomerController;
   private yard?: YardView;
   private pond?: PondView;
+  private farmView?: FarmView;
   private build?: BuildController;
   /** Area the camera currently shows (undefined until the local player exists). */
   private area?: Area;
@@ -389,6 +392,7 @@ export class ShopScene extends Phaser.Scene {
       this.customers?.destroy();
       this.yard?.destroy();
       this.pond?.destroy();
+      this.farmView?.destroy();
       this.build?.destroy();
     });
 
@@ -410,6 +414,8 @@ export class ShopScene extends Phaser.Scene {
       const view = this.players.get(id);
       return view ? { x: view.container.x, y: view.container.y } : undefined;
     });
+    // The garden's interior (plots, pots, crops, pests, automation), redrawn from state.farm.
+    this.farmView = new FarmView(this, room);
 
     $.onAdd("players", (player, sessionId) => {
       const view = this.createPlayerView(player, sessionId === room.sessionId);
@@ -540,6 +546,7 @@ export class ShopScene extends Phaser.Scene {
     }
     this.customers?.update(dt);
     this.pond?.update(dt);
+    this.farmView?.render(dt);
     this.updateArea();
 
     this.updateStationHighlight();
@@ -592,6 +599,8 @@ export class ShopScene extends Phaser.Scene {
     if (this.area === "pond") {
       // At the pond the action key works the rod (touch reels with the fishing panel's hold button).
       this.handlePondAction(k.isDown("Space"), pressedSpace || tappedAction);
+    } else if (this.area === "farm") {
+      // In the garden every action lives in the farm panel: the action key does nothing here.
     } else if (pressedSpace || tappedAction) {
       this.room.send(Messages.Interact);
     }
@@ -642,7 +651,9 @@ export class ShopScene extends Phaser.Scene {
           ? RESTAURANT
           : area === "pond"
             ? POND
-            : { x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT };
+            : area === "farm"
+              ? FARM
+              : { x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT };
     cam.setBounds(box.x, box.y, box.width, box.height);
     cam.centerOn(local.container.x, local.container.y);
     this.lastActionKey = ""; // refresh the action hint
@@ -1121,8 +1132,8 @@ export class ShopScene extends Phaser.Scene {
   }
 
   private updateShiftText(state: BobaShopState) {
-    // At the pond the fishing panel owns the top-right HUD; hide the unrelated shift status.
-    this.shiftText.setVisible(!(this.area === "pond" && state.phase !== GamePhase.Playing));
+    // At the pond and in the garden their own panels own the top-right HUD; hide the shift status.
+    this.shiftText.setVisible(!((this.area === "pond" || this.area === "farm") && state.phase !== GamePhase.Playing));
     if (state.phase === GamePhase.Playing) {
       const t = Math.ceil(state.shiftTimeLeft);
       const mmss = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
@@ -1192,6 +1203,17 @@ export class ShopScene extends Phaser.Scene {
       this.lastActionKey = key;
       this.touch?.setAction(label);
       this.actionHint.setText(`[Space] ${label}`).setColor("#2a9d8f").setVisible(!this.touch);
+      return;
+    }
+
+    // In the garden the farm panel owns every action: no stations, no tables, no hint keys.
+    if (this.area === "farm") {
+      for (const view of this.stations.values()) view.highlight.setVisible(false);
+      this.tableHighlight.setVisible(false);
+      if (this.lastActionKey === "farm") return;
+      this.lastActionKey = "farm";
+      this.touch?.setAction("🥕");
+      this.actionHint.setText("🥕 Chăm cây bằng bảng bên phải").setColor("#2a9d8f").setVisible(!this.touch);
       return;
     }
 

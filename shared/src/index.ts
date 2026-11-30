@@ -32,6 +32,8 @@ export * from "./restaurant";
 export * from "./venues";
 /** The fishing pond: species, rods, reel maths. */
 export * from "./fishing";
+/** The vegetable garden: crops, pots, pests, workers and birds. */
+export * from "./farm";
 import { RESTAURANT_STATIONS } from "./restaurant";
 import type { Venue } from "./venues";
 
@@ -81,6 +83,9 @@ export const Messages = {
   Retract: "retract",
   /** Buy the next rod level with the sender's own wallet. */
   UpgradeRod: "upgrade_rod",
+  /** A garden action (till / sow / water / harvest / catch_pest, or host-only buying, hiring, selling,
+   *  pot upgrades): payload narrowed by `parseFarmAction` to the FarmAction union (distinguished by `action`). */
+  FarmAction: "farm_action",
   /** Invite an online player into this room (host only): { target } = invitee's name. */
   InvitePlayer: "invite_player",
   /** Presence room: a lobby player asks the host of that room to let them in: RequestJoinMessage. */
@@ -235,6 +240,8 @@ export * from "./world";
 import {
   BUILD_TILE,
   DOCK,
+  FARM,
+  FARM_GATE,
   OUTDOOR,
   PROP_ART_DROP,
   POND_BUILDING,
@@ -317,6 +324,8 @@ export function resolveCollisions(pos: Vec2, tiles?: TileGetter): Vec2 {
   if (area === "yard") return resolveYardCollisions(pos, tiles);
   // At the pond, players stay on the wooden dock (no stations, no back wall).
   if (area === "pond") return resolveDockCollisions(pos);
+  // In the garden, players walk anywhere inside the fence.
+  if (area === "farm") return resolveFarmCollisions(pos);
   let { x, y } = pos;
 
   for (const s of area === "shop" ? STATIONS : RESTAURANT_STATIONS) {
@@ -332,7 +341,7 @@ export function resolveCollisions(pos: Vec2, tiles?: TileGetter): Vec2 {
 
 function resolveYardCollisions(pos: Vec2, tiles?: TileGetter): Vec2 {
   let { x, y } = pos;
-  for (const b of [SHOP_BUILDING, RESTAURANT_BUILDING, POND_BUILDING]) ({ x, y } = pushOutOfRect(x, y, b.left, b.top, b.right, b.bottom));
+  for (const b of [SHOP_BUILDING, RESTAURANT_BUILDING, POND_BUILDING, FARM_GATE]) ({ x, y } = pushOutOfRect(x, y, b.left, b.top, b.right, b.bottom));
   if (tiles) {
     // Only the cells the player circle can touch.
     const c0 = Math.floor((x - PLAYER_RADIUS - YARD.x) / BUILD_TILE);
@@ -354,6 +363,13 @@ function resolveYardCollisions(pos: Vec2, tiles?: TileGetter): Vec2 {
 function resolveDockCollisions(pos: Vec2): Vec2 {
   const x = Math.max(DOCK.left + PLAYER_RADIUS, Math.min(DOCK.right - PLAYER_RADIUS, pos.x));
   const y = Math.max(DOCK.top + PLAYER_RADIUS, Math.min(DOCK.bottom - PLAYER_RADIUS, pos.y));
+  return { x, y };
+}
+
+/** In the garden, players walk on the fenced ground only (clamped inside it). */
+function resolveFarmCollisions(pos: Vec2): Vec2 {
+  const x = Math.max(FARM.x + PLAYER_RADIUS, Math.min(FARM.x + FARM.width - PLAYER_RADIUS, pos.x));
+  const y = Math.max(FARM.y + PLAYER_RADIUS, Math.min(FARM.y + FARM.height - PLAYER_RADIUS, pos.y));
   return { x, y };
 }
 
