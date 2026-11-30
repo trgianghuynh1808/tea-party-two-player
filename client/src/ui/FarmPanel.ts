@@ -12,6 +12,7 @@ import {
   FARM_WORKER_TASK_LABELS,
   Messages,
   ServerEvents,
+  canUseFarmShopCrop,
   farmPhaseSeconds,
   farmPotUpgradeChance,
   getFarmBird,
@@ -20,6 +21,7 @@ import {
   type FarmCropPhase,
   type FarmWorkerTask,
 } from "@boba/shared";
+import { farmArtUrl } from "../scenes/farmArt";
 import type { BobaShopState, FarmPlot } from "@boba/shared/schema";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
@@ -68,10 +70,16 @@ export class FarmPanel {
   private readonly buyPlotBtn = el("button", "btn small") as HTMLButtonElement;
   private readonly birdBtn = el("button", "btn small") as HTMLButtonElement;
   private readonly buyPotBtns = new Map<string, HTMLButtonElement>();
+  /** Label spans inside the pot buttons: updateShop rewrites their text, keeping the thumbnails. */
+  private readonly buyPotLabels = new Map<string, HTMLElement>();
   private readonly buySeedsBtns = new Map<string, HTMLButtonElement>();
+  private readonly seedRows = new Map<string, HTMLElement>();
+  private readonly seedLabels = new Map<string, HTMLElement>();
   private readonly seedCounts = new Map<string, HTMLElement>();
   private readonly hireBtns: HTMLButtonElement[] = [];
   private readonly storeCounts = new Map<string, HTMLElement>();
+  /** Store rows by "<kind>:<species>", so legacy rows can hide when nothing is left to show. */
+  private readonly storeRows = new Map<string, HTMLElement>();
   private readonly sellBtns = new Map<string, HTMLButtonElement>();
   private readonly sellAllBtns = new Map<string, HTMLButtonElement>();
 
@@ -170,12 +178,20 @@ export class FarmPanel {
     land.append(el("h3", "", "Đất & chậu"));
     wire(this.buyPlotBtn, () => ({ action: "buy_plot", plot: picked() }));
     land.append(this.buyPlotBtn);
+    // Legacy pots are retired (the server refuses them too); only the current species sell.
     for (const crop of FARM_CROPS) {
+      if (crop.legacy) continue;
       const btn = el("button", "btn small farm-buy-pot") as HTMLButtonElement;
       btn.type = "button";
       btn.dataset.species = crop.id;
+      const thumb = el("img", "farm-thumb");
+      thumb.src = farmArtUrl(crop.id, "", 1) ?? "";
+      thumb.alt = "";
+      const label = el("span", "farm-buy-label", `Chậu ${crop.name} · $${crop.potPrice}`);
+      btn.append(thumb, label);
       wire(btn, () => ({ action: "buy_pot", plot: picked(), species: crop.id }));
       this.buyPotBtns.set(crop.id, btn);
+      this.buyPotLabels.set(crop.id, label);
       land.append(btn);
     }
     const seeds = el("div", "farm-section");
@@ -185,9 +201,19 @@ export class FarmPanel {
       const btn = el("button", "btn small farm-buy-seeds") as HTMLButtonElement;
       btn.type = "button";
       btn.dataset.species = crop.id;
+      // The grown plant previews the seed; legacy crops have no sprite and show text only.
+      const thumb = el("img", "farm-thumb");
+      const grownUrl = farmArtUrl(crop.id, "ripe", 1);
+      thumb.src = grownUrl ?? "";
+      thumb.alt = "";
+      thumb.hidden = !grownUrl;
+      const label = el("span", "farm-buy-label", `+1 hạt ${crop.name} · $${crop.seedPrice}`);
+      btn.append(thumb, label);
       wire(btn, () => ({ action: "buy_seed", species: crop.id, count: 1 }));
       const count = el("span", "farm-count", "0 hạt");
       this.buySeedsBtns.set(crop.id, btn);
+      this.seedRows.set(crop.id, row);
+      this.seedLabels.set(crop.id, label);
       this.seedCounts.set(crop.id, count);
       row.append(btn, count);
       seeds.append(row);
@@ -221,7 +247,7 @@ export class FarmPanel {
     store.dataset.page = "store";
     store.hidden = true;
     const veg = el("div", "farm-section");
-    veg.append(el("h3", "", "Rau chờ bán"));
+    veg.append(el("h3", "", "Cây thu hoạch chờ bán"));
     for (const crop of FARM_CROPS) {
       const row = el("div", "farm-store-row");
       row.dataset.kind = "vegetables";
@@ -237,6 +263,7 @@ export class FarmPanel {
       sellAll.id = `farm-sell-all-${crop.id}`;
       sellAll.dataset.species = crop.id;
       wire(sellAll, () => ({ action: "sell", species: crop.id, count: this.room.state.farm.vegetables.get(crop.id) ?? 0 }));
+      this.storeRows.set(`vegetables:${crop.id}`, row);
       this.storeCounts.set(`vegetables:${crop.id}`, count);
       this.sellBtns.set(crop.id, sell);
       this.sellAllBtns.set(crop.id, sellAll);
@@ -251,6 +278,7 @@ export class FarmPanel {
         row.dataset.kind = kind;
         row.dataset.species = crop.id;
         const count = el("span", "farm-count", "0");
+        this.storeRows.set(`${kind}:${crop.id}`, row);
         this.storeCounts.set(`${kind}:${crop.id}`, count);
         const name = kind === "seeds" ? `Hạt ${crop.name}` : crop.pestName;
         row.append(el("span", "farm-store-name", `${kind === "seeds" ? "🌱" : "🐛"} ${name}`), count);
@@ -371,7 +399,7 @@ export class FarmPanel {
     this.catchBtn.title = this.catchBtn.disabled ? "Không có sâu trên ô này" : "Bắt sâu vào kho chung (nâng chậu được)";
 
     this.harvestBtn.disabled = !(plot.cropSpecies && plot.cropPhase === "ripe");
-    this.harvestBtn.title = this.harvestBtn.disabled ? "Cây chưa chín" : "Thu 1 rau vào nhà kho";
+    this.harvestBtn.title = this.harvestBtn.disabled ? "Cây chưa chín" : "Thu 1 cây vào nhà kho";
 
     const maxed = (plot.potLevel ?? 0) >= FARM_POT_MAX_LEVEL;
     const canUpgrade = host && !!potCrop && !maxed;
@@ -389,6 +417,11 @@ export class FarmPanel {
 
   // ---------------------------------------------------------------- 🛒 Cửa hàng
 
+  /** Does the garden still hold a pot of this species? Legacy seeds / sowers hinge on it. */
+  private hasPot(species: string): boolean {
+    return this.room.state.farm.plots.some((p) => p.potSpecies === species);
+  }
+
   private updateShop(plot: FarmPlot | undefined, host: boolean, money: number) {
     const farm = this.room.state.farm;
     const picked = this.selectedPlot;
@@ -405,10 +438,13 @@ export class FarmPanel {
           ? `Không đủ tiền (cần $${price})`
           : "Mua ô đất này";
 
+    // The pot label lives in its own span so the rewrite keeps the thumbnail image.
     for (const crop of FARM_CROPS) {
-      const btn = this.buyPotBtns.get(crop.id)!;
+      const btn = this.buyPotBtns.get(crop.id);
+      if (!btn) continue; // legacy pots are retired and never rendered
+      const label = this.buyPotLabels.get(crop.id)!;
       btn.disabled = !host || !plot?.owned || !!plot?.potSpecies || money < crop.potPrice;
-      btn.textContent = `🪴 Chậu ${crop.name} · $${crop.potPrice}`;
+      label.textContent = `Chậu ${crop.name} · $${crop.potPrice}`;
       btn.title = !host
         ? "Chỉ chủ vườn đặt chậu"
         : !plot?.owned
@@ -422,18 +458,29 @@ export class FarmPanel {
 
     for (const crop of FARM_CROPS) {
       const btn = this.buySeedsBtns.get(crop.id)!;
+      const label = this.seedLabels.get(crop.id)!;
       const have = farm.seeds.get(crop.id) ?? 0;
-      btn.disabled = !host || money < crop.seedPrice;
-      btn.textContent = `+1 hạt ${crop.name} · $${crop.seedPrice}`;
-      btn.title = !host ? "Chỉ chủ vườn mua hạt" : `Mua thêm hạt (đang có ${have})`;
+      const shopOk = canUseFarmShopCrop(crop, this.hasPot(crop.id));
+      btn.disabled = !host || money < crop.seedPrice || !shopOk;
+      // A legacy seed row only stays while a pot of it stands in the garden (or its
+      // leftover seeds are still around); fresh gardens hide the retired species.
+      this.seedRows.get(crop.id)!.hidden = !!crop.legacy && !shopOk && have < 1;
+      label.textContent = `+1 hạt ${crop.name} · $${crop.seedPrice}`;
+      btn.title = !host
+        ? "Chỉ chủ vườn mua hạt"
+        : !shopOk
+          ? `Giống cũ, chỉ bán hạt khi vườn còn chậu ${crop.name}`
+          : `Mua thêm hạt (đang có ${have})`;
       this.seedCounts.get(crop.id)!.textContent = `${have} hạt`;
     }
 
     for (const btn of this.hireBtns) {
       const task = btn.dataset.task as FarmWorkerTask;
       const label = btn.dataset.label ?? FARM_WORKER_TASK_LABELS[task];
+      const crop = btn.dataset.species ? getFarmCrop(btn.dataset.species) : undefined;
+      const shopOk = !crop || canUseFarmShopCrop(crop, this.hasPot(crop.id));
       const hired = farm.workers.some((w) => w.task === task);
-      btn.disabled = !host || hired || money < FARM_WORKER_HIRE_PRICE;
+      btn.disabled = !host || hired || money < FARM_WORKER_HIRE_PRICE || !shopOk;
       btn.textContent = hired ? `✓ ${label}` : `Thuê: ${label} · $${FARM_WORKER_HIRE_PRICE}`;
       btn.title = !host
         ? "Chỉ chủ vườn thuê nhân viên"
@@ -441,7 +488,9 @@ export class FarmPanel {
           ? "Công đoạn này đã có người làm"
           : money < FARM_WORKER_HIRE_PRICE
             ? "Không đủ tiền"
-            : `Nhân viên tự ${label.toLowerCase()} mỗi ${FARM_WORKER_ACT_SECONDS}s, kể cả khi bạn thoát`;
+            : !shopOk
+              ? `Giống cũ, chỉ thuê khi vườn còn chậu ${crop!.name}`
+              : `Nhân viên tự ${label.toLowerCase()} mỗi ${FARM_WORKER_ACT_SECONDS}s, kể cả khi bạn thoát`;
     }
 
     const next = getFarmBird(farm.birdLevel + 1);
@@ -457,17 +506,25 @@ export class FarmPanel {
   private updateStore(host: boolean, farm: BobaShopState["farm"]) {
     for (const crop of FARM_CROPS) {
       const veg = farm.vegetables.get(crop.id) ?? 0;
+      const seeds = farm.seeds.get(crop.id) ?? 0;
+      const pests = farm.pests.get(crop.id) ?? 0;
+      // A legacy species keeps its rows only while its pots stand in the garden or something
+      // of it is still stored; fresh gardens show just the current species.
+      const keep = !crop.legacy || this.hasPot(crop.id);
+      this.storeRows.get(`vegetables:${crop.id}`)!.hidden = !keep && veg < 1;
+      this.storeRows.get(`seeds:${crop.id}`)!.hidden = !keep && seeds < 1;
+      this.storeRows.get(`pests:${crop.id}`)!.hidden = !keep && pests < 1;
       this.storeCounts.get(`vegetables:${crop.id}`)!.textContent = String(veg);
       const sell = this.sellBtns.get(crop.id)!;
       sell.disabled = !host || veg < 1;
       sell.textContent = `Bán 1 · +$${crop.sellPrice}`;
-      sell.title = !host ? "Chỉ chủ vườn bán rau (tiền vào ví chủ)" : veg < 1 ? `Kho không còn ${crop.name}` : `Bán 1 ${crop.name}, tiền vào ví bạn`;
+      sell.title = !host ? "Chỉ chủ vườn bán cây (tiền vào ví chủ)" : veg < 1 ? `Kho không còn ${crop.name}` : `Bán 1 ${crop.name}, tiền vào ví bạn`;
       const sellAll = this.sellAllBtns.get(crop.id)!;
       sellAll.disabled = !host || veg < 1;
       sellAll.textContent = `Bán hết (${veg})`;
-      sellAll.title = !host ? "Chỉ chủ vườn bán rau" : `Bán ${veg} ${crop.name} khỏi kho`;
-      this.storeCounts.get(`seeds:${crop.id}`)!.textContent = String(farm.seeds.get(crop.id) ?? 0);
-      this.storeCounts.get(`pests:${crop.id}`)!.textContent = String(farm.pests.get(crop.id) ?? 0);
+      sellAll.title = !host ? "Chỉ chủ vườn bán cây" : `Bán ${veg} ${crop.name} khỏi kho`;
+      this.storeCounts.get(`seeds:${crop.id}`)!.textContent = String(seeds);
+      this.storeCounts.get(`pests:${crop.id}`)!.textContent = String(pests);
     }
   }
 

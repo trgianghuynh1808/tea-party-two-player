@@ -145,12 +145,20 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 
 - Outside, the street's right end (opposite the fishing gate) has the **🌱 Vườn rau** gate; its doormat leads into
   a garden next to the pond.
-- The garden has six plots bought one by one, plus a shop counter and a warehouse block. Everything is done in the
+- The garden has six plots bought one by one. Everything is done in the
   **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** sidebar panel while you are in the garden: pick a plot, then the actions
   available at its phase (⛏️ sới đất, 🌱 gieo hạt, 💧 tưới, 🐛 bắt sâu, 🧺 thu hoạch, ⬆️ nâng chậu).
-- A plot needs a pot before sowing; the pot's crop decides which seed is planted. Lettuce and carrot have their own
-  pot and pest. A watered crop grows through seed → sprout → mature → ripe (5/5/12s; a higher pot level grows
-  faster); an unwatered plot waits at "đã gieo, chờ tưới".
+- A plot needs a pot before sowing; the pot's crop decides which seed is planted. The shop sells 10 succulents and
+  cacti — nha đam, sen đá Echeveria / Haworthia / nhỏ, kim tiền, xương rồng tròn / saguaro / thỏ / Noel, chuỗi ngọc —
+  each at $20 the pot, $5 a seed and $12 a harvested plant. A watered crop grows through seed → sprout → mature →
+  ripe (5/5/12s; a higher pot level grows faster); an unwatered plot waits at "đã gieo, chờ tưới".
+- Every pot and plant is a pixel-art sprite: the empty pot takes its level's colour (I cream, II pink, III
+  terracotta) and the plant sprite grows with each phase (sprout → seedling → young → grown). The shop's pot and
+  seed rows show the same pictures as thumbnails.
+- Lettuce and carrot are legacy crops: their pots are no longer sold, but an old garden keeps working — standing
+  pots still grow and can be tended, upgraded, harvested and sold, and their seeds / sower stay buyable while the
+  garden still holds a pot of that species. The panel hides a legacy species once neither its pot nor any of its
+  stock is left; legacy plots keep their emoji art (the sprite pack has no lettuce or carrot).
 - Pests appear while the plant is mature; catching one puts it in the shared warehouse. A pot upgrade spends one
   pest of the plot's crop (65% / 35% for level 2 / 3) and only loses that pest on a failed attempt — the pot never
   drops a level.
@@ -160,7 +168,13 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   timers. Deadlines are absolute, so the server catches up on reopening the shop even if no room existed in
   between. The garden is saved with the host's shop (plots, pots, crop phases, warehouse, workers, bird).
 - The garden is not a shift and has no furniture, so build / decorate modes are off there. Numbers live in
-  `shared/src/farm.ts`; rendering is in `client/src/scenes/FarmView.ts` and the panel in `client/src/ui/FarmPanel.ts`.
+  `shared/src/farm.ts`; rendering is in `client/src/scenes/FarmView.ts` (sprites picked by
+  `client/src/scenes/farmArt.ts`) and the panel in `client/src/ui/FarmPanel.ts`.
+- The pot / plant sprites in `client/public/assets/farm/<model>-<stage>-<colour>.png` were rendered offline from
+  the free **Succulents & Cacti** pack by Sinclarity (https://sinclarity.itch.io; its licence allows use in games
+  but not redistributing the source files, which are not part of this repo). Regenerate them with Blender 4.x:
+  `blender --background --python client/assets-src/tools/render_farm_plants.py --`, then re-check the set with
+  `python3 client/assets-src/tools/render_farm_plants.py --verify`.
 
 ## Mobile
 
