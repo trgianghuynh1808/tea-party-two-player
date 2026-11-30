@@ -3,7 +3,7 @@
 // <model>-<stage>-<color>.png:
 // - model: the species' kebab-case asset name (small-succulent renders Plant_Small -> plant-small)
 // - stage: pot (the empty pot) / sprout / seedling / young / grown
-// - color: cream / pink / terracotta for pot levels I / II / III
+// - color: terracotta / pink / cream for pot levels I / II / III
 // Sprout images are shared per GLB family, not per species.
 
 import Phaser from "phaser";
@@ -31,8 +31,8 @@ const SPROUT_FAMILY: Record<string, string> = {
   "string-of-pearls": "sprout-senecio",
 };
 
-/** Pot level 1..3 -> pot colour (I cream, II pink, III terracotta). */
-const LEVEL_COLOR: readonly string[] = ["", "cream", "pink", "terracotta"];
+/** Pot level 1..3 -> pot colour (I terracotta, II pink, III cream). */
+const LEVEL_COLOR: readonly string[] = ["", "terracotta", "pink", "cream"];
 
 /** Growth phase -> sprite stage; "" / "sown" mean "no plant to show yet" (the empty pot). */
 const PHASE_STAGE: Partial<Record<FarmCropPhase, "seedling" | "young" | "grown">> = {

@@ -155,9 +155,9 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   a harvested plant. Sowing picks one of the species still in the shared seed store (the picker beside
   🌱 gieo hạt); a watered crop grows through seed → sprout → mature → ripe (5/5/12s; a higher pot level grows
   faster); an unwatered plot waits at "đã gieo, chờ tưới".
-- Every pot and plant is a pixel-art sprite: the shared pot takes its level's colour (I cream, II pink, III
-  terracotta) and a growing crop shows its own sprite on it, growing with each phase (sprout → seedling → young →
-  grown). The shop's pot button and seed rows show the same pictures as thumbnails.
+- Every pot and plant is a pixel-art sprite: a new pot starts at level I in terracotta, then turns pink (II) and
+  cream (III) as it is upgraded; a growing crop shows its own sprite in that same colour, growing with each phase
+  (sprout → seedling → young → grown). The shop's pot button and seed rows show the same pictures as thumbnails.
 - Lettuce and carrot are legacy crops: their pots are no longer sold, but an old garden keeps working — standing
   pots still grow (any seed fits them now) and can be tended, upgraded, harvested and sold. Lettuce seeds and
   lettuce sowers are retired for good: the shop never sells or hires them again, even with a lettuce marker pot;
