@@ -413,6 +413,35 @@ async function roomSnapshot(page: Page) {
   });
 }
 
+/** The local player's mirrored progression + wallet (T81) through the test hook. */
+async function progressSnapshot(page: Page) {
+  return page.evaluate(() => {
+    type P = {
+      money: number;
+      xp: number;
+      shopShifts: number;
+      restaurantShifts: number;
+      fishingSessions: number;
+      harvests: number;
+      earnedMoney: number;
+      shiftShare: number;
+    };
+    const game = (window as unknown as { __GAME__: { room: { sessionId: string }; state: { players: { get(id: string): P } } } })
+      .__GAME__;
+    const me = game.state.players.get(game.room.sessionId);
+    return {
+      money: me.money,
+      xp: me.xp,
+      shopShifts: me.shopShifts,
+      restaurantShifts: me.restaurantShifts,
+      fishingSessions: me.fishingSessions,
+      harvests: me.harvests,
+      earnedMoney: me.earnedMoney,
+      shiftShare: me.shiftShare,
+    };
+  });
+}
+
 const sendToGame = (page: Page, type: string, payload?: unknown) =>
   page.evaluate(
     ({ type, payload }) =>
@@ -703,7 +732,7 @@ test('T1: empty counters show no "Bàn" label while functional stations keep the
   expect(labels.some((label) => label.includes("Giao hàng")), "functional stations keep their label").toBe(true);
 });
 
-test("T58 T1: both venues clear every held item when the shift ends, keeping a cup on the counter", async ({ browser }) => {
+test("T58 T1 · T81 T3: both venues clear every held item when the shift ends, keeping a cup on the counter", async ({ browser }) => {
   test.setTimeout(285_000);
   const restaurantHostCtx = await browser.newContext();
   const restaurantGuestCtx = await browser.newContext();
@@ -719,6 +748,13 @@ test("T58 T1: both venues clear every held item when the shift ends, keeping a c
     );
     await joinRoomAsGuest(restaurantGuest, roomId, uniqueUser("p2"));
     await joinAsHost(shopHost, uniqueUser("p3"));
+
+    // T81 T3: snapshot each wallet before the clock starts (the split is the only income here).
+    const moneyBefore = {
+      restaurantHost: (await progressSnapshot(restaurantHost)).money,
+      restaurantGuest: (await progressSnapshot(restaurantGuest)).money,
+      shopHost: (await progressSnapshot(shopHost)).money,
+    };
 
     // Both shifts run side by side, so the full suite waits one clock (240s by default) instead of two.
     await sendToGame(restaurantHost, "start_shift", { venue: "restaurant" });
@@ -783,6 +819,19 @@ test("T58 T1: both venues clear every held item when the shift ends, keeping a c
     expect(shopBefore.self.heldItem).toBe("cup");
     expect(shopBefore.stations["counter_1"]).toBe("cup");
 
+    // T81 T3: nothing is credited while the shifts are still running.
+    for (const page of [restaurantHost, restaurantGuest, shopHost]) {
+      const progress = await progressSnapshot(page);
+      expect(progress).toMatchObject({
+        xp: 0,
+        shopShifts: 0,
+        restaurantShifts: 0,
+        fishingSessions: 0,
+        harvests: 0,
+        earnedMoney: 0,
+      });
+    }
+
     // Let both clocks run out on their own: no new shift is started.
     const waitEnded = (page: Page) =>
       page.waitForFunction(
@@ -804,6 +853,30 @@ test("T58 T1: both venues clear every held item when the shift ends, keeping a c
     expect(shopAfter.shiftTimeLeft).toBe(0);
     expect(shopAfter.self.heldItem).toBe("");
     expect(shopAfter.stations["counter_1"]).toBe("cup");
+
+    // T81 T3: each finisher earns one turn + 20 EXP in their own venue only. The wallet moves by the
+    // applied share (never below zero), and lifetime earnings count only a positive share.
+    const finished = {
+      restaurantHost: await progressSnapshot(restaurantHost),
+      restaurantGuest: await progressSnapshot(restaurantGuest),
+      shopHost: await progressSnapshot(shopHost),
+    };
+    for (const key of ["restaurantHost", "restaurantGuest"] as const) {
+      const progress = finished[key];
+      expect(progress.xp).toBe(20);
+      expect(progress.restaurantShifts).toBe(1);
+      expect(progress.shopShifts).toBe(0);
+    }
+    expect(finished.shopHost.xp).toBe(20);
+    expect(finished.shopHost.shopShifts).toBe(1);
+    expect(finished.shopHost.restaurantShifts).toBe(0);
+    for (const key of ["restaurantHost", "restaurantGuest", "shopHost"] as const) {
+      const progress = finished[key];
+      expect(progress.fishingSessions).toBe(0);
+      expect(progress.harvests).toBe(0);
+      expect(progress.earnedMoney).toBe(Math.max(0, progress.shiftShare));
+      expect(progress.money).toBe(moneyBefore[key] + progress.shiftShare);
+    }
   } finally {
     await restaurantHostCtx.close();
     await restaurantGuestCtx.close();

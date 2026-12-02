@@ -11,7 +11,9 @@ import {
   FAST_SERVICE_TIP,
   FISH_COUNT,
   FISH_SECONDS,
+  FISHING_EXP,
   GamePhase,
+  HARVEST_EXP,
   HOOK_RADIUS,
   HOOK_SPEED,
   JoinError,
@@ -50,6 +52,7 @@ import {
   tablesWaiting,
   SEAT_COOLDOWN_SECONDS,
   SEAT_RETRY_SECONDS,
+  SHIFT_EXP,
   TAKEAWAY_CHANCE,
   CHARACTERS,
   RECONNECT_GRACE_SECONDS,
@@ -91,6 +94,7 @@ import {
   type DebugWarpMessage,
   type FarmSave,
   type FishDef,
+  type ProgressSave,
   PLAYER_SPEED,
   resolveCollisions,
   cupContents,
@@ -270,6 +274,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private reelZone = new Map<string, { dir: 1 | -1; jerkTimer: number }>();
   /** Test-only (debug_reel_mode, DEBUG_WARP=1): sessions whose reel uses the real safe zone. */
   private reelReal = new Set<string>();
+  /** Usernames that took part in the current fishing session (started it or cast a valid line). */
+  private fishingParticipants = new Set<string>();
 
   messages = {
     position: (client: Client, payload: PositionMessage) => {
@@ -437,6 +443,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.money = shop.money;
     player.rodLevel = shop.rodLevel;
     player.caughtLog = encodeCaught(shop.caught);
+    // Progression mirrors per player too (kept correct after reconnects and room changes).
+    this.mirrorProgress(player, shop.progress);
     this.state.players.set(client.sessionId, player);
     this.sessionNames.set(client.sessionId, key);
     this.watchWallet(key);
@@ -680,9 +688,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   /**
-   * Keep Player.money / Player.rodLevel / Player.caughtLog in sync with the player's shop (both may
-   * also change from another room: shifts pay into the wallet, fishing rod upgrades change the saved
-   * rod, landed fish grow the saved caught-species log).
+   * Keep Player.money / Player.rodLevel / Player.caughtLog / progression in sync with the player's
+   * shop (all may also change from another room: shifts pay into the wallet, fishing rod upgrades
+   * change the saved rod, landed fish grow the saved caught-species log, finished activities grow
+   * the saved progression).
    */
   private watchWallet(key: string) {
     if (this.walletSubs.has(key)) return;
@@ -696,9 +705,20 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
         if (event.type === "money") player.money = event.money;
         else if (event.type === "rodLevel") player.rodLevel = event.level;
         else if (event.type === "caught") player.caughtLog = event.log;
+        else if (event.type === "progress") this.mirrorProgress(player, event.progress);
       }
     });
     this.walletSubs.set(key, off);
+  }
+
+  /** Copy a player's saved progression into their synced Player (level is derived client-side). */
+  private mirrorProgress(player: Player, progress: ProgressSave) {
+    player.xp = progress.xp;
+    player.shopShifts = progress.shopShifts;
+    player.restaurantShifts = progress.restaurantShifts;
+    player.fishingSessions = progress.fishingSessions;
+    player.harvests = progress.harvests;
+    player.earnedMoney = progress.earnedMoney;
   }
 
   /** Stop watching a wallet once no session of that name is left in the room. */
@@ -758,6 +778,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     switch (event.type) {
       case "money":
         return; // wallets are mirrored per player (watchWallet)
+      case "progress":
+        return; // progression is mirrored per player (watchWallet)
       case "added":
         list.push(this.toDecoration(event.piece));
         return;
@@ -893,6 +915,13 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       const share = base + (i < Math.abs(leftover) ? Math.sign(leftover) : 0);
       const key = this.sessionNames.get(sessionId);
       player.shiftShare = key ? shopOf(key).earn(share) : 0;
+      if (key) {
+        shopOf(key).recordProgress({
+          xp: SHIFT_EXP,
+          [this.state.venue === "restaurant" ? "restaurantShifts" : "shopShifts"]: 1,
+          earnedMoney: Math.max(0, player.shiftShare),
+        });
+      }
     });
     console.log(`[BobaShopRoom] ${this.roomId} shift ended: $${total} split between ${team.length} player(s)`);
   }
@@ -1132,6 +1161,19 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private endFishing() {
     this.state.fishPhase = "ended";
     this.state.fishTimeLeft = 0;
+    // Credit each participant who is still in the room: one session turn each, EXP only if they
+    // landed at least one fish (blank-handed participants get no EXP). Watchers and players who
+    // left mid-session are not counted.
+    this.state.players.forEach((player, sessionId) => {
+      const key = this.sessionNames.get(sessionId);
+      if (key && this.fishingParticipants.has(key)) {
+        shopOf(key).recordProgress({
+          fishingSessions: 1,
+          xp: player.fishCaught > 0 ? FISHING_EXP : 0,
+        });
+      }
+    });
+    this.fishingParticipants.clear();
     this.state.players.forEach((player, sessionId) => this.clearHook(sessionId, player));
     this.state.fish.clear();
     this.fishSim.clear();
@@ -1287,6 +1329,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const key = this.sessionNames.get(sessionId);
     const shop = key ? shopOf(key) : undefined;
     const earned = shop?.earn(def.price) ?? 0;
+    shop?.recordProgress({ earnedMoney: earned });
     // The species goes into the player's saved caught log ("sổ cá"), mirrored to clients via "caught".
     shop?.recordCatch(def.id);
     player.fishCaught++;
@@ -1340,6 +1383,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     // A session is already running: being at the pond is all there is to do.
     if (this.state.fishPhase === "fishing") return;
 
+    // A fresh session resets who counts as a participant; the starter is always one.
+    this.fishingParticipants.clear();
+    const key = this.sessionNames.get(client.sessionId);
+    if (key) this.fishingParticipants.add(key);
+
     // A fresh session zeroes everyone's catch counters, then fills the pond.
     this.state.players.forEach((p) => {
       p.fishCaught = 0;
@@ -1363,6 +1411,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.hookY = WATER.top;
     player.hookState = "drop";
     this.biteRolled.set(client.sessionId, new Set());
+    const key = this.sessionNames.get(client.sessionId);
+    if (key) this.fishingParticipants.add(key);
   }
 
   /** Hold / release the reel (only matters while a fish is on the line). */
@@ -1407,6 +1457,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       // sessionId comes from the server's client, never from the message payload.
       if (isFarmToolAction(action.action)) {
         this.broadcast(ServerEvents.FarmToolUsed, { sessionId: client.sessionId, action: action.action });
+      }
+      // A hand harvest credits the doer's own progression (guest included); workers never do.
+      if (action.action === "harvest") {
+        const key = this.sessionNames.get(client.sessionId);
+        if (key) shopOf(key).recordProgress({ harvests: 1, xp: HARVEST_EXP });
       }
     } else {
       client.send(ServerEvents.InteractFailed, { reason: result.reason });

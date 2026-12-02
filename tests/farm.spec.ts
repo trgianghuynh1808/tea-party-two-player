@@ -12,6 +12,7 @@ import {
   FARM_WORKER_TASK_LABELS,
   YARD,
   emptyFarmSave,
+  getCharacter,
   type FarmSave,
   type FarmToolAction,
   type FarmWorkerSave,
@@ -922,3 +923,184 @@ test("T65 T1: garden tools show on the doer for both players and only after succ
   }
 });
 
+
+// --------------------------------------------------------- T81: EXP, levels and the profile HUD
+
+type ProgressSnap = {
+  xp: number;
+  shopShifts: number;
+  restaurantShifts: number;
+  fishingSessions: number;
+  harvests: number;
+  earnedMoney: number;
+  money: number;
+};
+
+/** The local player's mirrored progression + wallet through the test hook. */
+const readProgress = (page: Page): Promise<ProgressSnap> =>
+  page.evaluate(() => {
+    type P = ProgressSnap;
+    const g = (
+      window as unknown as {
+        __GAME__: { room: { sessionId: string }; state: { players: { get(id: string): P } } };
+      }
+    ).__GAME__;
+    const me = g.state.players.get(g.room.sessionId);
+    return {
+      xp: me.xp,
+      shopShifts: me.shopShifts,
+      restaurantShifts: me.restaurantShifts,
+      fishingSessions: me.fishingSessions,
+      harvests: me.harvests,
+      earnedMoney: me.earnedMoney,
+      money: me.money,
+    };
+  });
+
+/** The popup avatar's --sheet value next to the local player's character sheet. */
+const avatarSheetOf = (page: Page): Promise<{ sheet: string; applied: string }> =>
+  page.evaluate(() => {
+    const g = (
+      window as unknown as {
+        __GAME__: { room: { sessionId: string }; state: { players: { get(id: string): { character: string } } } };
+      }
+    ).__GAME__;
+    const avatar = document.querySelector<HTMLElement>(".profile-popup .profile-avatar");
+    return {
+      sheet: g.state.players.get(g.room.sessionId).character,
+      applied: avatar?.style.getPropertyValue("--sheet") ?? "",
+    };
+  });
+
+const openProfile = async (page: Page): Promise<void> => {
+  await page.locator("#profile-button").click();
+  await expect(page.locator("#modal")).toBeVisible();
+  await expect(page.locator(".profile-popup")).toBeVisible();
+};
+
+test("T81 T1: harvesting levels the doer and selling credits the host, then both persist", async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const hostUser = uniqueUser();
+  const guestUser = uniqueUser();
+  const base = Date.now();
+  // Two ripe aloe plants (a positive past phaseEndsAt, like the T65 fixture) and no saved progress.
+  const farm = emptyFarmSave(base);
+  for (const plot of [farm.plots[0], farm.plots[1]]) {
+    plot.owned = true;
+    plot.tilled = true;
+    plot.pot = { level: 1 };
+    plot.crop = { species: aloe.id, phase: "ripe", phaseEndsAt: base - 1_000 };
+  }
+  await writeShopSave(hostUser, { version: 1, money: 200, decorations: [], farm });
+  await writeShopSave(guestUser, { version: 1, money: 40, decorations: [], progress: { xp: 45 } });
+
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    await joinAsHost(host, hostUser);
+    await joinAsGuest(guest, await roomIdOf(host), guestUser);
+    await enterFarm(host);
+    await enterFarm(guest);
+
+    const popup = (page: Page) => page.locator(".profile-popup");
+
+    // The host opens the profile with a fresh save: level 1, empty bar, no turns, $200 wallet/$0 earned.
+    await openProfile(host);
+    await expect(popup(host).locator(".profile-level")).toHaveText("Cấp 1");
+    await expect(popup(host).locator(".profile-exp")).toHaveText("0 / 50 EXP · tổng 0 EXP");
+    await expect(popup(host).locator(".profile-stats b")).toHaveText(["0", "0", "0", "0"]);
+    await expect(popup(host).locator(".profile-money-list b")).toHaveText(["$200", "$0"]);
+    const hostAvatar = await avatarSheetOf(host);
+    expect(hostAvatar.applied).toContain(getCharacter(hostAvatar.sheet)!.sheet);
+
+    // The close button puts the modal away and leaves the HUD button.
+    await host.locator("#modal-close").click();
+    await expect(host.locator("#modal")).toBeHidden();
+    await expect(host.locator("#profile-button")).toBeVisible();
+
+    // The guest starts at 45/50; one hand harvest (a shared crop, but the guest's own progress) levels up.
+    await openProfile(guest);
+    await expect(popup(guest).locator(".profile-exp")).toHaveText("45 / 50 EXP · tổng 45 EXP");
+    await send(guest, "farm_action", { action: "harvest", plot: 0 });
+    await expect(popup(guest).locator(".profile-level")).toHaveText("Cấp 2");
+    await expect(popup(guest).locator(".profile-exp")).toHaveText("0 / 100 EXP · tổng 50 EXP");
+    await expect(popup(guest).locator(".profile-stats b")).toHaveText(["0", "0", "0", "1"]);
+    await expect(popup(guest).locator(".profile-money-list b")).toHaveText(["$40", "$0"]);
+
+    // Harvesting the same empty plot again is refused and adds nothing.
+    await send(guest, "farm_action", { action: "harvest", plot: 0 });
+    await expect(guest.locator("#farm-msg")).toContainText("chưa gieo hạt");
+    const guestAfterRepeat = await readProgress(guest);
+    expect(guestAfterRepeat.xp).toBe(50);
+    expect(guestAfterRepeat.harvests).toBe(1);
+
+    // The host is still untouched by the guest's harvest.
+    const hostBefore = await readProgress(host);
+    expect(hostBefore).toMatchObject({ xp: 0, harvests: 0, earnedMoney: 0, money: 200 });
+
+    // The host harvests the second plant (5 EXP, 1 turn), then sells one aloe from the shared warehouse:
+    // the sale credits the host's wallet + lifetime earnings without another EXP.
+    await send(host, "farm_action", { action: "harvest", plot: 1 });
+    await expect.poll(async () => (await readProgress(host)).harvests).toBe(1);
+    await send(host, "farm_action", { action: "sell", species: aloe.id, count: 1 });
+    await expect.poll(async () => (await readProgress(host)).earnedMoney).toBe(12);
+    const hostAfter = await readProgress(host);
+    expect(hostAfter).toMatchObject({ xp: 5, harvests: 1, shopShifts: 0, restaurantShifts: 0, fishingSessions: 0, money: 212 });
+
+    // Its popup shows the same numbers (kept live while open).
+    await openProfile(host);
+    await expect(popup(host).locator(".profile-exp")).toHaveText("5 / 50 EXP · tổng 5 EXP");
+    await expect(popup(host).locator(".profile-stats b")).toHaveText(["0", "0", "0", "1"]);
+    await expect(popup(host).locator(".profile-money-list b")).toHaveText(["$212", "$12"]);
+
+    // The save carries both players' progression (after the shop's save debounce).
+    type SavedShop = { money?: number; progress?: ProgressSnap };
+    const savedShop = async (name: string): Promise<SavedShop | undefined> => {
+      try {
+        return JSON.parse(await readFile(shopFile(name), "utf8")) as SavedShop;
+      } catch {
+        return undefined;
+      }
+    };
+    await expect.poll(async () => (await savedShop(hostUser))?.progress?.xp, { timeout: 10_000 }).toBe(5);
+    const hostSaved = await savedShop(hostUser);
+    expect(hostSaved?.money).toBe(212);
+    expect(hostSaved?.progress).toEqual({
+      xp: 5,
+      shopShifts: 0,
+      restaurantShifts: 0,
+      fishingSessions: 0,
+      harvests: 1,
+      earnedMoney: 12,
+    });
+    const guestSaved = await savedShop(guestUser);
+    expect(guestSaved?.money).toBe(40);
+    expect(guestSaved?.progress).toEqual({
+      xp: 50,
+      shopShifts: 0,
+      restaurantShifts: 0,
+      fishingSessions: 0,
+      harvests: 1,
+      earnedMoney: 0,
+    });
+
+    // Reloading the guest rejoins the same room with the saved level and turns intact.
+    await guest.reload();
+    await guest.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    await enterFarm(guest);
+    await openProfile(guest);
+    await expect(popup(guest).locator(".profile-level")).toHaveText("Cấp 2");
+    await expect(popup(guest).locator(".profile-exp")).toHaveText("0 / 100 EXP · tổng 50 EXP");
+    await expect(popup(guest).locator(".profile-stats b")).toHaveText(["0", "0", "0", "1"]);
+    await expect(popup(guest).locator(".profile-money-list b")).toHaveText(["$40", "$0"]);
+    const guestAvatar = await avatarSheetOf(guest);
+    expect(guestAvatar.applied).toContain(getCharacter(guestAvatar.sheet)!.sheet);
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});

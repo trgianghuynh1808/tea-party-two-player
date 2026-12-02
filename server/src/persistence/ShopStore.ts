@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX_LEVEL, FARM_PHASE_LABELS, FARM_PLOT_COUNT, FARM_POT_MAX_LEVEL, FARM_WORKER_TASKS, type DecorationDef, type FarmCropPhase, type FarmSave, type ShopSave } from "@boba/shared";
+import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX_LEVEL, FARM_PHASE_LABELS, FARM_PLOT_COUNT, FARM_POT_MAX_LEVEL, FARM_WORKER_TASKS, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type ShopSave } from "@boba/shared";
 
 /**
  * The game's database: three collections.
@@ -283,6 +283,8 @@ export function parseShopSave(data: unknown): ShopSave {
     caught: parseCaughtLog(save.caught),
     // Old saves have no garden: starts empty. Ids, counts, levels and deadlines are re-filtered.
     farm: parseFarmSave(save.farm),
+    // Old saves have no progression: starts at level 1 with zero stats.
+    progress: parseProgressSave(save.progress),
   };
 }
 

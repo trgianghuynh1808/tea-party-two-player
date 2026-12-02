@@ -55,6 +55,15 @@ export class Player extends Schema {
   @type("string") bestCatch: string = "";
   /** Bumped every time a hooked fish escapes. */
   @type("number") escapeSeq: number = 0;
+
+  // Progression (see shared/src/progression.ts): mirrored from the player's saved progress;
+  // level and the xp bar are derived client-side with levelFromExp.
+  @type("number") xp: number = 0;
+  @type("number") shopShifts: number = 0;
+  @type("number") restaurantShifts: number = 0;
+  @type("number") fishingSessions: number = 0;
+  @type("number") harvests: number = 0;
+  @type("number") earnedMoney: number = 0;
 }
 
 export class Station extends Schema {

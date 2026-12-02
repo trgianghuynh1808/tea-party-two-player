@@ -34,6 +34,8 @@ export * from "./venues";
 export * from "./fishing";
 /** The vegetable garden: crops, pots, pests, workers and birds. */
 export * from "./farm";
+/** Player progression: EXP, level and lifetime stats (T81). */
+export * from "./progression";
 import { RESTAURANT_STATIONS } from "./restaurant";
 import type { Venue } from "./venues";
 

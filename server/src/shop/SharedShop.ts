@@ -19,15 +19,18 @@ import {
   getRod,
   isFarmSeedRetired,
   normalizeRotation,
+  parseProgressSave,
   refundFor,
   snapToGrid,
   tileKey,
   encodeCaught,
   getFish,
   parseCaught,
+  PROGRESS_FIELDS,
   type FarmAction,
   type FarmSave,
   type PlacedDecoration,
+  type ProgressSave,
   type ShopSave,
 } from "@boba/shared";
 import { loadShop, saveShop, upsertUser } from "../persistence/ShopStore.js";
@@ -85,7 +88,9 @@ export type ShopEvent =
    * The garden changed (catch-up, an action or a sparse tick). `farm` is the shop's live save: read it
    * synchronously (the next tick may mutate it further).
    */
-  | { type: "farm"; farm: FarmSave };
+  | { type: "farm"; farm: FarmSave }
+  /** The player's progression changed (EXP, activity turns, earned money). */
+  | { type: "progress"; progress: ProgressSave };
 
 /**
  * One player's shop (money + furniture), shared by every room that uses it: the room the player
@@ -104,6 +109,11 @@ export class SharedShop {
    * with tickFarm and mirror it from "farm" events; actions go through runFarmAction.
    */
   farm: FarmSave = emptyFarmSave();
+  /**
+   * The player's progression (see shared/src/progression.ts), saved with the shop and mirrored into
+   * every room the player sits in ("progress" events); only recordProgress changes it.
+   */
+  progress: ProgressSave = parseProgressSave(undefined);
   readonly pieces: Piece[] = [];
   /** Yard buildings: tileKey -> tile kind. */
   readonly tiles = new Map<string, string>();
@@ -191,12 +201,31 @@ export class SharedShop {
   }
 
   /**
+   * Add to the player's saved progression (EXP, activity turns, earned money) and emit "progress"
+   * so every room the player sits in mirrors it. Fractional or zero deltas are dropped; counters
+   * never go below zero. Level and the xp bar are always derived from xp (levelFromExp).
+   */
+  recordProgress(delta: Partial<ProgressSave>): void {
+    let changed = false;
+    for (const field of PROGRESS_FIELDS) {
+      const add = delta[field];
+      if (typeof add !== "number" || !Number.isFinite(add) || Math.floor(add) === 0) continue;
+      this.progress[field] = Math.max(0, this.progress[field] + Math.floor(add));
+      changed = true;
+    }
+    if (!changed) return;
+    this.emit({ type: "progress", progress: this.progress });
+    this.scheduleSave();
+  }
+
+  /**
    * Validate and apply one garden action (see applyFarmAction). The garden is advanced to now first
    * (catch-up), then the wallet and the garden change together as one save; a refused action changes
    * nothing. Returns the action's result: ok carries the new wallet and an optional player-facing
    * message, a failure carries the reason.
    */
   runFarmAction(action: FarmAction, isHost: boolean): FarmActionResult {
+    const before = this.money;
     this.tickFarm();
     const result = applyFarmAction(this.farm, action, Date.now(), { money: this.money, isHost });
     if (!result.ok) return result;
@@ -204,6 +233,9 @@ export class SharedShop {
       this.money = result.money;
       this.emit({ type: "money", money: this.money });
     }
+    // A valid vegetable sale credits the host's lifetime earnings (money gained, before any spend).
+    const gain = result.money - before;
+    if (action.action === "sell" && gain > 0) this.recordProgress({ earnedMoney: gain });
     this.emit({ type: "farm", farm: this.farm });
     this.scheduleSave();
     return result;
@@ -491,7 +523,7 @@ export class SharedShop {
     return undefined;
   }
 
-  /** Current money + furniture + garden, in the save format (e.g. for a backup). */
+  /** Current money + furniture + garden + progression, in the save format (e.g. for a backup). */
   snapshot(): ShopSave {
     return {
       version: 1,
@@ -502,6 +534,7 @@ export class SharedShop {
       tileRotations: Object.fromEntries(this.tileRotations),
       caught: { ...this.caught },
       farm: this.farm,
+      progress: this.progress,
     };
   }
 
@@ -589,6 +622,9 @@ export class SharedShop {
     this.rodLevel = save.rodLevel ?? 1;
     // Old saves have no garden: starts empty (parseShopSave already rebuilt and filtered it).
     this.farm = save.farm ?? emptyFarmSave();
+    // Old saves have no progression: starts at level 1 with zero stats (fields re-clamped here
+    // to guard saves that bypassed parseShopSave).
+    this.progress = parseProgressSave(save.progress);
     for (const [key, kind] of Object.entries(save.tiles ?? {})) this.tiles.set(key, kind);
     // Old saves have no facings: props keep facing front (rotation 0).
     for (const [key, rot] of Object.entries(save.tileRotations ?? {})) {
