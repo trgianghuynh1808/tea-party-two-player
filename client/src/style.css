@@ -1874,8 +1874,8 @@ h1 {
   z-index: 40;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 4px 10px 4px 5px;
+  gap: 10px;
+  padding: 6px 14px 6px 7px;
   border: 2px solid #3d2c29;
   border-radius: 999px;
   background: #fdf6eccc;
@@ -1891,13 +1891,35 @@ h1 {
 
 /* Small avatar in the corner button. */
 .profile-button .profile-avatar {
-  --px: 1.6;
+  --px: 2.4;
   flex: none;
 }
 
 .profile-button .profile-level {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
+  white-space: nowrap;
+}
+
+.profile-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.profile-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.profile-name {
+  font-size: 15px;
+  font-weight: 800;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -1911,7 +1933,8 @@ h1 {
 }
 
 .profile-button .profile-bar {
-  width: 44px;
+  width: 80px;
+  height: 8px;
 }
 
 .profile-bar i {
@@ -1956,6 +1979,11 @@ h1 {
 }
 
 .profile-meta .profile-level {
+  font-size: 18px;
+}
+
+.profile-popup .profile-name {
+  max-width: none;
   font-size: 18px;
 }
 

@@ -163,7 +163,7 @@ print_new_commits() {
   SEEN="$head"
 }
 
-file_mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0; }
+file_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
 kill_tree() {   # dừng một tiến trình và mọi con cháu của nó (OpenCode chạy npm, playwright, ...)
   local p="$1" c
   for c in $(pgrep -P "$p" 2>/dev/null); do kill_tree "$c"; done
@@ -179,7 +179,7 @@ run_agent() {
   echo "=== $(date '+%F %T') · $title · $model ===" >> "$LOG"
 
   if [[ "$VERBOSE" == "1" ]]; then
-    opencode "${args[@]}" "$prompt" 2>&1 | stamp_tee || true
+    opencode "${args[@]}" "$prompt" </dev/null 2>&1 | stamp_tee || true
     return
   fi
 
@@ -188,9 +188,9 @@ run_agent() {
   HUNG=0
 
   if [[ "$ACTIONS" == "1" ]]; then
-    ( opencode "${args[@]}" "$prompt" 2>&1 | stamp_tee | action_feed ) &
+    ( opencode "${args[@]}" "$prompt" </dev/null 2>&1 | stamp_tee | action_feed ) &
   else
-    ( opencode "${args[@]}" "$prompt" 2>&1 | stamp_tee > /dev/null ) &
+    ( opencode "${args[@]}" "$prompt" </dev/null 2>&1 | stamp_tee > /dev/null ) &
   fi
   pid=$!
   last_check=$(date +%s); idle_base=$last_check
