@@ -53,6 +53,7 @@ import { FarmPanel } from "./ui/FarmPanel";
 import { InvitePanel } from "./ui/InvitePanel";
 import { InvitePopup } from "./ui/InvitePopup";
 import { JoinRequestPopup } from "./ui/JoinRequestPopup";
+import { ProfilePanel } from "./ui/ProfilePanel";
 
 initUpdateChecker();
 
@@ -87,6 +88,7 @@ const shiftOverlayRoot = $<HTMLElement>("shift-overlay");
 const fishingPanelRoot = $<HTMLElement>("fishing-panel");
 const fishGuideRoot = $<HTMLElement>("fish-guide");
 const farmPanelRoot = $<HTMLElement>("farm-panel");
+const gameWrap = $<HTMLElement>("game-wrap");
 const modal = $<HTMLElement>("modal");
 const modalTitle = $<HTMLElement>("modal-title");
 const modalBody = $<HTMLElement>("modal-body");
@@ -116,6 +118,8 @@ let building = false;
 let buildTool = "";
 /** The host's invite panel while its modal is open. */
 let invitePanel: InvitePanel | undefined;
+/** The local player's profile HUD (corner button + popup), shown while in a room. */
+let profilePanel: ProfilePanel | undefined;
 
 // Presence room (who is online + invite push). Kept in step with the username: joined after picking
 // a name (lobby or in-game), rejoined when the name changes or the connection drops.
@@ -561,6 +565,13 @@ function startGame(room: Room<BobaShopState>) {
   fishGuide = new FishGuide(fishGuideRoot, room);
   // The garden's own panel: plots, shop and warehouse (shown while in the garden).
   farmPanel = new FarmPanel(farmPanelRoot, room);
+  // The local player's profile HUD: corner button (avatar, level, EXP bar) + popup in the modal.
+  profilePanel = new ProfilePanel(room, applySprite);
+  gameWrap.append(profilePanel.button);
+  profilePanel.button.addEventListener("click", () => {
+    openModal("👤 Hồ sơ nhân vật", profilePanel!.popup);
+    profilePanel!.button.blur();
+  });
   decorPanel = new DecorPanel(
     decorRoot,
     room,
@@ -633,6 +644,7 @@ function startGame(room: Room<BobaShopState>) {
     fishingPanel?.setArea(next);
     fishGuide?.setArea(next);
     farmPanel?.setArea(next);
+    profilePanel?.setArea(next);
     // At the pond the fish & rod guide replaces the orders; in the garden the farm panel does.
     ordersRoot.hidden = next === "pond" || next === "farm";
   });
@@ -679,6 +691,8 @@ function stopGame() {
   fishGuide = undefined;
   farmPanel?.destroy();
   farmPanel = undefined;
+  profilePanel?.destroy();
+  profilePanel = undefined;
   ordersPanel = undefined;
   currentRoom = undefined;
 }

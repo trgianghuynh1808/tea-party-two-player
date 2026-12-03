@@ -3,13 +3,13 @@
 # Model theo nhãn: [dễ] [vừa] [khó]
 MODELS=(
   "opencode-go/deepseek-v4.1-flash"   # [dễ]
-  "opencode-go/glm-5.3"               # [vừa] mặc định (bước không thuộc client/ hay server/, vd tests/)
-  "opencode-go/glm-5.3"               # [khó] (shared/ hoặc cả 2 phía); kẹt nữa thì chuyển Claude
+  "opencode-go/deepseek-v4-pro"       # [vừa] mặc định (bước không thuộc client/ hay server/, vd tests/)
+  "opencode-go/deepseek-v4-pro"       # [khó] (shared/ hoặc cả 2 phía); kẹt nữa thì chuyển Claude
 )
 
 # [vừa] chọn model theo thư mục của file đầu tiên trong bước
 MEDIUM_RULES=(
-  "client/=opencode-go/glm-5.3"               # UI/Phaser: dùng model mạnh hơn
+  "client/=opencode-go/deepseek-v4-pro"       # UI/Phaser: dùng model mạnh hơn
   "server/=opencode-go/deepseek-v4.1-flash"   # server: thử DeepSeek, fail thì leo lên GLM
   "tests/=opencode-go/deepseek-v4.1-flash"    # tests/: thử DeepSeek (rẻ), fail thì leo lên GLM
 )

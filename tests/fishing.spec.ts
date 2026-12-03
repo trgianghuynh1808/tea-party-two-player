@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import {
   DOCK,
   FISH,
@@ -17,7 +17,7 @@ import {
   YARD,
   getFish,
 } from "@boba/shared";
-import { joinAsHost } from "./helpers";
+import { joinAsHost, shopFile, writeShopSave } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
 
 /**
@@ -1101,4 +1101,107 @@ test("T55 T1: Bắt đầu câu stays put while pressed and starts the session w
   // 3. Releasing at the same spot runs the click: the session opens and the button hides.
   await expect.poll(async () => (await snap(page)).fishPhase, { timeout: 10_000 }).toBe("fishing");
   await expect(start).toBeHidden();
+});
+
+// ------------------------------------------------- T81: EXP and lifetime earnings from fishing
+
+type FishingProgress = {
+  xp: number;
+  shopShifts: number;
+  restaurantShifts: number;
+  fishingSessions: number;
+  harvests: number;
+  earnedMoney: number;
+  money: number;
+};
+
+/** The local player's mirrored progression + wallet through the test hook. */
+const readProgress = (page: Page): Promise<FishingProgress> =>
+  page.evaluate(() => {
+    type P = FishingProgress;
+    const g = (
+      window as unknown as {
+        __GAME__: { room: { sessionId: string }; state: { players: { get(id: string): P } } };
+      }
+    ).__GAME__;
+    const me = g.state.players.get(g.room.sessionId);
+    return {
+      xp: me.xp,
+      shopShifts: me.shopShifts,
+      restaurantShifts: me.restaurantShifts,
+      fishingSessions: me.fishingSessions,
+      harvests: me.harvests,
+      earnedMoney: me.earnedMoney,
+      money: me.money,
+    };
+  });
+
+test("T81 T2: a blank session counts a turn but no EXP; the next session pays the fish at the catch and the EXP at the end", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const user = uniqueUser();
+  // An old save with a $40 wallet and no progression.
+  await writeShopSave(user, { version: 1, money: 40, decorations: [] });
+  await joinAsHost(page, user);
+  await enterPond(page);
+  await expect.poll(async () => (await snap(page)).me.money).toBe(40);
+
+  // 1. A whole session with no cast: one turn, no EXP, wallet and lifetime earnings untouched.
+  await send(page, "start_fishing");
+  await expect.poll(async () => (await snap(page)).fishPhase, { timeout: 40_000 }).toBe("ended");
+  await expect.poll(async () => (await readProgress(page)).fishingSessions).toBe(1);
+  const blank = await readProgress(page);
+  expect(blank.xp).toBe(0);
+  expect(blank.earnedMoney).toBe(0);
+  expect(blank.money).toBe(40);
+
+  // 2. A second session lands exactly one Cá rô: the catch pays the fish into the wallet at once,
+  //    while the turn + EXP only arrive when the 20s session ends.
+  await send(page, "start_fishing");
+  await expect.poll(async () => (await snap(page)).fishPhase, { timeout: 10_000 }).toBe("fishing");
+  await castUntilBite(page);
+  await expect.poll(async () => (await snap(page)).me.hookState, { timeout: 10_000 }).toBe("reel");
+  await send(page, "reel", { holding: true });
+  await expect.poll(async () => (await snap(page)).me.fishCaught, { timeout: 20_000 }).toBe(1);
+  await send(page, "reel", { holding: false });
+
+  await expect.poll(async () => (await readProgress(page)).money).toBe(48);
+  await expect.poll(async () => (await readProgress(page)).earnedMoney).toBe(8);
+  const midSession = await readProgress(page);
+  expect(midSession.fishingSessions).toBe(1); // the second session has not ended yet
+  expect(midSession.xp).toBe(0);
+
+  await expect.poll(async () => (await snap(page)).fishPhase, { timeout: 40_000 }).toBe("ended");
+  await expect.poll(async () => (await readProgress(page)).fishingSessions).toBe(2);
+  const done = await readProgress(page);
+  expect(done.xp).toBe(15);
+  expect(done.money).toBe(48);
+  expect(done.earnedMoney).toBe(8);
+
+  // The save carries the same values after the debounce.
+  type SavedShop = { money?: number; progress?: FishingProgress };
+  await expect
+    .poll(
+      async () => {
+        try {
+          const save = JSON.parse(await readFile(shopFile(user), "utf8")) as SavedShop;
+          return save.progress?.xp;
+        } catch {
+          return undefined;
+        }
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(15);
+  const saved = JSON.parse(await readFile(shopFile(user), "utf8")) as SavedShop;
+  expect(saved.money).toBe(48);
+  expect(saved.progress).toEqual({
+    xp: 15,
+    shopShifts: 0,
+    restaurantShifts: 0,
+    fishingSessions: 2,
+    harvests: 0,
+    earnedMoney: 8,
+  });
 });

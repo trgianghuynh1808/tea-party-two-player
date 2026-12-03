@@ -2,7 +2,7 @@
 
 2-player online co-op boba tea shop game (npm workspaces monorepo).
 
-- `server/` — Node.js + TypeScript + Colyseus 0.18 (`BobaShopRoom`: 2 players per room; `PresenceRoom`: who is online, used for invites; `SharedShop`: money + furniture + garden shared by all rooms)
+- `server/` — Node.js + TypeScript + Colyseus 0.18 (`BobaShopRoom`: 2 players per room; `PresenceRoom`: who is online, used for invites; `SharedShop`: money + furniture + garden + progression shared by all rooms)
 - `client/` — Vite + TypeScript + Phaser 3.90 (placeholder shapes, no assets yet)
 - `shared/` — constants, station layout, movement code and Colyseus Schema used by both sides
 
@@ -141,6 +141,22 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   `client/public/assets/pond/<name>.png`; the rod sprite comes from `client/assets-src/tools/cut_rod.py` into
   `client/public/assets/rod.png`.
 
+### Kinh nghiệm & hồ sơ nhân vật
+
+- Every player has EXP and lifetime stats, saved per username in the same place as the wallet and the fish log
+  (`shared/src/progression.ts`), so levels and stats survive changing rooms and server restarts.
+- EXP is earned when a shift finishes (+20 for either venue), when a fishing session ends with at least one fish
+  caught (+15), and for each successful hand harvest in the garden (+5; hired workers don't count). A fishing
+  session that ends empty-handed still counts a turn, just no EXP.
+- Levels start at 1; going from level L to L+1 costs `50 × L` EXP and the remainder carries over. There are no
+  level rewards yet.
+- A profile button sits in the top-left corner (your character's avatar, level and an EXP bar); clicking it opens
+  a popup with the EXP inside the level / total EXP, turns per activity (tea-shop shifts, restaurant shifts,
+  fishing sessions, garden harvests), your wallet balance and **Tiền đã kiếm (từ khi ra mắt)**. It keeps updating
+  while the popup is open.
+- **Tiền đã kiếm** is the total actually received from positive shift splits, fish sold automatically and
+  vegetable sales; it does not subtract spending or losses and never counts starting money or refunds.
+
 ### Vegetable garden
 
 - Outside, the street's right end (opposite the fishing gate) has the **🌱 Vườn rau** gate; its doormat leads into
@@ -261,21 +277,21 @@ WebSocket from the same origin. Then either:
   Placed pieces keep their rotation when the shop is saved and for the other player.
 - One shop per username (`server/src/shop/SharedShop.ts`, save id = hash of the name), one instance per server so
   every room using it (as host's furniture or as a player's wallet) sees the same state. Money + furniture + the
-  garden are saved (debounced ~1 s after each change, and when a room closes) and restored when the server starts
-  its first room. (Kept in memory: assumes one server process.)
+  garden + the fish log + progression (EXP & stats) are saved (debounced ~1 s after each change, and when a room
+  closes) and restored when the server starts its first room. (Kept in memory: assumes one server process.)
 - Where saves go:
   - **Upstash Redis** when `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are set. Use this in the
     cloud: Render free wipes its disk on every restart, sleep and deploy.
   - Otherwise JSON files in `server/data/shops/` (`DATA_DIR` env to change the folder) — fine locally.
   - The server logs which one it uses at startup (`Saving shops to …`).
 - Database (`server/src/persistence/ShopStore.ts`): a **users** collection (name, createdAt, lastSeenAt, `shopId`)
-  and a **shops** collection (money + furniture + garden). A user record is created the first time a name joins, and
-  links to that user's shop by `shopId`. Redis keys: `boba:user:<id>`, `boba:shop:<shopId>`; files: `data/users/`,
+  and a **shops** collection (money + furniture + garden + progression). A user record is created the first time a
+  name joins, and links to that user's shop by `shopId`. Redis keys: `boba:user:<id>`, `boba:shop:<shopId>`; files: `data/users/`,
   `data/shops/`. The garden's absolute deadlines are replayed on restore (`SharedShop.tickFarm` → `advanceFarm`), so
   crops, workers and the bird catch up while the shop was closed without processing the same span twice
   (`farm.processedAt`).
 - Admin API for backups / restores, enabled when `ADMIN_TOKEN` is set (header `Authorization: Bearer <token>`):
-  - `GET /admin/users/<name>`: user record + shop (money + furniture).
+  - `GET /admin/users/<name>`: user record + shop (money + furniture + progression).
   - `PUT /admin/users/<name>/shop` with a shop save as JSON body (`{"money": 100, "decorations": [...]}`): replaces
     that user's shop, live (open rooms update right away). Example:
     `curl -X PUT -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" --data @backup.json https://<host>/admin/users/Ng%E1%BB%8Dc/shop`
