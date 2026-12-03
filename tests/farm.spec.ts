@@ -9,6 +9,7 @@ import {
   FARM_POT_PRICE,
   FARM_WORKER_APPEARANCES,
   FARM_WORKER_HIRE_PRICE,
+  FARM_WORKER_HOME,
   FARM_WORKER_TASKS,
   FARM_WORKER_TASK_LABELS,
   YARD,
@@ -1532,4 +1533,233 @@ test("T82 T1: tên hiện trên nút và popup", async ({ page }) => {
   const popName = page.locator(".profile-popup .profile-name");
   await expect(popName).toHaveText(user);
   await expect(popName).toHaveText(await stateNameOf(page));
+});
+
+// --------------------------------------------------------- T85: workers walking to and from plots
+
+type WorkerSprite = {
+  task: string;
+  x: number;
+  y: number;
+  textureKey: string;
+  frame: number;
+  tool: string | null;
+};
+
+/** The hired workers' sprites currently on screen, through the test hook (FarmView.workerRenderInfo). */
+const workerSprites = (page: Page): Promise<WorkerSprite[]> =>
+  page.evaluate(() => {
+    const g = (window as unknown as { __GAME__?: { farmWorkers(): WorkerSprite[] } }).__GAME__;
+    return g ? g.farmWorkers() : [];
+  });
+
+const spriteOf = (sprites: WorkerSprite[], task: string) => sprites.find((sprite) => sprite.task === task);
+
+/**
+ * Where a worker stands to work plot i. Mirrors client/src/scenes/FarmView.ts (workerStand): plotSpot
+ * is client-only, so its offsets (250/220/210/170) and the stand offset (PLOT_W/2 + 10 = 90, feet on
+ * PLANT_BASE_Y = 32) are re-declared here.
+ */
+const workerStandX = (i: number) => FARM.x + 250 + (i % 3) * 220 + 90;
+const workerStandY = (i: number) => 210 + Math.floor(i / 3) * 170 + 32;
+
+test("T85 T1: host sees the whole trip, a guest entering mid-walk lands on the right leg, the hoe shows at the plot", async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const hostUser = uniqueUser();
+  const guestUser = uniqueUser();
+  const base = Date.now();
+  // A free till worker (sunflower) with its first check far enough ahead that the test can open the
+  // garden, buy plot 0 and post the guest at the gate before the trip starts.
+  const farm = emptyFarmSave(base);
+  (farm as unknown as { workers: unknown }).workers = [
+    { task: "till", appearance: "sunflower", nextActAt: base + 15_000 },
+  ];
+  await writeShopSave(hostUser, { version: 1, money: 200, decorations: [], farm });
+  await writeShopSave(guestUser, { version: 1, money: 200, decorations: [] });
+
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  const pages = [host, guest];
+  const homeX = FARM_WORKER_HOME.x;
+  const standX = workerStandX(0);
+  try {
+    await joinAsHost(host, hostUser);
+    await joinAsGuest(guest, await roomIdOf(host), guestUser);
+    await enterFarm(host);
+    // The guest waits outside at the garden gate, ready to walk in mid-trip.
+    await warp(guest, FARMS_GATE_CENTER.x, FARMS_GATE_CENTER.y);
+
+    // The till worker is free at home and no sprite is drawn yet.
+    await expect.poll(async () => (await snap(host)).farm.workers[0]?.plotId).toBe(-1);
+    expect((await snap(host)).farm.workers[0]).toMatchObject({ task: "till", appearance: "sunflower", plotId: -1 });
+    expect(await workerSprites(host)).toEqual([]);
+
+    // Buying plot 0 gives it work; both schemas see the same trip to plot 0 before it acts.
+    await send(host, "farm_action", { action: "buy_plot", plot: 0 });
+    await expectTripBeforeWork(pages, 0);
+
+    // The host sees a sunflower leave the door and advance toward the plot.
+    let firstX = -1;
+    await expect
+      .poll(async () => {
+        const sprite = spriteOf(await workerSprites(host), "till");
+        if (sprite && sprite.textureKey === "farm-worker-sunflower" && sprite.x > homeX + 3 && sprite.x < standX - 3) {
+          firstX = sprite.x;
+          return true;
+        }
+        return false;
+      }, { timeout: 10_000, intervals: [25, 40] })
+      .toBe(true);
+    await expect
+      .poll(async () => {
+        const sprite = spriteOf(await workerSprites(host), "till");
+        return !!sprite && sprite.x > firstX + 5 && sprite.x < standX + 1;
+      }, { timeout: 2_000, intervals: [20, 30] })
+      .toBe(true);
+
+    // The guest walks in mid-trip: its first sample is already partway, not back at the door.
+    await enterFarm(guest);
+    const guestSample = spriteOf(await workerSprites(guest), "till");
+    expect(guestSample).toBeDefined();
+    expect(guestSample!.textureKey).toBe("farm-worker-sunflower");
+    expect(guestSample!.x).toBeGreaterThan(homeX + 5);
+
+    // Both sessions agree on the same foot position within sampling skew.
+    const [hostNow, guestNow] = await Promise.all([
+      workerSprites(host).then((sprites) => spriteOf(sprites, "till")),
+      workerSprites(guest).then((sprites) => spriteOf(sprites, "till")),
+    ]);
+    expect(hostNow).toBeDefined();
+    expect(guestNow).toBeDefined();
+    expect(Math.abs(hostNow!.x - guestNow!.x)).toBeLessThan(30);
+    expect(Math.abs(hostNow!.y - guestNow!.y)).toBeLessThan(30);
+
+    // At the work beat both pages show the hoe at the standing foot beside the plot.
+    await expect
+      .poll(async () => {
+        const all = await Promise.all(pages.map((page) => workerSprites(page)));
+        return all.every((sprites) => {
+          const sprite = spriteOf(sprites, "till");
+          return !!sprite && sprite.tool === TOOL_TEXTURE.till && Math.abs(sprite.x - standX) < 3 && Math.abs(sprite.y - workerStandY(0)) < 3;
+        });
+      }, { timeout: 4_000, intervals: [25, 40, 60] })
+      .toBe(true);
+
+    // Walking home the hoe is gone before the sprite reaches the door.
+    await expect
+      .poll(async () => {
+        const all = await Promise.all(pages.map((page) => workerSprites(page)));
+        return all.every((sprites) => {
+          const sprite = spriteOf(sprites, "till");
+          return !!sprite && sprite.tool === null && sprite.x < standX - 5 && sprite.x > homeX + 5;
+        });
+      }, { timeout: 5_000, intervals: [25, 40, 60] })
+      .toBe(true);
+
+    // After returnAt the sprite is gone on both pages.
+    await expect
+      .poll(async () => {
+        const all = await Promise.all(pages.map((page) => workerSprites(page)));
+        return all.every((sprites) => spriteOf(sprites, "till") === undefined);
+      }, { timeout: 5_000 })
+      .toBe(true);
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});
+
+test("T85 T2: two same-look workers act in parallel with their own tools at two plots", async ({ page }) => {
+  test.setTimeout(120_000);
+  const user = uniqueUser();
+  const base = Date.now();
+  const farm = emptyFarmSave(base);
+  // Plot 0 bought but untilled (the till worker's target); plot 1 bought, tilled, with an empty pot
+  // and one aloe seed in the store (the sow worker's target).
+  farm.plots[0].owned = true;
+  farm.plots[1].owned = true;
+  farm.plots[1].tilled = true;
+  farm.plots[1].pot = { level: 1 };
+  farm.storage.seeds = { [aloe.id]: 1 };
+  (farm as unknown as { workers: unknown }).workers = [
+    { task: "till", appearance: "mushroom", nextActAt: base + 15_000 },
+    { task: "sow", appearance: "mushroom", nextActAt: base + 15_000 },
+  ];
+  await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
+
+  await joinAsHost(page, user);
+  await enterFarm(page);
+
+  // Both workers leave together, each for its own plot, before they act.
+  await expect
+    .poll(async () => {
+      const state = await snap(page);
+      const till = state.farm.workers.find((worker) => worker.task === "till");
+      const sow = state.farm.workers.find((worker) => worker.task === "sow");
+      return (
+        !!till &&
+        !!sow &&
+        till.plotId === 0 &&
+        sow.plotId === 1 &&
+        till.departAt > 0 &&
+        sow.departAt > 0 &&
+        till.departAt === sow.departAt &&
+        Date.now() < till.workAt - 300
+      );
+    }, { timeout: 15_000, intervals: [50, 100] })
+    .toBe(true);
+
+  // Two independent mushroom sprites are visible at once, each walking to its own plot.
+  await expect
+    .poll(async () => {
+      const sprites = await workerSprites(page);
+      const till = spriteOf(sprites, "till");
+      const sow = spriteOf(sprites, "sow");
+      return (
+        !!till &&
+        !!sow &&
+        till.textureKey === "farm-worker-mushroom" &&
+        sow.textureKey === "farm-worker-mushroom" &&
+        till.x > FARM_WORKER_HOME.x + 3 &&
+        till.x < workerStandX(0) - 3 &&
+        sow.x > FARM_WORKER_HOME.x + 3 &&
+        sow.x < workerStandX(1) - 3
+      );
+    }, { timeout: 10_000, intervals: [25, 40] })
+    .toBe(true);
+
+  // At the work beat each one wields its own tool at its own plot's standing foot.
+  await expect
+    .poll(async () => {
+      const sprites = await workerSprites(page);
+      const till = spriteOf(sprites, "till");
+      const sow = spriteOf(sprites, "sow");
+      return (
+        !!till &&
+        !!sow &&
+        till.tool === TOOL_TEXTURE.till &&
+        Math.abs(till.x - workerStandX(0)) < 3 &&
+        Math.abs(till.y - workerStandY(0)) < 3 &&
+        sow.tool === TOOL_TEXTURE.sow &&
+        Math.abs(sow.x - workerStandX(1)) < 3 &&
+        Math.abs(sow.y - workerStandY(1)) < 3
+      );
+    }, { timeout: 4_000, intervals: [25, 40, 60] })
+    .toBe(true);
+
+  // The two standing feet are two different spots (beside plots 0 and 1).
+  const atWork = await workerSprites(page);
+  expect(Math.abs(spriteOf(atWork, "till")!.x - spriteOf(atWork, "sow")!.x)).toBeGreaterThan(100);
+
+  // Both walk home and disappear when their trips end — no shared sprite is overwritten, no tool left.
+  await expect
+    .poll(async () => {
+      const sprites = await workerSprites(page);
+      return spriteOf(sprites, "till") === undefined && spriteOf(sprites, "sow") === undefined;
+    }, { timeout: 10_000 })
+    .toBe(true);
 });

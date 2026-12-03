@@ -66,8 +66,9 @@ import { DecorController, bedPillowPoint, preloadDecorTextures } from "./DecorCo
 import { CustomerController } from "./CustomerController";
 import { YardView, preloadBuildTextures } from "./YardView";
 import { PondView, preloadPondTextures } from "./PondView";
-import { FarmView } from "./FarmView";
+import { FarmView, type WorkerRenderInfo } from "./FarmView";
 import { preloadFarmTextures } from "./farmArt";
+import { preloadFarmWorkerTextures } from "./farmWorkerArt";
 import { FARM_TOOL_LONG_EDGE_PX, FARM_TOOL_SECONDS, farmToolTextureKey, preloadFarmToolTextures } from "./farmToolArt";
 import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
@@ -346,6 +347,7 @@ export class ShopScene extends Phaser.Scene {
     preloadPondTextures(this);
     preloadFarmTextures(this);
     preloadFarmToolTextures(this);
+    preloadFarmWorkerTextures(this);
   }
 
   init(data: ShopSceneData) {
@@ -826,6 +828,11 @@ export class ShopScene extends Phaser.Scene {
       displayWidth: view.farmTool.displayWidth,
       displayHeight: view.farmTool.displayHeight,
     };
+  }
+
+  /** Every hired garden worker's sprite as it is drawn right now (read from the sprites, not the schema). */
+  farmWorkerRenderInfo(): WorkerRenderInfo[] {
+    return this.farmView?.workerRenderInfo() ?? [];
   }
 
   /**

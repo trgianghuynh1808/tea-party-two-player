@@ -14,6 +14,17 @@ type StationLabelScene = {
   pondRodInfo(sessionId: string): { visible: boolean; lineColor: number } | null;
   pondRenderInfo(sessionId: string): { hookY: number | null; fish: { id: string; x: number }[]; biteFx: number } | null;
   farmToolInfo(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null;
+  farmWorkerRenderInfo(): WorkerRenderSnapshot[];
+};
+
+/** One hired worker's sprite as it is actually drawn (see FarmView.workerRenderInfo). */
+export type WorkerRenderSnapshot = {
+  task: string;
+  x: number;
+  y: number;
+  textureKey: string;
+  frame: number;
+  tool: string | null;
 };
 
 /**
@@ -42,6 +53,9 @@ export type GameTestHook = {
   /** The garden tool a player (any session) is holding right now, from the sprite actually shown;
    *  null while hidden, without a scene or for an unknown sessionId. */
   farmTool(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null;
+  /** Every hired garden worker's sprite as it is drawn right now: task, feet x/y, texture key,
+   *  frame index and the task tool's texture key (null while no tool is shown). [] without a scene. */
+  farmWorkers(): WorkerRenderSnapshot[];
 };
 
 declare global {
@@ -66,5 +80,6 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     pondRod: () => getShopScene()?.pondRodInfo(room.sessionId) ?? null,
     pondRender: () => getShopScene()?.pondRenderInfo(room.sessionId) ?? null,
     farmTool: (sessionId) => getShopScene()?.farmToolInfo(sessionId) ?? null,
+    farmWorkers: () => getShopScene()?.farmWorkerRenderInfo() ?? [],
   };
 }
