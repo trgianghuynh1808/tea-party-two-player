@@ -3,6 +3,7 @@ import type { Room } from "@colyseus/sdk";
 import {
   FARM,
   FARM_EXIT_ZONE,
+  FARM_WORKER_HOME,
   FARM_PLOT_COUNT,
   FARM_PLOT_PRICES,
   FARM_PHASE_LABELS,
@@ -13,6 +14,8 @@ import type { BobaShopState, FarmPlot } from "@boba/shared/schema";
 import { FARM_SOIL_TILLED_KEY, farmArtKey, farmPotArtKey } from "./farmArt";
 
 const GROUND_DEPTH = -1000;
+/** Static scenery drawn on top of the ground but under everything interactive. */
+const HOME_DEPTH = -900;
 const SOIL_DEPTH = -960;
 /** Labels, plants and marks lie flat on the ground: players always draw on top of them. */
 const TAG_DEPTH = -940;
@@ -83,6 +86,7 @@ export class FarmView {
     private readonly room: Room<BobaShopState>,
   ) {
     this.drawGround();
+    this.drawWorkerHome();
     this.drawExit();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.plots.push(this.createPlotView(i));
   }
@@ -130,6 +134,49 @@ export class FarmView {
     ] as const) {
       g.fillStyle(0x8d5a3b).fillRect(px, py, 6, 10);
     }
+    this.disposables.push(g);
+  }
+
+  /**
+   * The workers' little wooden house on the left of the garden, facing the open lawn in front of the
+   * plots. Purely decorative for now: anchored by the door's foot on FARM_WORKER_HOME so T85 can walk
+   * workers in and out of the same spot. No collision or interaction (see task file).
+   */
+  private drawWorkerHome() {
+    const g = this.scene.add.graphics().setDepth(HOME_DEPTH);
+    const doorX = FARM_WORKER_HOME.x;
+    const doorY = FARM_WORKER_HOME.y;
+
+    const wall = 0x9c7457;
+    const roof = 0x8d5a3b;
+    const edge = 0x3d2c29;
+    const doorFill = 0x6d4c41;
+
+    // Walls: the body of the house, its bottom edge flush with the door foot.
+    const left = FARM.x + 40;
+    const right = FARM.x + 136;
+    const wallTop = doorY - 70;
+    g.fillStyle(wall).fillRect(left, wallTop, right - left, doorY - wallTop);
+    g.lineStyle(3, edge).strokeRect(left, wallTop, right - left, doorY - wallTop);
+
+    // Stepped roof: three tiers shrinking upward with a dark overhang edge.
+    const tiers = [
+      { x: FARM.x + 32, y: wallTop - 8, w: 112 },
+      { x: FARM.x + 38, y: wallTop - 16, w: 100 },
+      { x: FARM.x + 44, y: wallTop - 24, w: 88 },
+    ] as const;
+    for (const t of tiers) {
+      g.fillStyle(roof).fillRect(t.x, t.y, t.w, 8);
+      g.lineStyle(2, edge).strokeRect(t.x, t.y, t.w, 8);
+    }
+
+    // The door, centred on the shared anchor with its foot on doorY.
+    const doorW = 26;
+    const doorH = 40;
+    g.fillStyle(doorFill).fillRect(doorX - doorW / 2, doorY - doorH, doorW, doorH);
+    g.lineStyle(2, edge).strokeRect(doorX - doorW / 2, doorY - doorH, doorW, doorH);
+    g.fillStyle(0xe8c25a).fillCircle(doorX + doorW / 2 - 5, doorY - doorH / 2, 2.5);
+
     this.disposables.push(g);
   }
 

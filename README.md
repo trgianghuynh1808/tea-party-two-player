@@ -164,6 +164,9 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - The garden has six plots bought one by one. Everything is done in the
   **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** sidebar panel while you are in the garden: pick a plot, then the actions
   available at its phase (⛏️ sới đất, chọn hạt + 🌱 gieo hạt, 💧 tưới, 🐛 bắt sâu, 🧺 thu hoạch, ⬆️ nâng chậu).
+- A little pixel-art **workers' wooden house** (stepped roof, a clear door) stands on the left of the garden,
+  facing the open lawn in front of the plots. It is always there, purely decorative for now, and never covers the
+  plots, their labels or the exit; the door's foot marks the spot workers will walk in and out of later.
 - A plot needs a pot before sowing. Pots are shared: the shop's one "Chậu dùng chung" button ($20) puts the same
   pot on the picked plot, the sown seed decides the species, and after a harvest the same pot can grow something
   else. Seeds are sold per species in the shop's own Hạt giống section — 10 succulents and cacti (nha đam, sen đá
