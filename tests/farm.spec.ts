@@ -1104,3 +1104,38 @@ test("T81 T1: harvesting levels the doer and selling credits the host, then both
     await guestCtx.close();
   }
 });
+
+// --------------------------------------------------------- T82: the player's name on the HUD and popup
+
+/** The local player's synced username through the test hook. */
+const stateNameOf = (page: Page): Promise<string> =>
+  page.evaluate(() => {
+    const g = (
+      window as unknown as {
+        __GAME__: { room: { sessionId: string }; state: { players: { get(id: string): { name: string } } } };
+      }
+    ).__GAME__;
+    return g.state.players.get(g.room.sessionId).name;
+  });
+
+test("T82 T1: tên hiện trên nút và popup", async ({ page }) => {
+  test.setTimeout(60_000);
+  const user = uniqueUser();
+  await joinAsHost(page, user);
+
+  // The corner button shows the player's name on its first line.
+  const btnName = page.locator("#profile-button .profile-name");
+  await expect(btnName).toHaveText(user);
+  await expect(btnName).toHaveText(await stateNameOf(page));
+
+  // It grew: taller than the old compact button (boundingBox height > 40).
+  const box = await page.locator("#profile-button").boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.height).toBeGreaterThan(40);
+
+  // The popup repeats the same name at the top of the meta block.
+  await openProfile(page);
+  const popName = page.locator(".profile-popup .profile-name");
+  await expect(popName).toHaveText(user);
+  await expect(popName).toHaveText(await stateNameOf(page));
+});

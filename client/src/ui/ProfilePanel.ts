@@ -24,8 +24,10 @@ export class ProfilePanel {
   private readonly btnAvatar: HTMLElement;
   private readonly btnLevel: HTMLElement;
   private readonly btnBar: HTMLElement;
+  private readonly btnName: HTMLElement;
 
   private readonly popAvatar: HTMLElement;
+  private readonly popName: HTMLElement;
   private readonly popLevel: HTMLElement;
   private readonly popExp: HTMLElement;
   private readonly popBar: HTMLElement;
@@ -44,8 +46,10 @@ export class ProfilePanel {
     private readonly room: Room<BobaShopState>,
     private readonly sprite: ApplySprite,
   ) {
-    // Corner button: avatar + "Lv N" + a thin EXP bar.
+    // Corner button: avatar + name on top, "Lv N" + a thin EXP bar below.
     this.btnAvatar = el("span", "profile-avatar char-sprite");
+    this.btnName = el("span", "profile-name");
+    this.btnName.id = "profile-name";
     this.btnLevel = el("span", "profile-level", "Lv 1");
     this.btnBar = el("i");
     const btnBarWrap = el("span", "profile-bar");
@@ -55,7 +59,11 @@ export class ProfilePanel {
     this.button.type = "button";
     this.button.title = "Hồ sơ nhân vật";
     this.button.setAttribute("aria-haspopup", "dialog");
-    this.button.append(this.btnAvatar, this.btnLevel, btnBarWrap);
+    const btnRow = el("span", "profile-row");
+    btnRow.append(this.btnLevel, btnBarWrap);
+    const btnText = el("span", "profile-text");
+    btnText.append(this.btnName, btnRow);
+    this.button.append(this.btnAvatar, btnText);
 
     // Popup content (shown in the shared modal; the same nodes update while it is open).
     this.popAvatar = el("span", "profile-avatar char-sprite");
@@ -65,7 +73,8 @@ export class ProfilePanel {
     const popBarWrap = el("span", "profile-bar");
     popBarWrap.append(this.popBar);
     const meta = el("div", "profile-meta");
-    meta.append(this.popLevel, this.popExp, popBarWrap);
+    this.popName = el("strong", "profile-name");
+    meta.append(this.popName, this.popLevel, this.popExp, popBarWrap);
     const head = el("div", "profile-head");
     head.append(this.popAvatar, meta);
 
@@ -119,6 +128,9 @@ export class ProfilePanel {
   private render() {
     // The panel is built as soon as the room is joined; the first state patch can still be on its way.
     const me = this.room.state?.players?.get(this.room.sessionId);
+    const name = me?.name ?? "";
+    this.btnName.textContent = name;
+    this.popName.textContent = name;
     const character = me ? getCharacter(me.character) : undefined;
     if (character && character.id !== this.characterId) {
       this.characterId = character.id;
