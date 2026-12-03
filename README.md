@@ -192,16 +192,21 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   harvest (money goes to the host's wallet). Both players may till, sow, water, harvest and catch pests.
 - The shop's **Nhân viên** section offers four slots — **Sới đất**, **Gieo hạt**, **Tưới nước**, **Thu hoạch** —
   at $150 each, at most one worker per task (each button shows its task's name). Every worker
-  repeats its own task every 6s, even while nobody is in the garden. The sower never buys anything: each turn it
-  takes the first species that still has a seed in the shared store (catalog order, nha đam first) and sows it
-  into the first owned, tilled, free plot with a pot; out of seeds or plots it just waits for its next turn. A
-  garden saved before this change keeps its hired workers and their schedule.
+  checks for work every 6s, even while nobody is in the garden, and only leaves the house when it finds some: it
+  walks to the first suitable plot, does the task 2s after leaving, walks home 2s later, then checks again. At the
+  plot it re-checks that exact plot (and the seed store, for the sower); if a player already did that job in the
+  meantime it skips it and heads home instead of switching to another plot mid-trip. The sower never buys anything:
+  it takes the first species that still has a seed in the shared store (catalog order, nha đam first) and sows it
+  into the first owned, tilled, free plot with a pot; out of seeds or plots it just waits for its next check. Each
+  hire rolls one of two looks (sunflower or mushroom), kept across trips, reloads and both players. A garden saved
+  before this change keeps its hired workers and their schedule, and gets a stable look per task.
 - A successful tending action briefly puts the matching tool in the doer's hand — cuốc (sới đất), xẻng (gieo hạt),
   bình tưới (tưới nước), liềm (thu hoạch) — for about 0.8s, following the character as they move or turn; both
   players in the room see it. Catching pests stays bare-handed, and refused actions or panel trades show nothing.
 - Leaving the garden does not stop it: hired workers each repeat one task and the bird catches pests on their
   timers. Deadlines are absolute, so the server catches up on reopening the shop even if no room existed in
-  between. The garden is saved with the host's shop (plots, pots, crop phases, warehouse, workers, bird).
+  between. The garden is saved with the host's shop (plots, pots, crop phases, warehouse, workers with their looks
+  and in-progress trips, bird).
 - The garden is not a shift and has no furniture, so build / decorate modes are off there. Numbers live in
   `shared/src/farm.ts`; rendering is in `client/src/scenes/FarmView.ts` (sprites picked by
   `client/src/scenes/farmArt.ts`) and the panel in `client/src/ui/FarmPanel.ts`.

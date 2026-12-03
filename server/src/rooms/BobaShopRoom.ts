@@ -766,6 +766,12 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       const row = new FarmWorker();
       row.task = worker.task;
       row.nextActAt = worker.nextActAt;
+      row.appearance = worker.appearance;
+      // The trip is flattened: -1 / 0 while the worker is free at home.
+      row.plotId = worker.trip?.plotId ?? -1;
+      row.departAt = worker.trip?.departAt ?? 0;
+      row.workAt = worker.trip?.workAt ?? 0;
+      row.returnAt = worker.trip?.returnAt ?? 0;
       mirror.workers.push(row);
     }
     mirror.birdLevel = farm.birdLevel;

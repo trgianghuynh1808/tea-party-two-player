@@ -147,8 +147,16 @@ export class FarmPlot extends Schema {
 export class FarmWorker extends Schema {
   /** FarmWorkerTask ("till" | "sow" | "water" | "harvest"). */
   @type("string") task: string = "";
-  /** Next act deadline (absolute unix ms). */
+  /** Next event deadline (absolute unix ms): a free worker's next check, or the trip's next milestone. */
   @type("number") nextActAt: number = 0;
+  /** FarmWorkerAppearance ("sunflower" | "mushroom"). */
+  @type("string") appearance: string = "";
+  /** Plot the current trip is headed to / working on; -1 = free (at home). */
+  @type("number") plotId: number = -1;
+  /** Trip milestones (unix ms); all 0 while free. */
+  @type("number") departAt: number = 0;
+  @type("number") workAt: number = 0;
+  @type("number") returnAt: number = 0;
 }
 
 /** The host's garden, synced to everyone in the room (mirrors FarmSave in @boba/shared). */
