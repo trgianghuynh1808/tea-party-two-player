@@ -165,10 +165,12 @@ export const FARM_WORKER_TASK_LABELS: Record<FarmWorkerTask, string> = {
 
 /** Hiring one worker (host-only transaction). */
 export const FARM_WORKER_HIRE_PRICE = 150;
-/** Seconds between two acts of the same worker. */
+/** Delay before a newly hired or idle worker checks for work. */
 export const FARM_WORKER_ACT_SECONDS = 6;
-/** Seconds one trip leg takes: walking from the house to the plot (and back). */
-export const FARM_WORKER_TRAVEL_SECONDS = 2;
+export const FARM_WORKER_OUTBOUND_SECONDS = 4;
+export const FARM_WORKER_WORK_SECONDS = 0.8;
+export const FARM_WORKER_RETURN_SECONDS = 5;
+export const FARM_WORKER_REST_SECONDS = 2;
 
 /** At most this many seeds per purchase (payload cap). */
 export const FARM_SEED_BUY_MAX = 20;

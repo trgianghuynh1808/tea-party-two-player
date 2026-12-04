@@ -7,6 +7,7 @@ import {
   FARM_PLOT_COUNT,
   FARM_PLOT_PRICES,
   FARM_PHASE_LABELS,
+  FARM_WORKER_WORK_SECONDS,
   farmPhaseSeconds,
   isFarmToolAction,
   type FarmCropPhase,
@@ -14,7 +15,7 @@ import {
 import type { BobaShopState, FarmPlot, FarmWorker } from "@boba/shared/schema";
 import { FARM_SOIL_TILLED_KEY, farmArtKey, farmPotArtKey } from "./farmArt";
 import { WORKER_STEP_MS, workerFrameIndex, workerTextureKey, type WorkerFacing } from "./farmWorkerArt";
-import { FARM_TOOL_LONG_EDGE_PX, FARM_TOOL_SECONDS, farmToolTextureKey } from "./farmToolArt";
+import { FARM_TOOL_LONG_EDGE_PX, farmToolTextureKey } from "./farmToolArt";
 
 const GROUND_DEPTH = -1000;
 /** Static scenery drawn on top of the ground but under everything interactive. */
@@ -116,6 +117,41 @@ const workerFacingFor = (from: { x: number; y: number }, to: { x: number; y: num
   return { facing: dy > 0 ? "front" : "back", flipX: false };
 };
 
+type WorkerPoint = { x: number; y: number };
+
+interface WorkerRouteSegment {
+  from: WorkerPoint;
+  to: WorkerPoint;
+  startDistance: number;
+  endDistance: number;
+  facing: WorkerFacing;
+  flipX: boolean;
+}
+
+function buildWorkerRoute(points: WorkerPoint[]) {
+  const segments: WorkerRouteSegment[] = [];
+  let length = 0;
+  for (let i = 1; i < points.length; i++) {
+    const from = points[i - 1];
+    const to = points[i];
+    const distance = Math.hypot(to.x - from.x, to.y - from.y);
+    if (distance === 0) continue;
+    const startDistance = length;
+    length += distance;
+    segments.push({ from, to, startDistance, endDistance: length, ...workerFacingFor(from, to) });
+  }
+  return { segments, length };
+}
+
+// The plot layout is static: cache both directions once, including cumulative lengths and facings.
+const WORKER_ROUTES = Array.from({ length: FARM_PLOT_COUNT }, (_, plotId) => {
+  const home = FARM_WORKER_HOME;
+  const stand = workerStand(plotId);
+  const laneY = plotId < 3 ? home.y : 315;
+  const points = [home, { x: home.x, y: laneY }, { x: stand.x, y: laneY }, stand];
+  return { stand, outbound: buildWorkerRoute(points), inbound: buildWorkerRoute(points.reverse()) };
+});
+
 /**
  * The garden's interior, a fixed 960×600 view next to the others: fenced grass with six soil plots
  * (pot, crop by phase, pest mark and a phase progress bar each) and the exit mat. Everything is
@@ -194,8 +230,8 @@ export class FarmView {
   /**
    * Recompute one worker from absolute time every frame (never from patch arrival, so a player who
    * joins mid-trip lands on the right leg immediately): hidden before `departAt` and from `returnAt`
-   * on; walks house -> stand before `workAt`, pauses at the plot for at most `FARM_TOOL_SECONDS`
-   * (wiggling the task's tool), then walks back to the house door. Invalid plots / milestones hide it.
+   * on; follows the grass route to the plot before `workAt`, pauses for the work beat (wiggling
+   * the task's tool), then follows the reverse route. Invalid plots / milestones hide it.
    */
   private renderWorker(view: WorkerView, worker: FarmWorker, now: number) {
     view.task = worker.task;
@@ -208,38 +244,33 @@ export class FarmView {
       return;
     }
 
-    const stand = workerStand(plotId);
-    const home = FARM_WORKER_HOME;
+    const { stand, outbound, inbound } = WORKER_ROUTES[plotId];
     const key = workerTextureKey(worker.appearance === "mushroom" ? "mushroom" : "sunflower");
     if (view.sprite.texture.key !== key) view.sprite.setTexture(key);
 
-    // The work beat is capped at FARM_TOOL_SECONDS but still leaves time to walk home before returnAt.
-    const toolBeat = Math.min(FARM_TOOL_SECONDS * 1000, returnAt - workAt);
-    const workEnd = workAt + toolBeat;
+    // Use the stored window even for trips created before the timing change.
+    const workEnd = Math.min(workAt + FARM_WORKER_WORK_SECONDS * 1000, returnAt);
 
+    const isOutbound = now < workAt;
+    const walking = isOutbound || now >= workEnd;
     let x: number;
     let y: number;
     let facing: WorkerFacing;
     let flipX: boolean;
-    let walking: boolean;
-    if (now < workAt) {
-      const p = (now - departAt) / (workAt - departAt);
-      x = home.x + (stand.x - home.x) * p;
-      y = home.y + (stand.y - home.y) * p;
-      ({ facing, flipX } = workerFacingFor(home, stand));
-      walking = true;
-    } else if (now < workEnd) {
+    if (walking) {
+      const route = isOutbound ? outbound : inbound;
+      const progress = isOutbound ? (now - departAt) / (workAt - departAt) : (now - workEnd) / (returnAt - workEnd);
+      const distance = progress * route.length;
+      const segment = route.segments.find(({ endDistance }) => distance < endDistance) ?? route.segments[route.segments.length - 1];
+      const p = (distance - segment.startDistance) / (segment.endDistance - segment.startDistance);
+      x = segment.from.x + (segment.to.x - segment.from.x) * p;
+      y = segment.from.y + (segment.to.y - segment.from.y) * p;
+      ({ facing, flipX } = segment);
+    } else {
       x = stand.x;
       y = stand.y;
       facing = "side"; // standing beside the plot, facing it (on the worker's left)
       flipX = false;
-      walking = false;
-    } else {
-      const p = (now - workEnd) / (returnAt - workEnd);
-      x = stand.x + (home.x - stand.x) * p;
-      y = stand.y + (home.y - stand.y) * p;
-      ({ facing, flipX } = workerFacingFor(stand, home));
-      walking = true;
     }
 
     const stepping = walking && Math.floor(now / WORKER_STEP_MS) % 2 === 1;
@@ -267,7 +298,7 @@ export class FarmView {
       .setScale(FARM_TOOL_LONG_EDGE_PX / Math.max(frame.realWidth, frame.realHeight))
       .setFlipX(WORKER_TOOL.flip)
       .setPosition(x + WORKER_TOOL.x * WORKER_SCALE, y + WORKER_TOOL.y * WORKER_SCALE)
-      .setRotation(Math.sin(this.time * 14) * 0.3)
+      .setRotation(Math.sin(((now - workAt) / 1000) * 14) * 0.3)
       .setDepth(y + 1)
       .setVisible(true);
   }

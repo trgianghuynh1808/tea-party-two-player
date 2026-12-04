@@ -29,8 +29,8 @@ export const WORKER_FACING_COLUMN: Record<WorkerFacing, number> = { front: 0, si
 export const workerFrameIndex = (facing: WorkerFacing, step: boolean): number =>
   (step ? 1 : 0) * WORKER_FRAME_COLS + WORKER_FACING_COLUMN[facing];
 
-/** How often the stand/step frames swap while a worker walks (ms; ≈8 steps a second). */
-export const WORKER_STEP_MS = 125;
+/** How often the stand/step frames swap while a worker walks (ms). */
+export const WORKER_STEP_MS = 175;
 
 /** Texture key of one appearance's sheet. */
 export const workerTextureKey = (appearance: FarmWorkerAppearance): string => `farm-worker-${appearance}`;
