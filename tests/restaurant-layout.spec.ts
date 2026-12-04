@@ -383,7 +383,7 @@ const shopStation = (id: string): StationDef => {
 /** The slice of the synced room state the shift-end spec reads from one browser session. */
 async function roomSnapshot(page: Page) {
   return page.evaluate(() => {
-    type PlayerState = { x: number; y: number; heldItem: string; direction: string };
+    type PlayerState = { x: number; y: number; heldItem: string; direction: string; teleportSeq: number };
     type State = {
       phase: string;
       shiftTimeLeft: number;
@@ -406,7 +406,13 @@ async function roomSnapshot(page: Page) {
       phase: game.state.phase,
       shiftTimeLeft: game.state.shiftTimeLeft,
       venue: game.state.venue,
-      self: { x: self.x, y: self.y, heldItem: self.heldItem, direction: self.direction },
+      self: {
+        x: self.x,
+        y: self.y,
+        heldItem: self.heldItem,
+        direction: self.direction,
+        teleportSeq: self.teleportSeq,
+      },
       players,
       stations,
     };
@@ -448,6 +454,183 @@ const sendToGame = (page: Page, type: string, payload?: unknown) =>
       (window as unknown as { __GAME__: { send(t: string, p?: unknown): void } }).__GAME__.send(type, payload),
     { type, payload },
   );
+
+type T86Milestone = {
+  name: string;
+  atMs: number;
+  snapshot: Awaited<ReturnType<typeof roomSnapshot>>;
+};
+
+async function startT86FrameSampler(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const samples: number[] = [];
+    let previous: number | undefined;
+    let frameId = 0;
+    const sample = (now: number) => {
+      if (previous !== undefined) samples.push(now - previous);
+      previous = now;
+      frameId = requestAnimationFrame(sample);
+    };
+    frameId = requestAnimationFrame(sample);
+    (
+      window as unknown as {
+        __T86_FRAME_SAMPLER__: { stop(): number[] };
+      }
+    ).__T86_FRAME_SAMPLER__ = {
+      stop: () => {
+        cancelAnimationFrame(frameId);
+        return samples;
+      },
+    };
+  });
+}
+
+async function stopT86FrameSampler(page: Page): Promise<{ sampleCount: number; p95Ms: number; longestMs: number }> {
+  const samples = await page.evaluate(() =>
+    (
+      window as unknown as {
+        __T86_FRAME_SAMPLER__: { stop(): number[] };
+      }
+    ).__T86_FRAME_SAMPLER__.stop(),
+  );
+  const sorted = [...samples].sort((a, b) => a - b);
+  return {
+    sampleCount: samples.length,
+    p95Ms: sorted.length === 0 ? 0 : sorted[Math.ceil(sorted.length * 0.95) - 1],
+    longestMs: sorted.length === 0 ? 0 : sorted[sorted.length - 1],
+  };
+}
+
+async function recordT86Milestone(page: Page, milestones: T86Milestone[], name: string): Promise<void> {
+  milestones.push({
+    name,
+    atMs: await page.evaluate(() => performance.now()),
+    snapshot: await roomSnapshot(page),
+  });
+}
+
+async function waitForT86Shift(page: Page, venue: "restaurant" | "shop"): Promise<void> {
+  await page.waitForFunction(
+    (expectedVenue) => {
+      const state = (window as unknown as { __GAME__?: { state?: { phase?: string; venue?: string } } }).__GAME__
+        ?.state;
+      return state?.phase === "playing" && state.venue === expectedVenue;
+    },
+    venue,
+  );
+  await expect(page.locator("#shift-overlay")).toBeHidden();
+  await expect(page.locator("#orders-panel .order").first()).toBeVisible({ timeout: 15_000 });
+}
+
+test.describe("T86", () => {
+  test("T1: Nhà hàng nhận thao tác khi có đơn", async ({ page }, testInfo) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (error) => pageErrors.push(error.stack ?? error.message));
+    await joinAsHost(page, uniqueUser("t86-restaurant"));
+
+    const crate = station("r_crate_potato");
+    const warp = { x: crate.x, y: crate.y + crate.height / 2 + 85 };
+    const milestones: T86Milestone[] = [];
+    await startT86FrameSampler(page);
+    try {
+      await page.locator("#shift-overlay .venue-pick", { hasText: "Nhà hàng" }).click();
+      await waitForT86Shift(page, "restaurant");
+      await recordT86Milestone(page, milestones, "first-order-visible");
+
+      await sendToGame(page, "debug_warp", warp);
+      await expect
+        .poll(async () => {
+          const { x, y } = (await roomSnapshot(page)).self;
+          return { x: Math.round(x), y: Math.round(y) };
+        })
+        .toEqual({ x: Math.round(warp.x), y: Math.round(warp.y) });
+      await page.waitForTimeout(150);
+      const afterWarp = await roomSnapshot(page);
+      expect(afterWarp.self.heldItem).toBe("");
+      await recordT86Milestone(page, milestones, "after-warp");
+
+      await page.keyboard.down("ArrowUp");
+      try {
+        await expect.poll(async () => afterWarp.self.y - (await roomSnapshot(page)).self.y).toBeGreaterThanOrEqual(30);
+      } finally {
+        await page.keyboard.up("ArrowUp");
+      }
+      await expect
+        .poll(async () => distanceToStation((await roomSnapshot(page)).self, crate))
+        .toBeLessThanOrEqual(INTERACT_RANGE);
+      const afterWalk = await roomSnapshot(page);
+      expect(Math.abs(afterWalk.self.x - afterWarp.self.x)).toBeLessThanOrEqual(2);
+      expect(afterWalk.self.teleportSeq).toBe(afterWarp.self.teleportSeq);
+      await recordT86Milestone(page, milestones, "after-walk");
+
+      await page.keyboard.press("Space");
+      await expect.poll(async () => (await roomSnapshot(page)).self.heldItem).toBe("food:potato");
+      await expect.poll(async () => (await roomSnapshot(page)).shiftTimeLeft).toBeLessThan(afterWalk.shiftTimeLeft);
+      await recordT86Milestone(page, milestones, "after-interaction");
+      expect(pageErrors).toEqual([]);
+    } finally {
+      const frames = await stopT86FrameSampler(page);
+      await testInfo.attach("t86-restaurant-measurements", {
+        body: Buffer.from(JSON.stringify({ frames, milestones, pageErrors }, null, 2)),
+        contentType: "application/json",
+      });
+    }
+  });
+
+  test("T2: Tiệm trà nhận thao tác khi có đơn", async ({ page }, testInfo) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (error) => pageErrors.push(error.stack ?? error.message));
+    await joinAsHost(page, uniqueUser("t86-shop"));
+
+    const shelf = shopStation("cup_shelf");
+    const warp = { x: shelf.x + shelf.width / 2 + 85, y: shelf.y };
+    const milestones: T86Milestone[] = [];
+    await startT86FrameSampler(page);
+    try {
+      await page.locator("#shift-overlay .venue-pick", { hasText: "Tiệm trà" }).click();
+      await waitForT86Shift(page, "shop");
+      await recordT86Milestone(page, milestones, "first-order-visible");
+
+      await sendToGame(page, "debug_warp", warp);
+      await expect
+        .poll(async () => {
+          const { x, y } = (await roomSnapshot(page)).self;
+          return { x: Math.round(x), y: Math.round(y) };
+        })
+        .toEqual({ x: Math.round(warp.x), y: Math.round(warp.y) });
+      await page.waitForTimeout(150);
+      const afterWarp = await roomSnapshot(page);
+      expect(afterWarp.self.heldItem).toBe("");
+      await recordT86Milestone(page, milestones, "after-warp");
+
+      await page.keyboard.down("ArrowLeft");
+      try {
+        await expect.poll(async () => afterWarp.self.x - (await roomSnapshot(page)).self.x).toBeGreaterThanOrEqual(30);
+      } finally {
+        await page.keyboard.up("ArrowLeft");
+      }
+      await expect
+        .poll(async () => distanceToStation((await roomSnapshot(page)).self, shelf))
+        .toBeLessThanOrEqual(INTERACT_RANGE);
+      const afterWalk = await roomSnapshot(page);
+      expect(Math.abs(afterWalk.self.y - afterWarp.self.y)).toBeLessThanOrEqual(2);
+      expect(afterWalk.self.teleportSeq).toBe(afterWarp.self.teleportSeq);
+      await recordT86Milestone(page, milestones, "after-walk");
+
+      await page.keyboard.press("Space");
+      await expect.poll(async () => (await roomSnapshot(page)).self.heldItem).toBe("cup");
+      await expect.poll(async () => (await roomSnapshot(page)).shiftTimeLeft).toBeLessThan(afterWalk.shiftTimeLeft);
+      await recordT86Milestone(page, milestones, "after-interaction");
+      expect(pageErrors).toEqual([]);
+    } finally {
+      const frames = await stopT86FrameSampler(page);
+      await testInfo.attach("t86-shop-measurements", {
+        body: Buffer.from(JSON.stringify({ frames, milestones, pageErrors }, null, 2)),
+        contentType: "application/json",
+      });
+    }
+  });
+});
 
 /** Test-only teleport, then report the facing (`debug_warp` keeps the old direction). */
 async function warpFacing(page: Page, x: number, y: number, direction: Direction): Promise<void> {
