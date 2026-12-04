@@ -3,7 +3,7 @@
 2-player online co-op boba tea shop game (npm workspaces monorepo).
 
 - `server/` — Node.js + TypeScript + Colyseus 0.18 (`BobaShopRoom`: 2 players per room; `PresenceRoom`: who is online, used for invites; `SharedShop`: money + furniture + garden + progression shared by all rooms)
-- `client/` — Vite + TypeScript + Phaser 3.90 (placeholder shapes, no assets yet)
+- `client/` — Vite + TypeScript + Phaser 3.90
 - `shared/` — constants, station layout, movement code and Colyseus Schema used by both sides
 
 ## Run
@@ -16,6 +16,7 @@ npm run dev   # server: ws://localhost:2567, client: http://localhost:5173
 Open http://localhost:5173:
 
 1. Pick a username (no password; remembered by the browser).
+   In the lobby, choose your character under **Nữ** or **Nam**. **Cô bé dơi** (Nữ) and **Cậu bé pha thuốc** (Nam) are player-only looks.
 2. Press **Tạo phòng** to open your own room. The lobby also lists other open rooms (title, who's inside,
    players/2). Press **Xin vào** on someone else's room to ask its host to let you in; the host sees a
    **Đồng ý / Từ chối** popup. Accepting lets you in straight away; declining shows the reason in the lobby

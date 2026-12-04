@@ -30,7 +30,7 @@ export interface CharacterDef {
  * Build walk sheets from a 4x4 source with client/assets-src/characters/build_walk_sheet.py, or derive the
  * 3 columns from a single turnaround pose with client/assets-src/characters/build_turnaround_sheet.py.
  */
-export const CHARACTERS: CharacterDef[] = [
+export const CUSTOMER_CHARACTERS: CharacterDef[] = [
   {
     id: "maid",
     gender: "female",
@@ -85,6 +85,34 @@ export const CHARACTERS: CharacterDef[] = [
     name: "Bé váy hồng",
     sheet: "assets/characters/pink_girl.png", // 3-column walk frames built by client/assets-src/characters/build_turnaround_sheet.py
     frameWidth: 40,
+    frameHeight: 72,
+    columns: 3,
+    standColumn: 1,
+    feetRow: 71,
+    bodyHeight: 60,
+  },
+];
+
+export const CHARACTERS: CharacterDef[] = [
+  ...CUSTOMER_CHARACTERS,
+  {
+    id: "bat_girl",
+    gender: "female",
+    name: "Cô bé dơi",
+    sheet: "assets/characters/bat_girl.png",
+    frameWidth: 50,
+    frameHeight: 72,
+    columns: 3,
+    standColumn: 1,
+    feetRow: 71,
+    bodyHeight: 60,
+  },
+  {
+    id: "potion_boy",
+    gender: "male",
+    name: "Cậu bé pha thuốc",
+    sheet: "assets/characters/potion_boy.png",
+    frameWidth: 46,
     frameHeight: 72,
     columns: 3,
     standColumn: 1,
