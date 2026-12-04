@@ -23,6 +23,8 @@ Guidelines for coding agents working in this repo.
 
 ## Codebase Map
 
+- `shared/src/characters.ts` — `CHARACTERS` drives the lobby picker and player sprites. `BobaShopRoom.createOrder()` draws customer looks only from `CUSTOMER_CHARACTERS`; append player-only looks to the player list to preserve each gender's default.
+
 - `client/src/main.ts` — entry: username/lobby UI, join/create room, boots Phaser with `ShopScene`, wires DOM panels and events (including `AREA_EVENT` → `FarmPanel.setArea`, hiding the orders panel in the garden); keeps the presence connection (online list) and shows the invite panel (host) / invite popup (invitee), plus the lobby's "Xin vào" ask-to-join button and the host's join-request popup.
 - `client/src/customCatalog.ts` — fetches the portal-added furniture catalog before the first game boot (turns its image paths into absolute URLs) and exports `decorImageUrl` for the panels.
 - `client/src/updateChecker.ts` — `initUpdateChecker()`: polls the build's `version.json`, compares it with `__BUILD_ID__` and shows the undismissable reload popup when a newer build is deployed; exposes `window.__UPDATE__` under `?test=1`.

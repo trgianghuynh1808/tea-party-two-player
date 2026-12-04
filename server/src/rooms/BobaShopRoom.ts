@@ -54,7 +54,7 @@ import {
   SEAT_RETRY_SECONDS,
   SHIFT_EXP,
   TAKEAWAY_CHANCE,
-  CHARACTERS,
+  CUSTOMER_CHARACTERS,
   RECONNECT_GRACE_SECONDS,
   REPLACED_CLOSE_CODE,
   PROCESSES,
@@ -1096,7 +1096,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     order.timeLeft = duration;
     order.tableId = tableId;
     order.seats = seats.join(",");
-    order.looks = Array.from({ length: count }, () => CHARACTERS[Math.floor(Math.random() * CHARACTERS.length)].id).join(",");
+    order.looks = Array.from({ length: count }, () =>
+      CUSTOMER_CHARACTERS[Math.floor(Math.random() * CUSTOMER_CHARACTERS.length)].id).join(",");
     return order;
   }
 
