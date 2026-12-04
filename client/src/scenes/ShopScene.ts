@@ -306,6 +306,7 @@ export class ShopScene extends Phaser.Scene {
   private touch?: TouchControls;
   private actionHint!: Phaser.GameObjects.Text;
   private lastActionKey = "";
+  private highlightedStationId?: string;
   /** Last Reel { holding } we sent (the pond sends it only when the hold changes). */
   private lastReelHeld = false;
   private lastSent = { x: NaN, y: NaN, direction: "", at: 0 };
@@ -355,6 +356,7 @@ export class ShopScene extends Phaser.Scene {
   }
 
   create() {
+    this.highlightedStationId = undefined;
     // Pixel-art sprites: nearest-neighbour scaling for these textures only (text stays smooth).
     for (const c of CHARACTERS) this.textures.get(characterKey(c.id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
     for (const action of FARM_TOOL_ACTIONS) this.textures.get(farmToolTextureKey(action)).setFilter(Phaser.Textures.FilterMode.NEAREST);
@@ -420,6 +422,7 @@ export class ShopScene extends Phaser.Scene {
       this.pond?.destroy();
       this.farmView?.destroy();
       this.build?.destroy();
+      this.highlightedStationId = undefined;
     });
 
     if (this.room) this.bindRoom(this.room);
@@ -1191,16 +1194,30 @@ export class ShopScene extends Phaser.Scene {
 
   private updateShiftText(state: BobaShopState) {
     // At the pond and in the garden their own panels own the top-right HUD; hide the shift status.
-    this.shiftText.setVisible(!((this.area === "pond" || this.area === "farm") && state.phase !== GamePhase.Playing));
+    const visible = !((this.area === "pond" || this.area === "farm") && state.phase !== GamePhase.Playing);
+    if (this.shiftText.visible !== visible) this.shiftText.setVisible(visible);
+    let text: string;
+    let color: string;
     if (state.phase === GamePhase.Playing) {
       const t = Math.ceil(state.shiftTimeLeft);
       const mmss = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
       const rate = comboBonusRate(state.combo);
       const combo = state.combo >= 2 ? `  🔥x${state.combo}${rate > 0 ? ` +${Math.round(rate * 100)}%` : ""}` : "";
-      this.shiftText.setText(`⏱ ${mmss}${combo}`).setColor(t <= 30 ? "#e63946" : "#3d2c29");
+      text = `⏱ ${mmss}${combo}`;
+      color = t <= 30 ? "#e63946" : "#3d2c29";
     } else {
-      this.shiftText.setText(state.phase === GamePhase.Ended ? "Hết ca" : "Chưa mở ca").setColor("#6b5b57");
+      text = state.phase === GamePhase.Ended ? "Hết ca" : "Chưa mở ca";
+      color = "#6b5b57";
     }
+    if (this.shiftText.text !== text) this.shiftText.setText(text);
+    if (this.shiftText.style.color !== color) this.shiftText.setColor(color);
+  }
+
+  private setStationHighlight(id?: string) {
+    if (id === this.highlightedStationId) return;
+    if (this.highlightedStationId) this.stations.get(this.highlightedStationId)?.highlight.setVisible(false);
+    if (id) this.stations.get(id)?.highlight.setVisible(true);
+    this.highlightedStationId = id;
   }
 
   private applyStationItem(view: StationView, item: string, progress: number, overflow: number) {
@@ -1254,7 +1271,7 @@ export class ShopScene extends Phaser.Scene {
             : hookState === "rise"
               ? "↩ Đang thu"
               : "🎣 Giữ để kéo";
-      for (const view of this.stations.values()) view.highlight.setVisible(false);
+      this.setStationHighlight();
       this.tableHighlight.setVisible(false);
       const key = `pond|${label}`;
       if (key === this.lastActionKey) return;
@@ -1266,7 +1283,7 @@ export class ShopScene extends Phaser.Scene {
 
     // In the garden the farm panel owns every action: no stations, no tables, no hint keys.
     if (this.area === "farm") {
-      for (const view of this.stations.values()) view.highlight.setVisible(false);
+      this.setStationHighlight();
       this.tableHighlight.setVisible(false);
       if (this.lastActionKey === "farm") return;
       this.lastActionKey = "farm";
@@ -1285,7 +1302,7 @@ export class ShopScene extends Phaser.Scene {
     const target =
       local && !local.bedId && !local.seatId ? findInteractTarget(local.container, tables, beds, this.localDirection, seats) : undefined;
     const def = target?.type === "station" ? target.def : undefined;
-    for (const [id, view] of this.stations) view.highlight.setVisible(id === def?.id);
+    this.setStationHighlight(def?.id);
     const piece =
       target?.type === "table" ? target.table : target?.type === "bed" ? target.bed : target?.type === "seat" ? target.seat : undefined;
     const tableBox = piece && footprintBox(piece);

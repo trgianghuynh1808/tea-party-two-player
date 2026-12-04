@@ -89,7 +89,7 @@ function recipeSteps(item: MenuItem): HTMLElement {
 export class OrdersPanel {
   private ordersList: HTMLElement;
   private emptyHint: HTMLElement;
-  private cards = new Map<string, { card: HTMLElement; bar: HTMLElement }>();
+  private cards = new Map<string, { card: HTMLElement; bar: HTMLElement; unsubscribers: (() => void)[] }>();
   private unsubscribers: (() => void)[] = [];
 
   constructor(
@@ -113,6 +113,7 @@ export class OrdersPanel {
 
   destroy() {
     this.unsubscribers.forEach((off) => off());
+    for (const view of this.cards.values()) view.unsubscribers.forEach((off) => off());
     this.cards.clear();
   }
 
@@ -180,23 +181,26 @@ export class OrdersPanel {
     card.append(timer);
 
     this.ordersList.append(card);
-    this.cards.set(order.id, { card, bar });
     this.emptyHint.hidden = true;
 
-    this.unsubscribers.push(
+    const unsubscribers = [
       $.listen(order, "timeLeft", (timeLeft) => {
         const ratio = order.duration > 0 ? timeLeft / order.duration : 0;
         bar.style.width = `${Math.max(0, ratio) * 100}%`;
-        bar.className = ratio > 0.5 ? "ok" : ratio > ORDER_DANGER_RATIO ? "warn" : "danger";
+        const className = ratio > 0.5 ? "ok" : ratio > ORDER_DANGER_RATIO ? "warn" : "danger";
+        if (bar.className !== className) bar.className = className;
       }),
       $.listen(order, "servedMask", (mask) => {
         items.forEach((item, i) => item.classList.toggle("served", isDrinkServed(mask, i)));
       }),
-    );
+    ];
+    this.cards.set(order.id, { card, bar, unsubscribers });
   }
 
   private removeOrder(id: string) {
-    this.cards.get(id)?.card.remove();
+    const view = this.cards.get(id);
+    view?.unsubscribers.forEach((off) => off());
+    view?.card.remove();
     this.cards.delete(id);
     this.emptyHint.hidden = this.cards.size > 0;
   }
