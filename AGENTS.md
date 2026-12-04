@@ -67,13 +67,13 @@ npx playwright test  # e2e tests on dedicated ports (server 2568, client 5174); 
 
 ## Testing Rules
 
-- After each coding step, run `npm run typecheck` and `npx playwright test`. Playwright starts its own servers on dedicated ports (`tests/ports.ts`: server 2568, client 5174) with `reuseExistingServer: false`, so tests never touch a running dev server on 2567/5173.
+- After each coding step, run `npm run typecheck` and only the specs the step names (`npx playwright test tests/<file>.spec.ts -g "T1"`). The whole suite is for the Verify phase. Playwright starts its own servers on dedicated ports (`tests/ports.ts`: server 2568, client 5174) with `reuseExistingServer: false`, so tests never touch a running dev server on 2567/5173.
 - When tests fail, read `test-results/results.json` first (the JSON reporter writes it).
 - In "Test status", report every test case from the task file (T1, T2...) as PASS / FAIL / not written yet, not just an overall result.
 - When a plan step writes a spec, tick the matching test case in "Test cases" once the spec exists.
 - Only use `playwright-cli` (interactive browser tool, separate from `@playwright/test`) when the failure is visual and `results.json` is not enough, or during the Verify phase.
 - After any browser testing, clean up: close the browser, delete `.playwright-mcp/` if present, and stop any dev server you started.
-- 2-player tests: use two separate browser contexts inside the same test; keep `workers: 1` (the config is already sequential).
+- 2-player tests: use two separate browser contexts inside the same test; the config runs spec FILES in parallel (`workers` = 2, override with `E2E_WORKERS`) but tests inside one file in order, so keep each test self-contained: its own room, a unique username, no reliance on another file or on a fixed room/username. Use `E2E_WORKERS=1` to reproduce an order-dependent failure.
 - Use unique usernames per test run (e.g. `p1-${Date.now()}`), because shops are persisted per username in `server/data/`.
 - Tests must not depend on or modify production data. Locally there are no Upstash env vars, so persistence goes to JSON files in `server/data/`.
 - Use `window.__GAME__` to set up state once it exists (TODO: not exposed yet — until then, don't script real gameplay to reach a screen).

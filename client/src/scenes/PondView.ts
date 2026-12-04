@@ -158,6 +158,18 @@ export class PondView {
     this.drawLines(dt);
   }
 
+  /** Resume after the pond was off-screen without replaying prediction or bite effects from that time. */
+  resumeFromState() {
+    for (const view of this.fishViews.values()) {
+      view.x = view.state.x;
+      view.y = view.state.y;
+    }
+    this.hookYs.clear();
+    this.hookCasts.clear();
+    this.lastHookState.clear();
+    this.room.state.players.forEach((player, id) => this.lastHookState.set(id, player.hookState));
+  }
+
   destroy() {
     this.unsubscribers.forEach((off) => off());
     for (const view of this.fishViews.values()) {

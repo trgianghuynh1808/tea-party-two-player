@@ -1,5 +1,5 @@
 import type { Room } from "@colyseus/sdk";
-import { Messages, type FarmToolAction } from "@boba/shared";
+import { Messages, type Area, type FarmToolAction } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 
 /** URL param that turns on the e2e test hook (`?test=1`). */
@@ -15,6 +15,7 @@ type StationLabelScene = {
   pondRenderInfo(sessionId: string): { hookY: number | null; fish: { id: string; x: number }[]; biteFx: number } | null;
   farmToolInfo(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null;
   farmWorkerRenderInfo(): WorkerRenderSnapshot[];
+  mapFrameStats(): { area: Area; pondUpdates: number; farmRenders: number } | null;
 };
 
 /** One hired worker's sprite as it is actually drawn (see FarmView.workerRenderInfo). */
@@ -56,6 +57,8 @@ export type GameTestHook = {
   /** Every hired garden worker's sprite as it is drawn right now: task, feet x/y, texture key,
    *  frame index and the task tool's texture key (null while no tool is shown). [] without a scene. */
   farmWorkers(): WorkerRenderSnapshot[];
+  /** Active map and cumulative pond/garden view calls; null until the scene knows the local area. */
+  mapFrameStats(): { area: Area; pondUpdates: number; farmRenders: number } | null;
 };
 
 declare global {
@@ -81,5 +84,6 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     pondRender: () => getShopScene()?.pondRenderInfo(room.sessionId) ?? null,
     farmTool: (sessionId) => getShopScene()?.farmToolInfo(sessionId) ?? null,
     farmWorkers: () => getShopScene()?.farmWorkerRenderInfo() ?? [],
+    mapFrameStats: () => getShopScene()?.mapFrameStats() ?? null,
   };
 }

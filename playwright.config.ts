@@ -16,10 +16,12 @@ import {
 export default defineConfig({
   testDir: './tests',
 
-  /* Server giữ state phòng (max 2 player/phòng) và shop theo username.
-     Chạy tuần tự để các test không tranh phòng/state của nhau. */
+  /* Mỗi test tự tạo phòng riêng và dùng username duy nhất (shop lưu theo username), nên các FILE spec chạy song song được.
+     Trong một file các test vẫn chạy tuần tự (fullyParallel: false), vì test 2 người cùng file hay chia sẻ bước dựng.
+     Đặt E2E_WORKERS=1 để chạy tuần tự khi cần gỡ lỗi. 4 worker nhanh nhất (~9 phút so với ~25) nhưng khi máy bận
+     các test đo khung hình (fishing T27/T30/T31/T50) hay rớt vì thiếu CPU, nên mặc định là 2. */
   fullyParallel: false,
-  workers: 1,
+  workers: Number(process.env.E2E_WORKERS ?? 2),
 
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
