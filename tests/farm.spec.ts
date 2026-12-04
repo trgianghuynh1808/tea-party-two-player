@@ -12,6 +12,9 @@ import {
   FARM_WORKER_HOME,
   FARM_WORKER_TASKS,
   FARM_WORKER_TASK_LABELS,
+  POND_ENTRY_SPAWN,
+  RESTAURANT_ENTRY_SPAWN,
+  SHOP_ENTRY_SPAWN,
   YARD,
   emptyFarmSave,
   getCharacter,
@@ -1762,4 +1765,158 @@ test("T85 T2: two same-look workers act in parallel with their own tools at two 
       return spriteOf(sprites, "till") === undefined && spriteOf(sprites, "sow") === undefined;
     }, { timeout: 10_000 })
     .toBe(true);
+});
+
+type T88Area = "shop" | "restaurant" | "yard" | "pond" | "farm";
+type T88MapStats = { area: T88Area; pondUpdates: number; farmRenders: number };
+type T88Measurement = {
+  area: T88Area;
+  sampleCount: number;
+  p95Ms: number;
+  maxMs: number;
+  over50Ms: number;
+  pondUpdates: number;
+  farmRenders: number;
+};
+
+const t88MapStats = (page: Page): Promise<T88MapStats | null> =>
+  page.evaluate(() =>
+    (
+      window as unknown as {
+        __GAME__?: { mapFrameStats(): T88MapStats | null };
+      }
+    ).__GAME__?.mapFrameStats() ?? null,
+  );
+
+async function waitForT88Area(page: Page, area: T88Area): Promise<void> {
+  await expect.poll(async () => (await t88MapStats(page))?.area, { timeout: 10_000 }).toBe(area);
+  await page.waitForTimeout(150);
+}
+
+async function startT88FrameSampler(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const samples: number[] = [];
+    let previous: number | undefined;
+    let frameId = 0;
+    const sample = (now: number) => {
+      if (previous !== undefined) samples.push(now - previous);
+      previous = now;
+      frameId = requestAnimationFrame(sample);
+    };
+    frameId = requestAnimationFrame(sample);
+    (
+      window as unknown as {
+        __T88_FRAME_SAMPLER__: { stop(): number[] };
+      }
+    ).__T88_FRAME_SAMPLER__ = {
+      stop: () => {
+        cancelAnimationFrame(frameId);
+        return samples;
+      },
+    };
+  });
+}
+
+const stopT88FrameSampler = (page: Page): Promise<number[]> =>
+  page.evaluate(() =>
+    (
+      window as unknown as {
+        __T88_FRAME_SAMPLER__: { stop(): number[] };
+      }
+    ).__T88_FRAME_SAMPLER__.stop(),
+  );
+
+async function measureT88Area(page: Page, area: T88Area): Promise<T88Measurement> {
+  await waitForT88Area(page, area);
+  const before = await t88MapStats(page);
+  expect(before).not.toBeNull();
+  let frames: number[] = [];
+  await startT88FrameSampler(page);
+  try {
+    await page.waitForTimeout(2_000);
+  } finally {
+    frames = await stopT88FrameSampler(page);
+  }
+  const after = await t88MapStats(page);
+  expect(after).not.toBeNull();
+  const sorted = [...frames].sort((a, b) => a - b);
+  return {
+    area,
+    sampleCount: frames.length,
+    p95Ms: sorted.length === 0 ? 0 : sorted[Math.ceil(sorted.length * 0.95) - 1],
+    maxMs: sorted.length === 0 ? 0 : sorted[sorted.length - 1],
+    over50Ms: frames.filter((duration) => duration > 50).length,
+    pondUpdates: after!.pondUpdates - before!.pondUpdates,
+    farmRenders: after!.farmRenders - before!.farmRenders,
+  };
+}
+
+test("T88 T1: only the visible pond or farm animates while map changes stay responsive", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.stack ?? error.message));
+  await joinAsHost(page, uniqueUser());
+  await expect(page.locator("#farm-panel")).toBeHidden();
+
+  const measurements: T88Measurement[] = [];
+  const record = async (area: T88Area): Promise<void> => {
+    const measurement = await measureT88Area(page, area);
+    measurements.push(measurement);
+    await testInfo.attach(`t88-${measurements.length}-${area}-measurements`, {
+      body: Buffer.from(JSON.stringify(measurement, null, 2)),
+      contentType: "application/json",
+    });
+  };
+
+  await warp(page, SHOP_ENTRY_SPAWN.x, SHOP_ENTRY_SPAWN.y);
+  await record("shop");
+
+  await warp(page, RESTAURANT_ENTRY_SPAWN.x, RESTAURANT_ENTRY_SPAWN.y);
+  await record("restaurant");
+
+  await warp(page, POND_ENTRY_SPAWN.x, POND_ENTRY_SPAWN.y);
+  await waitForT88Area(page, "pond");
+  const pondStartX = (await snap(page)).me.x;
+  await page.keyboard.down("ArrowRight");
+  try {
+    await expect.poll(async () => (await snap(page)).me.x - pondStartX, { timeout: 10_000 }).toBeGreaterThanOrEqual(30);
+  } finally {
+    await page.keyboard.up("ArrowRight");
+  }
+  await record("pond");
+
+  await enterFarm(page);
+  await record("farm");
+  await exitFarm(page);
+  await record("yard");
+  await enterFarm(page);
+  await record("farm");
+
+  const expected = [
+    { area: "shop", pondUpdates: 0, farmRenders: 0 },
+    { area: "restaurant", pondUpdates: 0, farmRenders: 0 },
+    { area: "pond", pondUpdates: "positive", farmRenders: 0 },
+    { area: "farm", pondUpdates: 0, farmRenders: "positive" },
+    { area: "yard", pondUpdates: 0, farmRenders: 0 },
+    { area: "farm", pondUpdates: 0, farmRenders: "positive" },
+  ] as const;
+  expect(measurements.map(({ area }) => area)).toEqual(expected.map(({ area }) => area));
+  for (let i = 0; i < measurements.length; i++) {
+    const actual = measurements[i];
+    const wanted = expected[i];
+    if (wanted.pondUpdates === "positive") {
+      expect.soft(actual.pondUpdates, `${actual.area} pond updates`).toBeGreaterThan(0);
+    } else {
+      expect.soft(actual.pondUpdates, `${actual.area} pond updates`).toBe(wanted.pondUpdates);
+    }
+    if (wanted.farmRenders === "positive") {
+      expect.soft(actual.farmRenders, `${actual.area} farm renders`).toBeGreaterThan(0);
+    } else {
+      expect.soft(actual.farmRenders, `${actual.area} farm renders`).toBe(wanted.farmRenders);
+    }
+  }
+  await expect(page.locator("#farm-panel")).toBeVisible();
+  expect(pageErrors).toEqual([]);
 });

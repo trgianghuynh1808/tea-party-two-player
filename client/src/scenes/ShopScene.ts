@@ -287,6 +287,8 @@ export class ShopScene extends Phaser.Scene {
   private build?: BuildController;
   /** Area the camera currently shows (undefined until the local player exists). */
   private area?: Area;
+  private pondUpdates = 0;
+  private farmRenders = 0;
   private lastDoorAt = 0;
   private lastLeaveBedAt = 0;
   private lastLeaveSeatAt = 0;
@@ -566,9 +568,16 @@ export class ShopScene extends Phaser.Scene {
       this.updateFarmTool(view);
     }
     this.customers?.update(dt);
-    this.pond?.update(dt);
-    this.farmView?.render(dt);
-    this.updateArea();
+    const areaChanged = this.updateArea();
+    if (this.pond && this.area === "pond") {
+      if (areaChanged) this.pond.resumeFromState();
+      this.pond.update(areaChanged ? 0 : dt);
+      this.pondUpdates += 1;
+    }
+    if (this.farmView && this.area === "farm") {
+      this.farmView.render(dt);
+      this.farmRenders += 1;
+    }
 
     this.updateStationHighlight();
   }
@@ -653,11 +662,11 @@ export class ShopScene extends Phaser.Scene {
   }
 
   /** Point the camera at the area the local player is in (shop and pond: fixed view; restaurant and yard: scroll with the player). */
-  private updateArea() {
+  private updateArea(): boolean {
     const local = this.room ? this.players.get(this.room.sessionId) : undefined;
-    if (!local) return;
+    if (!local) return false;
     const area = areaOf(local.container);
-    if (area === this.area) return;
+    if (area === this.area) return false;
     this.area = area;
     this.statusText.setVisible(area !== "farm");
     const cam = this.cameras.main;
@@ -676,6 +685,7 @@ export class ShopScene extends Phaser.Scene {
     this.lastActionKey = ""; // refresh the action hint
     if (this.shiftText && this.room) this.updateShiftText(this.room.state);
     this.game.events.emit(AREA_EVENT, area);
+    return true;
   }
 
 
@@ -836,6 +846,12 @@ export class ShopScene extends Phaser.Scene {
   /** Every hired garden worker's sprite as it is drawn right now (read from the sprites, not the schema). */
   farmWorkerRenderInfo(): WorkerRenderInfo[] {
     return this.farmView?.workerRenderInfo() ?? [];
+  }
+
+  /** Current area and map-view call counts for the e2e performance sampler. */
+  mapFrameStats(): { area: Area; pondUpdates: number; farmRenders: number } | null {
+    if (!this.area) return null;
+    return { area: this.area, pondUpdates: this.pondUpdates, farmRenders: this.farmRenders };
   }
 
   /**
