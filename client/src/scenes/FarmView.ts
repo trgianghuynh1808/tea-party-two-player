@@ -3,16 +3,22 @@ import type { Room } from "@colyseus/sdk";
 import {
   FARM,
   FARM_EXIT_ZONE,
+  FARM_WORKER_HOME,
   FARM_PLOT_COUNT,
   FARM_PLOT_PRICES,
   FARM_PHASE_LABELS,
   farmPhaseSeconds,
+  isFarmToolAction,
   type FarmCropPhase,
 } from "@boba/shared";
-import type { BobaShopState, FarmPlot } from "@boba/shared/schema";
+import type { BobaShopState, FarmPlot, FarmWorker } from "@boba/shared/schema";
 import { FARM_SOIL_TILLED_KEY, farmArtKey, farmPotArtKey } from "./farmArt";
+import { WORKER_STEP_MS, workerFrameIndex, workerTextureKey, type WorkerFacing } from "./farmWorkerArt";
+import { FARM_TOOL_LONG_EDGE_PX, FARM_TOOL_SECONDS, farmToolTextureKey } from "./farmToolArt";
 
 const GROUND_DEPTH = -1000;
+/** Static scenery drawn on top of the ground but under everything interactive. */
+const HOME_DEPTH = -900;
 const SOIL_DEPTH = -960;
 /** Labels, plants and marks lie flat on the ground: players always draw on top of them. */
 const TAG_DEPTH = -940;
@@ -44,6 +50,18 @@ const plotSpot = (i: number) => ({
   y: 210 + Math.floor(i / 3) * 170,
 });
 
+// ---------------------------------------------------------------- Workers (T85)
+
+/** On-screen height of a hired worker (world px); the sheet frame is WORKER_FRAME_HEIGHT px tall. */
+const WORKER_SCALE = 0.85;
+/** Where a worker stands to work a plot: just right of the plot, feet on the pot's ground line. */
+const workerStand = (i: number) => {
+  const at = plotSpot(i);
+  return { x: at.x + PLOT_W / 2 + 10, y: at.y + PLANT_BASE_Y };
+};
+/** The task tool's offset from the worker's feet (source px) and flip, for the side-facing-left work pose. */
+const WORKER_TOOL = { x: -12, y: -26, flip: true };
+
 const ROMAN = ["I", "II", "III"];
 /** Fallback art for the legacy crops (they have no sprites in the T64 pack). */
 const PHASE_PLANT: Record<FarmCropPhase, string> = { sown: "", seed: "🌰", sprout: "🌱", mature: "🌿", ripe: "🥬" };
@@ -68,6 +86,36 @@ interface PlotView {
   left: Phaser.GameObjects.Text;
 }
 
+/** One hired worker's live sprites: the walk body and the task tool shown at the work beat. */
+interface WorkerView {
+  /** The worker's task ("till" | "sow" | "water" | "harvest"), kept for the test snapshot. */
+  task: string;
+  sprite: Phaser.GameObjects.Sprite;
+  tool: Phaser.GameObjects.Image;
+}
+
+/** A snapshot of one worker's sprite as it is actually drawn (read by the test hook, never recomputed). */
+export interface WorkerRenderInfo {
+  task: string;
+  /** Feet position (world px). */
+  x: number;
+  y: number;
+  /** The sheet's texture key ("farm-worker-sunflower" | "farm-worker-mushroom"). */
+  textureKey: string;
+  /** The sheet frame index currently shown (0..5). */
+  frame: number;
+  /** The task tool's texture key while it is shown at the plot, else null. */
+  tool: string | null;
+}
+
+/** Movement direction of a trip leg, as a facing and whether the side frame must be mirrored. */
+const workerFacingFor = (from: { x: number; y: number }, to: { x: number; y: number }): { facing: WorkerFacing; flipX: boolean } => {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (Math.abs(dx) >= Math.abs(dy)) return { facing: "side", flipX: dx > 0 };
+  return { facing: dy > 0 ? "front" : "back", flipX: false };
+};
+
 /**
  * The garden's interior, a fixed 960×600 view next to the others: fenced grass with six soil plots
  * (pot, crop by phase, pest mark and a phase progress bar each) and the exit mat. Everything is
@@ -76,6 +124,8 @@ interface PlotView {
 export class FarmView {
   private readonly plots: PlotView[] = [];
   private readonly disposables: Phaser.GameObjects.GameObject[] = [];
+  /** Worker sprites, keyed by the worker's index in state.farm.workers. */
+  private readonly workers = new Map<number, WorkerView>();
   private time = 0;
 
   constructor(
@@ -83,6 +133,7 @@ export class FarmView {
     private readonly room: Room<BobaShopState>,
   ) {
     this.drawGround();
+    this.drawWorkerHome();
     this.drawExit();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.plots.push(this.createPlotView(i));
   }
@@ -93,10 +144,141 @@ export class FarmView {
     const farm = this.room.state.farm;
     const now = Date.now();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.renderPlot(i, farm.plots[i], now);
+    this.renderWorkers(farm.workers, now);
+  }
+
+  // ---------------------------------------------------------------- Workers (T85)
+
+  private renderWorkers(workers: FarmWorker[], now: number) {
+    const seen = new Set<number>();
+    workers.forEach((worker, index) => {
+      seen.add(index);
+      let view = this.workers.get(index);
+      if (!view) {
+        view = this.createWorkerView();
+        this.workers.set(index, view);
+      }
+      this.renderWorker(view, worker, now);
+    });
+    for (const [index, view] of this.workers) {
+      if (seen.has(index)) continue;
+      view.sprite.destroy();
+      view.tool.destroy();
+      this.workers.delete(index);
+    }
+  }
+
+  private createWorkerView(): WorkerView {
+    const sprite = this.scene.add.sprite(0, 0, "__DEFAULT").setOrigin(0.5, 1).setVisible(false);
+    const tool = this.scene.add.image(0, 0, "__DEFAULT").setOrigin(0.5).setVisible(false);
+    return { task: "", sprite, tool };
+  }
+
+  /** Snapshots of every worker sprite that is currently on screen, read from the sprites themselves. */
+  workerRenderInfo(): WorkerRenderInfo[] {
+    const out: WorkerRenderInfo[] = [];
+    for (const view of this.workers.values()) {
+      if (!view.sprite.visible) continue;
+      out.push({
+        task: view.task,
+        x: view.sprite.x,
+        y: view.sprite.y,
+        textureKey: view.sprite.texture.key,
+        frame: Number(view.sprite.frame.name),
+        tool: view.tool.visible ? view.tool.texture.key : null,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Recompute one worker from absolute time every frame (never from patch arrival, so a player who
+   * joins mid-trip lands on the right leg immediately): hidden before `departAt` and from `returnAt`
+   * on; walks house -> stand before `workAt`, pauses at the plot for at most `FARM_TOOL_SECONDS`
+   * (wiggling the task's tool), then walks back to the house door. Invalid plots / milestones hide it.
+   */
+  private renderWorker(view: WorkerView, worker: FarmWorker, now: number) {
+    view.task = worker.task;
+    const { plotId, departAt, workAt, returnAt } = worker;
+    const valid =
+      Number.isInteger(plotId) && plotId >= 0 && plotId < FARM_PLOT_COUNT && departAt > 0 && workAt > departAt && returnAt > workAt;
+    if (!valid || now < departAt || now >= returnAt) {
+      view.sprite.setVisible(false);
+      view.tool.setVisible(false);
+      return;
+    }
+
+    const stand = workerStand(plotId);
+    const home = FARM_WORKER_HOME;
+    const key = workerTextureKey(worker.appearance === "mushroom" ? "mushroom" : "sunflower");
+    if (view.sprite.texture.key !== key) view.sprite.setTexture(key);
+
+    // The work beat is capped at FARM_TOOL_SECONDS but still leaves time to walk home before returnAt.
+    const toolBeat = Math.min(FARM_TOOL_SECONDS * 1000, returnAt - workAt);
+    const workEnd = workAt + toolBeat;
+
+    let x: number;
+    let y: number;
+    let facing: WorkerFacing;
+    let flipX: boolean;
+    let walking: boolean;
+    if (now < workAt) {
+      const p = (now - departAt) / (workAt - departAt);
+      x = home.x + (stand.x - home.x) * p;
+      y = home.y + (stand.y - home.y) * p;
+      ({ facing, flipX } = workerFacingFor(home, stand));
+      walking = true;
+    } else if (now < workEnd) {
+      x = stand.x;
+      y = stand.y;
+      facing = "side"; // standing beside the plot, facing it (on the worker's left)
+      flipX = false;
+      walking = false;
+    } else {
+      const p = (now - workEnd) / (returnAt - workEnd);
+      x = stand.x + (home.x - stand.x) * p;
+      y = stand.y + (home.y - stand.y) * p;
+      ({ facing, flipX } = workerFacingFor(stand, home));
+      walking = true;
+    }
+
+    const stepping = walking && Math.floor(now / WORKER_STEP_MS) % 2 === 1;
+    view.sprite
+      .setFrame(workerFrameIndex(facing, stepping))
+      .setFlipX(flipX)
+      .setPosition(x, y)
+      .setScale(WORKER_SCALE)
+      .setDepth(y)
+      .setVisible(true);
+
+    if (walking) {
+      view.tool.setVisible(false);
+      return;
+    }
+    // Work beat only: the task's tool at the standing spot, wiggling (gesture only, no work result).
+    if (!isFarmToolAction(worker.task)) {
+      view.tool.setVisible(false);
+      return;
+    }
+    const toolKey = farmToolTextureKey(worker.task);
+    if (view.tool.texture.key !== toolKey) view.tool.setTexture(toolKey);
+    const frame = view.tool.frame;
+    view.tool
+      .setScale(FARM_TOOL_LONG_EDGE_PX / Math.max(frame.realWidth, frame.realHeight))
+      .setFlipX(WORKER_TOOL.flip)
+      .setPosition(x + WORKER_TOOL.x * WORKER_SCALE, y + WORKER_TOOL.y * WORKER_SCALE)
+      .setRotation(Math.sin(this.time * 14) * 0.3)
+      .setDepth(y + 1)
+      .setVisible(true);
   }
 
   destroy() {
     for (const obj of this.disposables) obj.destroy();
+    for (const view of this.workers.values()) {
+      view.sprite.destroy();
+      view.tool.destroy();
+    }
+    this.workers.clear();
     for (const v of this.plots) {
       v.frame.destroy();
       v.soil.destroy();
@@ -130,6 +312,49 @@ export class FarmView {
     ] as const) {
       g.fillStyle(0x8d5a3b).fillRect(px, py, 6, 10);
     }
+    this.disposables.push(g);
+  }
+
+  /**
+   * The workers' little wooden house on the left of the garden, facing the open lawn in front of the
+   * plots. Purely decorative for now: anchored by the door's foot on FARM_WORKER_HOME so T85 can walk
+   * workers in and out of the same spot. No collision or interaction (see task file).
+   */
+  private drawWorkerHome() {
+    const g = this.scene.add.graphics().setDepth(HOME_DEPTH);
+    const doorX = FARM_WORKER_HOME.x;
+    const doorY = FARM_WORKER_HOME.y;
+
+    const wall = 0x9c7457;
+    const roof = 0x8d5a3b;
+    const edge = 0x3d2c29;
+    const doorFill = 0x6d4c41;
+
+    // Walls: the body of the house, its bottom edge flush with the door foot.
+    const left = FARM.x + 40;
+    const right = FARM.x + 136;
+    const wallTop = doorY - 70;
+    g.fillStyle(wall).fillRect(left, wallTop, right - left, doorY - wallTop);
+    g.lineStyle(3, edge).strokeRect(left, wallTop, right - left, doorY - wallTop);
+
+    // Stepped roof: three tiers shrinking upward with a dark overhang edge.
+    const tiers = [
+      { x: FARM.x + 32, y: wallTop - 8, w: 112 },
+      { x: FARM.x + 38, y: wallTop - 16, w: 100 },
+      { x: FARM.x + 44, y: wallTop - 24, w: 88 },
+    ] as const;
+    for (const t of tiers) {
+      g.fillStyle(roof).fillRect(t.x, t.y, t.w, 8);
+      g.lineStyle(2, edge).strokeRect(t.x, t.y, t.w, 8);
+    }
+
+    // The door, centred on the shared anchor with its foot on doorY.
+    const doorW = 26;
+    const doorH = 40;
+    g.fillStyle(doorFill).fillRect(doorX - doorW / 2, doorY - doorH, doorW, doorH);
+    g.lineStyle(2, edge).strokeRect(doorX - doorW / 2, doorY - doorH, doorW, doorH);
+    g.fillStyle(0xe8c25a).fillCircle(doorX + doorW / 2 - 5, doorY - doorH / 2, 2.5);
+
     this.disposables.push(g);
   }
 

@@ -167,6 +167,8 @@ export const FARM_WORKER_TASK_LABELS: Record<FarmWorkerTask, string> = {
 export const FARM_WORKER_HIRE_PRICE = 150;
 /** Seconds between two acts of the same worker. */
 export const FARM_WORKER_ACT_SECONDS = 6;
+/** Seconds one trip leg takes: walking from the house to the plot (and back). */
+export const FARM_WORKER_TRAVEL_SECONDS = 2;
 
 /** At most this many seeds per purchase (payload cap). */
 export const FARM_SEED_BUY_MAX = 20;
@@ -213,11 +215,44 @@ export interface FarmPlotSave {
   pestCooldownUntil: number;
 }
 
-/** One hired worker: its task and its next act deadline. */
+/** The look a hired worker can have: picked evenly at hire, then stable forever after. */
+export type FarmWorkerAppearance = "sunflower" | "mushroom";
+
+/** Every worker look a hire can roll. */
+export const FARM_WORKER_APPEARANCES: readonly FarmWorkerAppearance[] = ["sunflower", "mushroom"];
+
+/**
+ * The look a worker saved without one gets (saves from before appearances existed): deterministic
+ * per task, so an old save loads the same appearance every time.
+ */
+export const farmWorkerAppearanceFor = (task: FarmWorkerTask): FarmWorkerAppearance =>
+  task === "till" || task === "water" ? "sunflower" : "mushroom";
+
+/**
+ * One hired worker's current trip: leaves the house, does its task on one plot, walks back. Absent
+ * while the worker is free at home. `nextActAt` always names the trip's next event milestone:
+ * `workAt` before the task, `returnAt` once the task is done (or skipped).
+ */
+export interface FarmWorkerTripSave {
+  /** The plot the worker is headed to / working on. */
+  plotId: number;
+  /** When it leaves the house (unix ms). */
+  departAt: number;
+  /** When it does its task on the plot (unix ms). */
+  workAt: number;
+  /** When it is back home (unix ms). */
+  returnAt: number;
+}
+
+/** One hired worker: its task, its look, its next event deadline and the trip in progress. */
 export interface FarmWorkerSave {
   task: FarmWorkerTask;
-  /** Next act deadline (absolute unix ms). */
+  /** Next event deadline (absolute unix ms): a free worker's next check, or the trip's next milestone. */
   nextActAt: number;
+  /** The look it was hired with; kept across trips, players and reloads. */
+  appearance: FarmWorkerAppearance;
+  /** The trip in progress (absent while the worker is at home). */
+  trip?: FarmWorkerTripSave;
 }
 
 /** Warehouse counts, all keyed by crop id. */

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX_LEVEL, FARM_PHASE_LABELS, FARM_PLOT_COUNT, FARM_POT_MAX_LEVEL, FARM_WORKER_TASKS, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type ShopSave } from "@boba/shared";
+import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX_LEVEL, FARM_PHASE_LABELS, FARM_PLOT_COUNT, FARM_POT_MAX_LEVEL, FARM_WORKER_APPEARANCES, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type ShopSave } from "@boba/shared";
 
 /**
  * The game's database: three collections.
@@ -314,6 +314,24 @@ function parseFarmCounts(data: unknown): Record<string, number> {
 }
 
 /**
+ * A worker's in-progress trip from a save. Only trips with a real plot, positive finite milestones
+ * that strictly increase (depart < work < return) and a `nextActAt` naming the next milestone (workAt
+ * or returnAt) are kept. A trip already past its deadline by wall-clock time is still kept: catch-up
+ * replays it from its milestones. Anything else is dropped (the worker reads as free at home).
+ */
+function parseWorkerTrip(data: unknown, nextActAt: number): FarmWorkerTripSave | undefined {
+  if (!isRecord(data)) return undefined;
+  const plotId = data.plotId;
+  const departAt = validTime(data.departAt);
+  const workAt = validTime(data.workAt);
+  const returnAt = validTime(data.returnAt);
+  if (typeof plotId !== "number" || !Number.isInteger(plotId) || plotId < 0 || plotId >= FARM_PLOT_COUNT) return undefined;
+  if (!(departAt > 0 && workAt > departAt && returnAt > workAt)) return undefined;
+  if (nextActAt !== workAt && nextActAt !== returnAt) return undefined;
+  return { plotId, departAt, workAt, returnAt };
+}
+
+/**
  * The garden from a save: unknown ids and unreadable counts / levels / deadlines are dropped, and the
  * plots are rebuilt 0..FARM_PLOT_COUNT-1 so the garden is always whole. A missing or unreadable garden
  * (saves from before the farm existed) comes back empty.
@@ -360,13 +378,22 @@ function parseFarmSave(data: unknown): FarmSave {
     farm.storage.pests = parseFarmCounts(data.storage.pests);
   }
   if (Array.isArray(data.workers)) {
+    const seenTasks = new Set<string>();
     for (const entry of data.workers) {
       if (!isRecord(entry)) continue;
       const task = FARM_WORKER_TASKS.find((t) => t === entry.task);
-      if (!task) continue;
+      if (!task || seenTasks.has(task)) continue; // one worker per task; duplicate roles are dropped
+      seenTasks.add(task);
       // Workers are species-free since T70: an old save's `species` field is ignored, so a sower
       // saved before the change keeps its task and schedule (it picks seeds on its own now).
-      farm.workers.push({ task, nextActAt: validTime(entry.nextActAt) });
+      const nextActAt = validTime(entry.nextActAt);
+      // A worker saved without a look (before T84) gets a deterministic one per task, so reloads agree.
+      const appearance: FarmWorkerAppearance =
+        typeof entry.appearance === "string" && (FARM_WORKER_APPEARANCES as readonly string[]).includes(entry.appearance)
+          ? (entry.appearance as FarmWorkerAppearance)
+          : farmWorkerAppearanceFor(task);
+      const trip = parseWorkerTrip(entry.trip, nextActAt);
+      farm.workers.push({ task, nextActAt, appearance, ...(trip ? { trip } : {}) });
     }
   }
   farm.birdLevel = clampInt(data.birdLevel, 0, FARM_BIRD_MAX_LEVEL, 0);

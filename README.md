@@ -164,6 +164,9 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - The garden has six plots bought one by one. Everything is done in the
   **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** sidebar panel while you are in the garden: pick a plot, then the actions
   available at its phase (⛏️ sới đất, chọn hạt + 🌱 gieo hạt, 💧 tưới, 🐛 bắt sâu, 🧺 thu hoạch, ⬆️ nâng chậu).
+- A little pixel-art **workers' wooden house** (stepped roof, a clear door) stands on the left of the garden,
+  facing the open lawn in front of the plots. It is always there and never covers the plots, their labels or the
+  exit; its door's foot is where every hired worker starts and ends each trip.
 - A plot needs a pot before sowing. Pots are shared: the shop's one "Chậu dùng chung" button ($20) puts the same
   pot on the picked plot, the sown seed decides the species, and after a harvest the same pot can grow something
   else. Seeds are sold per species in the shop's own Hạt giống section — 10 succulents and cacti (nha đam, sen đá
@@ -192,19 +195,31 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   harvest (money goes to the host's wallet). Both players may till, sow, water, harvest and catch pests.
 - The shop's **Nhân viên** section offers four slots — **Sới đất**, **Gieo hạt**, **Tưới nước**, **Thu hoạch** —
   at $150 each, at most one worker per task (each button shows its task's name). Every worker
-  repeats its own task every 6s, even while nobody is in the garden. The sower never buys anything: each turn it
-  takes the first species that still has a seed in the shared store (catalog order, nha đam first) and sows it
-  into the first owned, tilled, free plot with a pot; out of seeds or plots it just waits for its next turn. A
-  garden saved before this change keeps its hired workers and their schedule.
+  checks for work every 6s, even while nobody is in the garden, and only leaves the house when it finds some: it
+  walks to the first suitable plot, does the task 2s after leaving, walks home 2s later, then checks again. At the
+  plot it re-checks that exact plot (and the seed store, for the sower); if a player already did that job in the
+  meantime it skips it and heads home instead of switching to another plot mid-trip. The sower never buys anything:
+  it takes the first species that still has a seed in the shared store (catalog order, nha đam first) and sows it
+  into the first owned, tilled, free plot with a pot; out of seeds or plots it just waits for its next check. Each
+  hire rolls one of two looks (sunflower or mushroom), kept across trips, reloads and both players. A garden saved
+  before this change keeps its hired workers and their schedule, and gets a stable look per task.
+- Both players see every worker's trip as a small sprite walking from the house door to the side of its plot and
+  back: the look (sunflower or mushroom) comes from the worker's appearance, the position follows the trip's
+  absolute schedule (someone joining mid-trip lands on the right leg), and it pauses beside the plot for about 0.8s
+  swinging the task's tool (cuốc / xẻng / bình tưới / liềm) before walking home and disappearing. The tool gesture
+  is just the animation — the server decides the actual work. Sprites live in
+  `client/public/assets/farm/workers/<appearance>.png`, loaded by `client/src/scenes/farmWorkerArt.ts`.
 - A successful tending action briefly puts the matching tool in the doer's hand — cuốc (sới đất), xẻng (gieo hạt),
   bình tưới (tưới nước), liềm (thu hoạch) — for about 0.8s, following the character as they move or turn; both
   players in the room see it. Catching pests stays bare-handed, and refused actions or panel trades show nothing.
 - Leaving the garden does not stop it: hired workers each repeat one task and the bird catches pests on their
   timers. Deadlines are absolute, so the server catches up on reopening the shop even if no room existed in
-  between. The garden is saved with the host's shop (plots, pots, crop phases, warehouse, workers, bird).
+  between. The garden is saved with the host's shop (plots, pots, crop phases, warehouse, workers with their looks
+  and in-progress trips, bird).
 - The garden is not a shift and has no furniture, so build / decorate modes are off there. Numbers live in
-  `shared/src/farm.ts`; rendering is in `client/src/scenes/FarmView.ts` (sprites picked by
-  `client/src/scenes/farmArt.ts`) and the panel in `client/src/ui/FarmPanel.ts`.
+  `shared/src/farm.ts`; rendering is in `client/src/scenes/FarmView.ts` (plant sprites picked by
+  `client/src/scenes/farmArt.ts`, worker sprites by `client/src/scenes/farmWorkerArt.ts`) and the panel in
+  `client/src/ui/FarmPanel.ts`.
 - The pot / plant sprites in `client/public/assets/farm/<model>-<stage>-<colour>.png` were rendered offline from
   the free **Succulents & Cacti** pack by Sinclarity (https://sinclarity.itch.io; its licence allows use in games
   but not redistributing the source files, which are not part of this repo). Regenerate them with Blender 4.x:
