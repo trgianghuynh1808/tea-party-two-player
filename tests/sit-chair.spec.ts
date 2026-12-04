@@ -144,12 +144,33 @@ async function warpNextToSeat(page: Page, at: { x: number; y: number }): Promise
   // Let the client settle after the teleport, then face up at the chair: the action key picks the chair
   // instead of a station that happens to sit in front of the default "down" facing.
   await page.waitForTimeout(150);
-  await page.evaluate(() => {
-    const g = (window as { __GAME__?: GameHook }).__GAME__;
-    const p = g?.state.players.get(g.room.sessionId);
-    if (p) g!.send("position", { x: p.x, y: p.y, direction: "up", teleportSeq: p.teleportSeq });
-  });
-  await expect.poll(async () => (await me(page))?.direction).toBe("up");
+  await faceUp(page);
+}
+
+/**
+ * Face up and make sure it sticks before an action key. The client re-sends its own `position`
+ * (with its own direction, "down" after a teleport) once it has settled on the new spot, which can land
+ * after a single facing message. The action key then misses the chair and may even pick a cup from a
+ * station, after which the player cannot sit ("Đặt ly xuống trước rồi hẵng ngồi"). Re-face until the
+ * direction is still "up" after a quiet moment.
+ */
+async function faceUp(page: Page): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await page.evaluate(() => {
+      const g = (window as { __GAME__?: GameHook }).__GAME__;
+      const p = g?.state.players.get(g.room.sessionId);
+      if (p) g!.send("position", { x: p.x, y: p.y, direction: "up", teleportSeq: p.teleportSeq });
+    });
+    // The server drops a position message whose teleportSeq is stale, so give each try a short window and send again.
+    const seen = await expect
+      .poll(async () => (await me(page))?.direction, { timeout: 1500 })
+      .toBe("up")
+      .then(() => true, () => false);
+    if (!seen) continue;
+    await page.waitForTimeout(250);
+    if ((await me(page))?.direction === "up") return;
+  }
+  expect((await me(page))?.direction, "the facing stays up").toBe("up");
 }
 
 /**
@@ -231,6 +252,7 @@ test("T2: only one player can sit on a chair; the second is refused until it is 
     // The host takes the only chair; the guest's action is refused.
     await send(host, "interact");
     await expect.poll(async () => (await me(host))?.seatId).toBe(chair.id);
+    await faceUp(guest);
     await send(guest, "interact");
     await guest.waitForTimeout(500);
     expect((await me(guest))?.seatId).toBe("");
@@ -238,6 +260,7 @@ test("T2: only one player can sit on a chair; the second is refused until it is 
     // Once the host stands up, the guest can sit down.
     await send(host, "leave_seat");
     await expect.poll(async () => (await me(host))?.seatId).toBe("");
+    await faceUp(guest);
     await send(guest, "interact");
     await expect.poll(async () => (await me(guest))?.seatId).toBe(chair.id);
   } finally {
