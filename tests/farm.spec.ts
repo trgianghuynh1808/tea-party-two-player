@@ -35,6 +35,8 @@ import { joinAsHost, shopFile, writeShopSave } from "./helpers";
  * - T76 T2 catches the garden up offline (4 workers + a level-3 bird) on a legacy lettuce garden with
  *   a pre-sown plant: the plant is harvested once, the sower gets no retired seed, and reopening the
  *   garden neither repeats the harvest nor brings the seeds back.
+ * - T89 T1 samples a full trip to the far lower plot: both legs stay on grass, the work beat lands
+ *   beside the plot and the worker returns on the new absolute milestones.
  * Timing comes from the shared catalog; the spec waits on state patches / deadlines with expect.poll
  * instead of sleeping for the growth phases.
  */
@@ -693,7 +695,7 @@ test("T70 T1: four task slots and one sower takes two species from the shared se
         const state = await snap(page);
         return `${state.farm.plots[0].cropSpecies}:${state.farm.plots[1].cropSpecies}`;
       },
-      { timeout: 20_000 },
+      { timeout: 35_000 },
     )
     .toBe(`${aloe.id}:${echeveria.id}`);
   const sowed = await snap(page);
@@ -1660,7 +1662,7 @@ test("T85 T1: host sees the whole trip, a guest entering mid-walk lands on the r
           const sprite = spriteOf(sprites, "till");
           return !!sprite && sprite.tool === null && sprite.x < standX - 5 && sprite.x > homeX + 5;
         });
-      }, { timeout: 5_000, intervals: [25, 40, 60] })
+      }, { timeout: 8_000, intervals: [25, 40, 60] })
       .toBe(true);
 
     // After returnAt the sprite is gone on both pages.
@@ -1765,6 +1767,127 @@ test("T85 T2: two same-look workers act in parallel with their own tools at two 
       return spriteOf(sprites, "till") === undefined && spriteOf(sprites, "sow") === undefined;
     }, { timeout: 10_000 })
     .toBe(true);
+});
+
+// --------------------------------------------------------- T89: slow grass-lane worker trips
+
+type WorkerTripSample = WorkerSprite & {
+  at: number;
+  tilled: boolean;
+};
+
+test("T89 T1: far lower plot uses both slow grass-lane legs and returns on the synced milestones", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const user = uniqueUser();
+  const base = Date.now();
+  const farm = emptyFarmSave(base);
+  farm.plots[5].owned = true;
+  (farm as unknown as { workers: unknown }).workers = [
+    { task: "till", appearance: "sunflower", nextActAt: base + 15_000 },
+  ];
+  await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
+
+  await joinAsHost(page, user);
+  await enterFarm(page);
+
+  let trip: WorkerSnap | undefined;
+  await expect
+    .poll(async () => {
+      const worker = (await snap(page)).farm.workers[0];
+      if (worker?.plotId === 5 && Date.now() < worker.workAt) trip = worker;
+      return !!trip;
+    }, { timeout: 20_000, intervals: [25, 50] })
+    .toBe(true);
+
+  expect(trip!.workAt - trip!.departAt).toBe(4_000);
+  expect(trip!.returnAt - trip!.workAt).toBe(5_800);
+
+  const samples = await page.evaluate(
+    async ({ returnAt }) => {
+      type Sprite = {
+        task: string;
+        x: number;
+        y: number;
+        textureKey: string;
+        frame: number;
+        tool: string | null;
+      };
+      type Game = {
+        farmWorkers(): Sprite[];
+        state: { farm: { plots: ArrayLike<{ tilled: boolean }> } };
+      };
+      const game = (window as unknown as { __GAME__: Game }).__GAME__;
+      const out: Array<Sprite & { at: number; tilled: boolean }> = [];
+      await new Promise<void>((resolve) => {
+        const sample = () => {
+          const at = Date.now();
+          const sprite = game.farmWorkers().find((row) => row.task === "till");
+          if (sprite) out.push({ ...sprite, at, tilled: game.state.farm.plots[5].tilled });
+          if (at >= returnAt + 250 && !sprite) {
+            resolve();
+            return;
+          }
+          requestAnimationFrame(sample);
+        };
+        sample();
+      });
+      return out;
+    },
+    { returnAt: trip!.returnAt },
+  ) as WorkerTripSample[];
+
+  expect(samples.length).toBeGreaterThan(0);
+  const laneY = 315;
+  const outboundLane = samples.filter(
+    (sample) => sample.at < trip!.workAt && Math.abs(sample.y - laneY) <= 1,
+  );
+  const inboundLane = samples.filter(
+    (sample) => sample.at >= trip!.workAt + 800 && Math.abs(sample.y - laneY) <= 1,
+  );
+  expect(outboundLane.length).toBeGreaterThan(1);
+  expect(outboundLane.at(-1)!.x).toBeGreaterThan(outboundLane[0].x);
+  expect(inboundLane.length).toBeGreaterThan(1);
+  expect(inboundLane.at(-1)!.x).toBeLessThan(inboundLane[0].x);
+
+  const plotCenters = Array.from({ length: 6 }, (_, i) => ({
+    x: FARM.x + 250 + (i % 3) * 220,
+    y: 210 + Math.floor(i / 3) * 170,
+  }));
+  const feetOnSoil = samples.filter((sample) =>
+    plotCenters.some(
+      (plot) =>
+        sample.x >= plot.x - 80 &&
+        sample.x <= plot.x + 80 &&
+        sample.y >= plot.y - 55 &&
+        sample.y <= plot.y + 55,
+    ),
+  );
+  expect(feetOnSoil).toEqual([]);
+
+  const workSample = samples.find((sample) => sample.tool === TOOL_TEXTURE.till);
+  expect(workSample).toBeDefined();
+  expect(Math.abs(workSample!.x - workerStandX(5))).toBeLessThanOrEqual(3);
+  expect(Math.abs(workSample!.y - workerStandY(5))).toBeLessThanOrEqual(3);
+  expect(samples.some((sample) => sample.at < trip!.returnAt && sample.tilled)).toBe(true);
+
+  const lateReturn = samples.find(
+    (sample) => sample.at >= trip!.workAt + 3_800 && sample.at < trip!.returnAt,
+  );
+  expect(lateReturn).toBeDefined();
+  expect(lateReturn!.tool).toBeNull();
+  expect(await workerSprites(page)).toEqual([]);
+
+  await expect
+    .poll(async () => {
+      const worker = (await snap(page)).farm.workers[0];
+      return {
+        plotId: worker.plotId,
+        nextActAt: worker.nextActAt,
+      };
+    }, { timeout: 10_000, intervals: [25, 50] })
+    .toEqual({ plotId: -1, nextActAt: trip!.returnAt + 2_000 });
 });
 
 type T88Area = "shop" | "restaurant" | "yard" | "pond" | "farm";

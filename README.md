@@ -194,19 +194,20 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - The garden belongs to the host: the host buys plots / pots / seeds, hires workers, buys the bird and sells the
   harvest (money goes to the host's wallet). Both players may till, sow, water, harvest and catch pests.
 - The shop's **Nhân viên** section offers four slots — **Sới đất**, **Gieo hạt**, **Tưới nước**, **Thu hoạch** —
-  at $150 each, at most one worker per task (each button shows its task's name). Every worker
-  checks for work every 6s, even while nobody is in the garden, and only leaves the house when it finds some: it
-  walks to the first suitable plot, does the task 2s after leaving, walks home 2s later, then checks again. At the
-  plot it re-checks that exact plot (and the seed store, for the sower); if a player already did that job in the
+  at $150 each, at most one worker per task (each button shows its task's name). A worker first checks for work
+  6s after being hired and checks again every 6s if there's nothing to do, even while nobody is in the garden.
+  When it finds work, it walks to the first suitable plot in 4s, spends 0.8s at the plot, then takes 5s to walk
+  home and rests for 2s before checking again. On arrival it re-checks that exact plot (and the seed store, for
+  the sower); if a player already did that job in the
   meantime it skips it and heads home instead of switching to another plot mid-trip. The sower never buys anything:
   it takes the first species that still has a seed in the shared store (catalog order, nha đam first) and sows it
   into the first owned, tilled, free plot with a pot; out of seeds or plots it just waits for its next check. Each
-  hire rolls one of two looks (sunflower or mushroom), kept across trips, reloads and both players. A garden saved
-  before this change keeps its hired workers and their schedule, and gets a stable look per task.
-- Both players see every worker's trip as a small sprite walking from the house door to the side of its plot and
-  back: the look (sunflower or mushroom) comes from the worker's appearance, the position follows the trip's
-  absolute schedule (someone joining mid-trip lands on the right leg), and it pauses beside the plot for about 0.8s
-  swinging the task's tool (cuốc / xẻng / bình tưới / liềm) before walking home and disappearing. The tool gesture
+  hire rolls one of two looks (sunflower or mushroom), kept across trips and reloads and shared by both players.
+  Older saves keep any in-progress trip's original schedule and assign a stable look to workers missing one.
+- Both players see the same trip: the worker takes the grass lane above the upper row or between the rows,
+  turns to stand beside its plot without crossing soil, then retraces the route home and disappears. Its position
+  follows the trip's absolute schedule (someone joining mid-trip sees the worker at the right point). At the plot
+  it swings the task's tool (cuốc / xẻng / bình tưới / liềm). The tool gesture
   is just the animation — the server decides the actual work. Sprites live in
   `client/public/assets/farm/workers/<appearance>.png`, loaded by `client/src/scenes/farmWorkerArt.ts`.
 - A successful tending action briefly puts the matching tool in the doer's hand — cuốc (sới đất), xẻng (gieo hạt),

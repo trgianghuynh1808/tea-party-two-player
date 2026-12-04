@@ -14,7 +14,10 @@ import {
   FARM_WORKER_ACT_SECONDS,
   FARM_WORKER_HIRE_PRICE,
   FARM_WORKER_TASKS,
-  FARM_WORKER_TRAVEL_SECONDS,
+  FARM_WORKER_OUTBOUND_SECONDS,
+  FARM_WORKER_WORK_SECONDS,
+  FARM_WORKER_RETURN_SECONDS,
+  FARM_WORKER_REST_SECONDS,
   canUseFarmShopCrop,
   farmPlotAt,
   farmPotFactor,
@@ -326,7 +329,7 @@ function doWorkerTask(save: FarmSave, task: FarmWorkerSave["task"], plot: FarmPl
 
 /**
  * One worker event at `at`. A free worker checks for work: with a suitable plot it starts a trip
- * (depart now, work 2s later, home 4s later, next turn 6s after departure — the nominal rhythm); with
+ * and rests after returning home; with
  * nothing to do it checks again in 6s. A worker mid-trip does its task at `workAt` (re-checking the
  * exact plot and the store, skipping if no longer suitable, but still heading home) and clears the
  * trip at `returnAt` without repeating the work. `nextActAt` always names the next milestone, so
@@ -340,11 +343,12 @@ function runWorker(save: FarmSave, worker: FarmWorkerSave, at: number): void {
       worker.nextActAt = at + FARM_WORKER_ACT_SECONDS * 1000;
       return;
     }
+    const workAt = at + FARM_WORKER_OUTBOUND_SECONDS * 1000;
     worker.trip = {
       plotId: plot.id,
       departAt: at,
-      workAt: at + FARM_WORKER_TRAVEL_SECONDS * 1000,
-      returnAt: at + 2 * FARM_WORKER_TRAVEL_SECONDS * 1000,
+      workAt,
+      returnAt: workAt + (FARM_WORKER_WORK_SECONDS + FARM_WORKER_RETURN_SECONDS) * 1000,
     };
     worker.nextActAt = worker.trip.workAt;
     return;
@@ -356,8 +360,7 @@ function runWorker(save: FarmSave, worker: FarmWorkerSave, at: number): void {
     worker.nextActAt = trip.returnAt;
     return;
   }
-  // Back home: drop the trip, next check keeps the nominal 6s rhythm from the departure.
-  worker.nextActAt = trip.departAt + FARM_WORKER_ACT_SECONDS * 1000;
+  worker.nextActAt = trip.returnAt + FARM_WORKER_REST_SECONDS * 1000;
   worker.trip = undefined;
 }
 
