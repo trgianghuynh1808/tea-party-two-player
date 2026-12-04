@@ -331,17 +331,17 @@ export class FarmView {
     const doorFill = 0x6d4c41;
 
     // Walls: the body of the house, its bottom edge flush with the door foot.
-    const left = FARM.x + 40;
-    const right = FARM.x + 136;
+    const left = doorX - 48;
+    const right = doorX + 48;
     const wallTop = doorY - 70;
     g.fillStyle(wall).fillRect(left, wallTop, right - left, doorY - wallTop);
     g.lineStyle(3, edge).strokeRect(left, wallTop, right - left, doorY - wallTop);
 
     // Stepped roof: three tiers shrinking upward with a dark overhang edge.
     const tiers = [
-      { x: FARM.x + 32, y: wallTop - 8, w: 112 },
-      { x: FARM.x + 38, y: wallTop - 16, w: 100 },
-      { x: FARM.x + 44, y: wallTop - 24, w: 88 },
+      { x: doorX - 56, y: wallTop - 8, w: 112 },
+      { x: doorX - 50, y: wallTop - 16, w: 100 },
+      { x: doorX - 44, y: wallTop - 24, w: 88 },
     ] as const;
     for (const t of tiers) {
       g.fillStyle(roof).fillRect(t.x, t.y, t.w, 8);
