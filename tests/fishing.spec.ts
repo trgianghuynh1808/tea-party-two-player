@@ -17,7 +17,7 @@ import {
   YARD,
   getFish,
 } from "@boba/shared";
-import { joinAsHost, shopFile, writeShopSave } from "./helpers";
+import { joinAsHost, shopFile, submitPlayerName, writeShopSave } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
 
 /**
@@ -431,8 +431,7 @@ test("T4: two players in the pond see the same fish and each other's hook", asyn
       () => (window as unknown as { __GAME__: { room: { roomId: string } } }).__GAME__.room.roomId,
     );
     await guest.goto(`/?test=1&room=${encodeURIComponent(roomId)}`);
-    await guest.locator("#username-input").fill(uniqueUser());
-    await guest.locator("#name-form button[type=submit]").click();
+    await submitPlayerName(guest, uniqueUser());
     await guest.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
 
     await enterPond(host);

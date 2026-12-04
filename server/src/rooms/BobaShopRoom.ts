@@ -62,9 +62,8 @@ import {
   ARRIVAL_SPAWN_POINTS,
   ServerEvents,
   StationType,
-  defaultCharacterOf,
+  type CharacterDef,
   getCharacter,
-  isGender,
   isFarmToolAction,
   normalizeRoomTitle,
   normalizeUsername,
@@ -126,6 +125,7 @@ import {
 } from "@boba/shared";
 import { BobaShopState, Decoration, FarmPlot, FarmWorker, Fish, Order, Player, Station } from "@boba/shared/schema";
 import { openShop, shopOf, type Piece, type SharedShop, type ShopEvent } from "../shop/SharedShop.js";
+import { loadUser } from "../persistence/ShopStore.js";
 import { registerJoinRequestHandler, registerSeatLookup, sendInvite, sendToPlayer } from "./PresenceRoom.js";
 
 const FIRST_ORDER_DELAY_SECONDS = 2;
@@ -196,6 +196,7 @@ interface FishSim {
 
 /** Validated join request (returned by onAuth, available as client.auth in onJoin). */
 interface JoinAuth {
+  character: CharacterDef;
   name: string;
   key: string;
   deviceId: string;
@@ -358,12 +359,13 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   };
 
   async onCreate(options: Partial<JoinOptions> = {}) {
-    rooms.set(this.roomId, this); // so the presence room can route lobby join requests here
     // The room shows the furniture of whoever opens it: load their shop before anyone joins.
     const host = normalizeUsername(options.username);
     if (!host) throw new ServerError(JoinError.BAD_NAME, "Tên không hợp lệ");
     this.hostKey = usernameKey(host);
+    await this.requireCharacter(this.hostKey);
     const hostShop = await this.openShop(host, this.hostKey);
+    rooms.set(this.roomId, this); // so the presence room can route lobby join requests here
     this.hostShop = hostShop;
     this.touchedShops.add(hostShop);
     this.mirrorShop();
@@ -420,12 +422,13 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       throw new ServerError(JoinError.NOT_INVITED, "Phòng riêng tư, cần được mời");
     }
     // The player's own wallet: their share of each shift goes there.
+    const character = await this.requireCharacter(key);
     await this.openShop(name, key);
-    return { name, key, deviceId };
+    return { name, key, deviceId, character };
   }
 
-  onJoin(client: Client, options: Partial<JoinOptions> = {}) {
-    const { name, key, deviceId } = client.auth as JoinAuth;
+  onJoin(client: Client) {
+    const { name, key, deviceId, character } = client.auth as JoinAuth;
     const seat = seats.get(key);
     let player: Player;
     if (seat?.room === this) {
@@ -434,9 +437,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     } else {
       // A name can only sit in one room: leaving the old one (if any) for this one.
       seat?.room.releaseName(key);
-      player = this.createPlayer(options);
+      player = this.createPlayer();
     }
     player.name = name;
+    player.character = character.id;
+    player.gender = character.gender;
     player.online = true;
     player.host = key === this.hostKey;
     const shop = shopOf(key);
@@ -618,7 +623,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     return true;
   }
 
-  private createPlayer(options: Partial<JoinOptions>): Player {
+  private createPlayer(): Player {
     const usedColors = new Set([...this.state.players.values()].map((p) => p.colorIndex));
     const colorIndex = usedColors.has(0) ? 1 : 0;
     // New players start outdoors, between the two places they can open.
@@ -627,10 +632,6 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.x = spawn.x;
     player.y = spawn.y;
     player.colorIndex = colorIndex;
-    // Character picked in the lobby; fall back to the default one of the gender (older clients).
-    const character = getCharacter(options.character) ?? defaultCharacterOf(isGender(options.gender) ? options.gender : "male");
-    player.character = character.id;
-    player.gender = character.gender;
     return player;
   }
 
@@ -639,7 +640,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const old = this.state.players.get(oldSessionId);
     // The old connection's hook comes in (its fish goes free); the clone starts hookless.
     if (old) this.clearHook(oldSessionId, old);
-    const player = old ? old.clone() : this.createPlayer({});
+    const player = old ? old.clone() : this.createPlayer();
     player.teleportSeq++; // the new client starts exactly where the player was
     this.state.players.delete(oldSessionId);
     this.moveBudgets.delete(oldSessionId);
@@ -676,6 +677,15 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   // ---------------------------------------------------------------- Shops: host's furniture, players' wallets
+
+  private async requireCharacter(key: string): Promise<CharacterDef> {
+    const user = await loadUser(key).catch(() => {
+      throw new ServerError(JoinError.SHOP_UNAVAILABLE, "Không tải được hồ sơ, thử lại sau nhé");
+    });
+    const character = getCharacter(user?.characterId);
+    if (!character) throw new ServerError(JoinError.CHARACTER_REQUIRED, "Hãy xác nhận nhân vật trước khi vào phòng");
+    return character;
+  }
 
   /** Open a player's user record + shop; a storage outage refuses the join instead of starting empty. */
   private async openShop(name: string, key: string): Promise<SharedShop> {

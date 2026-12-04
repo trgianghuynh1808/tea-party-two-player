@@ -19,7 +19,7 @@ import {
   type Direction,
   type StationDef,
 } from "@boba/shared";
-import { joinAsHost, startRestaurantShift } from "./helpers";
+import { joinAsHost, startRestaurantShift, submitPlayerName } from "./helpers";
 
 /**
  * Layout specs for the restaurant's edge kitchen: the 12 ingredient crates in one spaced row along
@@ -369,8 +369,7 @@ const uniqueUser = (prefix = "p") => `${prefix}-${Date.now()}-${userSeq++}`;
 /** Join an existing room by id as the second player in e2e test mode. */
 async function joinRoomAsGuest(page: Page, roomId: string, username: string): Promise<void> {
   await page.goto(`/?test=1&room=${encodeURIComponent(roomId)}`);
-  await page.locator("#username-input").fill(username);
-  await page.locator("#name-form button[type=submit]").click();
+  await submitPlayerName(page, username);
   await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
 }
 

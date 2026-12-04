@@ -7,6 +7,8 @@ import {
   MAX_PLAYERS,
   Messages,
   PRESENCE_ROOM_NAME,
+  PLAYER_CHARACTER_PATH,
+  type PlayerCharacterResponse,
   REPLACED_CLOSE_CODE,
   ROOMS_PATH,
   ROOMS_POLL_MS,
@@ -151,7 +153,13 @@ function setUrl(roomId?: string) {
 const USERNAME_KEY = "boba.username";
 const DEVICE_KEY = "boba.deviceId";
 
-let username = normalizeUsername(localStorage.getItem(USERNAME_KEY));
+// Only a name with a server-confirmed character can activate lobby and presence.
+let username: string | undefined;
+let pickerName: string | undefined;
+let profileVersion = 0;
+const lookupBtn = $<HTMLButtonElement>("lookup-name-btn");
+const confirmBtn = $<HTMLButtonElement>("confirm-character-btn");
+const characterStep = $("character-step");
 
 /** Random id for this browser: lets the same name from the same browser replace a stale tab. */
 const deviceId: string = (() => {
@@ -174,17 +182,69 @@ nameForm.addEventListener("submit", (e) => {
     lobbyError.textContent = `Tên dài ${USERNAME_MIN}–${USERNAME_MAX} ký tự, chỉ gồm chữ, số, khoảng trắng và _ . -`;
     return;
   }
-  username = name;
-  localStorage.setItem(USERNAME_KEY, name);
-  showLobby();
+  if (!lookupBtn.disabled && !nameForm.hidden) void requestProfile(name);
 });
 
-changeNameBtn.addEventListener("click", () => {
-  usernameInput.value = username ?? "";
+function resetName(error = "") {
+  profileVersion++;
+  usernameInput.value = username ?? pickerName ?? usernameInput.value;
   username = undefined;
-  showLobby();
+  pickerName = undefined;
+  localStorage.removeItem(USERNAME_KEY);
+  lookupBtn.disabled = confirmBtn.disabled = false;
+  lookupBtn.textContent = "Tiếp tục";
+  showLobby(error);
   usernameInput.focus();
+}
+changeNameBtn.addEventListener("click", () => resetName());
+$("character-back-btn").addEventListener("click", () => resetName());
+usernameInput.addEventListener("input", () => {
+  if (lookupBtn.disabled) resetName();
 });
+confirmBtn.addEventListener("click", () => {
+  if (pickerName && !confirmBtn.disabled) void requestProfile(pickerName, selectedCharacter.id);
+});
+
+async function requestProfile(name: string, characterId?: string) {
+  const version = ++profileVersion;
+  lookupBtn.disabled = confirmBtn.disabled = true;
+  lookupBtn.textContent = "Đang tra cứu…";
+  lobbyError.textContent = "";
+  try {
+    const url = new URL(PLAYER_CHARACTER_PATH, endpoint);
+    if (!characterId) url.searchParams.set("username", name);
+    const res = await fetch(url, characterId ? {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: name, characterId }),
+    } : { cache: "no-store" });
+    if (!res.ok) throw new Error();
+    const body: PlayerCharacterResponse = await res.json();
+    if (version !== profileVersion) return;
+    if (body.characterId === null && !characterId) {
+      pickerName = name;
+      $("character-username").textContent = name;
+      selectedCharacter = defaultCharacterOf("female");
+      lastPerGender.clear();
+      renderCharacterPicker();
+    } else {
+      const saved = getCharacter(body.characterId);
+      if (!saved) throw new Error();
+      selectedCharacter = saved;
+      pickerName = undefined;
+      username = name;
+      localStorage.setItem(USERNAME_KEY, name);
+    }
+    showLobby();
+  } catch {
+    if (version === profileVersion) lobbyError.textContent = characterId
+      ? "Chưa xác nhận được nhân vật. Bấm Xác nhận nhân vật để thử lại."
+      : "Không tải được hồ sơ. Bấm Tiếp tục để thử lại.";
+  } finally {
+    if (version === profileVersion) {
+      lookupBtn.disabled = confirmBtn.disabled = false;
+      lookupBtn.textContent = "Tiếp tục";
+    }
+  }
+}
 
 // ---------------------------------------------------------------- Lobby (room list)
 
@@ -213,6 +273,7 @@ function describeCreated(createdAt: number): string {
 
 function setBusy(on: boolean) {
   busy = on;
+  changeNameBtn.disabled = on;
   renderRooms();
 }
 
@@ -302,14 +363,17 @@ function requestJoin(roomId: string) {
 async function pollLobby() {
   clearTimeout(lobbyPollTimer);
   if (lobby.hidden || !username) return;
+  const version = profileVersion;
   try {
     const res = await fetch(`${endpoint}${ROOMS_PATH}`, { cache: "no-store" });
     if (res.ok) {
       const body = (await res.json()) as RoomsResponse;
+      if (version !== profileVersion) return;
       rooms = body.rooms;
       if (Number.isFinite(body.now)) clockOffset = body.now - Date.now();
     }
   } catch {
+    if (version !== profileVersion) return;
     rooms = undefined; // server asleep or unreachable: keep trying
   }
   if (lobby.hidden || !username) return;
@@ -328,7 +392,8 @@ function showLobby(error = "") {
   gameScreen.hidden = true;
   lobby.hidden = false;
   lobbyError.textContent = error;
-  nameForm.hidden = !!username;
+  nameForm.hidden = !!username || !!pickerName;
+  characterStep.hidden = !pickerName;
   lobbyMain.hidden = !username;
   if (username) helloName.textContent = username;
   setBusy(false);
@@ -347,7 +412,7 @@ function showLobby(error = "") {
  * server runs DEBUG_WARP=1) joins any room id straight away so the old specs keep working.
  */
 function tryRejoinFromUrl() {
-  if (!invitedRoomId || !username) return;
+  if (!invitedRoomId || !username || busy) return;
   const roomId = invitedRoomId;
   if (isTestMode) {
     invitedRoomId = undefined;
@@ -362,8 +427,7 @@ function tryRejoinFromUrl() {
 }
 
 function joinOptions(roomName?: string): JoinOptions {
-  const { id: character, gender } = selectedCharacter;
-  return { username: username!, deviceId, character, gender, roomName };
+  return { username: username!, deviceId, roomName };
 }
 
 function describeError(err: unknown): string {
@@ -374,6 +438,7 @@ function describeError(err: unknown): string {
     case JoinError.ROOM_FULL:
     case JoinError.SHOP_UNAVAILABLE:
     case JoinError.NOT_INVITED:
+    case JoinError.CHARACTER_REQUIRED:
       return e.message ?? "Không vào được phòng.";
     case ErrorCode.MATCHMAKE_INVALID_ROOM_ID:
       return "Phòng này không còn nữa.";
@@ -388,7 +453,7 @@ function describeError(err: unknown): string {
 let customCatalogLoaded: Promise<void> | undefined;
 
 async function enter(action: () => Promise<Room<BobaShopState>>) {
-  if (busy) return;
+  if (busy || !username) return;
   setBusy(true);
   lobbyError.textContent = "";
   try {
@@ -399,11 +464,16 @@ async function enter(action: () => Promise<Room<BobaShopState>>) {
   } catch (err) {
     console.error(err);
     lobbyError.textContent = describeError(err);
-    if ((err as { code?: number })?.code === JoinError.NAME_TAKEN) {
+    const code = (err as { code?: number })?.code;
+    if (code === JoinError.CHARACTER_REQUIRED) {
+      const name = username;
+      resetName();
+      void requestProfile(name);
+      return;
+    }
+    if (code === JoinError.NAME_TAKEN) {
       // Pick another name.
-      usernameInput.value = username ?? "";
-      username = undefined;
-      showLobby(lobbyError.textContent);
+      resetName(lobbyError.textContent);
       return;
     }
     setUrl();
@@ -419,22 +489,14 @@ createForm.addEventListener("submit", (e) => {
 
 // ---------------------------------------------------------------- Character (gender) picker
 
-const CHARACTER_KEY = "boba.character";
-const LEGACY_GENDER_KEY = "boba.gender"; // before characters existed, only the gender was saved
 const genderTabs = [...document.querySelectorAll<HTMLButtonElement>(".gender-tab")];
 const charPicker = $<HTMLElement>("char-picker");
 const charPreview = $<HTMLElement>("char-preview-big");
 const charName = $<HTMLElement>("char-name");
 
-// Remember the last pick; first-time players start with the first female character.
-let selectedCharacter: CharacterDef = (() => {
-  const saved = getCharacter(localStorage.getItem(CHARACTER_KEY));
-  if (saved) return saved;
-  const legacy = localStorage.getItem(LEGACY_GENDER_KEY);
-  return defaultCharacterOf(isGender(legacy) ? legacy : "female");
-})();
+let selectedCharacter = defaultCharacterOf("female");
 /** Last character picked per gender, so switching tabs back and forth keeps the choice. */
-const lastPerGender = new Map<Gender, CharacterDef>([[selectedCharacter.gender, selectedCharacter]]);
+const lastPerGender = new Map<Gender, CharacterDef>();
 
 /** Point a .char-sprite element at a character's sheet (CSS reads the frame layout from these vars). */
 function applySprite(el: HTMLElement, c: CharacterDef) {
@@ -499,9 +561,9 @@ function renderCharacterPicker(animate = false) {
 }
 
 function selectCharacter(c: CharacterDef, focus = false) {
+  if (!pickerName || confirmBtn.disabled) return;
   selectedCharacter = c;
   lastPerGender.set(c.gender, c);
-  localStorage.setItem(CHARACTER_KEY, c.id);
   lobbyError.textContent = "";
   renderCharacterPicker(true);
   if (focus) charPicker.querySelector<HTMLButtonElement>(".char-option.selected")?.focus();
@@ -521,8 +583,6 @@ for (const tab of genderTabs) {
     next.focus();
   });
 }
-renderCharacterPicker();
-usernameInput.value = username ?? "";
 
 // ---------------------------------------------------------------- Game
 
@@ -751,6 +811,7 @@ const joinRequestPopup = new JoinRequestPopup(joinRequestPopupRoot, (target, acc
 
 /** The invited player agreed: leave whatever room they're in, then join with the one-time token. */
 function acceptInvite(payload: InvitePayload) {
+  if (!username) return;
   const old = currentRoom;
   if (old) {
     stopGame();
@@ -769,6 +830,7 @@ async function syncPresence() {
   clearTimeout(presenceRetry);
   const nameKey = username ? usernameKey(username) : undefined;
   if (!nameKey) {
+    invitePopup.hide();
     presenceKey = undefined;
     const old = presenceRoom;
     presenceRoom = undefined;
@@ -791,6 +853,7 @@ async function syncPresence() {
       invitePanel?.update(players);
     });
     room.onMessage(ServerEvents.Invite, (payload: InvitePayload) => {
+      if (room !== presenceRoom) return;
       // auto = the host accepted our own join request: join straight away, no popup.
       if (payload.auto) acceptInvite(payload);
       else invitePopup.show(payload);
@@ -886,3 +949,8 @@ initForceLandscape();
 
 
 showLobby();
+const rememberedName = normalizeUsername(localStorage.getItem(USERNAME_KEY));
+if (rememberedName) {
+  usernameInput.value = rememberedName;
+  void requestProfile(rememberedName);
+}

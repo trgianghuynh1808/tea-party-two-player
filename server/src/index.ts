@@ -6,6 +6,11 @@ import { Encoder } from "@colyseus/schema";
 import { defineRoom, defineServer, matchMaker } from "colyseus";
 import {
   MAX_PLAYERS,
+  PLAYER_CHARACTER_PATH,
+  getCharacter,
+  normalizeUsername,
+  usernameKey,
+  type PlayerCharacterResponse,
   PRESENCE_ROOM_NAME,
   ROOMS_PATH,
   ROOM_NAME,
@@ -17,7 +22,7 @@ import { BobaShopRoom } from "./rooms/BobaShopRoom.js";
 import { PresenceRoom } from "./rooms/PresenceRoom.js";
 import { registerAdminRoutes } from "./admin.js";
 import { loadCustomCatalog, registerCustomDecorRoutes } from "./customDecor.js";
-import { storageName } from "./persistence/ShopStore.js";
+import { confirmUserCharacter, loadUser, storageName } from "./persistence/ShopStore.js";
 
 // Room state outgrew the 8 KB default encode buffer (caused "buffer overflow" lag).
 Encoder.BUFFER_SIZE = 64 * 1024;
@@ -65,6 +70,33 @@ const server = defineServer({
         now,
       };
       res.set("Access-Control-Allow-Origin", "*").set("Cache-Control", "no-store").json(body);
+    });
+    app.use(PLAYER_CHARACTER_PATH, (_req, res, next) => {
+      res.set({ "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type", "Cache-Control": "no-store" });
+      next();
+    });
+    app.options(PLAYER_CHARACTER_PATH, (_req, res) => res.sendStatus(204));
+    app.get(PLAYER_CHARACTER_PATH, async (req, res) => {
+      const name = normalizeUsername(req.query.username);
+      if (!name) return res.sendStatus(400);
+      try {
+        const user = await loadUser(usernameKey(name));
+        res.json({ characterId: user?.characterId ?? null } satisfies PlayerCharacterResponse);
+      } catch {
+        res.sendStatus(503);
+      }
+    });
+    app.post(PLAYER_CHARACTER_PATH, express.json(), async (req, res) => {
+      const name = normalizeUsername(req.body?.username);
+      const character = getCharacter(req.body?.characterId);
+      if (!name || !character) return res.sendStatus(400);
+      try {
+        const characterId = await confirmUserCharacter(name, usernameKey(name), character.id);
+        res.json({ characterId } satisfies PlayerCharacterResponse);
+      } catch {
+        res.sendStatus(503);
+      }
     });
     registerAdminRoutes(app);
     // Public custom-furniture catalog + artwork PNGs (fetched by the client on page load).

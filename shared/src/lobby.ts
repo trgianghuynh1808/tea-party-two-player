@@ -18,6 +18,10 @@ export const RECONNECT_GRACE_SECONDS = 120;
 
 /** HTTP endpoint for the lobby: rooms currently open. */
 export const ROOMS_PATH = "/rooms";
+export const PLAYER_CHARACTER_PATH = "/player-character";
+export interface PlayerCharacterResponse {
+  characterId: string | null;
+}
 
 export interface RoomPlayerInfo {
   name: string;
@@ -52,8 +56,6 @@ export interface JoinOptions {
   username: string;
   /** Random id remembered by the browser: the same name from the same browser may replace a stale tab. */
   deviceId: string;
-  character?: string;
-  gender?: string;
   /** create() only. */
   roomName?: string;
   /**
@@ -71,6 +73,7 @@ export const JoinError = {
   SHOP_UNAVAILABLE: 4214,
   /** Joining a private room without a valid invite token. */
   NOT_INVITED: 4215,
+  CHARACTER_REQUIRED: 4216,
 } as const;
 
 /** Who is online right now (broadcast by the presence room, see ServerEvents.Online). */

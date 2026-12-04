@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { DECOR_GRID, DECORATION_CATALOG, DECOR_ROOMS, SHOP_ENTRY_SPAWN, canPlaceDecoration, getDecorationDef } from "@boba/shared";
-import { joinAsHost, shopFile, userFile } from "./helpers";
+import { joinAsHost, shopFile, submitPlayerName, userFile } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
 
 /**
@@ -87,8 +87,7 @@ function decorSpot(
 /** A guest joins the host's room through its id (the e2e server has DEBUG_WARP=1). */
 async function joinAsGuest(page: Page, roomId: string, username: string): Promise<void> {
   await page.goto(`/?test=1&room=${encodeURIComponent(roomId)}`);
-  await page.locator("#username-input").fill(username);
-  await page.locator("#name-form button[type=submit]").click();
+  await submitPlayerName(page, username);
   await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
 }
 
