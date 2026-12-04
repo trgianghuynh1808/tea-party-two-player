@@ -13,7 +13,7 @@ import {
   tileKey,
   usernameKey,
 } from "@boba/shared";
-import { joinAsHost } from "./helpers";
+import { joinAsHost, submitPlayerName } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
 
 /**
@@ -151,8 +151,7 @@ test("T2: host and guest move_tile with facing, sell_tile refunds 50%, occupied 
     const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
     expect(roomId).toBeTruthy();
     await guest.goto(`/?test=1&room=${encodeURIComponent(roomId)}`);
-    await guest.locator("#username-input").fill(guestName);
-    await guest.locator("#name-form button[type=submit]").click();
+    await submitPlayerName(guest, guestName);
     await guest.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
 
     // Wallets start at $0: give the host money through the admin API (mirrors live into the room).

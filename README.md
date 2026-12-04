@@ -16,7 +16,7 @@ npm run dev   # server: ws://localhost:2567, client: http://localhost:5173
 Open http://localhost:5173:
 
 1. Pick a username (no password; remembered by the browser).
-   In the lobby, choose your character under **Nữ** or **Nam**. **Cô bé dơi** (Nữ) and **Cậu bé pha thuốc** (Nam) are player-only looks.
+   A name with no character yet first shows a one-time picker under **Nữ** or **Nam** (preview, then confirm; the choice is permanent and saved on the server per username, so the same name gets the same character on any browser or room). Names that already have one go straight to the lobby. **Cô bé dơi** (Nữ) and **Cậu bé pha thuốc** (Nam) are player-only looks.
 2. Press **Tạo phòng** to open your own room. The lobby also lists other open rooms (title, who's inside,
    players/2). Press **Xin vào** on someone else's room to ask its host to let you in; the host sees a
    **Đồng ý / Từ chối** popup. Accepting lets you in straight away; declining shows the reason in the lobby

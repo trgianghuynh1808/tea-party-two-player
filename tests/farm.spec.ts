@@ -20,7 +20,7 @@ import {
   getCharacter,
   type FarmToolAction,
 } from "@boba/shared";
-import { joinAsHost, shopFile, writeShopSave } from "./helpers";
+import { joinAsHost, shopFile, submitPlayerName, writeShopSave } from "./helpers";
 
 /**
  * Vegetable garden e2e (task .agents/tasks/2026-11-29-task-57-...):
@@ -217,8 +217,7 @@ const exitFarm = async (page: Page): Promise<void> => {
 /** Open a room as host on one page, then join that room as a named guest on another page. */
 const joinAsGuest = async (page: Page, roomId: string, username: string): Promise<void> => {
   await page.goto(`/?test=1&room=${encodeURIComponent(roomId)}`);
-  await page.locator("#username-input").fill(username);
-  await page.locator("#name-form button[type=submit]").click();
+  await submitPlayerName(page, username);
   await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
 };
 

@@ -17,16 +17,13 @@
       <form id="name-form" class="name-form" novalidate>
         <label for="username-input">Tên của bạn</label>
         <input id="username-input" type="text" autocomplete="nickname" spellcheck="false" placeholder="vd: Giang" />
-        <button class="btn primary" type="submit">Tiếp tục</button>
+        <button id="lookup-name-btn" class="btn primary" type="submit">Tiếp tục</button>
         <p class="hint">Lỡ thoát ra giữa chừng? Vào lại bằng đúng tên này để chơi tiếp.</p>
       </form>
 
-      <!-- Step 2: character + rooms -->
-      <div id="lobby-main" hidden>
-        <p class="hello">
-          Xin chào, <strong id="hello-name"></strong>
-          <button id="change-name-btn" class="link-btn" type="button">Đổi tên</button>
-        </p>
+      <section id="character-step" hidden>
+        <h2>Chọn nhân vật cho <span id="character-username"></span></h2>
+        <p>Sau khi xác nhận, nhân vật sẽ gắn với tên này và không thể đổi.</p>
 
         <div class="char-stage" aria-hidden="true">
           <span id="char-preview-big" class="char-sprite spin"></span>
@@ -40,7 +37,17 @@
         </div>
         <!-- Characters of the selected gender (filled by main.ts) -->
         <div id="char-picker" class="char-picker" role="radiogroup" aria-label="Chọn nhân vật"></div>
+        <div class="character-actions">
+          <button id="character-back-btn" type="button" class="link-btn">Quay lại</button>
+          <button id="confirm-character-btn" type="button" class="btn primary">Xác nhận nhân vật</button>
+        </div>
+      </section>
 
+      <div id="lobby-main" hidden>
+        <p class="hello">
+          Xin chào, <strong id="hello-name"></strong>
+          <button id="change-name-btn" class="link-btn" type="button">Đổi tên</button>
+        </p>
         <h2 class="rooms-title">Phòng đang mở</h2>
         <p id="lobby-status" class="lobby-status" aria-live="polite">Đang tải danh sách phòng…</p>
         <ul id="room-list" class="room-list"></ul>

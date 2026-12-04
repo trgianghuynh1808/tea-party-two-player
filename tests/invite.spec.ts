@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { joinAsHost } from "./helpers";
+import { joinAsHost, submitPlayerName } from "./helpers";
 
 /**
  * Invite flow e2e (task .agents/tasks/2026-11-28-task-39-...):
@@ -29,8 +29,7 @@ const hasGame = (page: Page) => page.evaluate(() => !!(window as { __GAME__?: un
 /** Open the client in test mode, enter a name and stay in the lobby (no room created or joined). */
 async function stayInLobby(page: Page, name: string): Promise<void> {
   await page.goto("/?test=1");
-  await page.locator("#username-input").fill(name);
-  await page.locator("#name-form button[type=submit]").click();
+  await submitPlayerName(page, name);
   await expect(page.locator("#lobby-main")).toBeVisible();
 }
 

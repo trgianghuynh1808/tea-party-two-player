@@ -340,6 +340,13 @@ h1 {
 }
 
 /* Step 1: username */
+.character-actions {
+  display: flex;
+  justify-content: center;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
 .name-form {
   display: flex;
   flex-direction: column;

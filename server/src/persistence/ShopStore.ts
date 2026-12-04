@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { getCharacter } from "@boba/shared";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -141,6 +142,7 @@ export interface UserRecord {
   key: string;
   /** Link to the user's shop (money + furniture) in the shops collection. */
   shopId: string;
+  characterId?: string;
   createdAt: string;
   lastSeenAt: string;
 }
@@ -154,6 +156,7 @@ export async function loadUser(usernameKey: string): Promise<UserRecord | undefi
   if (raw === undefined) return undefined;
   const data = JSON.parse(raw) as Partial<UserRecord>;
   if (data.key !== usernameKey || !isValidShopId(data.shopId)) throw new Error(`Corrupt user record for ${usernameKey}`);
+  if (data.characterId !== undefined && !getCharacter(data.characterId)) throw new Error("Unknown saved character");
   return data as UserRecord;
 }
 
@@ -248,13 +251,36 @@ export async function listUsers(): Promise<UserRecord[]> {
  * New users get the shop id derived from their name, which is also where shops were saved before user
  * records existed, so those saves stay linked.
  */
-export async function upsertUser(name: string, usernameKey: string, seen = true): Promise<UserRecord> {
+export function upsertUser(name: string, usernameKey: string, seen = true): Promise<UserRecord> {
+  return updateUser(name, usernameKey, seen);
+}
+
+export async function confirmUserCharacter(name: string, key: string, characterId: string): Promise<string> {
+  if (!getCharacter(characterId)) throw new Error("Unknown character");
+  const user = await updateUser(name, key, false, characterId);
+  return user.characterId!;
+}
+
+const userUpdates = new Map<string, Promise<UserRecord>>();
+async function updateUser(name: string, key: string, seen: boolean, characterId?: string): Promise<UserRecord> {
+  const previous = userUpdates.get(key);
+  const next = (previous ?? Promise.resolve()).catch(() => {}).then(() => writeUserUpdate(name, key, seen, characterId));
+  userUpdates.set(key, next);
+  try {
+    return await next;
+  } finally {
+    if (userUpdates.get(key) === next) userUpdates.delete(key);
+  }
+}
+
+async function writeUserUpdate(name: string, usernameKey: string, seen: boolean, characterId?: string): Promise<UserRecord> {
   const now = new Date().toISOString();
   const existing = await loadUser(usernameKey);
-  if (existing && !seen) return existing;
+  if (existing && !seen && (!characterId || existing.characterId)) return existing;
   const user: UserRecord = existing
-    ? { ...existing, name, lastSeenAt: now }
+    ? { ...existing, ...(seen ? { name, lastSeenAt: now } : {}) }
     : { version: 1, name, key: usernameKey, shopId: userIdOf(usernameKey), createdAt: now, lastSeenAt: now };
+  if (characterId) user.characterId ??= characterId;
   await saveUser(user);
   if (!existing) console.log(`[ShopStore] new user ${name} -> shop ${user.shopId}`);
   return user;
