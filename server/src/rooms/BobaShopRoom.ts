@@ -262,6 +262,12 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   maxClients = MAX_PLAYERS + 1;
   state = new BobaShopState();
 
+  /**
+   * Real (fractional) seconds left in the shift / fishing session. The schema only mirrors them
+   * rounded up to whole seconds, so the clock does not produce a state patch on every tick.
+   */
+  private shiftClock = 0;
+  private fishClock = 0;
   /** sessionId -> username key of the player on that session. */
   private sessionNames = new Map<string, string>();
   /** Dropped sessions waiting to reconnect (rejecting one ends its wait). */
@@ -911,8 +917,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
     if (this.state.phase === GamePhase.Playing) {
       this.updateOrders(dt);
-      this.state.shiftTimeLeft = Math.max(0, this.state.shiftTimeLeft - dt);
-      if (this.state.shiftTimeLeft <= 0) this.endShift();
+      this.shiftClock = Math.max(0, this.shiftClock - dt);
+      this.state.shiftTimeLeft = Math.ceil(this.shiftClock);
+      if (this.shiftClock <= 0) this.endShift();
     }
 
     this.updateStaff(dt);
@@ -1051,13 +1058,15 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.state.missedCount = 0;
     this.state.combo = 0;
     this.state.bestCombo = 0;
-    this.state.shiftTimeLeft = shiftDuration(venue);
+    this.shiftClock = shiftDuration(venue);
+    this.state.shiftTimeLeft = Math.ceil(this.shiftClock);
     this.orderSpawnTimer = FIRST_ORDER_DELAY_SECONDS;
     this.state.phase = GamePhase.Playing;
   }
 
   private endShift() {
     this.state.phase = GamePhase.Ended;
+    this.shiftClock = 0;
     this.state.shiftTimeLeft = 0;
     // Customers still waiting at closing time are not counted as missed.
     this.state.orders.clear();
@@ -1162,7 +1171,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
   /** Fraction of the current shift already played (0..1). */
   private shiftProgress() {
-    return 1 - this.state.shiftTimeLeft / shiftDuration(this.state.venue);
+    return 1 - this.shiftClock / shiftDuration(this.state.venue);
   }
 
   private updateOrders(dt: number) {
@@ -1292,13 +1301,14 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
   /**
    * Run the fishing session while fishPhase === "fishing": the clock, the fish and every player's
-   * hook / reel. Stops (and shows the summary) once fishTimeLeft hits zero.
+   * hook / reel. Stops (and shows the summary) once fishClock hits zero.
    */
   private updateFishing(dt: number) {
     if (this.state.fishPhase !== "fishing") return;
 
-    this.state.fishTimeLeft = Math.max(0, this.state.fishTimeLeft - dt);
-    if (this.state.fishTimeLeft <= 0) return this.endFishing();
+    this.fishClock = Math.max(0, this.fishClock - dt);
+    this.state.fishTimeLeft = Math.ceil(this.fishClock);
+    if (this.fishClock <= 0) return this.endFishing();
 
     // Fish swim back and forth in their lanes; hooked ones wait at the hook.
     this.fishSyncTimer += dt;
@@ -1336,6 +1346,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   /** Session over: summary on screen (fishPhase "ended"), everyone's hook in, pond emptied. */
   private endFishing() {
     this.state.fishPhase = "ended";
+    this.fishClock = 0;
     this.state.fishTimeLeft = 0;
     // Credit each participant who is still in the room: one session turn each, EXP only if they
     // landed at least one fish (blank-handed participants get no EXP). Watchers and players who
@@ -1698,7 +1709,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.state.fish.clear();
     this.fishSim.clear();
     const seconds = fishDuration();
-    this.state.fishTimeLeft = seconds;
+    this.fishClock = seconds;
+    this.state.fishTimeLeft = Math.ceil(this.fishClock);
     for (let i = 0; i < FISH_COUNT; i++) this.spawnFish();
     this.mermaidLeft = 0;
     this.scheduleMermaid();

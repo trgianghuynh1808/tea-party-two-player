@@ -1399,3 +1399,92 @@ test("T114 T2: the merman has both sprites and a VIP guide row, is not random, a
   expect(after.fishSize).toBe(FISH_COUNT + 1);
   expect(after.fish.filter((f) => getFish(f.species)?.vip).map((f) => f.species)).toEqual([MERMAN_ID]);
 });
+
+// ------------------------------------------------- T127: smooth reel bar, fewer clock patches
+
+test("T127 T1: the reel marker moves every frame, not 10 times a second", async ({ page }) => {
+  test.setTimeout(90_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+  await joinAsHost(page, uniqueUser());
+  await enterPond(page);
+  await send(page, "start_fishing");
+  await expect.poll(async () => (await snap(page)).fishPhase).toBe("fishing");
+  await send(page, "debug_reel_mode", { real: true });
+
+  await castUntilBite(page);
+  await expect.poll(async () => (await snap(page)).me.hookState, { timeout: 10_000 }).toBe("reel");
+  await expect(page.locator("#fishing-reel")).toBeVisible();
+
+  const track = page.locator(".reel-track");
+  const marker = page.locator("#reel-marker");
+  const box = await track.boundingBox();
+  expect(box).not.toBeNull();
+  if (!box) return;
+  const centerX = box.x + box.width / 2;
+  const centerY = box.y + box.height / 2;
+
+  let pressed = false;
+  try {
+    await page.mouse.move(centerX, centerY);
+    await page.mouse.down();
+    pressed = true;
+
+    // Count the style changes of the marker over 700 ms while the pointer is held.
+    await page.evaluate(() => {
+      const w = window as unknown as { __markerChanges?: number; __markerObs?: MutationObserver };
+      const node = document.getElementById("reel-marker");
+      if (!node) throw new Error("#reel-marker missing");
+      w.__markerChanges = 0;
+      w.__markerObs?.disconnect();
+      w.__markerObs = new MutationObserver(() => {
+        w.__markerChanges = (w.__markerChanges ?? 0) + 1;
+      });
+      w.__markerObs.observe(node, { attributes: true, attributeFilter: ["style"] });
+    });
+    await page.waitForTimeout(700);
+    const changes = await page.evaluate(() => {
+      const w = window as unknown as { __markerChanges?: number; __markerObs?: MutationObserver };
+      w.__markerObs?.disconnect();
+      return w.__markerChanges ?? 0;
+    });
+    expect(changes).toBeGreaterThanOrEqual(12);
+    expect(pageErrors).toEqual([]);
+  } finally {
+    if (pressed) await page.mouse.up();
+  }
+});
+
+test("T127 T2: the quiet pond sends few state patches and the session clock is whole seconds", async ({ page }) => {
+  test.setTimeout(90_000);
+  await joinAsHost(page, uniqueUser());
+  await enterPond(page);
+  await send(page, "start_fishing");
+  await expect.poll(async () => (await snap(page)).fishPhase).toBe("fishing");
+
+  const first = await snap(page);
+  await page.waitForTimeout(1_500);
+  const second = await snap(page);
+  expect(Number.isInteger(first.fishTimeLeft)).toBe(true);
+  expect(Number.isInteger(second.fishTimeLeft)).toBe(true);
+  expect(second.fishTimeLeft).toBeLessThan(first.fishTimeLeft);
+
+  // Count the state patches the server sends in 3 s while nobody casts or moves.
+  await page.evaluate(() => {
+    const g = (window as unknown as { __GAME__: { room: { onStateChange: { (cb: () => void): unknown; remove(cb: () => void): void } } } }).__GAME__;
+    const w = window as unknown as { __patches?: number; __countPatch?: () => void };
+    w.__patches = 0;
+    w.__countPatch = () => {
+      w.__patches = (w.__patches ?? 0) + 1;
+    };
+    g.room.onStateChange(w.__countPatch);
+  });
+  await page.waitForTimeout(3_000);
+  const patches = await page.evaluate(() => {
+    const g = (window as unknown as { __GAME__: { room: { onStateChange: { remove(cb: () => void): void } } } }).__GAME__;
+    const w = window as unknown as { __patches?: number; __countPatch?: () => void };
+    if (w.__countPatch) g.room.onStateChange.remove(w.__countPatch);
+    return w.__patches ?? 0;
+  });
+  expect(patches).toBeLessThanOrEqual(50);
+});

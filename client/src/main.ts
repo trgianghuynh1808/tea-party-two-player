@@ -618,6 +618,8 @@ function startGame(room: Room<BobaShopState>) {
     },
     // Ask for the discrete GPU where there is one (laptops with two GPUs); no effect on the canvas size.
     render: { powerPreference: "high-performance" },
+    // Cap the game loop at 60 fps: on 120/144 Hz screens the game would otherwise run (and redraw) twice as often.
+    fps: { target: 60, limit: 60 },
   });
   patchPhaserForRotation(game);
   game.scene.add("ShopScene", ShopScene, true, data);

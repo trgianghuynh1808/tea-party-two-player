@@ -1825,7 +1825,6 @@ h1 {
   width: 0;
   height: 100%;
   background: #2a9d8f;
-  transition: width 0.1s linear;
 }
 
 /* The control bar: keep the pointer inside the moving safe zone. It is also a hold control
