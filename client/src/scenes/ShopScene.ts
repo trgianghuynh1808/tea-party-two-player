@@ -1404,7 +1404,7 @@ export class ShopScene extends Phaser.Scene {
         ? venue?.id === "restaurant"
           ? "Đủ 2 người, cùng nấu ăn nào!"
           : "Đủ 2 người, cùng làm trà sữa nào!"
-        : "Chờ người chơi thứ 2... Bấm 🔗 Mời để gửi link vào thẳng phòng này",
+        : "",
     );
   }
 
