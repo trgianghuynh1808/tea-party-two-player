@@ -16,7 +16,9 @@ import {
   canPlaceDecoration,
   findInteractTarget,
   getDecorationDef,
+  planSit,
   propAnchor,
+  seatSpots,
   tileKey,
   type SeatSpot,
 } from "@boba/shared";
@@ -30,6 +32,8 @@ import { TEST_SERVER_URL } from "./ports";
  * - T2: only one player fits on a chair; the second is refused until the first stands up.
  * - T59 T1: shop and restaurant chairs accept sitting outside a shift, but not while one is running.
  * - T60 T1: a chair built in the yard can be sat on before and during a shift, and selling it frees the sitter.
+ * - T126 T1: two players soak in one bath tub, each in its own slot; leaving is independent.
+ * - T126 T2: seat capacity rules (tub has 2 slots, chair has 1) and the "full" wording for tubs.
  */
 
 type Venue = "shop" | "restaurant";
@@ -43,7 +47,15 @@ let userSeq = 0;
 const uniqueUser = () => `p1-${Date.now().toString(36)}-${userSeq++}`;
 
 type PlacedState = { id: string; kind: string; x: number; y: number; rotation: number };
-type PlayerState = { x: number; y: number; seatId: string; heldItem: string; direction: string; teleportSeq: number };
+type PlayerState = {
+  x: number;
+  y: number;
+  seatId: string;
+  seatSlot: number;
+  heldItem: string;
+  direction: string;
+  teleportSeq: number;
+};
 
 /** The part of `window.__GAME__` these tests use (full shape: client/src/testHook.ts). */
 type GameHook = {
@@ -65,7 +77,15 @@ const me = (page: Page) =>
     const g = (window as { __GAME__?: GameHook }).__GAME__;
     const p = g?.state.players.get(g.room.sessionId);
     return p
-      ? { x: p.x, y: p.y, seatId: p.seatId, heldItem: p.heldItem, direction: p.direction, teleportSeq: p.teleportSeq }
+      ? {
+          x: p.x,
+          y: p.y,
+          seatId: p.seatId,
+          seatSlot: p.seatSlot,
+          heldItem: p.heldItem,
+          direction: p.direction,
+          teleportSeq: p.teleportSeq,
+        }
       : null;
   });
 const roomPhase = (page: Page) =>
@@ -126,12 +146,12 @@ async function joinAsGuest(page: Page, roomId: string, username: string): Promis
   await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
 }
 
-/** Buy a chair at the first free spot in `venue` and return the placed decoration. */
-async function placeChair(page: Page, venue: Venue = "shop"): Promise<PlacedState> {
-  const spot = decorSpot("chair_pink", [], 0, undefined, undefined, venue);
-  await send(page, "buy_decoration", { kind: "chair_pink", x: spot.x, y: spot.y });
+/** Buy a seat of `kind` (default a pink chair) at the first free spot in `venue` and return the placed decoration. */
+async function placeChair(page: Page, venue: Venue = "shop", kind = "chair_pink"): Promise<PlacedState> {
+  const spot = decorSpot(kind, [], 0, undefined, undefined, venue);
+  await send(page, "buy_decoration", { kind, x: spot.x, y: spot.y });
   await expect.poll(async () => (await decorationsOf(page)).length).toBe(1);
-  const chair = (await decorationsOf(page)).find((d) => d.kind === "chair_pink");
+  const chair = (await decorationsOf(page)).find((d) => d.kind === kind);
   expect(chair).toBeDefined();
   return chair!;
 }
@@ -272,6 +292,26 @@ test("T2: only one player can sit on a chair; the second is refused until it is 
   }
 });
 
+test("T125 T2: a player sits on the new cream bed and stands up again", async ({ page, request }) => {
+  const name = uniqueUser();
+  try {
+    await joinAsHost(page, name);
+    await setMoney(request, name, 5000);
+    await send(page, "debug_warp", SHOP_ENTRY_SPAWN);
+    const bed = await placeChair(page, "shop", "cream_bed");
+
+    await warpNextToSeat(page, bed);
+    await send(page, "interact");
+    await expect.poll(async () => (await me(page))?.seatId).toBe(bed.id);
+
+    await send(page, "leave_seat");
+    await expect.poll(async () => (await me(page))?.seatId).toBe("");
+  } finally {
+    await rm(shopFile(name), { force: true });
+    await rm(userFile(name), { force: true });
+  }
+});
+
 test("T59 T1: shop and restaurant chairs only accept sitting outside a shift", async ({ browser, request }) => {
   for (const venue of ["shop", "restaurant"] as const) {
     const name = uniqueUser();
@@ -352,4 +392,81 @@ test("T60 T1: a yard chair can be sat on before and during a shift, and selling 
     await rm(shopFile(name), { force: true });
     await rm(userFile(name), { force: true });
   }
+});
+
+test("T126 T1: two players soak in one bath tub, each in its own slot, and leave independently", async ({
+  browser,
+  request,
+}) => {
+  const hostName = uniqueUser();
+  const guestName = uniqueUser();
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    await joinAsHost(host, hostName);
+    await setMoney(request, hostName, 5000);
+    const roomId = await host.evaluate(() => (window as { __GAME__?: GameHook }).__GAME__!.room.roomId);
+    expect(roomId).toBeTruthy();
+    await send(host, "debug_warp", SHOP_ENTRY_SPAWN);
+    const tub = await placeChair(host, "shop", "bath_tub_water");
+
+    await joinAsGuest(guest, roomId, guestName);
+    await expect.poll(() => playersSize(guest)).toBe(2);
+    await warpNextToSeat(host, tub);
+    await warpNextToSeat(guest, tub);
+
+    // The host takes the first slot.
+    await send(host, "interact");
+    await expect.poll(async () => (await me(host))?.seatId).toBe(tub.id);
+    expect((await me(host))?.seatSlot).toBe(0);
+
+    // The guest takes the second slot, away from the host.
+    await faceUp(guest);
+    await send(guest, "interact");
+    await expect.poll(async () => (await me(guest))?.seatId).toBe(tub.id);
+    expect((await me(guest))?.seatSlot).toBe(1);
+    const hostPos = (await me(host))!;
+    const guestPos = (await me(guest))!;
+    expect(Math.abs(hostPos.x - guestPos.x)).toBeGreaterThanOrEqual(30);
+
+    // The host leaves; the guest stays in the tub.
+    await send(host, "leave_seat");
+    await expect.poll(async () => (await me(host))?.seatId).toBe("");
+    await guest.waitForTimeout(300);
+    expect((await me(guest))?.seatId).toBe(tub.id);
+
+    // The guest leaves afterwards.
+    await send(guest, "leave_seat");
+    await expect.poll(async () => (await me(guest))?.seatId).toBe("");
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+    await rm(shopFile(hostName), { force: true });
+    await rm(userFile(hostName), { force: true });
+    await rm(shopFile(guestName), { force: true });
+    await rm(userFile(guestName), { force: true });
+  }
+});
+
+test("T126 T2: a bath tub has two slots, a chair has one, and a full tub is refused", () => {
+  const tub = seatSpots([{ id: "tub1", kind: "bath_tub_water", x: 300, y: 300, rotation: 0 }])[0]!;
+  const chair = seatSpots([{ id: "c1", kind: "chair_pink", x: 100, y: 300, rotation: 0 }])[0]!;
+
+  expect(tub.slots).toHaveLength(2);
+  expect(tub.slots[1]!.x - tub.slots[0]!.x).toBe(44);
+  expect(tub.slots[1]!.y).toBe(tub.slots[0]!.y);
+
+  expect(chair.slots).toHaveLength(1);
+  expect(chair.slots[0]).toEqual(chair.sit);
+
+  for (const kind of ["bath_tub_empty", "bath_tub_water"]) {
+    const def = getDecorationDef(kind);
+    expect(def?.role, kind).toBe("seat");
+    expect(def?.playerOnly, kind).toBe(true);
+  }
+
+  expect(planSit({ held: "", occupied: true, soak: true })).toEqual({ ok: false, reason: "Bồn tắm đủ người rồi" });
+  expect(planSit({ held: "", occupied: true })).toEqual({ ok: false, reason: "Ghế có người ngồi rồi" });
 });

@@ -1040,6 +1040,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       player.teleportSeq++;
       player.bedId = "";
       player.seatId = "";
+      player.seatSlot = 0;
       player.heldItem = EMPTY_HAND;
       player.shiftShare = 0;
       this.resetMoveBudget(sessionId);
@@ -1673,6 +1674,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (areaOf(player) !== "pond") {
       player.bedId = "";
       player.seatId = "";
+      player.seatSlot = 0;
       player.x = POND_ENTRY_SPAWN.x;
       player.y = POND_ENTRY_SPAWN.y;
       player.direction = "up";
@@ -1918,11 +1920,16 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
   // ---------------------------------------------------------------- Seats (chairs)
 
-  /** Sit down on `seat`: the player stays at its sit point until they stand up (clients draw them on the seat). */
-  private sitDown(sessionId: string, player: Player, seat: SeatSpot) {
+  /**
+   * Sit down on place `slot` of `seat`: the player stays at that point until they stand up (clients draw
+   * them on the seat). A plain chair has one place (slot 0), a bath tub two.
+   */
+  private sitDown(sessionId: string, player: Player, seat: SeatSpot, slot = 0) {
+    const at = seat.slots[slot] ?? seat.sit;
     player.seatId = seat.id;
-    player.x = seat.sit.x;
-    player.y = seat.sit.y;
+    player.seatSlot = slot;
+    player.x = at.x;
+    player.y = at.y;
     player.direction = "down";
     player.teleportSeq++;
     this.resetMoveBudget(sessionId);
@@ -1932,6 +1939,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private standUp(sessionId: string, player: Player) {
     const seat = this.findSeat(player.seatId);
     player.seatId = "";
+    player.seatSlot = 0;
     if (seat) {
       const p = seatExitPoint(seat, this.state.tiles);
       player.x = p.x;
@@ -1955,7 +1963,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       if (!player.seatId) return;
       const seat = this.findSeat(player.seatId);
       if (!seat) return this.standUp(sessionId, player);
-      if (seat.sit.x !== player.x || seat.sit.y !== player.y) this.sitDown(sessionId, player, seat);
+      const at = seat.slots[player.seatSlot] ?? seat.sit;
+      if (at.x !== player.x || at.y !== player.y) this.sitDown(sessionId, player, seat, player.seatSlot);
     });
   }
 
@@ -1972,6 +1981,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const spawn = outside ? at.door.insideSpawn : at.door.outsideSpawn;
     player.bedId = "";
     player.seatId = "";
+    player.seatSlot = 0;
     player.x = spawn.x;
     player.y = spawn.y;
     player.direction = outside ? "up" : "down";
@@ -2067,11 +2077,17 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       const customerSeated =
         this.seatCooldowns.has(seatId) || this.state.orders.some((o) => !!o.seats && o.seats.split(",").includes(seatId));
       if (customerSeated) return fail("Ghế đang có khách");
-      let occupied = false;
-      this.state.players.forEach((p) => (occupied ||= p.seatId === seatId));
-      const plan = planSit({ held: player.heldItem, occupied });
+      // First free place: the lowest slot nobody else uses (a bath tub has two, a chair one).
+      const places = target.seat.slots.length;
+      const used = new Set<number>();
+      this.state.players.forEach((p, id) => {
+        if (id !== client.sessionId && p.seatId === seatId) used.add(p.seatSlot);
+      });
+      let slot = 0;
+      while (slot < places && used.has(slot)) slot++;
+      const plan = planSit({ held: player.heldItem, occupied: slot >= places, soak: places >= 2 });
       if (!plan.ok) return fail(plan.reason);
-      this.sitDown(client.sessionId, player, target.seat);
+      this.sitDown(client.sessionId, player, target.seat, slot);
       return;
     }
 

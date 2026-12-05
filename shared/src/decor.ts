@@ -46,6 +46,15 @@ export interface DecorationDef {
    * (a seat is only used when a table stands next to it, see seatTableMap in seating.ts); players lie down in beds.
    */
   role?: "seat" | "table" | "bed";
+  /** Seat only players use: customers never pick it (seatTableMap skips it). */
+  playerOnly?: boolean;
+  /**
+   * Seats that hold several people (bath tub): one sitting point per person, as an offset from the
+   * usual `sit` point. Slot 0 is the first free place. No `seatSlots` = a single place at `sit`.
+   */
+  seatSlots?: { dx: number; dy: number }[];
+  /** Seats: share of the sitter's body drawn from the top (default 0.7); the tub shows only head and shoulders. */
+  sitVisibleShare?: number;
   /** Beds: where the sleeper's head goes, as a fraction of the artwork (0..1 from its top-left, as drawn). */
   pillow?: { x: number; y: number };
   /** Beds with per-facing artwork: the pillow point of each view instead of the single `pillow`. */
@@ -83,6 +92,9 @@ export function footprintOf(def: DecorationDef, rotation = 0): { width: number; 
     ? { width: def.height, height: def.width }
     : { width: def.width, height: def.height };
 }
+
+/** Two soaking places side by side in a bath tub (94 wide): 44 px apart. */
+const TUB_SLOTS: { dx: number; dy: number }[] = [{ dx: -22, dy: 0 }, { dx: 22, dy: 0 }];
 
 const decor = (
   kind: string,
@@ -209,6 +221,7 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     // Hanging plants (plants-sheet-1.png): hang on the wall.
     wallArt("hanging_fern", "Dương xỉ treo", 70, "hanging_fern", 71, 92, 0x2a9d8f),
     wallArt("hanging_pothos", "Trầu bà treo", 65, "hanging_pothos", 44, 96, 0x2a9d8f),
+    decor("plant_snake_grey", "Lưỡi hổ chậu xám", 70, "furniture/plant_snake_grey", 20, 16, 48, 0x4a8a3a), // T125, cut_cream_set.py
   ]),
   ...inCategory("seating", [
     {
@@ -238,6 +251,9 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     decor("table_gingham", "Bàn khăn caro", 90, "furniture/table_gingham", 44, 26, 62),
     { ...decor("chair_farm", "Ghế gỗ nông trại", 40, "furniture/chair_farm", 22, 20, 46), role: "seat" },
     { ...decor("bench_farm", "Ghế băng gỗ", 50, "furniture/bench_farm", 40, 20, 30), role: "seat" },
+    // Cream + pale-blue set (T125), cut by client/assets-src/tools/cut_cream_set.py.
+    table(decor("cream_dining_table", "Bàn ăn gỗ sáng", 100, "furniture/cream_dining_table", 58, 30, 56, 0xd9b98a)),
+    { ...decor("cream_chair", "Ghế gỗ lưng thang", 40, "furniture/cream_chair", 26, 20, 54, 0xd9b98a), role: "seat" },
   ]),
   ...inCategory("living", [
     // Living room set: cabinet_glass cut from the req-1 living room scene by
@@ -254,6 +270,11 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     { ...decor("sofa_cow", "Sofa da bò", 200, "furniture/sofa_cow", 84, 28, 60), role: "seat" },
     { ...decor("armchair_cow", "Ghế bành da bò", 90, "furniture/armchair_cow", 40, 28, 56), role: "seat" },
     decor("hutch_farm", "Tủ trưng bày gỗ", 130, "furniture/hutch_farm", 48, 24, 80),
+    // Cream + pale-blue set (T125), cut by client/assets-src/tools/cut_cream_set.py.
+    { ...decor("cream_sofa", "Sofa kem gối xanh", 170, "furniture/cream_sofa", 86, 28, 49, 0xe8dcc4), role: "seat" },
+    { ...decor("cream_armchair", "Ghế bành kem", 90, "furniture/cream_armchair", 44, 26, 49, 0xe8dcc4), role: "seat" },
+    decor("cream_coffee_table", "Bàn trà gỗ", 80, "furniture/cream_coffee_table", 42, 24, 34, 0xd9b98a),
+    decor("cream_coat_rack", "Cây treo mũ", 60, "furniture/cream_coat_rack", 22, 14, 69, 0xe8dcc4),
   ]),
   ...inCategory("bedroom", [
     // Cut from client/assets-src/sheets/bedroom-original.png by client/assets-src/tools/cut_bedroom.py.
@@ -289,6 +310,13 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     decor("wardrobe_farm", "Tủ quần áo gỗ", 140, "furniture/wardrobe_farm", 54, 24, 86),
     decor("dresser_farm", "Tủ ngăn kéo gỗ", 120, "furniture/dresser_farm", 54, 26, 74),
     bed(decor("bed_gingham", "Giường caro đỏ", 150, "furniture/bed_gingham", 44, 56, 88, 0xb4202a), 0.5, 0.3),
+    // Cream + pale-blue set (T125), cut by client/assets-src/tools/cut_cream_set.py.
+    // The bed is a seat (players sit on it like a chair) that customers never pick (playerOnly).
+    { ...decor("cream_bed", "Giường đơn chăn xanh", 140, "furniture/cream_bed", 40, 52, 81, 0x8fb8c9), role: "seat", playerOnly: true },
+    decor("cream_wardrobe", "Tủ quần áo kem", 130, "furniture/cream_wardrobe", 34, 22, 64, 0xe8dcc4),
+    decor("cream_bookshelf", "Kệ sách kem", 110, "furniture/cream_bookshelf", 36, 20, 47, 0xe8dcc4),
+    decor("cream_dresser", "Tủ ngăn kéo kem", 110, "furniture/cream_dresser", 36, 22, 48, 0xe8dcc4),
+    decor("cream_nightstand", "Tủ đầu giường kem", 70, "furniture/cream_nightstand", 26, 20, 35, 0xe8dcc4),
   ]),
   ...inCategory("lighting", [
     decor("lamp", "Lồng đèn đỏ", 75, "red_lantern_lit", 30, 26, 56, 0xf4a261),
@@ -314,6 +342,7 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     rug("rug_tiger", "Thảm hổ con", 160, "rug_tiger", 0xe8b04a, 146, 66),
     rug("rug_teal", "Thảm ngọc ô trám", 90, "rug_teal", 0x5ec4c4, 118, 62),
     rug("rug_green", "Thảm xanh rêu tua rua", 120, "rug_green", 0x24705a, 138, 61),
+    rug("rug_grey_stripe", "Thảm sọc xám", 90, "furniture/rug_grey_stripe", 0xc9ccd0, 120, 60), // T125, cut_cream_set.py
   ]),
   ...inCategory("art", [
     // Hangs on the back wall.
@@ -336,6 +365,9 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     wallArt("window_wood", "Cửa sổ khung gỗ", 60, "window_wood", 50, 50, 0x5c2e22),
     wallArt("window_curtain_green", "Cửa sổ rèm xanh lá", 70, "window_curtain_green", 61, 56, 0x2bbf8a),
     wallArt("window_curtain_teal", "Cửa sổ lớn rèm xanh", 110, "window_curtain_teal", 112, 56, 0x2f5f55),
+    // Cream + pale-blue set (T125), cut by client/assets-src/tools/cut_cream_set.py.
+    wallArt("art_sailboat", "Tranh thuyền buồm", 70, "furniture/art_sailboat", 65, 50),
+    wallArt("photo_frame_sky", "Khung ảnh nhỏ", 25, "furniture/photo_frame_sky", 31, 35),
   ]),
   ...inCategory("appliances", [
     // Air conditioner: air-conditioner-original.png, cut out with cutout_white.py.
@@ -354,8 +386,8 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     wallArt("bath_towel_hook", "Khăn treo móc", 35, "bathroom/towel_hook", 38, 34, 0xb7543f),
     wallArt("bath_towel_shelf_wood", "Kệ khăn & chai", 65, "bathroom/towel_shelf_wood", 64, 50, 0xcb6e28),
     wallArt("bath_water_heater", "Bình nước nóng", 110, "bathroom/water_heater", 38, 68, 0xe5e2dd),
-    decor("bath_tub_empty", "Bồn tắm", 120, "bathroom/tub_empty", 94, 30, 48, 0xf2f2f2),
-    decor("bath_tub_water", "Bồn tắm đầy nước", 130, "bathroom/tub_water", 94, 30, 48, 0x4a90e2),
+    { ...decor("bath_tub_empty", "Bồn tắm", 120, "bathroom/tub_empty", 94, 30, 48, 0xf2f2f2), role: "seat", playerOnly: true, seatSlots: TUB_SLOTS, sitVisibleShare: 0.45 },
+    { ...decor("bath_tub_water", "Bồn tắm đầy nước", 130, "bathroom/tub_water", 94, 30, 48, 0x4a90e2), role: "seat", playerOnly: true, seatSlots: TUB_SLOTS, sitVisibleShare: 0.45 },
     decor("bath_sink_empty", "Bồn rửa mặt", 70, "bathroom/sink_empty", 44, 16, 32, 0xf2f2f2),
     decor("bath_sink_water", "Bồn rửa có nước", 80, "bathroom/sink_water", 44, 16, 32, 0x4a90e2),
     decor("bath_toilet_top", "Bồn cầu (nhìn từ trên)", 75, "bathroom/toilet_top", 28, 24, 66, 0xf2f2f2),

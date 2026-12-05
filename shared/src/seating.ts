@@ -48,6 +48,7 @@ export function seatTableMap(decorations: Iterable<PlacedDecoration>): Map<strin
   const seats: { id: string; box: Box }[] = [];
   const tables: { id: string; box: Box }[] = [];
   for (const d of decorations) {
+    if (getDecorationDef(d.kind)?.playerOnly) continue;
     const role = roleOf(d.kind);
     const box = (role === "seat" || role === "table") && footprintBox(d);
     if (!box) continue;
