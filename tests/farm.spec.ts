@@ -82,6 +82,11 @@ type Snap = {
     pests: Record<string, number>;
     workers: WorkerSnap[];
     birdLevel: number;
+    birdNextAt: number;
+    birdPlotId: number;
+    birdDepartAt: number;
+    birdWorkAt: number;
+    birdReturnAt: number;
     processedAt: number;
   };
 };
@@ -124,6 +129,11 @@ const snap = (page: Page): Promise<Snap> =>
               pests: CountMap;
               workers: { forEach(cb: (worker: W) => void): void };
               birdLevel: number;
+              birdNextAt: number;
+              birdPlotId: number;
+              birdDepartAt: number;
+              birdWorkAt: number;
+              birdReturnAt: number;
               processedAt: number;
             };
           };
@@ -173,6 +183,11 @@ const snap = (page: Page): Promise<Snap> =>
         pests: counts(g.state.farm.pests),
         workers,
         birdLevel: g.state.farm.birdLevel,
+        birdNextAt: g.state.farm.birdNextAt,
+        birdPlotId: g.state.farm.birdPlotId,
+        birdDepartAt: g.state.farm.birdDepartAt,
+        birdWorkAt: g.state.farm.birdWorkAt,
+        birdReturnAt: g.state.farm.birdReturnAt,
         processedAt: g.state.farm.processedAt,
       },
     };
@@ -1887,6 +1902,294 @@ test("T89 T1: far lower plot uses both slow grass-lane legs and returns on the s
       };
     }, { timeout: 10_000, intervals: [25, 50] })
     .toEqual({ plotId: -1, nextActAt: trip!.returnAt + 2_000 });
+});
+
+// --------------------------------------------------------- T93: synced fire-bird trips
+
+type BirdTripSample = {
+  at: number;
+  bird: { x: number; y: number; frame: number; textureKey: string } | null;
+  pest: boolean;
+  stored: number;
+};
+
+const sampleBirdTrip = (page: Page, returnAt: number, waitForHidden = false) => page.evaluate(
+  async ({ species, returnAt, waitForHidden }) => {
+    const game = window.__GAME__!;
+    const farm = game.state.farm as { plots: ArrayLike<{ pest: boolean }>; pests: Map<string, number> };
+    const samples: BirdTripSample[] = [];
+    for (;;) {
+      const at = Date.now();
+      const bird = game.farmBird();
+      samples.push({ at, bird, pest: farm.plots[5].pest, stored: farm.pests.get(species) ?? 0 });
+      if (at >= returnAt + 250 && (!waitForHidden || bird === null)) return samples;
+      await new Promise(requestAnimationFrame);
+    }
+  }, { species: aloe.id, returnAt, waitForHidden },
+);
+
+test("T93 T1: both players see the fire bird fly to plot 5, catch once and return home", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const hostUser = uniqueUser();
+  const guestUser = uniqueUser();
+  const base = Date.now();
+  const farm = emptyFarmSave(base);
+  farm.plots[5].owned = true;
+  farm.plots[5].tilled = true;
+  farm.plots[5].pot = { level: 1 };
+  farm.plots[5].crop = { species: aloe.id, phase: "mature", phaseEndsAt: base + 60_000 };
+  farm.plots[5].pest = true;
+  farm.birdLevel = 1;
+  farm.birdNextAt = base + 8_000;
+  await writeShopSave(hostUser, { version: 1, money: 200, decorations: [], farm });
+  await writeShopSave(guestUser, { version: 1, money: 200, decorations: [] });
+
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  const pages = [host, guest];
+  try {
+    await joinAsHost(host, hostUser);
+    await joinAsGuest(guest, await roomIdOf(host), guestUser);
+    await enterFarm(host);
+    await enterFarm(guest);
+
+    let trip: Pick<Snap["farm"], "birdPlotId" | "birdDepartAt" | "birdWorkAt" | "birdReturnAt"> | undefined;
+    await expect
+      .poll(async () => {
+        const states = await Promise.all(pages.map((page) => snap(page)));
+        const first = states[0].farm;
+        const sameTrip = states.every(
+          ({ farm: state }) =>
+            state.birdPlotId === 5 &&
+            state.birdDepartAt === first.birdDepartAt &&
+            state.birdWorkAt === first.birdWorkAt &&
+            state.birdReturnAt === first.birdReturnAt,
+        );
+        if (sameTrip && first.birdDepartAt > 0 && Date.now() < first.birdWorkAt - 500) {
+          trip = {
+            birdPlotId: first.birdPlotId,
+            birdDepartAt: first.birdDepartAt,
+            birdWorkAt: first.birdWorkAt,
+            birdReturnAt: first.birdReturnAt,
+          };
+        }
+        return !!trip;
+      }, { timeout: 15_000, intervals: [25, 50] })
+      .toBe(true);
+
+    expect(trip!.birdWorkAt - trip!.birdDepartAt).toBe(4_000);
+    expect(trip!.birdReturnAt - trip!.birdWorkAt).toBe(5_800);
+    for (const page of pages) {
+      const before = await snap(page);
+      expect(before.farm.plots[5].pest).toBe(true);
+      expect(countOf(before.farm.pests, aloe.id)).toBe(0);
+    }
+
+    const samples = await Promise.all(
+      pages.map((page) => sampleBirdTrip(page, trip!.birdReturnAt, true)),
+    );
+
+    const home = { x: FARM_WORKER_HOME.x, y: FARM_WORKER_HOME.y - 22 };
+    const target = { x: FARM.x + 250 + 2 * 220, y: 210 + 170 - 64 };
+    for (const pageSamples of samples) {
+      const visible = pageSamples.filter((sample) => sample.bird !== null);
+      expect(visible.length).toBeGreaterThan(0);
+      expect(new Set(visible.map((sample) => sample.bird!.textureKey))).toEqual(new Set(["farm-bird-fire"]));
+      expect(new Set(visible.map((sample) => sample.bird!.frame)).size).toBeGreaterThanOrEqual(2);
+
+      const outbound = visible.filter(
+        (sample) => sample.at >= trip!.birdDepartAt + 500 && sample.at <= trip!.birdWorkAt - 300,
+      );
+      expect(outbound.length).toBeGreaterThan(1);
+      expect(outbound.at(-1)!.bird!.x - outbound[0].bird!.x).toBeGreaterThan(50);
+      expect(outbound.at(-1)!.bird!.y - outbound[0].bird!.y).toBeGreaterThan(20);
+      for (const sample of outbound) {
+        const progress = (sample.bird!.x - home.x) / (target.x - home.x);
+        const lineY = home.y + (target.y - home.y) * progress;
+        expect(Math.abs(sample.bird!.y - lineY)).toBeLessThanOrEqual(3);
+      }
+
+      const hovering = visible.filter(
+        (sample) => sample.at >= trip!.birdWorkAt && sample.at < trip!.birdWorkAt + 800,
+      );
+      expect(hovering.length).toBeGreaterThan(1);
+      expect(hovering.every((sample) => Math.abs(sample.bird!.x - target.x) <= 2)).toBe(true);
+      expect(hovering.every((sample) => Math.abs(sample.bird!.y - target.y) <= 2)).toBe(true);
+
+      const returning = visible.filter(
+        (sample) => sample.at >= trip!.birdWorkAt + 1_300 && sample.at <= trip!.birdReturnAt - 300,
+      );
+      expect(returning.length).toBeGreaterThan(1);
+      expect(returning[0].bird!.x - returning.at(-1)!.bird!.x).toBeGreaterThan(50);
+      expect(returning[0].bird!.y - returning.at(-1)!.bird!.y).toBeGreaterThan(20);
+      expect(pageSamples.some((sample) => sample.at < trip!.birdWorkAt && sample.pest && sample.stored === 0)).toBe(true);
+      expect(
+        pageSamples.some(
+          (sample) => sample.at >= trip!.birdWorkAt && sample.at < trip!.birdWorkAt + 3_000 && !sample.pest && sample.stored === 1,
+        ),
+      ).toBe(true);
+    }
+
+    await expect
+      .poll(async () => {
+        const states = await Promise.all(pages.map((page) => snap(page)));
+        return states.every(
+          ({ farm: state }) =>
+            state.birdPlotId === -1 &&
+            state.birdDepartAt === 0 &&
+            state.birdWorkAt === 0 &&
+            state.birdReturnAt === 0 &&
+            countOf(state.pests, aloe.id) === 1,
+        );
+      }, { timeout: 10_000, intervals: [25, 50] })
+      .toBe(true);
+    for (const page of pages) {
+      expect(await page.evaluate(() => window.__GAME__!.farmBird())).toBeNull();
+    }
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});
+
+test("T94 T1: host buys the ice bird and it catches one pest on its round trip", async ({ page }) => {
+  test.setTimeout(90_000);
+  const user = uniqueUser();
+  const base = Date.now();
+  const farm = emptyFarmSave(base);
+  Object.assign(farm.plots[5], {
+    owned: true, tilled: true, pot: { level: 1 }, pest: true,
+    crop: { species: aloe.id, phase: "mature", phaseEndsAt: base + 120_000 },
+  });
+  farm.birdLevel = 3;
+  farm.birdNextAt = base + 120_000;
+  await writeShopSave(user, { version: 1, money: 1200, decorations: [], farm });
+  await joinAsHost(page, user);
+  await enterFarm(page);
+  await page.locator('.farm-tab[data-tab="shop"]').click();
+  const buy = page.locator("#farm-buy-bird");
+  await expect(buy).toHaveText(/Chim Băng.*\$1200/);
+  await buy.click();
+  await expect(buy).toHaveText(/cấp cao nhất/);
+  await expect(buy).toBeDisabled();
+  expect(await snap(page)).toMatchObject({ me: { money: 0 }, farm: { birdLevel: 4 } });
+
+  await expect.poll(async () => (await snap(page)).farm.birdPlotId, { timeout: 15_000, intervals: [50] }).toBe(5);
+  const { birdDepartAt: depart, birdWorkAt: work, birdReturnAt: end } = (await snap(page)).farm;
+  expect(work - depart).toBe(4_000);
+  expect(end - work).toBe(5_800);
+  const samples = await sampleBirdTrip(page, end);
+  const visible = samples.filter(s => s.at < end && s.bird !== null);
+  expect(new Set(visible.map(s => s.bird!.textureKey))).toEqual(new Set(["farm-bird-ice"]));
+  expect(new Set(visible.map(s => s.bird!.frame)).size).toBeGreaterThanOrEqual(2);
+  const home = { x: FARM_WORKER_HOME.x, y: FARM_WORKER_HOME.y - 22 };
+  const target = { x: FARM.x + 250 + 2 * 220, y: 210 + 170 - 64 };
+  const hover = visible.filter(s => s.at > work + 100 && s.at < work + 700);
+  expect(hover.length).toBeGreaterThan(0);
+  for (const { at, bird } of visible) {
+    const progress = at < work ? (at - depart) / 4_000 : Math.min(1, (end - at) / 5_000);
+    expect(Math.abs(bird!.x - (home.x + progress * (target.x - home.x)))).toBeLessThan(12);
+    expect(Math.abs(bird!.y - (home.y + progress * (target.y - home.y)))).toBeLessThan(12);
+  }
+  expect(visible.some(s => s.at < work - 2_000)).toBe(true);
+  expect(visible.some(s => s.at > end - 500)).toBe(true);
+  expect(samples.some(s => s.at < work && s.pest && s.stored === 0)).toBe(true);
+  expect(samples.some(s => s.at >= work && s.at < end && !s.pest && s.stored === 1)).toBe(true);
+  await expect.poll(async () => {
+    const state = (await snap(page)).farm;
+    return state.birdDepartAt !== depart && countOf(state.pests, aloe.id) === 1;
+  }).toBe(true);
+});
+
+test("T93 T2: an already-caught bird trip clears offline and reopening does not award the pest again", async ({ page }) => {
+  test.setTimeout(90_000);
+  const user = uniqueUser();
+  const now = Date.now();
+  const departAt = now - 14_000;
+  const workAt = departAt + 4_000;
+  const returnAt = workAt + 5_800;
+  const farm = emptyFarmSave(workAt + 100);
+  farm.plots[5].owned = true;
+  farm.plots[5].tilled = true;
+  farm.plots[5].pot = { level: 1 };
+  farm.plots[5].crop = { species: aloe.id, phase: "mature", phaseEndsAt: workAt + 1_000 };
+  farm.plots[5].pest = false;
+  farm.plots[5].pestCooldownUntil = workAt + 4_000;
+  farm.storage.pests = { [aloe.id]: 1 };
+  farm.birdLevel = 1;
+  farm.birdNextAt = returnAt;
+  farm.birdTrip = { plotId: 5, departAt, workAt, returnAt };
+  await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
+
+  await joinAsHost(page, user);
+  await enterFarm(page);
+
+  await expect
+    .poll(async () => {
+      const state = (await snap(page)).farm;
+      return {
+        plotId: state.birdPlotId,
+        departAt: state.birdDepartAt,
+        workAt: state.birdWorkAt,
+        returnAt: state.birdReturnAt,
+        phase: state.plots[5].cropPhase,
+        pest: state.plots[5].pest,
+        stored: countOf(state.pests, aloe.id),
+        processed: state.processedAt >= returnAt,
+      };
+    }, { timeout: 15_000 })
+    .toEqual({ plotId: -1, departAt: 0, workAt: 0, returnAt: 0, phase: "ripe", pest: false, stored: 1, processed: true });
+  expect(await page.evaluate(() => window.__GAME__!.farmBird())).toBeNull();
+
+  type SavedBirdFarm = {
+    farm?: {
+      processedAt: number;
+      birdTrip?: unknown;
+      storage: { pests: Record<string, number> };
+      plots: Array<{ crop: { phase: string } | null; pest: boolean }>;
+    };
+  };
+  const readSave = async (): Promise<SavedBirdFarm | undefined> => {
+    try {
+      return JSON.parse(await readFile(shopFile(user), "utf8")) as SavedBirdFarm;
+    } catch {
+      return undefined;
+    }
+  };
+  await expect
+    .poll(async () => {
+      const saved = await readSave();
+      return !!(
+        saved?.farm &&
+        saved.farm.processedAt >= returnAt &&
+        saved.farm.birdTrip === undefined &&
+        saved.farm.plots[5].crop?.phase === "ripe" &&
+        !saved.farm.plots[5].pest &&
+        (saved.farm.storage.pests[aloe.id] ?? 0) === 1
+      );
+    }, { timeout: 15_000 })
+    .toBe(true);
+
+  await page.locator("#leave-btn").click();
+  await expect(page.locator("#create-btn")).toBeVisible();
+  await page.locator("#create-btn").click();
+  await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+  await enterFarm(page);
+
+  const reopened = await snap(page);
+  expect(reopened.farm.birdPlotId).toBe(-1);
+  expect(reopened.farm.birdDepartAt).toBe(0);
+  expect(reopened.farm.birdWorkAt).toBe(0);
+  expect(reopened.farm.birdReturnAt).toBe(0);
+  expect(reopened.farm.plots[5].cropPhase).toBe("ripe");
+  expect(reopened.farm.plots[5].pest).toBe(false);
+  expect(countOf(reopened.farm.pests, aloe.id)).toBe(1);
+  expect(await page.evaluate(() => window.__GAME__!.farmBird())).toBeNull();
+  const reopenedSave = (await readSave())!;
+  expect(reopenedSave.farm?.birdTrip).toBeUndefined();
+  expect(reopenedSave.farm?.storage.pests[aloe.id]).toBe(1);
 });
 
 type T88Area = "shop" | "restaurant" | "yard" | "pond" | "farm";

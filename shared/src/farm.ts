@@ -126,14 +126,14 @@ export const farmPhaseSeconds = (phase: FarmCropPhase, potLevel: number): number
 
 // ---------------------------------------------------------------- Birds
 
-/** The farm bird: catches pests into the shared storage, higher levels catch faster. */
+/** The farm bird catches pests into shared storage. */
 export interface FarmBirdDef {
-  /** 1..3, bought in order. */
+  /** Levels start at 1 and are bought in order. */
   level: number;
   name: string;
   /** Price of this level at the farm shop (must be > 0). */
   price: number;
-  /** Seconds between two catches; higher levels catch faster. */
+  /** Catch interval in seconds. */
   catchSeconds: number;
 }
 
@@ -141,6 +141,7 @@ export const FARM_BIRDS: readonly FarmBirdDef[] = [
   { level: 1, name: "Chim sẻ", price: 200, catchSeconds: 12 },
   { level: 2, name: "Chim sáo", price: 450, catchSeconds: 8 },
   { level: 3, name: "Chim ưng", price: 900, catchSeconds: 5 },
+  { level: 4, name: "Chim Băng", price: 1200, catchSeconds: 5 },
 ];
 
 export const FARM_BIRD_MAX_LEVEL = FARM_BIRDS.length;
@@ -274,8 +275,9 @@ export interface FarmSave {
   workers: FarmWorkerSave[];
   /** Bird level 0 (none) .. FARM_BIRD_MAX_LEVEL. */
   birdLevel: number;
-  /** Next bird catch deadline (absolute unix ms). */
+  /** Next idle check or in-flight milestone (absolute unix ms). */
   birdNextAt: number;
+  birdTrip?: FarmWorkerTripSave;
   /** The garden's simulated time is processed up to here (see advanceFarm). */
   processedAt: number;
 }

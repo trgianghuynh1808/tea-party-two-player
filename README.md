@@ -186,8 +186,10 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   marker rule: its seeds stay buyable (and sowable) while the garden still holds a pot carrying that species'
   compatibility marker. The panel hides a legacy species once neither its marker pot nor any of its stock is
   left; legacy crops keep their emoji art over the shared pot (the sprite pack has no lettuce or carrot).
-- Pests appear while the plant is mature; catching one puts it in the shared warehouse. ⬆️ nâng chậu opens a
-  preview first: the picked plot, the current → next pot picture with their level labels (I → II …), the pest
+- Pests appear while the plant is mature, wiggling on its leaves as one of six pixel-art insects chosen by crop
+  species. Crops can share a sprite, but catching a pest still stores it by crop species in the shared warehouse.
+  ⬆️ nâng chậu opens a preview first: the picked plot, the current → next pot picture with their level labels
+  (I → II …), the pest
   and how many ("Nguyên liệu: 1 …"), "Tiền cần: $0" and the success rate. Nothing is spent until **Xác nhận**;
   **Hủy** (or Esc, or leaving the garden) just closes it. An upgrade costs no money: it spends one caught pest —
   the planted crop's own kind first, else the first kind in store (65% / 35% for level 2 / 3) and only loses that
@@ -214,10 +216,19 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - A successful tending action briefly puts the matching tool in the doer's hand — cuốc (sới đất), xẻng (gieo hạt),
   bình tưới (tưới nước), liềm (thu hoạch) — for about 0.8s, following the character as they move or turn; both
   players in the room see it. Catching pests stays bare-handed, and refused actions or panel trades show nothing.
-- Leaving the garden does not stop it: hired workers each repeat one task and the bird catches pests on their
-  timers. Deadlines are absolute, so the server catches up on reopening the shop even if no room existed in
-  between. The garden is saved with the host's shop (plots, pots, crop phases, warehouse, workers with their looks
-  and in-progress trips, bird).
+- The host buys bird levels in order from **Cửa hàng**: I **Chim sẻ** ($200), II **Chim sáo** ($450),
+  III **Chim ưng** ($900), and IV **Chim Băng** ($1200). Levels I–III use the fire-bird sprite; level IV
+  uses the ice-blue sprite.
+- The bird flies straight from the workers' house to the first infested plot in 4s, flaps above the plant
+  for 0.8s, then flies back in 5s and disappears. It adds one pest to the shared warehouse on arrival only if
+  that plot still has a pest. Both players see the same trip, even if one enters the garden mid-flight.
+- The bird's check interval is 12/8/5/5s at levels I/II/III/IV. If there are no pests, it waits a full interval before
+  checking again. After a flight it checks once it is home and the interval since takeoff has elapsed, so a
+  trip always takes at least 9.8s. Upgrading a bird mid-flight keeps the same route and timing; upgrading to
+  level IV changes its sprite immediately.
+- Leaving the garden does not stop the workers or bird. The host's shop saves their in-progress trips along
+  with the plots, pots, crop phases and warehouse. Absolute deadlines let the server catch up when the shop
+  reopens without awarding a catch a second time. Older saves without a bird trip load the bird as idle.
 - The garden is not a shift and has no furniture, so build / decorate modes are off there. Numbers live in
   `shared/src/farm.ts`; rendering is in `client/src/scenes/FarmView.ts` (plant sprites picked by
   `client/src/scenes/farmArt.ts`, worker sprites by `client/src/scenes/farmWorkerArt.ts`) and the panel in

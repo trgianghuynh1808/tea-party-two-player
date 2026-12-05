@@ -66,8 +66,9 @@ import { DecorController, bedPillowPoint, preloadDecorTextures } from "./DecorCo
 import { CustomerController } from "./CustomerController";
 import { YardView, preloadBuildTextures } from "./YardView";
 import { PondView, preloadPondTextures } from "./PondView";
-import { FarmView, type WorkerRenderInfo } from "./FarmView";
+import { FarmView, type BirdRenderInfo, type WorkerRenderInfo } from "./FarmView";
 import { preloadFarmTextures } from "./farmArt";
+import { preloadFarmBirdTexture } from "./farmBirdArt";
 import { preloadFarmWorkerTextures } from "./farmWorkerArt";
 import { FARM_TOOL_LONG_EDGE_PX, FARM_TOOL_SECONDS, farmToolTextureKey, preloadFarmToolTextures } from "./farmToolArt";
 import { RestaurantView, ensureTileTexture } from "./RestaurantView";
@@ -351,6 +352,7 @@ export class ShopScene extends Phaser.Scene {
     preloadFarmTextures(this);
     preloadFarmToolTextures(this);
     preloadFarmWorkerTextures(this);
+    preloadFarmBirdTexture(this);
   }
 
   init(data: ShopSceneData) {
@@ -668,6 +670,7 @@ export class ShopScene extends Phaser.Scene {
     const area = areaOf(local.container);
     if (area === this.area) return false;
     this.area = area;
+    if (area !== "farm") this.farmView?.hideBird();
     this.statusText.setVisible(area !== "farm");
     const cam = this.cameras.main;
     const box =
@@ -846,6 +849,10 @@ export class ShopScene extends Phaser.Scene {
   /** Every hired garden worker's sprite as it is drawn right now (read from the sprites, not the schema). */
   farmWorkerRenderInfo(): WorkerRenderInfo[] {
     return this.farmView?.workerRenderInfo() ?? [];
+  }
+
+  farmBirdRenderInfo(): BirdRenderInfo | null {
+    return this.area === "farm" ? this.farmView?.birdRenderInfo() ?? null : null;
   }
 
   /** Current area and map-view call counts for the e2e performance sampler. */

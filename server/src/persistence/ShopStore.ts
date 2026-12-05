@@ -424,6 +424,7 @@ function parseFarmSave(data: unknown): FarmSave {
   }
   farm.birdLevel = clampInt(data.birdLevel, 0, FARM_BIRD_MAX_LEVEL, 0);
   farm.birdNextAt = validTime(data.birdNextAt);
+  if (farm.birdLevel > 0) farm.birdTrip = parseWorkerTrip(data.birdTrip, farm.birdNextAt);
   farm.processedAt = validTime(data.processedAt);
   return farm;
 }

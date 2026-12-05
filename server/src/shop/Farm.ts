@@ -193,7 +193,7 @@ export function applyFarmAction(
       if (!bird) return fail("Chim đã cấp cao nhất");
       if (ctx.money < bird.price) return fail("Không đủ tiền");
       save.birdLevel = bird.level;
-      save.birdNextAt = now + bird.catchSeconds * 1000;
+      if (!save.birdTrip) save.birdNextAt = now + bird.catchSeconds * 1000;
       return ok(ctx.money - bird.price);
     }
     case "sell": {
@@ -343,13 +343,7 @@ function runWorker(save: FarmSave, worker: FarmWorkerSave, at: number): void {
       worker.nextActAt = at + FARM_WORKER_ACT_SECONDS * 1000;
       return;
     }
-    const workAt = at + FARM_WORKER_OUTBOUND_SECONDS * 1000;
-    worker.trip = {
-      plotId: plot.id,
-      departAt: at,
-      workAt,
-      returnAt: workAt + (FARM_WORKER_WORK_SECONDS + FARM_WORKER_RETURN_SECONDS) * 1000,
-    };
+    worker.trip = startFarmTrip(plot.id, at);
     worker.nextActAt = worker.trip.workAt;
     return;
   }
@@ -364,12 +358,30 @@ function runWorker(save: FarmSave, worker: FarmWorkerSave, at: number): void {
   worker.trip = undefined;
 }
 
-/** The bird catches the first pest it sees (same maths as a player's manual catch). */
+function startFarmTrip(plotId: number, departAt: number) {
+  const workAt = departAt + FARM_WORKER_OUTBOUND_SECONDS * 1000;
+  return { plotId, departAt, workAt, returnAt: workAt + (FARM_WORKER_WORK_SECONDS + FARM_WORKER_RETURN_SECONDS) * 1000 };
+}
+
+/** Lock the target on departure; only the arrival milestone can award a pest. */
 function runBird(save: FarmSave, at: number): void {
-  const plot = save.plots.find((p) => p.pest && p.crop);
-  if (plot) catchPlotPest(save, plot, at);
   const bird = getFarmBird(save.birdLevel) ?? FARM_BIRDS[0];
-  save.birdNextAt = at + bird.catchSeconds * 1000;
+  const interval = bird.catchSeconds * 1000;
+  const trip = save.birdTrip;
+  if (!trip) {
+    const plot = save.plots.find((p) => p.pest && p.crop);
+    if (plot) save.birdTrip = startFarmTrip(plot.id, at);
+    save.birdNextAt = save.birdTrip?.workAt ?? at + interval;
+    return;
+  }
+  if (at === trip.workAt) {
+    const plot = farmPlotAt(save, trip.plotId);
+    if (plot) catchPlotPest(save, plot, at);
+    save.birdNextAt = trip.returnAt;
+    return;
+  }
+  delete save.birdTrip;
+  save.birdNextAt = Math.max(trip.returnAt, trip.departAt + interval);
 }
 
 // ---------------------------------------------------------------- Shared rules

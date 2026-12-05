@@ -12,8 +12,9 @@ import {
   isFarmToolAction,
   type FarmCropPhase,
 } from "@boba/shared";
-import type { BobaShopState, FarmPlot, FarmWorker } from "@boba/shared/schema";
-import { FARM_SOIL_TILLED_KEY, farmArtKey, farmPotArtKey } from "./farmArt";
+import type { BobaShopState, FarmPlot, FarmState, FarmWorker } from "@boba/shared/schema";
+import { FARM_SOIL_TILLED_KEY, farmArtKey, farmPestArtKey, farmPotArtKey } from "./farmArt";
+import { FARM_BIRD_TEXTURE_KEY, farmBirdTextureKey } from "./farmBirdArt";
 import { WORKER_STEP_MS, workerFrameIndex, workerTextureKey, type WorkerFacing } from "./farmWorkerArt";
 import { FARM_TOOL_LONG_EDGE_PX, farmToolTextureKey } from "./farmToolArt";
 
@@ -51,6 +52,19 @@ const plotSpot = (i: number) => ({
   y: 210 + Math.floor(i / 3) * 170,
 });
 
+const BIRD_FLAP_FRAMES = [0, 1, 2, 3, 2, 1];
+const BIRD_FRAME_MS = 100;
+const BIRD_HOME_Y = FARM_WORKER_HOME.y - 22;
+const BIRD_TARGET_LIFT = 64;
+
+/** The live bird sprite's chest position and frame, in world coordinates. */
+export interface BirdRenderInfo {
+  x: number;
+  y: number;
+  frame: number;
+  textureKey: string;
+}
+
 // ---------------------------------------------------------------- Workers (T85)
 
 /** On-screen height of a hired worker (world px); the sheet frame is WORKER_FRAME_HEIGHT px tall. */
@@ -81,7 +95,7 @@ interface PlotView {
   /** The pot / plant sprite of the new species, reused every frame (legacy keeps the text below). */
   plantImage: Phaser.GameObjects.Image;
   plant: Phaser.GameObjects.Text;
-  pest: Phaser.GameObjects.Text;
+  pest: Phaser.GameObjects.Image;
   barBg: Phaser.GameObjects.Rectangle;
   bar: Phaser.GameObjects.Rectangle;
   left: Phaser.GameObjects.Text;
@@ -162,6 +176,7 @@ export class FarmView {
   private readonly disposables: Phaser.GameObjects.GameObject[] = [];
   /** Worker sprites, keyed by the worker's index in state.farm.workers. */
   private readonly workers = new Map<number, WorkerView>();
+  private readonly bird: Phaser.GameObjects.Sprite;
   private time = 0;
 
   constructor(
@@ -172,6 +187,11 @@ export class FarmView {
     this.drawWorkerHome();
     this.drawExit();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.plots.push(this.createPlotView(i));
+    this.bird = scene.add.sprite(0, 0, FARM_BIRD_TEXTURE_KEY, 0)
+      .setOrigin(0.5, 0.57)
+      .setScale(0.7)
+      .setDepth(HOME_DEPTH + 1)
+      .setVisible(false);
   }
 
   /** Redraw the synced garden state (cheap: fixed objects, only their fields move). */
@@ -181,6 +201,48 @@ export class FarmView {
     const now = Date.now();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.renderPlot(i, farm.plots[i], now);
     this.renderWorkers(farm.workers, now);
+    this.renderBird(farm, now);
+  }
+
+  private renderBird(farm: FarmState, now: number) {
+    const { birdPlotId, birdDepartAt, birdWorkAt, birdReturnAt } = farm;
+    const valid =
+      Number.isInteger(birdPlotId) && birdPlotId >= 0 && birdPlotId < FARM_PLOT_COUNT &&
+      birdDepartAt > 0 && birdWorkAt > birdDepartAt && birdReturnAt > birdWorkAt;
+    if (!valid || now < birdDepartAt || now >= birdReturnAt) {
+      this.hideBird();
+      return;
+    }
+
+    // Keep the endpoint fixed even if the pest is removed or the crop changes mid-flight.
+    const target = plotSpot(birdPlotId);
+    const workEnd = Math.min(birdWorkAt + FARM_WORKER_WORK_SECONDS * 1000, birdReturnAt);
+    const returning = now >= workEnd;
+    const progress = now < birdWorkAt
+      ? (now - birdDepartAt) / (birdWorkAt - birdDepartAt)
+      : returning ? (birdReturnAt - now) / (birdReturnAt - workEnd) : 1;
+    const dx = target.x - FARM_WORKER_HOME.x;
+    const frame = BIRD_FLAP_FRAMES[Math.floor((now - birdDepartAt) / BIRD_FRAME_MS) % BIRD_FLAP_FRAMES.length];
+    const textureKey = farmBirdTextureKey(farm.birdLevel);
+    if (this.bird.texture.key !== textureKey) {
+      this.bird.setTexture(textureKey, frame);
+    } else {
+      this.bird.setFrame(frame);
+    }
+    this.bird
+      .setPosition(FARM_WORKER_HOME.x + dx * progress, BIRD_HOME_Y + (target.y - BIRD_TARGET_LIFT - BIRD_HOME_Y) * progress)
+      .setFlipX(returning ? dx > 0 : dx < 0)
+      .setVisible(true);
+  }
+
+  hideBird(): void {
+    this.bird.setVisible(false);
+  }
+
+  birdRenderInfo(): BirdRenderInfo | null {
+    const bird = this.bird;
+    if (!bird.visible) return null;
+    return { x: bird.x, y: bird.y, frame: Number(bird.frame.name), textureKey: bird.texture.key };
   }
 
   // ---------------------------------------------------------------- Workers (T85)
@@ -304,6 +366,7 @@ export class FarmView {
   }
 
   destroy() {
+    this.bird.destroy();
     for (const obj of this.disposables) obj.destroy();
     for (const view of this.workers.values()) {
       view.sprite.destroy();
@@ -474,7 +537,7 @@ export class FarmView {
         .setDepth(PLANT_DEPTH),
     );
     const plant = add(this.scene.add.text(at.x, at.y + PLANT_EMOJI_Y, "", { fontSize: "24px" }).setOrigin(0.5).setDepth(PLANT_DEPTH));
-    const pest = add(this.scene.add.text(at.x, at.y + PLANT_BASE_Y, "🐛", { fontSize: "16px" }).setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
+    const pest = add(this.scene.add.image(at.x, at.y + PLANT_BASE_Y, "__DEFAULT").setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
     const barBg = add(this.scene.add.rectangle(at.x + BAR_X, at.y + LABEL_ROW3_Y, BAR_W, 6, 0xf1e6d6).setOrigin(0, 0.5).setDepth(TAG_DEPTH));
     const bar = add(this.scene.add.rectangle(at.x + BAR_X, at.y + LABEL_ROW3_Y, 0, 6, 0x2a9d8f).setOrigin(0, 0.5).setDepth(TAG_DEPTH));
     const left = add(
@@ -546,9 +609,13 @@ export class FarmView {
 
     // The pest: a wiggling bug on the plant's leaves (not on the label row), only while a crop is drawn.
     const at = plotSpot(i);
-    const pestShowing = plot.pest && growing;
-    v.pest.setVisible(pestShowing);
-    if (pestShowing) {
+    const pestKey = plot.pest && growing ? farmPestArtKey(plot.cropSpecies) : undefined;
+    if (pestKey && this.scene.textures.exists(pestKey)) {
+      if (v.pest.texture.key !== pestKey) {
+        v.pest.setTexture(pestKey);
+        v.pest.setScale(22 / Math.max(v.pest.width, v.pest.height));
+      }
+      v.pest.setVisible(true);
       const wobble = Math.sin(this.time * 6) * 2;
       if (hasCropArt) {
         const w = v.plantImage.displayWidth;
@@ -557,6 +624,8 @@ export class FarmView {
       } else {
         v.pest.setPosition(v.plant.x + wobble, v.plant.y - v.plant.displayHeight * 0.15);
       }
+    } else {
+      v.pest.setVisible(false);
     }
 
     // The phase progress bar (absolute deadline, the same maths as the panel).

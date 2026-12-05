@@ -786,6 +786,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     }
     mirror.birdLevel = farm.birdLevel;
     mirror.birdNextAt = farm.birdNextAt;
+    mirror.birdPlotId = farm.birdTrip?.plotId ?? -1;
+    mirror.birdDepartAt = farm.birdTrip?.departAt ?? 0;
+    mirror.birdWorkAt = farm.birdTrip?.workAt ?? 0;
+    mirror.birdReturnAt = farm.birdTrip?.returnAt ?? 0;
     mirror.processedAt = farm.processedAt;
   }
 

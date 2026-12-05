@@ -1,12 +1,13 @@
 import type { Room } from "@colyseus/sdk";
 import { Messages, type Area, type FarmToolAction } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
+import type { BirdRenderInfo } from "./scenes/FarmView";
 
 /** URL param that turns on the e2e test hook (`?test=1`). */
 export const TEST_MODE_PARAM = "test";
 
 /**
- * The slice of ShopScene the hook reads. Structural on purpose: testHook does not import the scene,
+ * The slice of ShopScene the hook reads. Structural on purpose: testHook does not load the scene,
  * main.ts owns the Phaser game and passes in the accessor.
  */
 type StationLabelScene = {
@@ -15,6 +16,7 @@ type StationLabelScene = {
   pondRenderInfo(sessionId: string): { hookY: number | null; fish: { id: string; x: number }[]; biteFx: number } | null;
   farmToolInfo(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null;
   farmWorkerRenderInfo(): WorkerRenderSnapshot[];
+  farmBirdRenderInfo(): BirdRenderInfo | null;
   mapFrameStats(): { area: Area; pondUpdates: number; farmRenders: number } | null;
 };
 
@@ -57,6 +59,8 @@ export type GameTestHook = {
   /** Every hired garden worker's sprite as it is drawn right now: task, feet x/y, texture key,
    *  frame index and the task tool's texture key (null while no tool is shown). [] without a scene. */
   farmWorkers(): WorkerRenderSnapshot[];
+  /** The bird's live sprite, or null when it is not visible in the garden. */
+  farmBird(): BirdRenderInfo | null;
   /** Active map and cumulative pond/garden view calls; null until the scene knows the local area. */
   mapFrameStats(): { area: Area; pondUpdates: number; farmRenders: number } | null;
 };
@@ -84,6 +88,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     pondRender: () => getShopScene()?.pondRenderInfo(room.sessionId) ?? null,
     farmTool: (sessionId) => getShopScene()?.farmToolInfo(sessionId) ?? null,
     farmWorkers: () => getShopScene()?.farmWorkerRenderInfo() ?? [],
+    farmBird: () => getShopScene()?.farmBirdRenderInfo() ?? null,
     mapFrameStats: () => getShopScene()?.mapFrameStats() ?? null,
   };
 }
