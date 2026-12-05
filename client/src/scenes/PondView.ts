@@ -62,8 +62,9 @@ const ROD_HANDLE = { x: 130, y: 150 };
 /** Rod.png px: the bottom-left end of the baked-in short line (task file, step 1); the coloured
  *  line continues from this point down to the hook. */
 const ROD_LINE_ANCHOR = { x: 1, y: 139 };
-/** Display scale for the rod sprite so it fits the angler's hands (art is 151x169 px). */
-const ROD_SCALE = 0.4;
+/** Display scale for the rod sprite (art is 151x169 px, shown at ~38x42 px), smaller than the
+ *  60 px angler body so the rod fits the hands. */
+const ROD_SCALE = 0.25;
 
 /** Load every fish sprite, the pond's decoration art and the rod (call from the scene's preload). */
 export function preloadPondTextures(scene: Phaser.Scene) {
