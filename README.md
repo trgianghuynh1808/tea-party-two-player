@@ -198,7 +198,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   harvest (money goes to the host's wallet). Both players may till, sow, water, harvest and catch pests.
 - The shop's **Nhân viên** section has one hire button, **Thuê nhân viên · $150**, and two looks to pick from,
   **Hoa hướng dương** (sunflower) or **Nấm** (mushroom). The look you pick is the one the new worker gets. The garden
-  holds up to **5 workers** (the title shows `Nhân viên n/5`); the button is disabled when the garden is full or the
+  holds up to **6 workers** (the title shows `Nhân viên n/6`); the button is disabled when the garden is full or the
   host has less than $150.
 - Every worker does all four tasks itself. A free worker takes the first job in the order **thu hoạch → tưới nước →
   gieo hạt → sới đất** that has a plot it can work on, and skips a plot another worker is already walking to, so two
@@ -211,7 +211,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - The **🌱 Vườn** tab lists every worker as **Nhân viên 1…n** with what it is doing: resting at home, walking to a
   plot, working on it, or heading home. A worker on a trip is highlighted. Both players see the same list.
 - Looks are kept across trips and reloads and shared by both players. Older saves: each old per-task worker becomes
-  one general worker, keeping at most 5 (the first ones in the save). An in-progress trip keeps its original schedule
+  one general worker, keeping at most 6 (the first ones in the save). An in-progress trip keeps its original schedule
   and task; free workers are saved without a task.
 - Both players see the same trip: the worker takes the grass lane above the upper row or between the rows,
   turns to stand beside its plot without crossing soil, then retraces the route home and disappears. Its position

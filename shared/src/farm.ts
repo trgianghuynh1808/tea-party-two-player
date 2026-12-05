@@ -167,7 +167,7 @@ export const FARM_WORKER_TASK_LABELS: Record<FarmWorkerTask, string> = {
 /** Hiring one worker (host-only transaction). */
 export const FARM_WORKER_HIRE_PRICE = 150;
 /** Most workers a whole garden can hire. */
-export const FARM_WORKER_MAX = 5;
+export const FARM_WORKER_MAX = 6;
 /** What a free worker looks for first: the first task in this order that has a plot to work on. */
 export const FARM_WORKER_JOB_ORDER: readonly FarmWorkerTask[] = ["harvest", "water", "sow", "till"];
 /** Delay before a newly hired or idle worker checks for work. */
