@@ -9,6 +9,7 @@ type StaffRender = {
   frame: number | string;
   bubbleVisible: boolean;
   bubbleWant: string;
+  bubbleScale: number;
 } | null;
 
 type StaffState = { x: number; y: number; want: string; held: string; direction: string };
@@ -125,6 +126,8 @@ test("T2: staff is present and shows a thought bubble", async ({ page }) => {
   });
   expect(during.render.bubbleWant).not.toBe("");
   expect(during.render.bubbleWant).toBe(during.staff.want);
+  expect(during.render.bubbleScale).toBeGreaterThan(0);
+  expect(during.render.bubbleScale).toBeLessThan(1);
   expect(Math.hypot(during.render.x - during.staff.x, during.render.y - during.staff.y)).toBeLessThan(60);
 });
 

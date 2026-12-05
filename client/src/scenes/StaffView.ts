@@ -23,6 +23,7 @@ export interface StaffRenderInfo {
   frame: number;
   bubbleVisible: boolean;
   bubbleWant: string;
+  bubbleScale: number;
 }
 
 /** Which NPC a StaffView draws: the tea shop's staff (cup/ingredient/counter bubbles) or the restaurant's chef. */
@@ -39,6 +40,8 @@ const BUBBLE_W = 84;
 const BUBBLE_H = 54;
 /** Cloud centre above the feet origin: clear of the name label and the carried cup. */
 const BUBBLE_CENTER_Y = HEAD_Y - 96;
+/** Scale of the whole thought bubble (cloud + contents), so it fits the 60 px character. */
+const BUBBLE_SCALE = 0.6;
 
 /**
  * A staff NPC: a character sprite that follows a `Staff` state (the server walks it), the item in its hand and a
@@ -106,7 +109,7 @@ export class StaffView {
       .setOrigin(0.5)
       .setVisible(false);
     this.bubble = scene.add.container(0, 0, [cloud, this.bubbleCup, this.bubbleImage, this.bubbleEmoji, this.bubbleDot, this.bubbleText]);
-    this.bubble.setDepth(BUBBLE_DEPTH).setVisible(false);
+    this.bubble.setDepth(BUBBLE_DEPTH).setScale(BUBBLE_SCALE).setVisible(false);
   }
 
   /** Call once per frame. */
@@ -142,7 +145,8 @@ export class StaffView {
       this.heldCup.setItem(staff.held);
     }
     this.updateBubble(staff.want, staff.held);
-    if (this.bubble.visible) this.bubble.setPosition(c.x, c.y);
+    // The container scales around its own origin; shift it so the point above the head stays put.
+    if (this.bubble.visible) this.bubble.setPosition(c.x, c.y + HEAD_Y * (1 - BUBBLE_SCALE));
   }
 
   private updateBubble(want: string, held: string) {
@@ -221,6 +225,7 @@ export class StaffView {
       frame: Number(this.sprite.frame.name),
       bubbleVisible: this.bubble.visible,
       bubbleWant: this.bubbleWant,
+      bubbleScale: this.bubble.scaleX,
     };
   }
 
