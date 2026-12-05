@@ -634,6 +634,59 @@ test("T2: guest sows into the shared pot — rights, seed pick and a shared view
   }
 });
 
+test("T95 T1: the host buys the selected plot while guest and insufficient-funds purchases are refused", async ({
+  browser,
+}) => {
+  const hostUser = uniqueUser();
+  const guestUser = uniqueUser();
+  await writeShopSave(hostUser, { version: 1, money: 60, decorations: [] });
+  await writeShopSave(guestUser, { version: 1, money: 200, decorations: [] });
+
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    await joinAsHost(host, hostUser);
+    await joinAsGuest(guest, await roomIdOf(host), guestUser);
+    await enterFarm(host);
+    await enterFarm(guest);
+
+    await guest.locator('.farm-tab[data-tab="shop"]').click();
+    await expect(guest.locator("#farm-buy-plot")).toBeDisabled();
+    await send(guest, "farm_action", { action: "buy_plot", plot: 0 });
+    await expect(guest.locator("#farm-msg")).toContainText("chủ vườn");
+    expect((await snap(host)).me.money).toBe(60);
+    expect((await snap(guest)).me.money).toBe(200);
+    expect((await snap(host)).farm.plots[0].owned).toBe(false);
+
+    await host.locator('.farm-tab[data-tab="garden"]').click();
+    await host.locator('.farm-plot[data-plot="1"]').click();
+    await host.locator('.farm-tab[data-tab="shop"]').click();
+    await expect(host.locator(".farm-target")).toContainText("Ô 2");
+    await host.locator("#farm-buy-plot").click();
+    for (const page of [host, guest]) {
+      await expect.poll(async () => (await snap(page)).farm.plots[0].owned).toBe(false);
+      await expect.poll(async () => (await snap(page)).farm.plots[1].owned).toBe(true);
+    }
+    await expect.poll(async () => (await snap(host)).me.money).toBe(0);
+    await expect.poll(async () => (await snap(guest)).me.money).toBe(200);
+    await expect(host.locator("#farm-buy-plot")).toBeDisabled();
+    await expect(host.locator("#farm-buy-plot")).toContainText("đã thuộc về vườn");
+
+    await host.locator('.farm-tab[data-tab="garden"]').click();
+    await host.locator('.farm-plot[data-plot="0"]').click();
+    await host.locator('.farm-tab[data-tab="shop"]').click();
+    await host.locator("#farm-buy-plot").click();
+    await expect(host.locator("#farm-msg")).toContainText("Không đủ tiền");
+    expect((await snap(host)).me.money).toBe(0);
+    expect((await snap(host)).farm.plots[0].owned).toBe(false);
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});
+
 test("T70 T1: four task slots and one sower takes two species from the shared seed store", async ({
   page,
 }) => {
