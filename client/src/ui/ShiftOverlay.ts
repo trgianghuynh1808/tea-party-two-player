@@ -97,11 +97,7 @@ export class ShiftOverlay {
           "Coi chừng khách 👑 VIP, 🧐 khó tính, 👨‍👩‍👧 nhóm!",
       ),
       el("p", "hint", `Nội thất của ${state.hostName || "chủ phòng"} · doanh thu chia đều khi hết ca (rời giữa ca thì mất phần).`),
-      el(
-        "p",
-        players >= 2 ? "ready" : "hint",
-        players >= 2 ? "✅ Đủ 2 người rồi!" : "Đang chờ người chơi thứ 2... (vẫn có thể chơi 1 mình)",
-      ),
+      ...(players >= 2 ? [el("p", "ready", "✅ Đủ 2 người rồi!")] : []),
       this.actions("Bắt đầu ca"),
     );
   }
