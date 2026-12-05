@@ -24,8 +24,10 @@ export interface StaffRenderInfo {
   bubbleVisible: boolean;
   bubbleWant: string;
   bubbleScale: number;
-  /** Pixels between the bottom of the bubble's tail and the top of the head (only meaningful while the bubble shows). */
-  bubbleTailGap: number;
+  /** Horizontal offset of the bubble centre from the character (positive = right of the head). */
+  bubbleDx: number;
+  /** Vertical offset of the bubble centre from the head (HEAD_Y); about 0 means level with the head. */
+  bubbleDy: number;
 }
 
 /** Which NPC a StaffView draws: the tea shop's staff (cup/ingredient/counter bubbles) or the restaurant's chef. */
@@ -40,16 +42,21 @@ const BUBBLE_CUP_HEIGHT = 30;
 const BUBBLE_DEPTH = 9000;
 const BUBBLE_W = 84;
 const BUBBLE_H = 54;
-/** Cloud centre above the feet origin: low enough to sit just over the head. */
-const BUBBLE_CENTER_Y = HEAD_Y - 66;
-/** Bottom of the tail dots in the bubble's local coordinates. */
-const BUBBLE_TAIL_BOTTOM = BUBBLE_CENTER_Y + BUBBLE_H / 2 + 19;
+/** The cloud and its contents are drawn around the bubble container's origin (local 0, 0). */
+const BUBBLE_CENTER_Y = 0;
+/** Bubble centre beside the character (screen px): clear of the cup held above the head. */
+const BUBBLE_OFFSET_X = 44;
+/** Bubble centre below the head height (screen px): level with the head. */
+const BUBBLE_OFFSET_Y = 4;
+/** Keep the bubble this far inside the right edge of the view, else it flips to the left side. */
+const BUBBLE_EDGE_MARGIN = 4;
 /** Scale of the whole thought bubble (cloud + contents), so it fits the 60 px character. */
 const BUBBLE_SCALE = 0.6;
 
 /**
  * A staff NPC: a character sprite that follows a `Staff` state (the server walks it), the item in its hand and a
- * thought bubble showing what it is about to fetch or do (`want`). Visible to both players.
+ * thought bubble beside it (to the right, to the left near the right edge of the view) showing what it is about to
+ * fetch or do (`want`). Visible to both players.
  * - "tea" (`state.staff`): an empty cup, an ingredient, or the cup it carries to a counter.
  * - "chef" (`state.chef`): a glass, a food crate, a machine (emoji + name), or the drink it carries to serve.
  */
@@ -61,11 +68,14 @@ export class StaffView {
   private readonly heldCup: CupView;
   private readonly bubble: Phaser.GameObjects.Container;
   private readonly bubbleCup: CupView;
+  private readonly tailRight: Phaser.GameObjects.Graphics;
+  private readonly tailLeft: Phaser.GameObjects.Graphics;
   private readonly bubbleImage: Phaser.GameObjects.Image;
   private readonly bubbleEmoji: Phaser.GameObjects.Text;
   private readonly bubbleDot: Phaser.GameObjects.Arc;
   private readonly bubbleText: Phaser.GameObjects.Text;
   private bubbleWant = "";
+  private side = 1;
   private shownWant = "\0";
   private shownHeld = "\0";
   private placed = false;
@@ -98,9 +108,19 @@ export class StaffView {
     cloud.fillStyle(0x3d2c29, 0.18).fillEllipse(2, BUBBLE_CENTER_Y + 3, BUBBLE_W, BUBBLE_H);
     cloud.fillStyle(0xffffff).lineStyle(2, 0x8d6e63);
     cloud.fillEllipse(0, BUBBLE_CENTER_Y, BUBBLE_W, BUBBLE_H).strokeEllipse(0, BUBBLE_CENTER_Y, BUBBLE_W, BUBBLE_H);
-    // Two little dots lead down to the head.
-    cloud.fillCircle(-4, BUBBLE_CENTER_Y + BUBBLE_H / 2 + 6, 5).strokeCircle(-4, BUBBLE_CENTER_Y + BUBBLE_H / 2 + 6, 5);
-    cloud.fillCircle(-1, BUBBLE_CENTER_Y + BUBBLE_H / 2 + 16, 3).strokeCircle(-1, BUBBLE_CENTER_Y + BUBBLE_H / 2 + 16, 3);
+    // Two little dots lead toward the character: the bubble sits to its right, so the tail goes lower-left. A mirrored
+    // set serves the flipped (left-side) bubble; the text itself is never mirrored.
+    const makeTail = (dir: number) => {
+      const tail = scene.add.graphics();
+      tail.fillStyle(0xffffff).lineStyle(2, 0x8d6e63);
+      const x1 = dir * (BUBBLE_W / 2 - 2);
+      const x2 = dir * (BUBBLE_W / 2 + 6);
+      tail.fillCircle(x1, BUBBLE_CENTER_Y + 12, 5).strokeCircle(x1, BUBBLE_CENTER_Y + 12, 5);
+      tail.fillCircle(x2, BUBBLE_CENTER_Y + 18, 3).strokeCircle(x2, BUBBLE_CENTER_Y + 18, 3);
+      return tail;
+    };
+    this.tailLeft = makeTail(-1);
+    this.tailRight = makeTail(1).setVisible(false);
     this.bubbleCup = new CupView(scene, 0, BUBBLE_CENTER_Y + BUBBLE_CUP_HEIGHT / 2, BUBBLE_CUP_HEIGHT);
     this.bubbleImage = scene.add.image(0, BUBBLE_CENTER_Y, "__MISSING").setVisible(false);
     this.bubbleEmoji = scene.add.text(0, BUBBLE_CENTER_Y, "", { fontFamily: "sans-serif", fontSize: "30px" }).setOrigin(0.5).setVisible(false);
@@ -109,7 +129,7 @@ export class StaffView {
       .text(0, BUBBLE_CENTER_Y, "", { fontFamily: "sans-serif", fontSize: "12px", fontStyle: "bold", color: "#3d2c29" })
       .setOrigin(0.5)
       .setVisible(false);
-    this.bubble = scene.add.container(0, 0, [cloud, this.bubbleCup, this.bubbleImage, this.bubbleEmoji, this.bubbleDot, this.bubbleText]);
+    this.bubble = scene.add.container(0, 0, [cloud, this.tailLeft, this.tailRight, this.bubbleCup, this.bubbleImage, this.bubbleEmoji, this.bubbleDot, this.bubbleText]);
     this.bubble.setDepth(BUBBLE_DEPTH).setScale(BUBBLE_SCALE).setVisible(false);
   }
 
@@ -146,8 +166,15 @@ export class StaffView {
       this.heldCup.setItem(staff.held);
     }
     this.updateBubble(staff.want, staff.held);
-    // The container scales around its own origin; shift it so the point above the head stays put.
-    if (this.bubble.visible) this.bubble.setPosition(c.x, c.y + HEAD_Y * (1 - BUBBLE_SCALE));
+    if (this.bubble.visible) {
+      // Right of the head by default; flip to the left when the bubble would cross the right edge of the view.
+      const halfWidth = (BUBBLE_W / 2) * BUBBLE_SCALE;
+      const right = this.scene.cameras.main.worldView.right;
+      this.side = c.x + BUBBLE_OFFSET_X + halfWidth > right - BUBBLE_EDGE_MARGIN ? -1 : 1;
+      this.tailLeft.setVisible(this.side === 1);
+      this.tailRight.setVisible(this.side === -1);
+      this.bubble.setPosition(c.x + this.side * BUBBLE_OFFSET_X, c.y + HEAD_Y + BUBBLE_OFFSET_Y);
+    }
   }
 
   private updateBubble(want: string, held: string) {
@@ -227,7 +254,8 @@ export class StaffView {
       bubbleVisible: this.bubble.visible,
       bubbleWant: this.bubbleWant,
       bubbleScale: this.bubble.scaleX,
-      bubbleTailGap: this.container.y + HEAD_Y - (this.bubble.y + this.bubble.scaleY * BUBBLE_TAIL_BOTTOM),
+      bubbleDx: this.bubble.x - this.container.x,
+      bubbleDy: this.bubble.y - (this.container.y + HEAD_Y),
     };
   }
 

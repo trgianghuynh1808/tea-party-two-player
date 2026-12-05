@@ -10,7 +10,8 @@ type StaffRender = {
   bubbleVisible: boolean;
   bubbleWant: string;
   bubbleScale: number;
-  bubbleTailGap: number;
+  bubbleDx: number;
+  bubbleDy: number;
 } | null;
 
 type StaffState = { x: number; y: number; want: string; held: string; direction: string };
@@ -130,8 +131,10 @@ test("T2: staff is present and shows a thought bubble", async ({ page }) => {
   expect(during.render.bubbleScale).toBeGreaterThan(0);
   expect(during.render.bubbleScale).toBeLessThan(1);
   expect(Math.hypot(during.render.x - during.staff.x, during.render.y - during.staff.y)).toBeLessThan(60);
-  expect(during.render.bubbleTailGap).toBeGreaterThanOrEqual(0);
-  expect(during.render.bubbleTailGap).toBeLessThanOrEqual(16);
+  // Bubble sits beside the head (clear of the held cup), level with it.
+  expect(Math.abs(during.render.bubbleDx)).toBeGreaterThanOrEqual(40);
+  expect(Math.abs(during.render.bubbleDx)).toBeLessThanOrEqual(60);
+  expect(Math.abs(during.render.bubbleDy)).toBeLessThanOrEqual(20);
 });
 
 test("T3: no staff work during a restaurant shift", async ({ page }) => {
