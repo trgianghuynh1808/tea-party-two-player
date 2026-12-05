@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { getDish, isChefDish } from "@boba/shared";
-import { joinAsHost } from "./helpers";
+import { joinAsHost, startRestaurantShift } from "./helpers";
 
 type ChefRender = {
   x: number;
@@ -134,7 +134,23 @@ test("T2: chef is present from the start and shows a thought bubble", async ({ p
   expect(Math.abs(during.render.bubbleDy)).toBeLessThanOrEqual(20);
 });
 
-test("T3: chef stays idle during a tea-shop shift", async ({ page }) => {
+test("T3: restaurant orders panel labels the drink the chef is making and clears it once served", async ({ page }) => {
+  test.setTimeout(90_000);
+  await joinAsHost(page, `chef-menu-${Date.now()}`);
+  await startRestaurantShift(page);
+  await page.evaluate(() => (window as unknown as Win).__GAME__!.send("debug_order", { drinks: ["latte"] }));
+
+  const badge = page.locator("#orders-panel .order-drink.staff-making .staff-badge").first();
+  await badge.waitFor({ timeout: 40_000 });
+  await expect(badge).toContainText("Đầu bếp");
+
+  await page.waitForFunction(() => ((window as unknown as Win).__GAME__?.state.servedCount ?? 0) >= 1, undefined, {
+    timeout: 70_000,
+  });
+  await expect(page.locator("#orders-panel .order-drink.served .staff-badge")).toBeHidden();
+});
+
+test("T4: chef stays idle during a tea-shop shift", async ({ page }) => {
   test.setTimeout(60_000);
   await joinAsHost(page, `chef-shop-${Date.now()}`);
   await startSampling(page);

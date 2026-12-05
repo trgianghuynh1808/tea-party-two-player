@@ -54,13 +54,16 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   Leaving mid-shift forfeits your share. Wallets carry over between shifts and rooms.
 - When the shift ends, everyone's hands are emptied in both the tea shop and the restaurant; items already on counters, machines or shelves stay where they are.
 - The counters (**Bàn**) in the middle hold one cup each: put a cup down / pick it up with Space to pass it to your teammate.
-- **Nhân viên** (free, always there): during a tea-shop shift a staff NPC fetches a cup, pours only the liquid part of a
-  pending drink (tea, milk, juice, never pearls, cheese foam or passion) at the machines and sets it on an empty counter
-  for you to finish. A thought bubble beside her head shows what she is about to fetch. She does nothing in the restaurant.
+- **Nhân viên** (free, always there): during a tea-shop shift a staff NPC makes a whole pending drink (toppings included) at the
+  machines, then carries it to the table or the delivery counter of the most urgent order that still waits for it. Her payment is the
+  same as a player's delivery. A thought bubble beside her head shows what she is doing (the next ingredient, or "Giao" while she carries
+  a finished drink). She does nothing in the restaurant.
 - **Nhân viên nhà hàng** (free, always there): during a restaurant shift this NPC makes the glass drinks (orange juice, black coffee,
   latte) from start to finish at the restaurant's crates and machines, then carries each one to the table or the take-away
   counter that ordered it. Her payment is the same as a player's delivery. Finished drinks she can't deliver to a waiting order are
   dropped. A thought bubble beside her head shows what she is fetching. She does nothing in the tea shop.
+- In the **Đơn hàng** panel, a drink that an NPC is making right now is marked "Nhân viên đang làm" (tea shop) or "Đầu bếp đang làm"
+  (restaurant) until it is served.
 - Customers order drinks (see the **Đơn hàng** panel). Each order has a timer; serve it before it runs out.
 - Every drink has its own recipe (ordered steps), shown on its order card; the **?** next to it opens a step-by-step
   cooking guide (`client/src/ui/RecipeGuide.ts`).

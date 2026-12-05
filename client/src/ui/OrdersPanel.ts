@@ -94,7 +94,7 @@ export class OrdersPanel {
 
   constructor(
     root: HTMLElement,
-    room: Room<BobaShopState>,
+    private readonly room: Room<BobaShopState>,
     private readonly onHelp: (id: string) => void,
   ) {
     root.replaceChildren();
@@ -104,7 +104,7 @@ export class OrdersPanel {
     this.emptyHint = Object.assign(document.createElement("p"), { className: "hint", textContent: "Chưa có khách gọi món..." });
     root.append(this.ordersList, this.emptyHint);
 
-    const $ = Callbacks.get(room);
+    const $ = Callbacks.get(this.room);
     this.unsubscribers.push(
       $.onAdd("orders", (order) => this.addOrder($, order)),
       $.onRemove("orders", (order) => this.removeOrder(order.id)),
@@ -193,6 +193,24 @@ export class OrdersPanel {
       $.listen(order, "servedMask", (mask) => {
         items.forEach((item, i) => item.classList.toggle("served", isDrinkServed(mask, i)));
       }),
+      // Drinks an NPC (tea shop staff / restaurant chef) is making right now get a label.
+      $.listen(
+        order,
+        "staffMask",
+        (mask) => {
+          const label = this.room.state.venue === "restaurant" ? "🧑‍🍳 Đầu bếp đang làm" : "🧑‍🍳 Nhân viên đang làm";
+          items.forEach((item, i) => {
+            const making = (mask & (1 << i)) !== 0;
+            item.classList.toggle("staff-making", making);
+            const badge = item.querySelector(".staff-badge");
+            if (!making) badge?.remove();
+            else if (!badge) {
+              item.querySelector(".title")?.append(Object.assign(document.createElement("span"), { className: "staff-badge", textContent: label }));
+            }
+          });
+        },
+        true,
+      ),
     ];
     this.cards.set(order.id, { card, bar, unsubscribers });
   }

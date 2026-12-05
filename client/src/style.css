@@ -612,6 +612,7 @@ h1 {
 
 .order .title {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 6px;
@@ -1504,6 +1505,27 @@ h1 {
 .order-drink.served {
   opacity: 0.4;
   text-decoration: line-through;
+}
+
+/* A drink an NPC (tea shop staff / restaurant chef) is making right now */
+.order-drink.staff-making {
+  margin-left: -4px;
+  margin-right: -4px;
+  padding: 4px;
+  border-radius: 6px;
+  background: #fff3cd;
+}
+
+.order .staff-badge {
+  order: 3;
+  flex-basis: 100%;
+  font-size: 11px;
+  font-weight: 700;
+  color: #8a5a00;
+}
+
+.order-drink.served .staff-badge {
+  display: none;
 }
 
 .price {
