@@ -26,6 +26,8 @@ export type Direction = "up" | "down" | "left" | "right";
 export * from "./characters";
 
 export * from "./menu";
+/** The tea shop's staff NPC: rules for what it pours and where it stands (T117). */
+export * from "./staff";
 import { STATIONS, WALL_BOTTOM, GamePhase, type StationDef } from "./menu";
 /** The restaurant's kitchen, menu and dining room; venue rules (tea shop / restaurant). */
 export * from "./restaurant";

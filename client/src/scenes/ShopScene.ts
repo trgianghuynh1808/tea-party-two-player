@@ -3,6 +3,7 @@ import { Callbacks, type Room } from "@colyseus/sdk";
 import {
   EMPTY_HAND,
   CHARACTERS,
+  STAFF_CHARACTER,
   FARM,
   FARM_TOOL_ACTIONS,
   GamePhase,
@@ -66,6 +67,7 @@ import { DecorController, bedPillowPoint, preloadDecorTextures } from "./DecorCo
 import { CustomerController } from "./CustomerController";
 import { YardView, preloadBuildTextures } from "./YardView";
 import { PondView, preloadPondTextures } from "./PondView";
+import { StaffView, type StaffBubbleIcon, type StaffRenderInfo } from "./StaffView";
 import { FarmView, type BirdRenderInfo, type BirdTripRenderInfo, type WorkerRenderInfo } from "./FarmView";
 import { preloadFarmTextures } from "./farmArt";
 import { preloadFarmBirdTexture } from "./farmBirdArt";
@@ -237,6 +239,12 @@ const STATION_ICONS: Partial<Record<string, StationIcon>> = {
   lemon: { emoji: "🍋", height: 34 },
 };
 const stationIconKey = (id: string) => `station-icon-${id}`;
+/** Picture of an ingredient for the staff thought bubble (same art as its machine's icon). */
+const staffBubbleIcon = (id: string): StaffBubbleIcon | undefined => {
+  const icon = STATION_ICONS[id];
+  if (!icon) return undefined;
+  return icon.url ? { textureKey: stationIconKey(id), height: icon.height } : { emoji: icon.emoji, height: icon.height };
+};
 
 const FLOOR_TEXTURE = "floor-wood";
 
@@ -285,6 +293,7 @@ export class ShopScene extends Phaser.Scene {
   private yard?: YardView;
   private pond?: PondView;
   private farmView?: FarmView;
+  private staffView?: StaffView;
   private build?: BuildController;
   /** Area the camera currently shows (undefined until the local player exists). */
   private area?: Area;
@@ -332,6 +341,10 @@ export class ShopScene extends Phaser.Scene {
     for (const c of CHARACTERS) {
       this.load.spritesheet(characterKey(c.id), c.sheet, { frameWidth: c.frameWidth, frameHeight: c.frameHeight });
     }
+    this.load.spritesheet(characterKey(STAFF_CHARACTER.id), STAFF_CHARACTER.sheet, {
+      frameWidth: STAFF_CHARACTER.frameWidth,
+      frameHeight: STAFF_CHARACTER.frameHeight,
+    });
     for (const [id, url] of Object.entries(STATION_TEXTURES)) {
       if (url) this.load.image(stationTextureKey(id), url);
     }
@@ -362,7 +375,9 @@ export class ShopScene extends Phaser.Scene {
   create() {
     this.highlightedStationId = undefined;
     // Pixel-art sprites: nearest-neighbour scaling for these textures only (text stays smooth).
-    for (const c of CHARACTERS) this.textures.get(characterKey(c.id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    for (const c of [...CHARACTERS, STAFF_CHARACTER]) {
+      if (this.textures.exists(characterKey(c.id))) this.textures.get(characterKey(c.id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    }
     for (const action of FARM_TOOL_ACTIONS) this.textures.get(farmToolTextureKey(action)).setFilter(Phaser.Textures.FilterMode.NEAREST);
 
     this.drawFloor();
@@ -425,6 +440,7 @@ export class ShopScene extends Phaser.Scene {
       this.yard?.destroy();
       this.pond?.destroy();
       this.farmView?.destroy();
+      this.staffView?.destroy();
       this.build?.destroy();
       this.highlightedStationId = undefined;
     });
@@ -449,6 +465,7 @@ export class ShopScene extends Phaser.Scene {
     });
     // The garden's interior (plots, pots, crops, pests, automation), redrawn from state.farm.
     this.farmView = new FarmView(this, room);
+    this.staffView = new StaffView(this, room, staffBubbleIcon);
 
     $.onAdd("players", (player, sessionId) => {
       const view = this.createPlayerView(player, sessionId === room.sessionId);
@@ -570,6 +587,7 @@ export class ShopScene extends Phaser.Scene {
       this.updateFarmTool(view);
     }
     this.customers?.update(dt);
+    this.staffView?.update(dt);
     const areaChanged = this.updateArea();
     if (this.pond && this.area === "pond") {
       if (areaChanged) this.pond.resumeFromState();
@@ -844,6 +862,11 @@ export class ShopScene extends Phaser.Scene {
       displayWidth: view.farmTool.displayWidth,
       displayHeight: view.farmTool.displayHeight,
     };
+  }
+
+  /** The tea-shop staff NPC as drawn right now (sprite, frame, thought bubble). */
+  staffRenderInfo(): StaffRenderInfo | null {
+    return this.staffView?.renderInfo() ?? null;
   }
 
   /** Every hired garden worker's sprite as it is drawn right now (read from the sprites, not the schema). */

@@ -3,6 +3,8 @@ import { Room, ServerError, type Client, type Deferred } from "colyseus";
 import type { MapSchema } from "@colyseus/schema";
 import {
   ALL_STATIONS,
+  STAFF_COUNTERS,
+  STAFF_HOME,
   BURN_SECONDS,
   BURNT_ITEM,
   EMPTY_CUP,
@@ -135,6 +137,7 @@ import {
   type PositionMessage,
   type RoomMetadata,
 } from "@boba/shared";
+import { StaffBot } from "../shop/StaffBot.js";
 import { BobaShopState, Decoration, FarmBird, FarmPlot, FarmWorker, Fish, Order, Player, Station } from "@boba/shared/schema";
 import { openShop, shopOf, type Piece, type SharedShop, type ShopEvent } from "../shop/SharedShop.js";
 import { loadUser } from "../persistence/ShopStore.js";
@@ -274,6 +277,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private touchedShops = new Set<SharedShop>();
   /** Seconds until the next sparse garden tick (see update / tickFarm). */
   private farmTickLeft = FARM_TICK_SECONDS;
+  /** The tea shop's staff NPC (mirrored into state.staff by syncStaff). */
+  private staff = new StaffBot();
 
   private moveBudgets = new Map<string, MoveBudget>();
   private deliveryTimers = new Map<string, number>();
@@ -419,6 +424,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       station.y = def.y;
       this.state.stations.set(def.id, station);
     }
+
+    this.state.staff.x = STAFF_HOME.x;
+    this.state.staff.y = STAFF_HOME.y;
 
     // Server-authoritative simulation at 60Hz; patches go out at ~30Hz (smoother fish/hook for clients).
     this.setSimulationInterval((deltaTime) => this.update(deltaTime / 1000), 1000 / 60);
@@ -895,6 +903,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       if (this.state.shiftTimeLeft <= 0) this.endShift();
     }
 
+    this.updateStaff(dt);
     this.updateFishing(dt);
 
     // The garden runs on absolute deadlines: one sparse tick per second keeps it (and catch-up) moving.
@@ -917,6 +926,35 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     }
   }
 
+  /** The staff NPC works only during a tea shop shift; anywhere else it waits at home with empty hands. */
+  private updateStaff(dt: number) {
+    const working = this.state.phase === GamePhase.Playing && this.state.venue === "shop";
+    const action = this.staff.tick(dt, {
+      working,
+      pendingDrinkIds: working ? pendingOrderDrinkIds(this.state.orders) : [],
+      counters: STAFF_COUNTERS.map((def) => ({ id: def.id, item: this.state.stations.get(def.id)?.item ?? EMPTY_HAND })),
+    });
+    if (action) {
+      const station = this.state.stations.get(action.counterId);
+      if (station) {
+        station.item = action.cup;
+        station.progress = 0;
+        station.overflow = 0;
+      }
+    }
+    this.syncStaff();
+  }
+
+  /** Mirror the bot into the synced schema. */
+  private syncStaff() {
+    const state = this.state.staff;
+    state.x = this.staff.x;
+    state.y = this.staff.y;
+    state.direction = this.staff.direction;
+    state.held = this.staff.held;
+    state.want = this.staff.want;
+  }
+
   /** Reset the kitchen and start a new timed shift. Players' wallets are kept. */
   private startShift(venue: Venue) {
     this.state.venue = venue;
@@ -924,6 +962,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.seatCooldowns.clear();
     this.state.stations.forEach((station) => this.clearStation(station));
     this.deliveryTimers.clear();
+    this.staff.reset();
+    this.syncStaff();
 
     this.state.players.forEach((player, sessionId) => {
       const spawns = spawnPoints(venue);
@@ -953,6 +993,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.state.shiftTimeLeft = 0;
     // Customers still waiting at closing time are not counted as missed.
     this.state.orders.clear();
+    this.staff.reset();
+    this.syncStaff();
     // Closing time clears whatever each player is holding; placed items stay where they are.
     this.state.players.forEach((player) => {
       player.heldItem = EMPTY_HAND;

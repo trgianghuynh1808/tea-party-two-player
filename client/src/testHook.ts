@@ -2,6 +2,7 @@ import type { Room } from "@colyseus/sdk";
 import { Messages, type Area, type FarmToolAction } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import type { BirdRenderInfo, BirdTripRenderInfo } from "./scenes/FarmView";
+import type { StaffRenderInfo } from "./scenes/StaffView";
 
 /** URL param that turns on the e2e test hook (`?test=1`). */
 export const TEST_MODE_PARAM = "test";
@@ -16,6 +17,7 @@ type StationLabelScene = {
   pondRenderInfo(sessionId: string): { hookY: number | null; fish: { id: string; x: number }[]; biteFx: number } | null;
   farmToolInfo(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null;
   farmWorkerRenderInfo(): WorkerRenderSnapshot[];
+  staffRenderInfo(): StaffRenderInfo | null;
   farmBirdRenderInfo(): BirdRenderInfo | null;
   farmBirdsRenderInfo(): BirdTripRenderInfo[];
   mapFrameStats(): { area: Area; pondUpdates: number; farmRenders: number } | null;
@@ -60,6 +62,8 @@ export type GameTestHook = {
   /** Every hired garden worker's sprite as it is drawn right now: task, feet x/y, texture key,
    *  frame index and the task tool's texture key (null while no tool is shown). [] without a scene. */
   farmWorkers(): WorkerRenderSnapshot[];
+  /** The tea-shop staff NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
+  staffRender(): StaffRenderInfo | null;
   /** The primary bird's live sprite, or null when it is not visible in the garden. */
   farmBird(): BirdRenderInfo | null;
   /** Visible bird sprites and their targets, primary first. Empty outside the garden or between trips. */
@@ -91,6 +95,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     pondRender: () => getShopScene()?.pondRenderInfo(room.sessionId) ?? null,
     farmTool: (sessionId) => getShopScene()?.farmToolInfo(sessionId) ?? null,
     farmWorkers: () => getShopScene()?.farmWorkerRenderInfo() ?? [],
+    staffRender: () => getShopScene()?.staffRenderInfo() ?? null,
     farmBird: () => getShopScene()?.farmBirdRenderInfo() ?? null,
     farmBirds: () => getShopScene()?.farmBirdsRenderInfo() ?? [],
     mapFrameStats: () => getShopScene()?.mapFrameStats() ?? null,

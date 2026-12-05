@@ -54,6 +54,9 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   Leaving mid-shift forfeits your share. Wallets carry over between shifts and rooms.
 - When the shift ends, everyone's hands are emptied in both the tea shop and the restaurant; items already on counters, machines or shelves stay where they are.
 - The counters (**Bàn**) in the middle hold one cup each: put a cup down / pick it up with Space to pass it to your teammate.
+- **Nhân viên** (free, always there): during a tea-shop shift a staff NPC fetches a cup, pours only the liquid part of a
+  pending drink (tea, milk, juice, never pearls, cheese foam or passion) at the machines and sets it on an empty counter
+  for you to finish. A thought bubble over her head shows what she is about to fetch. She does nothing in the restaurant.
 - Customers order drinks (see the **Đơn hàng** panel). Each order has a timer; serve it before it runs out.
 - Every drink has its own recipe (ordered steps), shown on its order card; the **?** next to it opens a step-by-step
   cooking guide (`client/src/ui/RecipeGuide.ts`).

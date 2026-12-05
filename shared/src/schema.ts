@@ -200,6 +200,17 @@ export class FarmState extends Schema {
   @type("number") processedAt: number = 0;
 }
 
+/** The tea shop's staff NPC, simulated by the server (see StaffBot / shared/src/staff.ts). */
+export class Staff extends Schema {
+  @type("number") x: number = 0;
+  @type("number") y: number = 0;
+  @type("string") direction: string = "down"; // "up" | "down" | "left" | "right"
+  /** Item in hand ("" | "cup" | "cup:black_tea,milk", see makeCup). */
+  @type("string") held: string = "";
+  /** What the staff member is about to fetch: "cup", an IngredientId, "counter" (carrying a cup out) or "" (nothing). */
+  @type("string") want: string = "";
+}
+
 export class BobaShopState extends Schema {
   /** Room title shown in the lobby and the side panel. */
   @type("string") roomName: string = "";
@@ -235,4 +246,7 @@ export class BobaShopState extends Schema {
 
   // The host's garden (mirrored from their shop's farm, see FarmState)
   @type(FarmState) farm = new FarmState();
+
+  /** The tea shop's staff NPC (works only during a tea shop shift). */
+  @type(Staff) staff = new Staff();
 }

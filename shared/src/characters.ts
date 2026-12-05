@@ -121,6 +121,23 @@ export const CHARACTERS: CharacterDef[] = [
   },
 ];
 
+/**
+ * The tea shop's staff NPC (T117). Not in CHARACTERS / CUSTOMER_CHARACTERS: it is neither pickable in the lobby
+ * nor drawn as a customer. Built by client/assets-src/characters/build_staff_sheet.py.
+ */
+export const STAFF_CHARACTER: CharacterDef = {
+  id: "staff",
+  gender: "female",
+  name: "Nhân viên",
+  sheet: "assets/characters/staff.png",
+  frameWidth: 46,
+  frameHeight: 72,
+  columns: 3,
+  standColumn: 1,
+  feetRow: 71,
+  bodyHeight: 60,
+};
+
 export const getCharacter = (id: unknown): CharacterDef | undefined => CHARACTERS.find((c) => c.id === id);
 export const charactersOf = (gender: Gender) => CHARACTERS.filter((c) => c.gender === gender);
 export const defaultCharacterOf = (gender: Gender): CharacterDef => charactersOf(gender)[0];
