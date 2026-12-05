@@ -2,16 +2,16 @@
 
 # Model theo nhãn: [dễ] [vừa] [khó]
 MODELS=(
-  "openai/gpt-5.6-luna"   # [dễ] bậc rẻ nhất; fail thì leo lên bậc kế (xuống dưới)
-  "openai/gpt-5.6-terra"       # [vừa] mặc định (bước không thuộc client/ hay server/, vd tests/)
-  "openai/gpt-6.2-sol"       # [khó] (shared/ hoặc cả 2 phía); kẹt nữa thì chuyển Claude
+  "anthropic/claude-haiku-5-5"   # [dễ] bậc rẻ nhất; fail thì leo lên bậc kế (xuống dưới)
+  "anthropic/claude-sonnet-5-5"       # [vừa] mặc định (bước không thuộc client/ hay server/, vd tests/)
+  "anthropic/claude-sonnet-5-5"       # [khó] (shared/ hoặc cả 2 phía); kẹt nữa thì chuyển Claude
 )
 
 # [vừa] chọn model theo thư mục của file đầu tiên trong bước
 MEDIUM_RULES=(
-  "client/=openai/gpt-6.2-sol"       # UI/Phaser: dùng model mạnh hơn
-  "server/=openai/gpt-5.6-terra"   # server: bậc giữa, fail thì leo lên
-  "tests/=openai/gpt-5.6-luna"    # tests/: bậc rẻ, fail thì leo lên
+  "client/=anthropic/claude-sonnet-5-5"       # UI/Phaser: dùng model mạnh hơn
+  "server/=anthropic/claude-sonnet-5-5"   # server: bậc giữa, fail thì leo lên
+  "tests/=anthropic/claude-haiku-5-5"    # tests/: bậc rẻ, fail thì leo lên
 )
 
 # Bước viết test chạy phiên OpenCode mới (không --continue): plan đã mô tả test từng bước nên không cần lịch sử phiên
