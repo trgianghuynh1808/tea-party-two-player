@@ -289,7 +289,7 @@ test("bathroom-2 T1: the 6 new items are in the bathroom category, with art on d
   }
   for (const kind of ["bath_toilet_front"])
     expect(getDecorationDef(kind), kind).toBeDefined();
-  expect(DECORATION_CATALOG.filter((d) => d.category === "bathroom")).toHaveLength(10);
+  expect(DECORATION_CATALOG.filter((d) => d.category === "bathroom")).toHaveLength(15);
 });
 
 const BATHROOM_WALL_IMAGES = [
@@ -309,6 +309,47 @@ test("bathroom-images T1: every bathroom item's art lives in assets/decor/bathro
   }
   for (const name of BATHROOM_WALL_IMAGES)
     expect(existsSync(`client/public/assets/decor/wall/${name}.png`), name).toBe(false);
+});
+
+const BATHROOM_T124_KINDS = [
+  "bath_tub_empty",
+  "bath_tub_water",
+  "bath_sink_empty",
+  "bath_sink_water",
+  "bath_toilet_top",
+];
+
+test("bathroom-3 T1: the 5 T124 fixtures are in the bathroom category, with transparent-corner art on disk and the right layer", () => {
+  const kinds = new Set<string>();
+  for (const kind of BATHROOM_T124_KINDS) {
+    const def = getDecorationDef(kind);
+    expect(def, kind).toBeDefined();
+    kinds.add(def!.kind);
+    expect(def!.category, kind).toBe("bathroom");
+    expect(def!.layer, kind).toBe("object");
+    expect(def!.rotation ?? "none", kind).toBe("none");
+    expect(def!.price, kind).toBeGreaterThan(0);
+    expect(def!.image.startsWith("assets/decor/bathroom/"), `${kind}: ${def!.image}`).toBe(true);
+    const file = `client/public/${def!.image}`;
+    expect(existsSync(file), kind).toBe(true);
+    const { width, height, alphaAt } = decodePng(file);
+    expect(width, `${kind} width`).toBeGreaterThan(0);
+    expect(height, `${kind} height`).toBeGreaterThan(0);
+    expect(
+      [alphaAt(0, 0), alphaAt(width - 1, 0), alphaAt(0, height - 1), alphaAt(width - 1, height - 1)].some((a) => a < 32),
+      `${kind} transparent corner`,
+    ).toBe(true);
+    let solid = false;
+    for (let y = 0; !solid && y < height; y++)
+      for (let x = 0; x < width; x++)
+        if (alphaAt(x, y) === 255) {
+          solid = true;
+          break;
+        }
+    expect(solid, `${kind} has opaque pixels`).toBe(true);
+  }
+  expect(kinds.size, "kinds are distinct").toBe(BATHROOM_T124_KINDS.length);
+  expect(DECORATION_CATALOG.filter((d) => d.category === "bathroom")).toHaveLength(15);
 });
 
 // ---------------------------------------------------------------- 🍳 kitchen set

@@ -342,7 +342,8 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     { ...wallArt("air_conditioner", "Máy lạnh", 150, "air_conditioner", 110, 37, 0xe0e0e0), effect: "breeze" },
   ]),
   ...inCategory("bathroom", [
-    // Bathroom set: head-on pieces cut from the bathroom sheets (cut_bathroom.py); nothing in this category is tilted.
+    // Bathroom set: head-on pieces cut from the bathroom sheets (cut_bathroom.py); the T124 fixtures
+    // (tub, sink, toilet seen from above) come from bath-fixtures-t124.jpg (cut_bath_fixtures.py). Nothing here is tilted.
     decor("bath_toilet_front", "Bồn cầu", 75, "bathroom/toilet_front", 30, 24, 74, 0xf2f2f2),
     decor("bath_cabinet_bottles", "Tủ chai lọ", 110, "bathroom/cabinet_bottles", 44, 24, 100, 0xb26c24),
     decor("bath_trash_can", "Thùng rác", 35, "bathroom/trash_can", 20, 16, 46, 0x52555a),
@@ -353,6 +354,11 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     wallArt("bath_towel_hook", "Khăn treo móc", 35, "bathroom/towel_hook", 38, 34, 0xb7543f),
     wallArt("bath_towel_shelf_wood", "Kệ khăn & chai", 65, "bathroom/towel_shelf_wood", 64, 50, 0xcb6e28),
     wallArt("bath_water_heater", "Bình nước nóng", 110, "bathroom/water_heater", 38, 68, 0xe5e2dd),
+    decor("bath_tub_empty", "Bồn tắm", 120, "bathroom/tub_empty", 94, 30, 48, 0xf2f2f2),
+    decor("bath_tub_water", "Bồn tắm đầy nước", 130, "bathroom/tub_water", 94, 30, 48, 0x4a90e2),
+    decor("bath_sink_empty", "Bồn rửa mặt", 70, "bathroom/sink_empty", 44, 16, 32, 0xf2f2f2),
+    decor("bath_sink_water", "Bồn rửa có nước", 80, "bathroom/sink_water", 44, 16, 32, 0x4a90e2),
+    decor("bath_toilet_top", "Bồn cầu (nhìn từ trên)", 75, "bathroom/toilet_top", 28, 24, 66, 0xf2f2f2),
   ]),
   ...inCategory("kitchen", [
     // Kitchen set: the sheet's only pieces drawn with a front, a back and a side view, cut into
