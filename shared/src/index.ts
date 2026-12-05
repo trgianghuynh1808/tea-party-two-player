@@ -100,6 +100,8 @@ export const Messages = {
   DebugWarp: "debug_warp",
   /** Test-only (DEBUG_WARP=1): switch the sender's reel to the real moving safe zone: DebugReelModeMessage. */
   DebugReelMode: "debug_reel_mode",
+  /** Test-only (DEBUG_WARP=1): spawn a VIP fish above the sender: optional DebugSpawnMermaidMessage (default nang_tien_ca). */
+  DebugSpawnMermaid: "debug_spawn_mermaid",
 } as const;
 
 export interface StartShiftMessage {
@@ -147,6 +149,12 @@ export interface DebugWarpMessage {
 /** Test-only reel mode: true = the real moving safe zone, false = the FISH_TEST easy bar (see Messages.DebugReelMode). */
 export interface DebugReelModeMessage {
   real: boolean;
+}
+
+/** Test-only VIP spawn (see Messages.DebugSpawnMermaid). */
+export interface DebugSpawnMermaidMessage {
+  /** A species with `vip: true`; defaults to `nang_tien_ca`. */
+  species?: string;
 }
 
 /** Invite a player into the sender's room (host only, see Messages.InvitePlayer). */

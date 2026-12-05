@@ -29,6 +29,7 @@ const TIER_LOOK: Record<FishTier, { color: number; width: number; height: number
   rare: { color: 0x9d6b94, width: 34, height: 14 },
   epic: { color: 0xf4a261, width: 40, height: 16 },
   mythic: { color: 0xe9c46a, width: 46, height: 19 },
+  vip: { color: 0xb388eb, width: 40, height: 52 },
 };
 
 /** Sprites whose art faces LEFT; every other species' art faces right. `update` combines this
@@ -44,6 +45,14 @@ const POND_DECOR = [
 ] as const;
 
 const fishTextureKey = (id: string) => `fish_${id}`;
+
+/** VIP swim strips (cut_mermaid.py: 4 equal frames, head right), per species; `height` = display height in px. */
+const VIP_SPRITES: Record<string, { frame: { width: number; height: number }; height: number }> = {
+  nang_tien_ca: { frame: { width: 240, height: 267 }, height: 64 },
+  chang_tien_ca: { frame: { width: 235, height: 270 }, height: 64 },
+};
+const vipSwimTexture = (id: string) => `fish_${id}_swim`;
+const vipSwimAnim = (id: string) => `${id}-swim`;
 const pondTextureKey = (name: string) => `pond_${name}`;
 
 /** The angler's rod sprite: one art for every level, the line colour differs per level. */
@@ -59,6 +68,12 @@ const ROD_SCALE = 0.4;
 /** Load every fish sprite, the pond's decoration art and the rod (call from the scene's preload). */
 export function preloadPondTextures(scene: Phaser.Scene) {
   for (const f of FISH) scene.load.image(fishTextureKey(f.id), `assets/fish/${f.id}.png`);
+  for (const [id, sprite] of Object.entries(VIP_SPRITES)) {
+    scene.load.spritesheet(vipSwimTexture(id), `assets/fish/${id}_swim.png`, {
+      frameWidth: sprite.frame.width,
+      frameHeight: sprite.frame.height,
+    });
+  }
   for (const name of POND_DECOR) scene.load.image(pondTextureKey(name), `assets/pond/${name}.png`);
   scene.load.image(ROD_TEXTURE, "assets/rod.png");
 }
@@ -291,7 +306,27 @@ export class PondView {
     const container = this.scene.add.container(fish.x, fish.y);
     let bodyH = look.height;
     const texKey = fishTextureKey(fish.species);
-    if (def && this.scene.textures.exists(texKey)) {
+    const vipSprite = def?.vip ? VIP_SPRITES[fish.species] : undefined;
+    if (vipSprite && this.scene.textures.exists(vipSwimTexture(fish.species))) {
+      // A VIP (mermaid / merman): soft pulsing glow behind a looping 4-frame swim sprite.
+      const swimTex = vipSwimTexture(fish.species);
+      const swimAnim = vipSwimAnim(fish.species);
+      const glow = this.scene.add.ellipse(0, 0, vipSprite.height * 1.1, vipSprite.height * 1.1, 0xe9c9ff, 0.35);
+      const pulse = this.scene.tweens.add({ targets: glow, alpha: 0.12, scale: 1.18, duration: 900, yoyo: true, repeat: -1 });
+      container.once("destroy", () => pulse.remove());
+      if (!this.scene.anims.exists(swimAnim)) {
+        this.scene.anims.create({
+          key: swimAnim,
+          frames: this.scene.anims.generateFrameNumbers(swimTex, { start: 0, end: 3 }),
+          frameRate: 6,
+          repeat: -1,
+        });
+      }
+      const body = this.scene.add.sprite(0, 0, swimTex).setScale(vipSprite.height / vipSprite.frame.height);
+      body.play(swimAnim);
+      bodyH = vipSprite.height;
+      container.add([glow, body]);
+    } else if (def && this.scene.textures.exists(texKey)) {
       // cut_fish.py already levels the sprite (body horizontal, head right); scale to tier width, aspect kept.
       const body = this.scene.add.image(0, 0, texKey);
       body.setScale(look.width / body.width);
@@ -310,15 +345,16 @@ export class PondView {
 
     // Every fish wears its (small) name so both players see what is in the pond; rare and
     // better also show their tier.
+    const vip = def?.vip === true;
     const rare = tier === "rare" || tier === "epic" || tier === "mythic";
     const name = def?.name ?? fish.species;
     const label = this.scene.add
-      .text(0, 0, rare ? `${name} · ${TIER_LABELS[tier]}` : name, {
+      .text(0, 0, vip ? `${def?.emoji ?? "🧜"} ${name} · ${TIER_LABELS[tier]}` : rare ? `${name} · ${TIER_LABELS[tier]}` : name, {
         fontFamily: "sans-serif",
-        fontSize: "9px",
+        fontSize: vip ? "11px" : "9px",
         fontStyle: "bold",
-        color: "#3d2c29",
-        backgroundColor: "#fdf6eccc",
+        color: vip ? "#7a4b00" : "#3d2c29",
+        backgroundColor: vip ? "#ffd84dee" : "#fdf6eccc",
         padding: { x: 3, y: 1 },
       })
       .setOrigin(0.5)

@@ -1,6 +1,6 @@
 import type { Room } from "@colyseus/sdk";
-import { Messages, getFish, getRod, type Area } from "@boba/shared";
-import type { BobaShopState } from "@boba/shared/schema";
+import { DUET_BEATS, DUET_HITS_NEEDED, DUET_LEAD, Messages, getFish, getRod, type Area } from "@boba/shared";
+import type { BobaShopState, Player } from "@boba/shared/schema";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
   Object.assign(document.createElement(tag), { className, textContent: text });
@@ -9,6 +9,10 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text 
 const UPDATE_MS = 100;
 /** How long a catch / escape toast stays up. */
 const TOAST_MS = 2400;
+/** How long the target ring flashes green / red after a judged beat. */
+const DUET_FLASH_MS = 300;
+/** Pulse ring scale at the start of a beat's lead-in (the target ring is scale 1). */
+const DUET_PULSE_MAX = 2.4;
 
 const formatClock = (seconds: number) => {
   const t = Math.max(0, Math.ceil(seconds));
@@ -24,6 +28,10 @@ const formatClock = (seconds: number) => {
  *   zone (#reel-zone) and the pointer (#reel-marker), the #reel-hint status line, and a hold
  *   button (Space works too). Both the bar and the button hold (bindHold): press runs the pointer
  *   right, release lets it drift left.
+ * - #fishing-duet: while the mermaid is on the line (me.duetActive) it replaces the bars: the target
+ *   ring #duet-ring, the shrinking glow #duet-pulse (scale from duetBeatIn / DUET_LEAD), the score
+ *   #duet-score, the hint #duet-hint; the ring flashes green/red when duetSeq changes. The hold
+ *   button (#fishing-hold, Space too) is the beat button then ("🎵 NHỊP!").
  * - #fishing-toast: "a fish bit!" / "caught one!" / "it got away" flashes.
  * The panel itself sends StartFishing / UpgradeRod / Reel; the scene handles Cast / Retract.
  */
@@ -39,6 +47,11 @@ export class FishingPanel {
   private lastHookState = "";
   /** Last jerkSeq shown on the bar: a higher one means the fish just jerked the zone. */
   private lastJerkSeq = 0;
+  /** Last duetSeq shown: a higher one means a beat was just judged (flash the ring). */
+  private lastDuetSeq = 0;
+  private duetFlashTimer?: ReturnType<typeof setTimeout>;
+  /** Species id of the VIP (mermaid / merman) in the pond at the last poll, "" if none (announce only arrivals). */
+  private vipHere = "";
   private summaryKey = "";
   /** True once the player closes the results card: keeps it hidden until a new session ends. */
   private summaryDismissed = false;
@@ -59,6 +72,12 @@ export class FishingPanel {
   private readonly markerEl: HTMLElement;
   private readonly hintEl: HTMLElement;
   private readonly holdBtn: HTMLButtonElement;
+  private readonly barParts: HTMLElement[];
+  private readonly duetEl: HTMLElement;
+  private readonly duetRing: HTMLElement;
+  private readonly duetPulse: HTMLElement;
+  private readonly duetScore: HTMLElement;
+  private readonly duetHint: HTMLElement;
   private readonly summaryEl: HTMLElement;
   private readonly summaryList: HTMLElement;
   private readonly toastEl: HTMLElement;
@@ -117,16 +136,29 @@ export class FishingPanel {
     this.holdBtn.type = "button";
     this.bindHold(this.trackEl);
     this.bindHold(this.holdBtn);
+    // Mermaid duet: replaces the bars while she is on the line (the hold button stays as the beat button).
+    this.duetPulse = $("duet-pulse");
+    this.duetPulse.className = "duet-pulse";
+    this.duetRing = $("duet-ring");
+    this.duetRing.className = "duet-ring";
+    const duetStage = el("div", "duet-stage");
+    duetStage.append(this.duetPulse, this.duetRing);
+    this.duetScore = $("duet-score");
+    this.duetScore.className = "duet-score";
+    this.duetHint = $("duet-hint");
+    this.duetHint.className = "duet-hint";
+    this.duetHint.textContent = "Nhấn SPACE hoặc nút khi vòng sáng khớp vòng đích!";
+    this.duetEl = $("fishing-duet");
+    this.duetEl.className = "fishing-duet";
+    this.duetEl.hidden = true;
+    this.duetEl.append(duetStage, this.duetScore, this.duetHint);
+
+    const progressLabel = el("div", "reel-label", "🐟 Tiến độ kéo cá (chỉ tăng trong vùng xanh)");
+    const trackLabel = el("div", "reel-label", "🎯 Giữ thanh: con trỏ ▶ phải · thả: ◀ trái");
+    this.barParts = [progressLabel, this.progressEl, trackLabel, this.trackEl, this.hintEl];
     this.reelEl = $("fishing-reel");
     this.reelEl.className = "fishing-reel";
-    this.reelEl.append(
-      el("div", "reel-label", "🐟 Tiến độ kéo cá (chỉ tăng trong vùng xanh)"),
-      this.progressEl,
-      el("div", "reel-label", "🎯 Giữ thanh: con trỏ ▶ phải · thả: ◀ trái"),
-      this.trackEl,
-      this.hintEl,
-      this.holdBtn,
-    );
+    this.reelEl.append(progressLabel, this.progressEl, trackLabel, this.trackEl, this.hintEl, this.duetEl, this.holdBtn);
 
     // Session summary (fishPhase "ended"): everyone's catch, then fish again.
     this.summaryList = el("ul", "stats");
@@ -210,6 +242,7 @@ export class FishingPanel {
   destroy() {
     clearInterval(this.timer);
     clearTimeout(this.toastTimer);
+    clearTimeout(this.duetFlashTimer);
     this.clearHold();
     this.root.hidden = true;
     this.root.replaceChildren();
@@ -229,6 +262,8 @@ export class FishingPanel {
     this.lastEscapeSeq = me?.escapeSeq ?? 0;
     this.lastHookState = me?.hookState ?? "";
     this.lastJerkSeq = me?.jerkSeq ?? 0;
+    this.lastDuetSeq = me?.duetSeq ?? 0;
+    this.vipHere = this.vipInPond();
     this.update();
   }
 
@@ -260,8 +295,14 @@ export class FishingPanel {
     if (!this.summaryEl.hidden) this.updateSummary(state);
 
     this.reelEl.hidden = me.hookState !== "reel";
+    const duet = !this.reelEl.hidden && me.duetActive;
+    this.duetEl.hidden = !duet;
+    for (const part of this.barParts) part.hidden = duet;
+    this.holdBtn.textContent = duet ? "🎵 NHỊP!" : "🤜 GIỮ để kéo";
     if (this.reelEl.hidden) {
       this.trackEl.classList.remove("reel-jerk");
+    } else if (duet) {
+      this.updateDuet(me);
     } else {
       this.reelFill.style.width = `${Math.round(Math.min(1, Math.max(0, me.reelProgress)) * 100)}%`;
       // Tension bar: the green window and the pointer, placed as % of the track.
@@ -293,8 +334,56 @@ export class FishingPanel {
     }
     if (me.hookState !== this.lastHookState) {
       this.lastHookState = me.hookState;
-      if (me.hookState === "reel") this.toast("❗ Cá cắn câu! Giữ thanh để kéo ▶ phải, thả ◀ trái (trong vùng xanh)");
+      if (me.hookState === "reel") {
+        const vipDef = getFish(this.vipHere);
+        this.toast(
+          me.duetActive
+            ? `${vipDef?.emoji ?? "🧜"} ${vipDef?.name ?? "Cá VIP"} cắn câu! Nhấn đúng nhịp khi vòng sáng khớp`
+            : "❗ Cá cắn câu! Giữ thanh để kéo ▶ phải, thả ◀ trái (trong vùng xanh)",
+        );
+      }
     }
+
+    // A VIP showed up in the pond (only its arrival, not what was already there).
+    const here = this.vipInPond();
+    if (here && here !== this.vipHere) {
+      const def = getFish(here);
+      this.toast(`${def?.emoji ?? "🧜"} ${def?.name ?? "Cá VIP"} xuất hiện! Thả câu trúng rồi bắt nhịp`);
+    }
+    this.vipHere = here;
+  }
+
+  /** Species id of the VIP currently in the pond ("" if none; the pond holds at most one). */
+  private vipInPond(): string {
+    let found = "";
+    this.room.state.fish.forEach((fish) => {
+      if (getFish(fish.species)?.vip) found = fish.species;
+    });
+    return found;
+  }
+
+  /** Duet view: the glow shrinks onto the target ring over the last DUET_LEAD s before a beat. */
+  private updateDuet(me: Player) {
+    const beatsLeft = me.duetBeat < DUET_BEATS;
+    const lead = me.duetBeatIn > 0 ? Math.min(1, me.duetBeatIn / DUET_LEAD) : 0;
+    // Easy test mode (beatIn 0) keeps the glow on the ring; a far-off beat hides it until the lead-in.
+    const far = me.duetBeatIn > DUET_LEAD;
+    this.duetPulse.style.transform = `translate(-50%, -50%) scale(${(1 + (DUET_PULSE_MAX - 1) * lead).toFixed(3)})`;
+    this.duetPulse.style.opacity = far || !beatsLeft ? "0" : String(0.35 + 0.65 * (1 - lead));
+    this.duetScore.textContent = `Nhịp ${Math.min(DUET_BEATS, me.duetBeat + 1)}/${DUET_BEATS} · Trúng ${me.duetHits}/${DUET_HITS_NEEDED}`;
+    if (me.duetSeq !== this.lastDuetSeq) {
+      this.lastDuetSeq = me.duetSeq;
+      if (me.duetLast === "hit" || me.duetLast === "miss") this.flashDuet(me.duetLast);
+    }
+  }
+
+  /** Flash the target ring green (hit) or red (miss) for a moment. */
+  private flashDuet(result: "hit" | "miss") {
+    this.duetRing.classList.remove("duet-hit", "duet-miss");
+    void this.duetRing.offsetWidth; // reflow so back-to-back flashes restart
+    this.duetRing.classList.add(result === "hit" ? "duet-hit" : "duet-miss");
+    clearTimeout(this.duetFlashTimer);
+    this.duetFlashTimer = setTimeout(() => this.duetRing.classList.remove("duet-hit", "duet-miss"), DUET_FLASH_MS);
   }
 
   /** The fish just jerked the safe zone elsewhere: shake the bar briefly (see jerkSeq). */

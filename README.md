@@ -126,7 +126,16 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   drifts back and forth and jerks to a new spot every few seconds; rarer fish get a narrower, faster zone with
   more jerks, while a better rod widens it a little. Stay outside too long and the fish escapes. A landed fish
   is sold straight into your own wallet; fishing money is never split.
-- There are 15 fish in 5 rarities and 5 rods. A better rod makes rare fish bite more often and reels faster, and
+- **Nàng tiên cá** (VIP, sells for $2500) is a rare mermaid who swims into the pond for about 40 seconds every
+  50–100 seconds, then dives away. Her bite is never missed: a cast that touches her takes the hook. Instead of
+  the green zone, she starts a beat-matching duet: 6 beats, 1.1 s apart; the glow ring shrinks onto the target
+  ring, and you press Space (or the **🎵 NHỊP!** button) when it lines up. Four hits within the window land her;
+  three misses make her swim away. She is listed in the fish guide under **VIP**, and a toast announces when she
+  appears.
+- **Chàng tiên cá** (VIP, sells for $3000) is the second VIP and works exactly like her: each scheduled
+  appearance is either the mermaid or the merman (random), only one VIP is in the pond at a time, same beat-matching
+  duet, listed under **VIP** in the fish guide, and the toast uses the right name.
+- There are 15 random fish in 5 rarities (plus the 2 VIPs) and 5 rods. A better rod makes rare fish bite more often and reels faster, and
   its line has its own colour (brown, green, blue, purple, gold for levels 1–5); buy the next level with your own
   money in the pond HUD. The rod level is saved per username (like the wallet).
 - While at the pond, the sidebar swaps the orders panel for a read-only fish & rod guide: every species grouped by
@@ -195,11 +204,13 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - Pests appear while the plant is mature, wiggling on its leaves as one of six pixel-art insects chosen by crop
   species. Crops can share a sprite, but catching a pest still stores it by crop species in the shared warehouse.
   ⬆️ nâng chậu (in the 🛒 Cửa hàng tab) opens a preview first: the target plot (the first potted plot below the top level), the current → next pot picture with their level labels
-  (I → II …), the pest
-  and how many ("Nguyên liệu: 1 …"), "Tiền cần: $0" and the success rate. Nothing is spent until **Xác nhận**;
-  **Hủy** (or Esc, or leaving the garden) just closes it. An upgrade costs no money: it spends one caught pest —
-  the planted crop's own kind first, else the first kind in store (65% / 35% for level 2 / 3) and only loses that
-  pest on a failed attempt — the pot never drops a level.
+  (I → II / II → III), and the recipe of pests the level needs, one row per species with its picture, name, and
+  "có/cần" (stored/needed; a short row is marked). The recipe depends only on the target level, not on the crop
+  planted on the plot: level II takes 3 Sâu nha đam + 2 Sâu sen đá nhỏ; level III takes 3 Sâu sen đá Echeveria +
+  2 Sâu xương rồng tròn + 1 Sâu kim tiền. "Tiền cần: $0" and the success rate (65% for level II, 35% for level III)
+  follow. Nothing is spent until **Xác nhận**; **Hủy** (or Esc, or leaving the garden) just closes it. An upgrade
+  costs no money. The button is disabled unless the whole recipe is in the warehouse, and the server checks it too.
+  A confirmed attempt spends the whole recipe, whatever the roll; a failed attempt keeps the pot at its level.
 - The garden belongs to the host: the host buys plots / pots / seeds, hires workers, buys birds and sells the
   harvest (money goes to the host's wallet). The **🏚️ Nhà kho** tab has one **Bán hết · +$X** button that sells every
   vegetable in the warehouse (legacy lettuce included); there are no per-crop sell buttons. Tending (till, sow, water,
@@ -295,8 +306,8 @@ WebSocket from the same origin. Then either:
 
 - `SHIFT_SECONDS=20 npm run dev` — shorter shifts for testing (server only).
 - `FISH_SECONDS=20 npm run dev` — shorter fishing sessions for testing (server only; default 600).
-- `FISH_TEST=1 npm run dev` — test fishing mode: every fish is a Cá rô that always bites (server only).
-- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp` message that teleports the player (server only; used by e2e).
+- `FISH_TEST=1 npm run dev` — test fishing mode: every fish is a Cá rô that always bites; the VIPs never appear on their own (summon one with `debug_spawn_mermaid`) (server only).
+- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode` and `debug_spawn_mermaid` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`; server only; used by e2e).
 - `VITE_SERVER_URL=http://host:2567` — point the client at another game server.
 - `npx playwright test` — e2e tests run on their own ports (server 2568, client 5174) and never reuse your dev server on 2567/5173.
 - Each build writes a `version.json` (a fresh `BUILD_ID`, or your `BUILD_ID` env). Open pages fetch it at load,
@@ -374,6 +385,7 @@ pieces and can delete them, unless a shop still owns one.
 - At the pond: Space casts the hook / pulls it back (the hook then rises, and can still hook a fish on the way up).
   To reel a biting fish, hold Space or press-and-hold the control bar with the green safe zone (mouse or touch) —
   the pointer runs right while held and drifts left when released; the **🤜 GIỮ để kéo** button does the same.
+  When the mermaid or merman is on the line, press Space (or **🎵 NHỊP!**) on each beat instead.
   The action button only casts / retracts. You can also start a session from the yard with the **🎣 Câu cá** card
   in the shift picker.
 - In the garden: watch the plots and staff in the **🌱 Vườn** tab; buy plots, pots, upgrades, hire and sell in the

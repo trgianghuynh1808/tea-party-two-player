@@ -1240,6 +1240,47 @@ h1 {
   font-size: 14px;
 }
 
+/* Pest recipe: one row per ingredient (sprite, "N Tên sâu", have/need). */
+.farm-upgrade-costs {
+  margin-top: 10px;
+}
+
+.farm-upgrade-costs .farm-upgrade-cost {
+  margin: 0 0 4px;
+}
+
+.farm-upgrade-ingredient {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid #e3d6c4;
+  background: #fdf9f3;
+  font-size: 14px;
+}
+
+.farm-upgrade-ingredient-img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  flex: none;
+}
+
+.farm-upgrade-ingredient-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.farm-upgrade-ingredient-count {
+  font-weight: 700;
+}
+
+.farm-upgrade-ingredient.missing .farm-upgrade-ingredient-count {
+  color: #c0392b;
+}
+
 .farm-upgrade-actions {
   display: flex;
   gap: 8px;
@@ -1269,6 +1310,15 @@ h1 {
   .farm-upgrade-cost {
     margin-top: 8px;
     font-size: 13px;
+  }
+
+  .farm-upgrade-ingredient {
+    font-size: 13px;
+  }
+
+  .farm-upgrade-ingredient-img {
+    width: 26px;
+    height: 26px;
   }
 }
 
@@ -1850,6 +1900,77 @@ h1 {
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   touch-action: none;
+}
+
+/* Mermaid duet ("bắt nhịp"): a shrinking glow ring converges on the fixed target ring. */
+.fishing-duet {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.fishing-duet[hidden] {
+  display: none;
+}
+
+.duet-stage {
+  position: relative;
+  width: 150px;
+  height: 150px;
+}
+
+.duet-ring,
+.duet-pulse {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.duet-ring {
+  width: 64px;
+  height: 64px;
+  transform: translate(-50%, -50%);
+  border: 4px solid #3d2c29;
+  background: rgba(253, 246, 236, 0.55);
+  transition: background 0.1s, border-color 0.1s;
+}
+
+.duet-ring.duet-hit {
+  border-color: #2e9e44;
+  background: rgba(46, 158, 68, 0.6);
+}
+
+.duet-ring.duet-miss {
+  border-color: #d9453a;
+  background: rgba(217, 69, 58, 0.6);
+}
+
+.duet-pulse {
+  width: 64px;
+  height: 64px;
+  transform: translate(-50%, -50%);
+  border: 4px solid #b388eb;
+  box-shadow: 0 0 12px rgba(179, 136, 235, 0.9);
+  opacity: 0;
+}
+
+.duet-score {
+  font-size: 13px;
+  font-weight: 800;
+  color: #3d2c29;
+  text-shadow: 0 1px 0 #f6efe6;
+}
+
+.duet-hint {
+  font-size: 12px;
+  font-weight: 700;
+  color: #6a4a8c;
+  text-shadow: 0 1px 0 #f6efe6;
+  text-align: center;
 }
 
 /* Session results (fishPhase "ended"). */

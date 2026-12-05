@@ -101,26 +101,36 @@ export const FARM_POT_GROWTH_FACTOR: readonly number[] = [1, 0.8, 0.6];
 export const farmPotFactor = (level: number): number =>
   Number.isInteger(level) && level >= 1 && level <= FARM_POT_MAX_LEVEL ? FARM_POT_GROWTH_FACTOR[level - 1] : 1;
 
-/** P(success) of upgrading a pot TO the given level (2 or 3). Each attempt spends 1 caught pest;
- * a failed attempt only loses that pest, the pot never drops a level. */
+/** P(success) of upgrading a pot TO the given level (2 or 3). Each attempt spends the whole pest
+ * recipe of FARM_POT_UPGRADE_COST; a failed attempt still loses those pests, the pot never drops a level. */
 export const FARM_POT_UPGRADE_CHANCE: Readonly<Record<number, number>> = { 2: 0.65, 3: 0.35 };
 
 /** P(success) of upgrading to `toLevel` (undefined = no such upgrade step). */
 export const farmPotUpgradeChance = (toLevel: number): number | undefined =>
   Number.isInteger(toLevel) ? FARM_POT_UPGRADE_CHANCE[toLevel] : undefined;
 
-/**
- * The pest species one pot upgrade spends: the planted crop's own pest if one is stored, else the
- * first stored pest in FARM_CROPS order. Shared so the server and the panel name the same cost.
- */
-export const farmUpgradePestSpecies = (
-  cropSpecies: string | undefined,
-  pests: Readonly<Record<string, number>>,
-): string | undefined => {
-  const planted = getFarmCrop(cropSpecies);
-  if (planted && (pests[planted.id] ?? 0) > 0) return planted.id;
-  return FARM_CROPS.find((c) => (pests[c.id] ?? 0) > 0)?.id;
+/** One ingredient of a pot upgrade: `count` stored pests of the crop species `species`. */
+export interface FarmPotUpgradeIngredient {
+  species: string;
+  count: number;
+}
+
+/** Pest recipe of upgrading a pot TO the given level (fixed per target level, any crop on the plot). */
+export const FARM_POT_UPGRADE_COST: Readonly<Record<number, readonly FarmPotUpgradeIngredient[]>> = {
+  2: [
+    { species: "aloe", count: 3 },
+    { species: "small-succulent", count: 2 },
+  ],
+  3: [
+    { species: "echeveria", count: 3 },
+    { species: "barrel-cactus", count: 2 },
+    { species: "jade-plant", count: 1 },
+  ],
 };
+
+/** Pest recipe of upgrading to `toLevel` (undefined = no such upgrade step). */
+export const farmPotUpgradeCost = (toLevel: number): readonly FarmPotUpgradeIngredient[] | undefined =>
+  Number.isInteger(toLevel) ? FARM_POT_UPGRADE_COST[toLevel] : undefined;
 
 /** After a pest is caught, the plot grows no new pest for this long (seconds). */
 export const FARM_PEST_RESPAWN_SECONDS = 4;

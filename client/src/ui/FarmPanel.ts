@@ -22,7 +22,7 @@ import {
   farmCropGrowSeconds,
   farmPhaseSeconds,
   farmPotUpgradeChance,
-  farmUpgradePestSpecies,
+  farmPotUpgradeCost,
   getFarmBird,
   getFarmCrop,
   isFarmSeedRetired,
@@ -31,7 +31,7 @@ import {
   type FarmWorkerAppearance,
   type FarmWorkerTask,
 } from "@boba/shared";
-import { farmArtUrl, farmPotArtUrl } from "../scenes/farmArt";
+import { farmArtUrl, farmPestArtUrl, farmPotArtUrl } from "../scenes/farmArt";
 import { farmBirdSheetUrl } from "../scenes/farmBirdArt";
 import { WORKER_ART_DIR } from "../scenes/farmWorkerArt";
 import type { BobaShopState, FarmPlot } from "@boba/shared/schema";
@@ -100,14 +100,14 @@ export class FarmPanel {
   private readonly upgradeBtn = el("button", "btn small") as HTMLButtonElement;
   // Pot upgrade preview (T77): the dialog #farm-upgrade opens instead of sending right away.
   /** Facts frozen when the dialog opened; Xác nhận re-checks them against live state. */
-  private upgradeSnap?: { plot: number; level: number; pestId: string };
+  private upgradeSnap?: { plot: number; level: number };
   private readonly upgradeDialog: HTMLElement;
   private readonly upgradeTargetEl: HTMLElement;
   private readonly upgradeImgFrom: HTMLImageElement;
   private readonly upgradeImgTo: HTMLImageElement;
   private readonly upgradeLevelFrom: HTMLElement;
   private readonly upgradeLevelTo: HTMLElement;
-  private readonly upgradePestEl: HTMLElement;
+  private readonly upgradeCostsEl: HTMLElement;
   private readonly upgradeChanceEl: HTMLElement;
   private readonly upgradeCancel: HTMLButtonElement;
   private readonly upgradeConfirm: HTMLButtonElement;
@@ -370,8 +370,9 @@ export class FarmPanel {
     this.upgradeLevelTo = el("figcaption", "farm-upgrade-level");
     potTo.append(this.upgradeImgTo, this.upgradeLevelTo);
     pots.append(potFrom, potArrow, potTo);
-    this.upgradePestEl = el("p", "farm-upgrade-cost");
-    // An attempt spends only the stored pest; the upgrade itself never charges the wallet.
+    this.upgradeCostsEl = el("div", "farm-upgrade-costs");
+    this.upgradeCostsEl.id = "farm-upgrade-costs";
+    // An attempt spends the whole pest recipe; the upgrade itself never charges the wallet.
     const upgradeMoney = el("p", "farm-upgrade-cost", "Tiền cần: $0");
     this.upgradeChanceEl = el("p", "farm-upgrade-cost");
     const upgradeActions = el("div", "farm-upgrade-actions");
@@ -399,7 +400,7 @@ export class FarmPanel {
       el("h2", "", "⬆️ Nâng chậu"),
       this.upgradeTargetEl,
       pots,
-      this.upgradePestEl,
+      this.upgradeCostsEl,
       upgradeMoney,
       this.upgradeChanceEl,
       upgradeActions,
@@ -504,29 +505,33 @@ export class FarmPanel {
 
   /**
    * A plot's next pot upgrade, shared by the button (disabled + title), the preview
-   * dialog and the confirm re-check (T77): same pot / host / max-level / stored-pest maths as
-   * the server's upgrade_pot branch.
+   * dialog and the confirm re-check (T77): same pot / host / max-level / pest-recipe maths as
+   * the server's upgrade_pot branch. `ingredients` is the recipe of the target level with the stored counts.
    */
   private upgradePlan(plot: FarmPlot | undefined, host: boolean) {
     const level = plot?.potLevel ?? 0;
-    // Any stored pest works: the planted crop's own first, then the first stored (FARM_CROPS order).
-    const pests: Record<string, number> = {};
-    for (const c of FARM_CROPS) pests[c.id] = this.room.state.farm.pests.get(c.id) ?? 0;
-    const pest = getFarmCrop(farmUpgradePestSpecies(plot?.cropSpecies, pests));
     const toLevel = level + 1;
     const chance = farmPotUpgradeChance(toLevel);
+    const ingredients = (farmPotUpgradeCost(toLevel) ?? []).map((c) => ({
+      crop: getFarmCrop(c.species),
+      species: c.species,
+      need: c.count,
+      have: this.room.state.farm.pests.get(c.species) ?? 0,
+    }));
     const maxed = level >= FARM_POT_MAX_LEVEL;
-    const can = level > 0 && host && !maxed && !!pest && chance !== undefined;
+    const enough = ingredients.length > 0 && ingredients.every((i) => i.have >= i.need);
+    const can = level > 0 && host && !maxed && enough && chance !== undefined;
+    const recipe = ingredients.map((i) => `${i.need} ${i.crop?.pestName ?? i.species}`).join(" + ");
     const title = level < 1
       ? "Ô chưa có chậu"
       : !host
         ? "Chỉ chủ vườn nâng chậu"
         : maxed
           ? "Chậu đã cấp cao nhất"
-          : !pest
-            ? "Chưa bắt được sâu nào (bắt sâu để nâng chậu)"
-            : `Cơ hội ${Math.round((chance ?? 0) * 100)}% lên cấp ${toLevel}, tốn 1 sâu ${pest.pestName}`;
-    return { level, toLevel, chance, pest, can, title };
+          : !enough
+            ? `Chưa đủ sâu để nâng chậu, cần ${recipe}`
+            : `Cơ hội ${Math.round((chance ?? 0) * 100)}% lên cấp ${toLevel}, tốn ${recipe}`;
+    return { level, toLevel, chance, ingredients, can, title };
   }
 
   /**
@@ -539,15 +544,29 @@ export class FarmPanel {
     const index = this.nextPlotToUpgrade();
     const plot = this.room.state.farm.plots[index];
     const plan = this.upgradePlan(plot, !!me?.host);
-    if (index < 0 || !plan.can || !plan.pest) return;
+    if (index < 0 || !plan.can) return;
     const roman = (level: number) => ROMAN[Math.min(Math.max(level, 1), ROMAN.length) - 1];
-    this.upgradeSnap = { plot: index, level: plan.level, pestId: plan.pest.id };
+    this.upgradeSnap = { plot: index, level: plan.level };
     this.upgradeTargetEl.textContent = `Ô ${index + 1} · Chậu ${roman(plan.level)}`;
     this.upgradeImgFrom.src = farmPotArtUrl(plan.level);
     this.upgradeImgTo.src = farmPotArtUrl(plan.toLevel);
     this.upgradeLevelFrom.textContent = roman(plan.level);
     this.upgradeLevelTo.textContent = roman(plan.toLevel);
-    this.upgradePestEl.textContent = `Nguyên liệu: 1 ${plan.pest.pestName}`;
+    this.upgradeCostsEl.replaceChildren(
+      el("p", "farm-upgrade-cost", "Nguyên liệu:"),
+      ...plan.ingredients.map((i) => {
+        const row = el("div", "farm-upgrade-ingredient");
+        row.dataset.species = i.species;
+        const img = el("img", "farm-upgrade-ingredient-img");
+        img.src = farmPestArtUrl(i.species);
+        img.alt = i.crop?.pestName ?? i.species;
+        const name = el("span", "farm-upgrade-ingredient-name", `${i.need} ${i.crop?.pestName ?? i.species}`);
+        const count = el("span", "farm-upgrade-ingredient-count", `${i.have}/${i.need}`);
+        if (i.have < i.need) row.classList.add("missing");
+        row.append(img, name, count);
+        return row;
+      }),
+    );
     this.upgradeChanceEl.textContent = `Tỉ lệ thành công: ${Math.round((plan.chance ?? 0) * 100)}%`;
     this.upgradeDialog.hidden = false;
     this.upgradeCancel.focus();
@@ -564,7 +583,7 @@ export class FarmPanel {
 
   /**
    * Xác nhận (T77): the dialog closes first, then the frozen facts are re-read — if the rights,
-   * the pot, its level, the pest species or the upgrade step itself changed, nothing is sent.
+   * the pot, its level, the pest stock or the upgrade step itself changed, nothing is sent.
    */
   private confirmUpgrade() {
     const snap = this.upgradeSnap;
@@ -572,7 +591,7 @@ export class FarmPanel {
     if (!snap) return;
     const me = this.room.state.players.get(this.room.sessionId);
     const plan = this.upgradePlan(this.room.state.farm.plots[snap.plot], !!me?.host);
-    if (!plan.can || plan.level !== snap.level || plan.pest?.id !== snap.pestId) {
+    if (!plan.can || plan.level !== snap.level) {
       this.showMsg("Tình trạng ô đã thay đổi, hãy mở lại để xem thông tin mới.");
       return;
     }

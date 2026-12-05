@@ -36,6 +36,9 @@ export function farmPestArtKey(species: string): string {
   return PEST_ART_BY_SPECIES.get(species) ?? DEFAULT_PEST_KEY;
 }
 
+/** The pest sprite's URL for a crop species (the pot upgrade dialog shows it per ingredient). */
+export const farmPestArtUrl = (species: string): string => `${FARM_ART_DIR}/${farmPestArtKey(species)}.png`;
+
 /** Species id -> the asset pack's model name; most ids already match, this maps the exceptions. */
 const MODEL_OF_SPECIES: Record<string, string> = { "small-succulent": "plant-small" };
 
