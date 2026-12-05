@@ -849,11 +849,6 @@ h1 {
   color: #b3261e;
 }
 
-.farm-target {
-  margin: 8px 0 0;
-  font-size: 13px;
-}
-
 .farm-plots {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -872,12 +867,6 @@ h1 {
   color: #3d2c29;
   font: inherit;
   text-align: left;
-  cursor: pointer;
-}
-
-.farm-plot.selected {
-  border-color: #e76f51;
-  background: #fff4ef;
 }
 
 .farm-plot strong {
@@ -904,13 +893,6 @@ h1 {
   background: #2a9d8f;
 }
 
-.farm-actions {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 6px;
-  margin-top: 10px;
-}
-
 .farm-section {
   margin-top: 10px;
 }
@@ -920,30 +902,8 @@ h1 {
   font-size: 13px;
 }
 
-.farm-section .btn,
-.farm-actions .btn {
+.farm-section .btn {
   width: 100%;
-}
-
-/* The seed picker shares the action grid: same compact look as the small buttons,
-   shrinking inside its cell instead of overflowing the narrow sidebar. */
-.farm-actions select {
-  width: 100%;
-  min-width: 0;
-  padding: 6px 8px;
-  border: 2px solid #3d2c29;
-  border-radius: 10px;
-  background: #fff;
-  color: #3d2c29;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.farm-actions select:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
 }
 
 /* Unavailable farm controls are disabled, not loading: show the forbidden cursor
