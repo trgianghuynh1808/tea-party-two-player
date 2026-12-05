@@ -225,3 +225,49 @@ test("T3: hồ sơ cũ giữ dữ liệu và lựa chọn đầu tiên thắng",
     await context.close();
   }
 });
+
+test("T4: lobby hiện đúng hình nhân vật đã chọn sau khi xác nhận và khi tải lại", async ({ browser }) => {
+  const character = characters[1];
+  const username = `lob-${Date.now().toString(36)}`;
+  const context = await browser.newContext();
+  const page = await context.newPage();
+
+  const lobbySheet = () => page.locator("#lobby-char-preview").evaluate(async (element) => {
+    const sheet = getComputedStyle(element).getPropertyValue("--sheet").trim();
+    const source = sheet.match(/^url\(["']?(.*?)["']?\)$/)?.[1];
+    if (!source) throw new Error(`Invalid --sheet value: ${sheet}`);
+    const image = new Image();
+    image.src = new URL(source, location.href).href;
+    await image.decode();
+    return { path: new URL(image.src).pathname, width: image.naturalWidth, height: image.naturalHeight };
+  });
+
+  try {
+    await page.goto("/?test=1");
+    await page.locator("#username-input").fill(username);
+    await page.locator("#name-form").press("Enter");
+    await selectAndConfirm(page, character);
+
+    await expect(page.locator("#lobby-char-preview")).toBeVisible();
+    await expect(page.locator("#lobby-char-name")).toHaveText(character.name);
+    await expect(page.locator("#lobby-main #lobby-char-preview")).toHaveCount(1);
+    await expect(page.locator("#lobby-main #create-btn")).toBeVisible();
+
+    const preview = await lobbySheet();
+    expect(preview.path).toBe(character.sheet);
+    expect(preview.width).toBeGreaterThan(0);
+    expect(preview.height).toBeGreaterThan(0);
+
+    await page.reload();
+    await expect(page.locator("#lobby-main")).toBeVisible();
+    await expect(page.locator("#character-step")).toBeHidden();
+    await expect(page.locator("#lobby-char-preview")).toBeVisible();
+    await expect(page.locator("#lobby-char-name")).toHaveText(character.name);
+    const reloaded = await lobbySheet();
+    expect(reloaded.path).toBe(character.sheet);
+    expect(reloaded.width).toBeGreaterThan(0);
+    expect(reloaded.height).toBeGreaterThan(0);
+  } finally {
+    await context.close();
+  }
+});

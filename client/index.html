@@ -52,6 +52,12 @@
         <p id="lobby-status" class="lobby-status" aria-live="polite">Đang tải danh sách phòng…</p>
         <ul id="room-list" class="room-list"></ul>
 
+        <div class="char-stage lobby" aria-hidden="true">
+          <span id="lobby-char-preview" class="char-sprite spin"></span>
+          <span class="char-shadow"></span>
+        </div>
+        <p id="lobby-char-name" class="char-name"></p>
+
         <form id="create-form" class="create-form" novalidate>
           <input id="room-name-input" type="text" spellcheck="false" aria-label="Tên phòng mới" />
           <button id="create-btn" class="btn primary" type="submit">Tạo phòng</button>
