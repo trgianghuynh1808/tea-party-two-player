@@ -105,6 +105,8 @@ interface FishView {
 export class PondView {
   private readonly fishViews = new Map<string, FishView>();
   private readonly lines: Phaser.GameObjects.Graphics;
+  /** Whether the last `drawLines` left strokes on `lines` (an empty Graphics needs no clear next frame). */
+  private linesDrawn = false;
   /** Rod image per sessionId, out only while that player's hook is sinking or being reeled. */
   private readonly rods = new Map<string, Phaser.GameObjects.Image>();
   /** Predicted hook y per angler, drawn instead of the schema's patchy value (see predictHookY). */
@@ -375,7 +377,10 @@ export class PondView {
 
   private drawLines(dt: number) {
     const g = this.lines;
-    g.clear();
+    if (this.linesDrawn) {
+      g.clear();
+      this.linesDrawn = false;
+    }
     // A bite: any hook switching to "reel" fires expanding rings + a "❗" at the float.
     this.room.state.players.forEach((player, id) => {
       if (player.hookState === this.lastHookState.get(id)) return;
@@ -408,6 +413,7 @@ export class PondView {
       );
       // The hook: a small ring; a fish on it hides the point (it's in its mouth).
       g.lineStyle(2, 0xe63946, 0.95).strokeCircle(player.hookX, hookY, 3.5);
+      this.linesDrawn = true;
     });
     // Rods of players whose hook is gone (or who left the room) come off, along with their predictions.
     for (const [id, rod] of this.rods) {

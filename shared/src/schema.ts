@@ -200,6 +200,23 @@ export class FarmState extends Schema {
   @type("number") processedAt: number = 0;
 }
 
+/**
+ * A staff NPC simulated by the server: the tea shop's (state.staff, see StaffBot / shared/src/staff.ts) and the
+ * restaurant's chef (state.chef, see ChefBot / shared/src/chef.ts).
+ */
+export class Staff extends Schema {
+  @type("number") x: number = 0;
+  @type("number") y: number = 0;
+  @type("string") direction: string = "down"; // "up" | "down" | "left" | "right"
+  /** Item in hand ("" | tea shop "cup" / "cup:black_tea,milk" (see makeCup) | chef "glass" / "glass:coffee.brew+milk"). */
+  @type("string") held: string = "";
+  /**
+   * What the staff member is about to fetch or do. Tea shop: "cup", an IngredientId, "counter" (carrying a cup out)
+   * or "". Chef: "glass", "food:<id>", "process:<proc>", "serve" (carrying the drink out) or "".
+   */
+  @type("string") want: string = "";
+}
+
 export class BobaShopState extends Schema {
   /** Room title shown in the lobby and the side panel. */
   @type("string") roomName: string = "";
@@ -235,4 +252,9 @@ export class BobaShopState extends Schema {
 
   // The host's garden (mirrored from their shop's farm, see FarmState)
   @type(FarmState) farm = new FarmState();
+
+  /** The tea shop's staff NPC (works only during a tea shop shift). */
+  @type(Staff) staff = new Staff();
+  /** The restaurant's chef NPC (works only during a restaurant shift). */
+  @type(Staff) chef = new Staff();
 }

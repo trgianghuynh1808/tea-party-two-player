@@ -1,0 +1,146 @@
+import { expect, test, type Page } from "@playwright/test";
+import { getDish, isChefDish } from "@boba/shared";
+import { joinAsHost } from "./helpers";
+
+type ChefRender = {
+  x: number;
+  y: number;
+  textureKey: string;
+  frame: number | string;
+  bubbleVisible: boolean;
+  bubbleWant: string;
+} | null;
+
+/** Menu ids of the drinks the chef cooks (container "glass"). */
+const GLASS_DISH_IDS = ["orange_juice", "black_coffee", "latte"].filter((id) => isChefDish(getDish(id)));
+
+type ChefState = { x: number; y: number; want: string; held: string; direction: string };
+type Win = {
+  __GAME__?: {
+    send(type: string, payload?: unknown): void;
+    state: {
+      phase: string;
+      orders: { drinks: string; servedMask: number }[];
+      chef: ChefState;
+      servedCount: number;
+      shiftEarnings: number;
+    };
+    chefRender(): ChefRender;
+  };
+  __chefSeen?: { want: string[]; held: string[] };
+};
+
+/** Record every distinct chef.want / chef.held value seen, sampled every 100 ms inside the page. */
+async function startSampling(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as Win;
+    const seen = { want: [] as string[], held: [] as string[] };
+    w.__chefSeen = seen;
+    const add = (list: string[], v: string) => {
+      if (!list.includes(v)) list.push(v);
+    };
+    setInterval(() => {
+      const s = w.__GAME__?.state;
+      if (!s) return;
+      add(seen.want, s.chef.want);
+      add(seen.held, s.chef.held);
+    }, 100);
+  });
+}
+
+const readSeen = (page: Page) => page.evaluate(() => (window as unknown as Win).__chefSeen!);
+
+const startShift = (page: Page, venue: string) =>
+  page.evaluate((v) => (window as unknown as Win).__GAME__!.send("start_shift", { venue: v }), venue);
+
+test("T1: chef makes a latte end to end and serves it for the shift earnings", async ({ page }) => {
+  test.setTimeout(90_000);
+  await joinAsHost(page, `chef-${Date.now()}`);
+  await startSampling(page);
+  await startShift(page, "restaurant");
+  await page.waitForFunction(() => ((window as unknown as Win).__GAME__?.state.phase ?? "") === "playing", undefined, {
+    timeout: 20_000,
+  });
+  await page.evaluate(() => (window as unknown as Win).__GAME__!.send("debug_order", { drinks: ["latte"] }));
+
+  await page.waitForFunction(() => ((window as unknown as Win).__GAME__?.state.servedCount ?? 0) >= 1, undefined, {
+    timeout: 70_000,
+  });
+  const seen = await readSeen(page);
+
+  for (const want of ["glass", "food:coffee", "process:brew", "food:milk", "serve"]) {
+    expect(seen.want, `chef.want must reach "${want}"`).toContain(want);
+  }
+  for (const held of ["glass", "glass:coffee.brew", "glass:coffee.brew+milk"]) {
+    expect(seen.held, `chef.held must reach "${held}"`).toContain(held);
+  }
+
+  const earned = await page.evaluate(() => (window as unknown as Win).__GAME__!.state.shiftEarnings);
+  expect(earned).toBeGreaterThanOrEqual(20);
+
+  // Back to idle once no glass drink is still waiting (random customers may add more glass orders meanwhile).
+  await page.waitForFunction(
+    (glass) => {
+      const s = (window as unknown as Win).__GAME__?.state;
+      if (!s) return false;
+      const glassPending = s.orders.some((o) =>
+        o.drinks.split(",").some((id, i) => glass.includes(id) && (o.servedMask & (1 << i)) === 0),
+      );
+      return !glassPending && s.chef.want === "" && s.chef.held === "";
+    },
+    GLASS_DISH_IDS,
+    { timeout: 30_000 },
+  );
+  const end = await page.evaluate(() => (window as unknown as Win).__GAME__!.state.chef);
+  expect(end.held).toBe("");
+  expect(end.want).toBe("");
+});
+
+test("T2: chef is present from the start and shows a thought bubble", async ({ page }) => {
+  test.setTimeout(90_000);
+  await joinAsHost(page, `chef-vis-${Date.now()}`);
+
+  await page.waitForFunction(() => (window as unknown as Win).__GAME__?.chefRender() != null, undefined, { timeout: 15_000 });
+  const before = await page.evaluate(() => (window as unknown as Win).__GAME__!.chefRender()!);
+  expect(before.textureKey).toBe("char-chef");
+  expect(before.bubbleVisible).toBe(false);
+  expect(Number.isFinite(before.x)).toBe(true);
+  expect(Number.isFinite(before.y)).toBe(true);
+
+  await startShift(page, "restaurant");
+  await page.waitForFunction(() => ((window as unknown as Win).__GAME__?.state.phase ?? "") === "playing", undefined, {
+    timeout: 20_000,
+  });
+  await page.evaluate(() => (window as unknown as Win).__GAME__!.send("debug_order", { drinks: ["orange_juice"] }));
+
+  await page.waitForFunction(() => (window as unknown as Win).__GAME__?.chefRender()?.bubbleVisible === true, undefined, {
+    timeout: 30_000,
+  });
+  const during = await page.evaluate(() => {
+    const g = (window as unknown as Win).__GAME__!;
+    return { render: g.chefRender()!, chef: { x: g.state.chef.x, y: g.state.chef.y, want: g.state.chef.want } };
+  });
+  expect(during.render.bubbleWant).not.toBe("");
+  expect(during.render.bubbleWant).toBe(during.chef.want);
+  expect(Math.hypot(during.render.x - during.chef.x, during.render.y - during.chef.y)).toBeLessThan(60);
+});
+
+test("T3: chef stays idle during a tea-shop shift", async ({ page }) => {
+  test.setTimeout(60_000);
+  await joinAsHost(page, `chef-shop-${Date.now()}`);
+  await startSampling(page);
+  await startShift(page, "shop");
+  await page.waitForFunction(() => ((window as unknown as Win).__GAME__?.state.orders.length ?? 0) > 0, undefined, {
+    timeout: 20_000,
+  });
+
+  const first = await page.evaluate(() => (window as unknown as Win).__GAME__!.state.chef);
+  await page.waitForTimeout(6000);
+  const seen = await readSeen(page);
+  const now = await page.evaluate(() => (window as unknown as Win).__GAME__!.state.chef);
+
+  expect(seen.want).toEqual([""]);
+  expect(seen.held).toEqual([""]);
+  expect(now.x).toBe(first.x);
+  expect(now.y).toBe(first.y);
+});

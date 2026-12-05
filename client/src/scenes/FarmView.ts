@@ -93,6 +93,14 @@ const ROMAN = ["I", "II", "III"];
 const PHASE_PLANT: Record<FarmCropPhase, string> = { sown: "", seed: "🌰", sprout: "🌱", mature: "🌿", ripe: "🥬" };
 const CROP_EMOJI: Record<string, string> = { lettuce: "🥬", carrot: "🥕" };
 
+/**
+ * Phaser's `Text.setColor` always re-renders the text canvas and re-uploads its texture, even for the
+ * same colour (`setText` and `setFontSize` already skip unchanged values), so only call it on a change.
+ */
+function setTextColorIfChanged(text: Phaser.GameObjects.Text, color: string): void {
+  if (text.style.color !== color) text.setColor(color);
+}
+
 interface PlotView {
   frame: Phaser.GameObjects.Rectangle;
   soil: Phaser.GameObjects.Rectangle;
@@ -692,10 +700,23 @@ export class FarmView {
     }
 
     // Top-right state line.
-    if (!plot.owned) v.state.setText(`— $${FARM_PLOT_PRICES[i] ?? "?"}`).setColor("#8a7a76");
-    else if (plot.cropSpecies) v.state.setText(FARM_PHASE_LABELS[phase] ?? "").setColor(phase === "ripe" ? "#e76f51" : "#3d2c29");
-    else if (plot.tilled) v.state.setText("Đã sới, chờ gieo").setColor("#3d2c29");
-    else v.state.setText("Đất trống").setColor("#8a7a76");
+    let stateText: string;
+    let stateColor: string;
+    if (!plot.owned) {
+      stateText = `— $${FARM_PLOT_PRICES[i] ?? "?"}`;
+      stateColor = "#8a7a76";
+    } else if (plot.cropSpecies) {
+      stateText = FARM_PHASE_LABELS[phase] ?? "";
+      stateColor = phase === "ripe" ? "#e76f51" : "#3d2c29";
+    } else if (plot.tilled) {
+      stateText = "Đã sới, chờ gieo";
+      stateColor = "#3d2c29";
+    } else {
+      stateText = "Đất trống";
+      stateColor = "#8a7a76";
+    }
+    v.state.setText(stateText);
+    setTextColorIfChanged(v.state, stateColor);
 
     // The pest: a wiggling bug on the plant's leaves (not on the label row), only while a crop is drawn.
     const at = plotSpot(i);

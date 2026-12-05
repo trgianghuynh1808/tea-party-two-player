@@ -3,6 +3,8 @@ import { Callbacks, type Room } from "@colyseus/sdk";
 import {
   EMPTY_HAND,
   CHARACTERS,
+  CHEF_CHARACTER,
+  STAFF_CHARACTER,
   FARM,
   FARM_TOOL_ACTIONS,
   GamePhase,
@@ -57,6 +59,7 @@ import {
   type Direction,
   type StationDef,
 } from "@boba/shared";
+import { isTestMode, type MapFrameStats } from "../testHook";
 import { KeyboardState } from "../input/KeyboardState";
 import { SCREEN_UI, TouchControls, isTouchDevice } from "../input/TouchControls";
 import { DECOR_ROTATE, PALETTE_DRAG_START, type PaletteDragStart } from "../ui/DecorPanel";
@@ -66,6 +69,7 @@ import { DecorController, bedPillowPoint, preloadDecorTextures } from "./DecorCo
 import { CustomerController } from "./CustomerController";
 import { YardView, preloadBuildTextures } from "./YardView";
 import { PondView, preloadPondTextures } from "./PondView";
+import { StaffView, type StaffBubbleIcon, type StaffRenderInfo } from "./StaffView";
 import { FarmView, type BirdRenderInfo, type BirdTripRenderInfo, type WorkerRenderInfo } from "./FarmView";
 import { preloadFarmTextures } from "./farmArt";
 import { preloadFarmBirdTexture } from "./farmBirdArt";
@@ -80,6 +84,22 @@ import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FP
 import type { BobaShopState, Player } from "@boba/shared/schema";
 
 const PLAYER_COLORS = [0xe76f51, 0x457b9d];
+
+/** Test mode only: running count of Phaser Text canvas redraws (see `mapFrameStats`). */
+let textRedraws = 0;
+let textRedrawCounterInstalled = false;
+
+/** Wrap `Text.prototype.updateText` once (the scene may restart) so e2e tests can count text redraws. */
+function installTextRedrawCounter() {
+  if (!isTestMode || textRedrawCounterInstalled) return;
+  textRedrawCounterInstalled = true;
+  const proto = Phaser.GameObjects.Text.prototype;
+  const original = proto.updateText;
+  proto.updateText = function (this: Phaser.GameObjects.Text) {
+    textRedraws += 1;
+    return original.call(this);
+  };
+}
 
 /** Phones render the 960×600 world at ~0.6× scale, so in-game text is enlarged on touch devices. */
 const FONT_SCALE = isTouchDevice() ? 1.3 : 1;
@@ -237,6 +257,12 @@ const STATION_ICONS: Partial<Record<string, StationIcon>> = {
   lemon: { emoji: "🍋", height: 34 },
 };
 const stationIconKey = (id: string) => `station-icon-${id}`;
+/** Picture of an ingredient for the staff thought bubble (same art as its machine's icon). */
+const staffBubbleIcon = (id: string): StaffBubbleIcon | undefined => {
+  const icon = STATION_ICONS[id];
+  if (!icon) return undefined;
+  return icon.url ? { textureKey: stationIconKey(id), height: icon.height } : { emoji: icon.emoji, height: icon.height };
+};
 
 const FLOOR_TEXTURE = "floor-wood";
 
@@ -285,6 +311,8 @@ export class ShopScene extends Phaser.Scene {
   private yard?: YardView;
   private pond?: PondView;
   private farmView?: FarmView;
+  private staffView?: StaffView;
+  private chefView?: StaffView;
   private build?: BuildController;
   /** Area the camera currently shows (undefined until the local player exists). */
   private area?: Area;
@@ -332,6 +360,14 @@ export class ShopScene extends Phaser.Scene {
     for (const c of CHARACTERS) {
       this.load.spritesheet(characterKey(c.id), c.sheet, { frameWidth: c.frameWidth, frameHeight: c.frameHeight });
     }
+    this.load.spritesheet(characterKey(STAFF_CHARACTER.id), STAFF_CHARACTER.sheet, {
+      frameWidth: STAFF_CHARACTER.frameWidth,
+      frameHeight: STAFF_CHARACTER.frameHeight,
+    });
+    this.load.spritesheet(characterKey(CHEF_CHARACTER.id), CHEF_CHARACTER.sheet, {
+      frameWidth: CHEF_CHARACTER.frameWidth,
+      frameHeight: CHEF_CHARACTER.frameHeight,
+    });
     for (const [id, url] of Object.entries(STATION_TEXTURES)) {
       if (url) this.load.image(stationTextureKey(id), url);
     }
@@ -361,8 +397,11 @@ export class ShopScene extends Phaser.Scene {
 
   create() {
     this.highlightedStationId = undefined;
+    installTextRedrawCounter();
     // Pixel-art sprites: nearest-neighbour scaling for these textures only (text stays smooth).
-    for (const c of CHARACTERS) this.textures.get(characterKey(c.id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    for (const c of [...CHARACTERS, STAFF_CHARACTER, CHEF_CHARACTER]) {
+      if (this.textures.exists(characterKey(c.id))) this.textures.get(characterKey(c.id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    }
     for (const action of FARM_TOOL_ACTIONS) this.textures.get(farmToolTextureKey(action)).setFilter(Phaser.Textures.FilterMode.NEAREST);
 
     this.drawFloor();
@@ -425,6 +464,8 @@ export class ShopScene extends Phaser.Scene {
       this.yard?.destroy();
       this.pond?.destroy();
       this.farmView?.destroy();
+      this.staffView?.destroy();
+      this.chefView?.destroy();
       this.build?.destroy();
       this.highlightedStationId = undefined;
     });
@@ -449,6 +490,8 @@ export class ShopScene extends Phaser.Scene {
     });
     // The garden's interior (plots, pots, crops, pests, automation), redrawn from state.farm.
     this.farmView = new FarmView(this, room);
+    this.staffView = new StaffView(this, room, "tea", STAFF_CHARACTER, staffBubbleIcon);
+    this.chefView = new StaffView(this, room, "chef", CHEF_CHARACTER, staffBubbleIcon);
 
     $.onAdd("players", (player, sessionId) => {
       const view = this.createPlayerView(player, sessionId === room.sessionId);
@@ -509,7 +552,8 @@ export class ShopScene extends Phaser.Scene {
     room.onMessage(ServerEvents.Delivered, (msg: DeliveredEvent) => {
       // Arrives before the order's removal: the last servedMask change of a removed order isn't synced.
       if (msg.served >= msg.total) this.customers?.markServed(msg.orderId);
-      const who = msg.by === room.sessionId ? "Bạn" : room.state.players.get(msg.by)?.name || "Đồng đội";
+      const who =
+        msg.by === room.sessionId ? "Bạn" : msg.by === "staff" ? "Nhân viên" : room.state.players.get(msg.by)?.name || "Đồng đội";
       if (msg.served < msg.total) {
         this.toast(`${who} giao ${msg.drinkName} (${msg.served}/${msg.total}) · nhóm khách chờ đủ món`, "#2a9d8f");
         return;
@@ -570,6 +614,8 @@ export class ShopScene extends Phaser.Scene {
       this.updateFarmTool(view);
     }
     this.customers?.update(dt);
+    this.staffView?.update(dt);
+    this.chefView?.update(dt);
     const areaChanged = this.updateArea();
     if (this.pond && this.area === "pond") {
       if (areaChanged) this.pond.resumeFromState();
@@ -846,6 +892,16 @@ export class ShopScene extends Phaser.Scene {
     };
   }
 
+  /** The tea-shop staff NPC as drawn right now (sprite, frame, thought bubble). */
+  staffRenderInfo(): StaffRenderInfo | null {
+    return this.staffView?.renderInfo() ?? null;
+  }
+
+  /** The restaurant's chef NPC as drawn right now (sprite, frame, thought bubble). */
+  chefRenderInfo(): StaffRenderInfo | null {
+    return this.chefView?.renderInfo() ?? null;
+  }
+
   /** Every hired garden worker's sprite as it is drawn right now (read from the sprites, not the schema). */
   farmWorkerRenderInfo(): WorkerRenderInfo[] {
     return this.farmView?.workerRenderInfo() ?? [];
@@ -860,9 +916,15 @@ export class ShopScene extends Phaser.Scene {
   }
 
   /** Current area and map-view call counts for the e2e performance sampler. */
-  mapFrameStats(): { area: Area; pondUpdates: number; farmRenders: number } | null {
+  mapFrameStats(): MapFrameStats | null {
     if (!this.area) return null;
-    return { area: this.area, pondUpdates: this.pondUpdates, farmRenders: this.farmRenders };
+    return {
+      area: this.area,
+      pondUpdates: this.pondUpdates,
+      farmRenders: this.farmRenders,
+      textRedraws,
+      objects: this.children.length,
+    };
   }
 
   /**

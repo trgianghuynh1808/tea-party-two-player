@@ -26,6 +26,10 @@ export type Direction = "up" | "down" | "left" | "right";
 export * from "./characters";
 
 export * from "./menu";
+/** The tea shop's staff NPC: rules for what it pours and where it stands (T117). */
+export * from "./staff";
+/** The restaurant's chef NPC: which dishes it makes and where it stands (T118). */
+export * from "./chef";
 import { STATIONS, WALL_BOTTOM, GamePhase, type StationDef } from "./menu";
 /** The restaurant's kitchen, menu and dining room; venue rules (tea shop / restaurant). */
 export * from "./restaurant";
@@ -102,6 +106,8 @@ export const Messages = {
   DebugReelMode: "debug_reel_mode",
   /** Test-only (DEBUG_WARP=1): spawn a VIP fish above the sender: optional DebugSpawnMermaidMessage (default nang_tien_ca). */
   DebugSpawnMermaid: "debug_spawn_mermaid",
+  /** Test-only (DEBUG_WARP=1): add a take-away order for the given dishes during a shift: DebugOrderMessage. */
+  DebugOrder: "debug_order",
 } as const;
 
 export interface StartShiftMessage {
@@ -144,6 +150,11 @@ export interface ReelMessage {
 export interface DebugWarpMessage {
   x: number;
   y: number;
+}
+
+/** Test-only order: a take-away order for these menu item ids (see Messages.DebugOrder). */
+export interface DebugOrderMessage {
+  drinks: string[];
 }
 
 /** Test-only reel mode: true = the real moving safe zone, false = the FISH_TEST easy bar (see Messages.DebugReelMode). */

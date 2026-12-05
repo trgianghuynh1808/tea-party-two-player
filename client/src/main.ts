@@ -616,6 +616,8 @@ function startGame(room: Room<BobaShopState>) {
       autoCenter: Phaser.Scale.CENTER_BOTH,
       max: { width: WORLD_WIDTH * 1.5, height: WORLD_HEIGHT * 1.5 },
     },
+    // Ask for the discrete GPU where there is one (laptops with two GPUs); no effect on the canvas size.
+    render: { powerPreference: "high-performance" },
   });
   patchPhaserForRotation(game);
   game.scene.add("ShopScene", ShopScene, true, data);

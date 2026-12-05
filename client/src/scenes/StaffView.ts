@@ -1,0 +1,231 @@
+import Phaser from "phaser";
+import type { Room } from "@colyseus/sdk";
+import { EMPTY_CUP, INGREDIENTS, PROCESSES, isProcess, type CharacterDef, type IngredientId } from "@boba/shared";
+import type { BobaShopState } from "@boba/shared/schema";
+import { CupView } from "./CupView";
+import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, characterKey } from "./characterArt";
+
+/** Picture of a machine's ingredient for the thought bubble (the station icons in ShopScene). */
+export interface StaffBubbleIcon {
+  /** Loaded texture key (PNG artwork), or ... */
+  textureKey?: string;
+  /** ... an emoji shown as text. */
+  emoji?: string;
+  /** On-screen height in pixels. */
+  height: number;
+}
+
+/** What the staff member is drawn as right now (read from the sprites, not the schema). */
+export interface StaffRenderInfo {
+  x: number;
+  y: number;
+  textureKey: string;
+  frame: number;
+  bubbleVisible: boolean;
+  bubbleWant: string;
+}
+
+/** Which NPC a StaffView draws: the tea shop's staff (cup/ingredient/counter bubbles) or the restaurant's chef. */
+export type StaffViewMode = "tea" | "chef";
+
+/** Further than this from the synced position the view snaps instead of sliding (e.g. after a shift reset). */
+const SNAP_DISTANCE = 200;
+/** Exponential smoothing rate toward the synced position (per second). */
+const SMOOTHING = 12;
+const HELD_CUP_HEIGHT = 26;
+const BUBBLE_CUP_HEIGHT = 30;
+const BUBBLE_DEPTH = 9000;
+const BUBBLE_W = 84;
+const BUBBLE_H = 54;
+/** Cloud centre above the feet origin: clear of the name label and the carried cup. */
+const BUBBLE_CENTER_Y = HEAD_Y - 96;
+
+/**
+ * A staff NPC: a character sprite that follows a `Staff` state (the server walks it), the item in its hand and a
+ * thought bubble showing what it is about to fetch or do (`want`). Visible to both players.
+ * - "tea" (`state.staff`): an empty cup, an ingredient, or the cup it carries to a counter.
+ * - "chef" (`state.chef`): a glass, a food crate, a machine (emoji + name), or the drink it carries to serve.
+ */
+export class StaffView {
+  private readonly staff: BobaShopState["staff"];
+  private readonly character: CharacterDef;
+  private readonly container: Phaser.GameObjects.Container;
+  private readonly sprite: Phaser.GameObjects.Sprite;
+  private readonly heldCup: CupView;
+  private readonly bubble: Phaser.GameObjects.Container;
+  private readonly bubbleCup: CupView;
+  private readonly bubbleImage: Phaser.GameObjects.Image;
+  private readonly bubbleEmoji: Phaser.GameObjects.Text;
+  private readonly bubbleDot: Phaser.GameObjects.Arc;
+  private readonly bubbleText: Phaser.GameObjects.Text;
+  private bubbleWant = "";
+  private shownWant = "\0";
+  private shownHeld = "\0";
+  private placed = false;
+  private lastX = 0;
+  private lastY = 0;
+  private walkPhase = 0;
+  private direction = "down";
+
+  constructor(
+    private readonly scene: Phaser.Scene,
+    room: Room<BobaShopState>,
+    private readonly mode: StaffViewMode,
+    character: CharacterDef,
+    private readonly iconFor: (ingredient: string) => StaffBubbleIcon | undefined,
+  ) {
+    this.staff = mode === "chef" ? room.state.chef : room.state.staff;
+    this.character = character;
+    const key = characterKey(character.id);
+    const hasArt = scene.textures.exists(key);
+    const shadow = scene.add.ellipse(0, FEET_Y, 44, 16, 0x6d4c41, 0.35);
+    this.sprite = scene.add
+      .sprite(0, FEET_Y, hasArt ? key : "__MISSING", hasArt ? character.standColumn : undefined)
+      .setOrigin(0.5, character.feetRow / character.frameHeight)
+      .setScale(CHARACTER_BODY_PX / character.bodyHeight);
+    const name = scene.add
+      .text(0, HEAD_Y - 8, character.name, { fontFamily: "sans-serif", fontSize: "11px", fontStyle: "bold", color: "#8d4a5a" })
+      .setOrigin(0.5);
+    this.heldCup = new CupView(scene, 0, HEAD_Y - 18, HELD_CUP_HEIGHT);
+    this.container = scene.add.container(this.staff?.x ?? 0, this.staff?.y ?? 0, [shadow, this.sprite, name, this.heldCup]);
+
+    // Thought bubble: its own container on top of everything so furniture and players never hide it.
+    const cloud = scene.add.graphics();
+    cloud.fillStyle(0x3d2c29, 0.18).fillEllipse(2, BUBBLE_CENTER_Y + 3, BUBBLE_W, BUBBLE_H);
+    cloud.fillStyle(0xffffff).lineStyle(2, 0x8d6e63);
+    cloud.fillEllipse(0, BUBBLE_CENTER_Y, BUBBLE_W, BUBBLE_H).strokeEllipse(0, BUBBLE_CENTER_Y, BUBBLE_W, BUBBLE_H);
+    // Two little dots lead down to the head.
+    cloud.fillCircle(-4, BUBBLE_CENTER_Y + BUBBLE_H / 2 + 6, 5).strokeCircle(-4, BUBBLE_CENTER_Y + BUBBLE_H / 2 + 6, 5);
+    cloud.fillCircle(-1, BUBBLE_CENTER_Y + BUBBLE_H / 2 + 16, 3).strokeCircle(-1, BUBBLE_CENTER_Y + BUBBLE_H / 2 + 16, 3);
+    this.bubbleCup = new CupView(scene, 0, BUBBLE_CENTER_Y + BUBBLE_CUP_HEIGHT / 2, BUBBLE_CUP_HEIGHT);
+    this.bubbleImage = scene.add.image(0, BUBBLE_CENTER_Y, "__MISSING").setVisible(false);
+    this.bubbleEmoji = scene.add.text(0, BUBBLE_CENTER_Y, "", { fontFamily: "sans-serif", fontSize: "30px" }).setOrigin(0.5).setVisible(false);
+    this.bubbleDot = scene.add.circle(0, BUBBLE_CENTER_Y, 12, 0xffffff).setStrokeStyle(2, 0x3d2c29).setVisible(false);
+    this.bubbleText = scene.add
+      .text(0, BUBBLE_CENTER_Y, "", { fontFamily: "sans-serif", fontSize: "12px", fontStyle: "bold", color: "#3d2c29" })
+      .setOrigin(0.5)
+      .setVisible(false);
+    this.bubble = scene.add.container(0, 0, [cloud, this.bubbleCup, this.bubbleImage, this.bubbleEmoji, this.bubbleDot, this.bubbleText]);
+    this.bubble.setDepth(BUBBLE_DEPTH).setVisible(false);
+  }
+
+  /** Call once per frame. */
+  update(dt: number) {
+    const staff = this.staff;
+    if (!staff) return;
+    const c = this.container;
+    const dist = Math.hypot(staff.x - c.x, staff.y - c.y);
+    if (!this.placed || dist > SNAP_DISTANCE) {
+      c.setPosition(staff.x, staff.y);
+      this.lastX = staff.x;
+      this.lastY = staff.y;
+      this.placed = true;
+    } else {
+      const k = 1 - Math.exp(-SMOOTHING * dt);
+      c.setPosition(c.x + (staff.x - c.x) * k, c.y + (staff.y - c.y) * k);
+    }
+    c.setDepth(c.y);
+
+    // Walk cycle while the drawn position changes, like animateWalk for players.
+    const moving = Math.hypot(c.x - this.lastX, c.y - this.lastY) > 0.3;
+    this.lastX = c.x;
+    this.lastY = c.y;
+    this.walkPhase = moving ? this.walkPhase + dt : 0;
+    this.direction = staff.direction in DIRECTION_ROW ? staff.direction : "down";
+    if (this.scene.textures.exists(characterKey(this.character.id))) {
+      const column = moving ? WALK_COLUMNS[Math.floor(this.walkPhase * WALK_FPS) % WALK_COLUMNS.length] : this.character.standColumn;
+      this.sprite.setFrame(DIRECTION_ROW[this.direction] * this.character.columns + column);
+    }
+
+    if (staff.held !== this.shownHeld) {
+      this.shownHeld = staff.held;
+      this.heldCup.setItem(staff.held);
+    }
+    this.updateBubble(staff.want, staff.held);
+    if (this.bubble.visible) this.bubble.setPosition(c.x, c.y);
+  }
+
+  private updateBubble(want: string, held: string) {
+    const visible = want !== "";
+    this.bubble.setVisible(visible);
+    this.bubbleWant = visible ? want : "";
+    if (!visible) {
+      this.shownWant = "\0";
+      return;
+    }
+    const content = `${want}|${want === "counter" || want === "serve" ? held : ""}`;
+    if (content === this.shownWant) return;
+    this.shownWant = content;
+
+    this.bubbleCup.setVisible(false);
+    this.bubbleImage.setVisible(false);
+    this.bubbleEmoji.setVisible(false);
+    this.bubbleDot.setVisible(false);
+    this.bubbleText.setVisible(false);
+    const cy = BUBBLE_CENTER_Y;
+    this.bubbleEmoji.setFontSize(30).setPosition(0, cy);
+    if (this.mode === "chef") {
+      this.updateChefBubble(want, held);
+      return;
+    }
+    if (want === "cup" || want === "counter") {
+      this.bubbleCup.setItem(want === "counter" && held ? held : EMPTY_CUP);
+      if (want === "counter") {
+        this.bubbleCup.setX(-16);
+        this.bubbleText.setText("Bàn").setPosition(18, cy).setVisible(true);
+      } else {
+        this.bubbleCup.setX(0);
+      }
+      return;
+    }
+    const icon = this.iconFor(want);
+    if (icon?.textureKey && this.scene.textures.exists(icon.textureKey)) {
+      this.bubbleImage.setTexture(icon.textureKey);
+      this.bubbleImage.setScale(icon.height / this.bubbleImage.height).setPosition(0, cy).setVisible(true);
+    } else if (icon?.emoji) {
+      this.bubbleEmoji.setText(icon.emoji).setVisible(true);
+    } else if (want in INGREDIENTS) {
+      // No icon: a coloured dot with the ingredient's short name.
+      const def = INGREDIENTS[want as IngredientId];
+      this.bubbleDot.setFillStyle(def.color).setPosition(-22, cy).setVisible(true);
+      this.bubbleText.setText(def.short).setPosition(14, cy).setVisible(true);
+    }
+  }
+
+  /** Chef bubble: "glass", "food:<id>" (a cup item), "process:<id>" (machine emoji + name) or "serve" (carried drink). */
+  private updateChefBubble(want: string, held: string) {
+    const cy = BUBBLE_CENTER_Y;
+    if (want === "serve") {
+      this.bubbleCup.setItem(held || EMPTY_CUP);
+      this.bubbleCup.setX(-16);
+      this.bubbleText.setText("Giao").setPosition(18, cy).setVisible(true);
+      return;
+    }
+    if (want.startsWith("process:")) {
+      const id = want.slice("process:".length);
+      if (!isProcess(id)) return;
+      this.bubbleEmoji.setFontSize(24).setText(PROCESSES[id].icon).setPosition(0, cy - 8).setVisible(true);
+      this.bubbleText.setText(PROCESSES[id].station).setPosition(0, cy + 14).setVisible(true);
+      return;
+    }
+    // "glass" and "food:<id>" are items the cup view already draws.
+    this.bubbleCup.setX(0);
+    this.bubbleCup.setItem(want);
+  }
+
+  renderInfo(): StaffRenderInfo {
+    return {
+      x: this.container.x,
+      y: this.container.y,
+      textureKey: this.sprite.texture.key,
+      frame: Number(this.sprite.frame.name),
+      bubbleVisible: this.bubble.visible,
+      bubbleWant: this.bubbleWant,
+    };
+  }
+
+  destroy() {
+    this.container.destroy();
+    this.bubble.destroy();
+  }
+}
