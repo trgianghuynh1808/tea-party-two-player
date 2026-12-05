@@ -2,7 +2,7 @@
 
 # Model theo nhãn: [dễ] [vừa] [khó]
 MODELS=(
-  "openai/gpt-5.4-mini"   # [dễ]
+  "openai/gpt-5.6-sol"   # [dễ]
   "openai/gpt-6.2-sol"       # [vừa] mặc định (bước không thuộc client/ hay server/, vd tests/)
   "openai/gpt-6.2-astra"       # [khó] (shared/ hoặc cả 2 phía); kẹt nữa thì chuyển Claude
 )
@@ -10,8 +10,8 @@ MODELS=(
 # [vừa] chọn model theo thư mục của file đầu tiên trong bước
 MEDIUM_RULES=(
   "client/=openai/gpt-6.2-sol"       # UI/Phaser: dùng model mạnh hơn
-  "server/=openai/gpt-5.4-mini"   # server: thử model rẻ, fail thì leo lên
-  "tests/=openai/gpt-5.4-mini"    # tests/: thử model rẻ, fail thì leo lên
+  "server/=openai/gpt-5.6-sol"   # server: thử model rẻ, fail thì leo lên
+  "tests/=openai/gpt-5.6-sol"    # tests/: thử model rẻ, fail thì leo lên
 )
 
 # Bước viết test chạy phiên OpenCode mới (không --continue): plan đã mô tả test từng bước nên không cần lịch sử phiên
