@@ -1326,7 +1326,7 @@ test("T84 T3: an expired trip is caught up once without replaying, and reopening
 
 // --------------------------------------------------------- T101: shared workers, look pick, status
 
-test("T101 T1: thuê tối đa 5 nhân viên, chọn nhân vật trước khi thuê, người thứ 6 bị từ chối", async ({ page }) => {
+test("T101 T1: thuê tối đa 6 nhân viên, chọn nhân vật trước khi thuê, người thứ 7 bị từ chối", async ({ page }) => {
   test.setTimeout(90_000);
   const user = uniqueUser();
   const base = Date.now();
@@ -1360,7 +1360,7 @@ test("T101 T1: thuê tối đa 5 nhân viên, chọn nhân vật trước khi th
   expect(state.farm.workers[1].appearance).toBe("sunflower");
   expect(state.me.money).toBe(1000 - 2 * FARM_WORKER_HIRE_PRICE);
 
-  // Three more hires through the message (the total reaches the cap of 5).
+  // Four more hires through the message (the total reaches the cap of 6).
   for (let i = 0; i < FARM_WORKER_MAX - 2; i++) {
     await send(page, "farm_action", { action: "hire_worker", appearance: "sunflower" });
   }
@@ -1370,7 +1370,7 @@ test("T101 T1: thuê tối đa 5 nhân viên, chọn nhân vật trước khi th
   await expect(hireBtn).toBeDisabled();
   await expect(hireBtn).toContainText(`✓ Đã đủ ${FARM_WORKER_MAX} nhân viên`);
 
-  // The sixth hire is refused by the server, and the old task payload is refused too: no charge, no new worker.
+  // The seventh hire is refused by the server, and the old task payload is refused too: no charge, no new worker.
   await send(page, "farm_action", { action: "hire_worker", appearance: "mushroom" });
   await expect(page.locator("#farm-msg")).toContainText(`Đã đủ ${FARM_WORKER_MAX} nhân viên`);
   await send(page, "farm_action", { action: "hire_worker", task: "till" });
