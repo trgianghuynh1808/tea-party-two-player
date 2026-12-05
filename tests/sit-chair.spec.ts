@@ -126,12 +126,12 @@ async function joinAsGuest(page: Page, roomId: string, username: string): Promis
   await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
 }
 
-/** Buy a chair at the first free spot in `venue` and return the placed decoration. */
-async function placeChair(page: Page, venue: Venue = "shop"): Promise<PlacedState> {
-  const spot = decorSpot("chair_pink", [], 0, undefined, undefined, venue);
-  await send(page, "buy_decoration", { kind: "chair_pink", x: spot.x, y: spot.y });
+/** Buy a seat of `kind` (default a pink chair) at the first free spot in `venue` and return the placed decoration. */
+async function placeChair(page: Page, venue: Venue = "shop", kind = "chair_pink"): Promise<PlacedState> {
+  const spot = decorSpot(kind, [], 0, undefined, undefined, venue);
+  await send(page, "buy_decoration", { kind, x: spot.x, y: spot.y });
   await expect.poll(async () => (await decorationsOf(page)).length).toBe(1);
-  const chair = (await decorationsOf(page)).find((d) => d.kind === "chair_pink");
+  const chair = (await decorationsOf(page)).find((d) => d.kind === kind);
   expect(chair).toBeDefined();
   return chair!;
 }
@@ -269,6 +269,26 @@ test("T2: only one player can sit on a chair; the second is refused until it is 
     await rm(userFile(hostName), { force: true });
     await rm(shopFile(guestName), { force: true });
     await rm(userFile(guestName), { force: true });
+  }
+});
+
+test("T125 T2: a player sits on the new cream bed and stands up again", async ({ page, request }) => {
+  const name = uniqueUser();
+  try {
+    await joinAsHost(page, name);
+    await setMoney(request, name, 5000);
+    await send(page, "debug_warp", SHOP_ENTRY_SPAWN);
+    const bed = await placeChair(page, "shop", "cream_bed");
+
+    await warpNextToSeat(page, bed);
+    await send(page, "interact");
+    await expect.poll(async () => (await me(page))?.seatId).toBe(bed.id);
+
+    await send(page, "leave_seat");
+    await expect.poll(async () => (await me(page))?.seatId).toBe("");
+  } finally {
+    await rm(shopFile(name), { force: true });
+    await rm(userFile(name), { force: true });
   }
 });
 

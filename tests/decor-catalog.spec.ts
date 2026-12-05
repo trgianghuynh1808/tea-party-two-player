@@ -14,6 +14,8 @@ import {
   normalizeRotation,
   parseCustomDecoration,
   rotationCount,
+  seatTableMap,
+  type PlacedDecoration,
 } from "@boba/shared";
 import { joinAsHost, shopFile, userFile } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
@@ -501,6 +503,61 @@ test("T33 T2: every new piece's cut-out art has a transparent corner and solid p
     for (let y = 0; !solid && y < height; y++) for (let x = 0; x < width; x++) if (alphaAt(x, y) === 255) { solid = true; break; }
     expect(solid, `${kind} solid pixel`).toBe(true);
   }
+});
+
+// ---------------------------------------------------------------- T125 cream + pale-blue set
+
+const T125_ITEMS: { kind: string; category: string; layer: "object" | "floor" | "wall"; role?: "seat" | "table" }[] = [
+  { kind: "cream_bed", category: "bedroom", layer: "object", role: "seat" },
+  { kind: "cream_wardrobe", category: "bedroom", layer: "object" },
+  { kind: "cream_bookshelf", category: "bedroom", layer: "object" },
+  { kind: "cream_dresser", category: "bedroom", layer: "object" },
+  { kind: "cream_nightstand", category: "bedroom", layer: "object" },
+  { kind: "cream_sofa", category: "living", layer: "object", role: "seat" },
+  { kind: "cream_armchair", category: "living", layer: "object", role: "seat" },
+  { kind: "cream_coffee_table", category: "living", layer: "object" },
+  { kind: "cream_coat_rack", category: "living", layer: "object" },
+  { kind: "cream_dining_table", category: "seating", layer: "object", role: "table" },
+  { kind: "cream_chair", category: "seating", layer: "object", role: "seat" },
+  { kind: "rug_grey_stripe", category: "rugs", layer: "floor" },
+  { kind: "plant_snake_grey", category: "plants", layer: "object" },
+  { kind: "art_sailboat", category: "art", layer: "wall" },
+  { kind: "photo_frame_sky", category: "art", layer: "wall" },
+];
+
+test("T125 T1: the 15 new pieces are in the catalog with the right category, layer and role, transparent-corner art on disk, and no kind duplicated", () => {
+  for (const { kind, category, layer, role } of T125_ITEMS) {
+    const def = getDecorationDef(kind);
+    expect(def, kind).toBeDefined();
+    expect(def!.category, kind).toBe(category);
+    expect(def!.layer, kind).toBe(layer);
+    expect(def!.role, kind).toBe(role);
+    expect(def!.playerOnly === true, kind).toBe(kind === "cream_bed");
+    const file = `client/public/${def!.image}`;
+    expect(existsSync(file), kind).toBe(true);
+    const { width, height, alphaAt } = decodePng(file);
+    expect(width, `${kind} width`).toBeGreaterThan(0);
+    expect(height, `${kind} height`).toBeGreaterThan(0);
+    expect(
+      [alphaAt(0, 0), alphaAt(width - 1, 0), alphaAt(0, height - 1), alphaAt(width - 1, height - 1)].some((a) => a < 32),
+      `${kind} transparent corner`,
+    ).toBe(true);
+    let solid = false;
+    for (let y = 0; !solid && y < height; y++) for (let x = 0; x < width; x++) if (alphaAt(x, y) === 255) { solid = true; break; }
+    expect(solid, `${kind} solid pixel`).toBe(true);
+    expect(DECORATION_CATALOG.filter((d) => d.kind === kind), kind).toHaveLength(1);
+  }
+});
+
+test("T125 T3: seatTableMap skips the playerOnly bed beside a table but still seats a customer on the chair beside it", () => {
+  const table: PlacedDecoration = { id: "table1", kind: "cream_dining_table", x: 200, y: 300, rotation: 0 };
+  // Bed on the table's right and chair on its left, each 10 px from the table edge (inside SEAT_TABLE_GAP).
+  const bed: PlacedDecoration = { id: "bed1", kind: "cream_bed", x: 200 + 29 + 20 + 10, y: 300, rotation: 0 };
+  const chair: PlacedDecoration = { id: "chair1", kind: "cream_chair", x: 200 - 29 - 13 - 10, y: 300, rotation: 0 };
+  const map = seatTableMap([table, bed, chair]);
+  expect(map.get("chair1")).toBe("table1");
+  expect(map.has("bed1")).toBe(false);
+  expect(map.size).toBe(1);
 });
 
 // ---------------------------------------------------------------- ⟳ badge on rotatable items
