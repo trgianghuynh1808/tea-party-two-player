@@ -40,3 +40,5 @@ server/data
 .agents/notices/
 .agents/timeline/
 .agents/attachments/
+.agents/profile
+.agents/profiles.bak/
