@@ -59,6 +59,7 @@ import {
   type Direction,
   type StationDef,
 } from "@boba/shared";
+import { isTestMode, type MapFrameStats } from "../testHook";
 import { KeyboardState } from "../input/KeyboardState";
 import { SCREEN_UI, TouchControls, isTouchDevice } from "../input/TouchControls";
 import { DECOR_ROTATE, PALETTE_DRAG_START, type PaletteDragStart } from "../ui/DecorPanel";
@@ -83,6 +84,22 @@ import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FP
 import type { BobaShopState, Player } from "@boba/shared/schema";
 
 const PLAYER_COLORS = [0xe76f51, 0x457b9d];
+
+/** Test mode only: running count of Phaser Text canvas redraws (see `mapFrameStats`). */
+let textRedraws = 0;
+let textRedrawCounterInstalled = false;
+
+/** Wrap `Text.prototype.updateText` once (the scene may restart) so e2e tests can count text redraws. */
+function installTextRedrawCounter() {
+  if (!isTestMode || textRedrawCounterInstalled) return;
+  textRedrawCounterInstalled = true;
+  const proto = Phaser.GameObjects.Text.prototype;
+  const original = proto.updateText;
+  proto.updateText = function (this: Phaser.GameObjects.Text) {
+    textRedraws += 1;
+    return original.call(this);
+  };
+}
 
 /** Phones render the 960×600 world at ~0.6× scale, so in-game text is enlarged on touch devices. */
 const FONT_SCALE = isTouchDevice() ? 1.3 : 1;
@@ -380,6 +397,7 @@ export class ShopScene extends Phaser.Scene {
 
   create() {
     this.highlightedStationId = undefined;
+    installTextRedrawCounter();
     // Pixel-art sprites: nearest-neighbour scaling for these textures only (text stays smooth).
     for (const c of [...CHARACTERS, STAFF_CHARACTER, CHEF_CHARACTER]) {
       if (this.textures.exists(characterKey(c.id))) this.textures.get(characterKey(c.id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
@@ -898,9 +916,15 @@ export class ShopScene extends Phaser.Scene {
   }
 
   /** Current area and map-view call counts for the e2e performance sampler. */
-  mapFrameStats(): { area: Area; pondUpdates: number; farmRenders: number } | null {
+  mapFrameStats(): MapFrameStats | null {
     if (!this.area) return null;
-    return { area: this.area, pondUpdates: this.pondUpdates, farmRenders: this.farmRenders };
+    return {
+      area: this.area,
+      pondUpdates: this.pondUpdates,
+      farmRenders: this.farmRenders,
+      textRedraws,
+      objects: this.children.length,
+    };
   }
 
   /**

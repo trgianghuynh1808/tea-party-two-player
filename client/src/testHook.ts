@@ -4,6 +4,18 @@ import type { BobaShopState } from "@boba/shared/schema";
 import type { BirdRenderInfo, BirdTripRenderInfo } from "./scenes/FarmView";
 import type { StaffRenderInfo } from "./scenes/StaffView";
 
+/**
+ * Per-map performance counters for the e2e sampler: `textRedraws` is the running count of Phaser Text canvas
+ * redraws (each one re-renders the text canvas and re-uploads its texture), `objects` the scene's display-list size.
+ */
+export type MapFrameStats = {
+  area: Area;
+  pondUpdates: number;
+  farmRenders: number;
+  textRedraws: number;
+  objects: number;
+};
+
 /** URL param that turns on the e2e test hook (`?test=1`). */
 export const TEST_MODE_PARAM = "test";
 
@@ -21,7 +33,7 @@ type StationLabelScene = {
   chefRenderInfo(): StaffRenderInfo | null;
   farmBirdRenderInfo(): BirdRenderInfo | null;
   farmBirdsRenderInfo(): BirdTripRenderInfo[];
-  mapFrameStats(): { area: Area; pondUpdates: number; farmRenders: number } | null;
+  mapFrameStats(): MapFrameStats | null;
 };
 
 /** One hired worker's sprite as it is actually drawn (see FarmView.workerRenderInfo). */
@@ -72,7 +84,7 @@ export type GameTestHook = {
   /** Visible bird sprites and their targets, primary first. Empty outside the garden or between trips. */
   farmBirds(): BirdTripRenderInfo[];
   /** Active map and cumulative pond/garden view calls; null until the scene knows the local area. */
-  mapFrameStats(): { area: Area; pondUpdates: number; farmRenders: number } | null;
+  mapFrameStats(): MapFrameStats | null;
 };
 
 declare global {
