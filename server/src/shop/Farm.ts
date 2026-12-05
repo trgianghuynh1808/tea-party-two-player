@@ -233,25 +233,28 @@ interface FarmEvent {
  * happen per call; the save's processedAt marker moves to the last processed moment, so offline time
  * is never lost (the next call continues) and never done twice (the same span is skipped).
  */
-export function advanceFarm(save: FarmSave, now: number): void {
+export function advanceFarm(save: FarmSave, now: number): string[] {
+  // Species harvested by hired workers during this call (one entry per harvest), for the caller's EXP.
+  const harvested: string[] = [];
   // Nothing new since the marker (or clock skew): never re-process the same span.
-  if (now <= save.processedAt) return;
+  if (now <= save.processedAt) return harvested;
   let events = 0;
   while (events < FARM_MAX_EVENTS_PER_TICK) {
-    const next = earliestEvent(save, now);
+    const next = earliestEvent(save, now, harvested);
     if (!next) {
       save.processedAt = now;
-      return;
+      return harvested;
     }
     next.run();
     save.processedAt = next.at;
     events++;
   }
   // Cap reached: the marker stays at the last processed event; the rest keeps waiting for the next call.
+  return harvested;
 }
 
 /** The earliest event due at or before `now` (undefined = nothing to do). */
-function earliestEvent(save: FarmSave, now: number): FarmEvent | undefined {
+function earliestEvent(save: FarmSave, now: number, harvested: string[]): FarmEvent | undefined {
   let best: FarmEvent | undefined;
   const consider = (e: FarmEvent) => {
     if (e.at > now) return;
@@ -280,7 +283,7 @@ function earliestEvent(save: FarmSave, now: number): FarmEvent | undefined {
       at,
       kind: "worker",
       index,
-      run: () => runWorker(save, worker, at),
+      run: () => runWorker(save, worker, at, harvested),
     });
   }
   for (const [index, bird] of save.birds.entries()) {
@@ -328,7 +331,13 @@ function pickWorkerJob(save: FarmSave, worker: FarmWorkerSave): { plot: FarmPlot
 }
 
 /** Apply one task to one exact plot at `at`, re-checking the plot and current storage (a skip does nothing). */
-function doWorkerTask(save: FarmSave, task: FarmWorkerTask, plot: FarmPlotSave, at: number): void {
+function doWorkerTask(
+  save: FarmSave,
+  task: FarmWorkerTask,
+  plot: FarmPlotSave,
+  at: number,
+  harvested: string[],
+): void {
   switch (task) {
     case "till":
       if (plot.owned && !plot.tilled && !plot.crop) plot.tilled = true;
@@ -346,7 +355,10 @@ function doWorkerTask(save: FarmSave, task: FarmWorkerTask, plot: FarmPlotSave, 
       if (plot.crop?.phase === "sown") waterPlot(plot, at);
       break;
     case "harvest":
-      if (plot.crop?.phase === "ripe") harvestPlot(save, plot);
+      if (plot.crop?.phase === "ripe") {
+        const species = harvestPlot(save, plot);
+        if (species) harvested.push(species);
+      }
       break;
   }
 }
@@ -359,7 +371,7 @@ function doWorkerTask(save: FarmSave, task: FarmWorkerTask, plot: FarmPlotSave, 
  * trip at `returnAt` without repeating the work. `nextActAt` always names the next milestone, so
  * `earliestEvent` keeps scheduling the worker from it.
  */
-function runWorker(save: FarmSave, worker: FarmWorkerSave, at: number): void {
+function runWorker(save: FarmSave, worker: FarmWorkerSave, at: number, harvested: string[]): void {
   const trip = worker.trip;
   if (!trip) {
     const job = pickWorkerJob(save, worker);
@@ -374,7 +386,7 @@ function runWorker(save: FarmSave, worker: FarmWorkerSave, at: number): void {
   }
   if (at === trip.workAt) {
     const plot = farmPlotAt(save, trip.plotId);
-    if (plot && worker.task) doWorkerTask(save, worker.task, plot, at);
+    if (plot && worker.task) doWorkerTask(save, worker.task, plot, at, harvested);
     // Done or skipped: the next event is going home either way.
     worker.nextActAt = trip.returnAt;
     return;
@@ -459,13 +471,14 @@ function advancePlotPhase(plot: FarmPlotSave, at: number): void {
 }
 
 /** Harvest a ripe plot: one vegetable into the shared storage; the plot keeps its pot, loses its tilth. */
-function harvestPlot(save: FarmSave, plot: FarmPlotSave): void {
+function harvestPlot(save: FarmSave, plot: FarmPlotSave): string | undefined {
   const crop = plot.crop;
-  if (!crop || crop.phase !== "ripe") return;
+  if (!crop || crop.phase !== "ripe") return undefined;
   save.storage.vegetables[crop.species] = (save.storage.vegetables[crop.species] ?? 0) + 1;
   plot.crop = null;
   plot.tilled = false;
   plot.pest = false;
+  return crop.species;
 }
 
 /** Catch the pest on a plot into the shared storage (players and the bird use the same maths). */

@@ -3100,3 +3100,32 @@ test("T108 T2: thời gian lớn khác nhau theo loài — nha đam lớn nhanh 
   expect(Math.abs(saguaroLeft - farmGrowthSeconds(saguaro.id, "seed") * 1000)).toBeLessThan(1500);
   expect(saguaroLeft).toBeGreaterThan(aloeLeft);
 });
+
+test("T111 T1: nhân viên thu hoạch cộng EXP cho chủ vườn — EXP và harvests tăng theo loài cây", async ({ page }) => {
+  test.setTimeout(120_000);
+  const user = uniqueUser();
+  const base = Date.now();
+  // One ripe aloe plant, no saved progress and no worker yet.
+  const farm = emptyFarmSave(base);
+  const plot = farm.plots[0];
+  plot.owned = true;
+  plot.tilled = true;
+  plot.pot = { level: 1 };
+  plot.crop = { species: aloe.id, phase: "ripe", phaseEndsAt: base - 1_000 };
+  await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
+  await joinAsHost(page, user);
+  await enterFarm(page);
+  await expect.poll(async () => (await readProgress(page)).xp).toBe(0);
+
+  // The host hires one worker; the first check comes after the 6 s start, then the harvest lands.
+  await send(page, "farm_action", { action: "hire_worker", appearance: "mushroom" });
+  await expect.poll(async () => (await snap(page)).farm.workers.length).toBe(1);
+  await expect.poll(async () => (await snap(page)).farm.plots[0].cropSpecies, { timeout: 30_000 }).toBe("");
+
+  // The staff harvest credits the host's EXP for the species and counts one harvest, exactly once.
+  await expect.poll(async () => (await readProgress(page)).xp).toBe(getFarmCrop(aloe.id)!.exp);
+  expect((await readProgress(page)).harvests).toBe(1);
+  await page.waitForTimeout(3_000);
+  expect((await readProgress(page)).xp).toBe(getFarmCrop(aloe.id)!.exp);
+  expect((await readProgress(page)).harvests).toBe(1);
+});

@@ -148,7 +148,8 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   (`shared/src/progression.ts`), so levels and stats survive changing rooms and server restarts.
 - EXP is earned when a shift finishes (+20 for either venue), when a fishing session ends with at least one fish
   caught (+15), and for each successful hand harvest in the garden (the species' own EXP, from 5 for nha đam up to
-  48 for saguaro; hired workers don't count; the outcome line shows "Thu hoạch …: +N EXP"). A fishing
+  48 for saguaro; a hired worker's harvest credits the garden's host the same way, with the harvest count; the
+  outcome line shows "Thu hoạch …: +N EXP" for hand harvests). A fishing
   session that ends empty-handed still counts a turn, just no EXP.
 - Levels start at 1; going from level L to L+1 costs `50 × L` EXP and the remainder carries over. There are no
   level rewards yet.

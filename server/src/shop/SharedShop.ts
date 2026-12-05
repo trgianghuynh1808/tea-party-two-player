@@ -24,6 +24,7 @@ import {
   snapToGrid,
   tileKey,
   encodeCaught,
+  farmCropExp,
   getFish,
   parseCaught,
   PROGRESS_FIELDS,
@@ -248,7 +249,14 @@ export class SharedShop {
    */
   tickFarm(now: number = Date.now()): void {
     const before = this.farmFingerprint();
-    advanceFarm(this.farm, now);
+    const harvested = advanceFarm(this.farm, now);
+    // Hired workers harvest for the garden's owner: credit this shop's progression (also on offline catch-up).
+    if (harvested.length > 0) {
+      this.recordProgress({
+        harvests: harvested.length,
+        xp: harvested.reduce((sum, species) => sum + farmCropExp(species), 0),
+      });
+    }
     if (this.farmFingerprint() === before) return;
     this.emit({ type: "farm", farm: this.farm });
     this.scheduleSave();
