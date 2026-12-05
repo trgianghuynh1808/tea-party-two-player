@@ -65,6 +65,17 @@ export interface BirdRenderInfo {
   textureKey: string;
 }
 
+export interface BirdTripRenderInfo extends BirdRenderInfo {
+  plotId: number;
+}
+
+interface BirdView {
+  sprite: Phaser.GameObjects.Sprite;
+  plotId: number;
+}
+
+const isBirdTarget = (plotId: number) => Number.isInteger(plotId) && plotId >= 0 && plotId < FARM_PLOT_COUNT;
+
 // ---------------------------------------------------------------- Workers (T85)
 
 /** On-screen height of a hired worker (world px); the sheet frame is WORKER_FRAME_HEIGHT px tall. */
@@ -176,7 +187,8 @@ export class FarmView {
   private readonly disposables: Phaser.GameObjects.GameObject[] = [];
   /** Worker sprites, keyed by the worker's index in state.farm.workers. */
   private readonly workers = new Map<number, WorkerView>();
-  private readonly bird: Phaser.GameObjects.Sprite;
+  private readonly bird: BirdView;
+  private readonly secondBird: BirdView;
   private time = 0;
 
   constructor(
@@ -187,11 +199,17 @@ export class FarmView {
     this.drawWorkerHome();
     this.drawExit();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.plots.push(this.createPlotView(i));
-    this.bird = scene.add.sprite(0, 0, FARM_BIRD_TEXTURE_KEY, 0)
+    this.bird = this.createBirdView();
+    this.secondBird = this.createBirdView();
+  }
+
+  private createBirdView(): BirdView {
+    const sprite = this.scene.add.sprite(0, 0, FARM_BIRD_TEXTURE_KEY, 0)
       .setOrigin(0.5, 0.57)
       .setScale(0.7)
       .setDepth(HOME_DEPTH + 1)
       .setVisible(false);
+    return { sprite, plotId: -1 };
   }
 
   /** Redraw the synced garden state (cheap: fixed objects, only their fields move). */
@@ -205,44 +223,67 @@ export class FarmView {
   }
 
   private renderBird(farm: FarmState, now: number) {
-    const { birdPlotId, birdDepartAt, birdWorkAt, birdReturnAt } = farm;
+    const { birdPlotId, birdSecondPlotId, birdDepartAt, birdWorkAt, birdReturnAt } = farm;
     const valid =
-      Number.isInteger(birdPlotId) && birdPlotId >= 0 && birdPlotId < FARM_PLOT_COUNT &&
+      isBirdTarget(birdPlotId) &&
       birdDepartAt > 0 && birdWorkAt > birdDepartAt && birdReturnAt > birdWorkAt;
     if (!valid || now < birdDepartAt || now >= birdReturnAt) {
       this.hideBird();
       return;
     }
 
-    // Keep the endpoint fixed even if the pest is removed or the crop changes mid-flight.
-    const target = plotSpot(birdPlotId);
     const workEnd = Math.min(birdWorkAt + FARM_WORKER_WORK_SECONDS * 1000, birdReturnAt);
     const returning = now >= workEnd;
     const progress = now < birdWorkAt
       ? (now - birdDepartAt) / (birdWorkAt - birdDepartAt)
       : returning ? (birdReturnAt - now) / (birdReturnAt - workEnd) : 1;
-    const dx = target.x - FARM_WORKER_HOME.x;
     const frame = BIRD_FLAP_FRAMES[Math.floor((now - birdDepartAt) / BIRD_FRAME_MS) % BIRD_FLAP_FRAMES.length];
-    const textureKey = farmBirdTextureKey(farm.birdLevel);
-    if (this.bird.texture.key !== textureKey) {
-      this.bird.setTexture(textureKey, frame);
+    this.renderBirdSprite(this.bird, birdPlotId, farmBirdTextureKey(farm.birdLevel), frame, progress, returning);
+    if (isBirdTarget(birdSecondPlotId) && birdSecondPlotId !== birdPlotId) {
+      this.renderBirdSprite(this.secondBird, birdSecondPlotId, FARM_BIRD_TEXTURE_KEY, frame, progress, returning);
     } else {
-      this.bird.setFrame(frame);
+      this.secondBird.sprite.setVisible(false);
     }
-    this.bird
+  }
+
+  private renderBirdSprite(view: BirdView, plotId: number, textureKey: string, frame: number, progress: number, returning: boolean) {
+    // Keep each endpoint fixed even if the pest is removed or the crop changes mid-flight.
+    view.plotId = plotId;
+    const target = plotSpot(plotId);
+    const dx = target.x - FARM_WORKER_HOME.x;
+    const { sprite } = view;
+    if (sprite.texture.key !== textureKey) {
+      sprite.setTexture(textureKey, frame);
+    } else {
+      sprite.setFrame(frame);
+    }
+    sprite
       .setPosition(FARM_WORKER_HOME.x + dx * progress, BIRD_HOME_Y + (target.y - BIRD_TARGET_LIFT - BIRD_HOME_Y) * progress)
       .setFlipX(returning ? dx > 0 : dx < 0)
       .setVisible(true);
   }
 
   hideBird(): void {
-    this.bird.setVisible(false);
+    this.bird.sprite.setVisible(false);
+    this.secondBird.sprite.setVisible(false);
   }
 
   birdRenderInfo(): BirdRenderInfo | null {
-    const bird = this.bird;
-    if (!bird.visible) return null;
-    return { x: bird.x, y: bird.y, frame: Number(bird.frame.name), textureKey: bird.texture.key };
+    return this.readBirdSprite(this.bird.sprite);
+  }
+
+  birdsRenderInfo(): BirdTripRenderInfo[] {
+    const out: BirdTripRenderInfo[] = [];
+    for (const { sprite, plotId } of [this.bird, this.secondBird]) {
+      const info = this.readBirdSprite(sprite);
+      if (info) out.push({ plotId, ...info });
+    }
+    return out;
+  }
+
+  private readBirdSprite(sprite: Phaser.GameObjects.Sprite): BirdRenderInfo | null {
+    if (!sprite.visible) return null;
+    return { x: sprite.x, y: sprite.y, frame: Number(sprite.frame.name), textureKey: sprite.texture.key };
   }
 
   // ---------------------------------------------------------------- Workers (T85)
@@ -366,7 +407,8 @@ export class FarmView {
   }
 
   destroy() {
-    this.bird.destroy();
+    this.bird.sprite.destroy();
+    this.secondBird.sprite.destroy();
     for (const obj of this.disposables) obj.destroy();
     for (const view of this.workers.values()) {
       view.sprite.destroy();

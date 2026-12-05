@@ -339,6 +339,10 @@ function parseFarmCounts(data: unknown): Record<string, number> {
   return counts;
 }
 
+function isFarmPlotId(id: unknown): id is number {
+  return typeof id === "number" && Number.isInteger(id) && id >= 0 && id < FARM_PLOT_COUNT;
+}
+
 /**
  * A worker's in-progress trip from a save. Only trips with a real plot, positive finite milestones
  * that strictly increase (depart < work < return) and a `nextActAt` naming the next milestone (workAt
@@ -351,7 +355,7 @@ function parseWorkerTrip(data: unknown, nextActAt: number): FarmWorkerTripSave |
   const departAt = validTime(data.departAt);
   const workAt = validTime(data.workAt);
   const returnAt = validTime(data.returnAt);
-  if (typeof plotId !== "number" || !Number.isInteger(plotId) || plotId < 0 || plotId >= FARM_PLOT_COUNT) return undefined;
+  if (!isFarmPlotId(plotId)) return undefined;
   if (!(departAt > 0 && workAt > departAt && returnAt > workAt)) return undefined;
   if (nextActAt !== workAt && nextActAt !== returnAt) return undefined;
   return { plotId, departAt, workAt, returnAt };
@@ -424,7 +428,15 @@ function parseFarmSave(data: unknown): FarmSave {
   }
   farm.birdLevel = clampInt(data.birdLevel, 0, FARM_BIRD_MAX_LEVEL, 0);
   farm.birdNextAt = validTime(data.birdNextAt);
-  if (farm.birdLevel > 0) farm.birdTrip = parseWorkerTrip(data.birdTrip, farm.birdNextAt);
+  if (farm.birdLevel > 0 && isRecord(data.birdTrip)) {
+    const trip = parseWorkerTrip(data.birdTrip, farm.birdNextAt);
+    const secondPlotId = data.birdTrip.secondPlotId;
+    if (trip) {
+      farm.birdTrip = isFarmPlotId(secondPlotId) && secondPlotId !== trip.plotId
+        ? { ...trip, secondPlotId }
+        : trip;
+    }
+  }
   farm.processedAt = validTime(data.processedAt);
   return farm;
 }

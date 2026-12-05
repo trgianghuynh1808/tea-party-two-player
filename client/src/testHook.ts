@@ -1,7 +1,7 @@
 import type { Room } from "@colyseus/sdk";
 import { Messages, type Area, type FarmToolAction } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
-import type { BirdRenderInfo } from "./scenes/FarmView";
+import type { BirdRenderInfo, BirdTripRenderInfo } from "./scenes/FarmView";
 
 /** URL param that turns on the e2e test hook (`?test=1`). */
 export const TEST_MODE_PARAM = "test";
@@ -17,6 +17,7 @@ type StationLabelScene = {
   farmToolInfo(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null;
   farmWorkerRenderInfo(): WorkerRenderSnapshot[];
   farmBirdRenderInfo(): BirdRenderInfo | null;
+  farmBirdsRenderInfo(): BirdTripRenderInfo[];
   mapFrameStats(): { area: Area; pondUpdates: number; farmRenders: number } | null;
 };
 
@@ -59,8 +60,10 @@ export type GameTestHook = {
   /** Every hired garden worker's sprite as it is drawn right now: task, feet x/y, texture key,
    *  frame index and the task tool's texture key (null while no tool is shown). [] without a scene. */
   farmWorkers(): WorkerRenderSnapshot[];
-  /** The bird's live sprite, or null when it is not visible in the garden. */
+  /** The primary bird's live sprite, or null when it is not visible in the garden. */
   farmBird(): BirdRenderInfo | null;
+  /** Visible bird sprites and their targets, primary first. Empty outside the garden or between trips. */
+  farmBirds(): BirdTripRenderInfo[];
   /** Active map and cumulative pond/garden view calls; null until the scene knows the local area. */
   mapFrameStats(): { area: Area; pondUpdates: number; farmRenders: number } | null;
 };
@@ -89,6 +92,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     farmTool: (sessionId) => getShopScene()?.farmToolInfo(sessionId) ?? null,
     farmWorkers: () => getShopScene()?.farmWorkerRenderInfo() ?? [],
     farmBird: () => getShopScene()?.farmBirdRenderInfo() ?? null,
+    farmBirds: () => getShopScene()?.farmBirdsRenderInfo() ?? [],
     mapFrameStats: () => getShopScene()?.mapFrameStats() ?? null,
   };
 }

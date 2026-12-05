@@ -84,6 +84,7 @@ type Snap = {
     birdLevel: number;
     birdNextAt: number;
     birdPlotId: number;
+    birdSecondPlotId: number;
     birdDepartAt: number;
     birdWorkAt: number;
     birdReturnAt: number;
@@ -131,6 +132,7 @@ const snap = (page: Page): Promise<Snap> =>
               birdLevel: number;
               birdNextAt: number;
               birdPlotId: number;
+              birdSecondPlotId: number;
               birdDepartAt: number;
               birdWorkAt: number;
               birdReturnAt: number;
@@ -185,6 +187,7 @@ const snap = (page: Page): Promise<Snap> =>
         birdLevel: g.state.farm.birdLevel,
         birdNextAt: g.state.farm.birdNextAt,
         birdPlotId: g.state.farm.birdPlotId,
+        birdSecondPlotId: g.state.farm.birdSecondPlotId,
         birdDepartAt: g.state.farm.birdDepartAt,
         birdWorkAt: g.state.farm.birdWorkAt,
         birdReturnAt: g.state.farm.birdReturnAt,
@@ -628,6 +631,59 @@ test("T2: guest sows into the shared pot — rights, seed pick and a shared view
     await expect(host.locator("#farm-msg")).toContainText("rau");
     expect((await snap(host)).me.money).toBe(afterSell);
     expect(countOf((await snap(host)).farm.vegetables, aloe.id)).toBe(0);
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});
+
+test("T95 T1: the host buys the selected plot while guest and insufficient-funds purchases are refused", async ({
+  browser,
+}) => {
+  const hostUser = uniqueUser();
+  const guestUser = uniqueUser();
+  await writeShopSave(hostUser, { version: 1, money: 60, decorations: [] });
+  await writeShopSave(guestUser, { version: 1, money: 200, decorations: [] });
+
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    await joinAsHost(host, hostUser);
+    await joinAsGuest(guest, await roomIdOf(host), guestUser);
+    await enterFarm(host);
+    await enterFarm(guest);
+
+    await guest.locator('.farm-tab[data-tab="shop"]').click();
+    await expect(guest.locator("#farm-buy-plot")).toBeDisabled();
+    await send(guest, "farm_action", { action: "buy_plot", plot: 0 });
+    await expect(guest.locator("#farm-msg")).toContainText("chủ vườn");
+    expect((await snap(host)).me.money).toBe(60);
+    expect((await snap(guest)).me.money).toBe(200);
+    expect((await snap(host)).farm.plots[0].owned).toBe(false);
+
+    await host.locator('.farm-tab[data-tab="garden"]').click();
+    await host.locator('.farm-plot[data-plot="1"]').click();
+    await host.locator('.farm-tab[data-tab="shop"]').click();
+    await expect(host.locator(".farm-target")).toContainText("Ô 2");
+    await host.locator("#farm-buy-plot").click();
+    for (const page of [host, guest]) {
+      await expect.poll(async () => (await snap(page)).farm.plots[0].owned).toBe(false);
+      await expect.poll(async () => (await snap(page)).farm.plots[1].owned).toBe(true);
+    }
+    await expect.poll(async () => (await snap(host)).me.money).toBe(0);
+    await expect.poll(async () => (await snap(guest)).me.money).toBe(200);
+    await expect(host.locator("#farm-buy-plot")).toBeDisabled();
+    await expect(host.locator("#farm-buy-plot")).toContainText("đã thuộc về vườn");
+
+    await host.locator('.farm-tab[data-tab="garden"]').click();
+    await host.locator('.farm-plot[data-plot="0"]').click();
+    await host.locator('.farm-tab[data-tab="shop"]').click();
+    await host.locator("#farm-buy-plot").click();
+    await expect(host.locator("#farm-msg")).toContainText("Không đủ tiền");
+    expect((await snap(host)).me.money).toBe(0);
+    expect((await snap(host)).farm.plots[0].owned).toBe(false);
   } finally {
     await hostCtx.close();
     await guestCtx.close();
@@ -2190,6 +2246,222 @@ test("T93 T2: an already-caught bird trip clears offline and reopening does not 
   const reopenedSave = (await readSave())!;
   expect(reopenedSave.farm?.birdTrip).toBeUndefined();
   expect(reopenedSave.farm?.storage.pests[aloe.id]).toBe(1);
+});
+
+test("T96 T1: two birds share two targets across both players and catch exactly two pests", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const hostUser = uniqueUser();
+  const guestUser = uniqueUser();
+  const base = Date.now();
+  const birdNextAt = base + 8_000;
+  const farm = emptyFarmSave(base);
+  for (const plotId of [3, 4, 5]) {
+    Object.assign(farm.plots[plotId], {
+      owned: true,
+      tilled: true,
+      pot: { level: 1 },
+      crop: { species: aloe.id, phase: "mature", phaseEndsAt: birdNextAt + 7_000 },
+      pest: true,
+    });
+  }
+  farm.birdLevel = 4;
+  farm.birdNextAt = birdNextAt;
+  await writeShopSave(hostUser, { version: 1, money: 200, decorations: [], farm });
+  await writeShopSave(guestUser, { version: 1, money: 200, decorations: [] });
+
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  const pages = [host, guest];
+  try {
+    await joinAsHost(host, hostUser);
+    await joinAsGuest(guest, await roomIdOf(host), guestUser);
+    await enterFarm(host);
+    await enterFarm(guest);
+
+    let trip: Pick<
+      Snap["farm"],
+      "birdPlotId" | "birdSecondPlotId" | "birdDepartAt" | "birdWorkAt" | "birdReturnAt"
+    > | undefined;
+    let birdsByPage: Array<Array<{ plotId: number; x: number; y: number; frame: number; textureKey: string }>> = [];
+    await expect
+      .poll(async () => {
+        const states = await Promise.all(pages.map((page) => snap(page)));
+        const birds = await Promise.all(pages.map((page) => page.evaluate(() => window.__GAME__!.farmBirds())));
+        const first = states[0].farm;
+        const sameTrip = states.every(
+          ({ farm: state }) =>
+            state.birdPlotId === 3 &&
+            state.birdSecondPlotId === 4 &&
+            state.birdDepartAt === first.birdDepartAt &&
+            state.birdWorkAt === first.birdWorkAt &&
+            state.birdReturnAt === first.birdReturnAt,
+        );
+        const spritesReady = birds.every(
+          (pair) =>
+            pair.length === 2 &&
+            pair[0].plotId === 3 &&
+            pair[0].textureKey === "farm-bird-ice" &&
+            pair[1].plotId === 4 &&
+            pair[1].textureKey === "farm-bird-fire" &&
+            (pair[0].x !== pair[1].x || pair[0].y !== pair[1].y),
+        );
+        if (
+          sameTrip &&
+          spritesReady &&
+          Date.now() >= first.birdDepartAt + 500 &&
+          Date.now() < first.birdWorkAt
+        ) {
+          trip = {
+            birdPlotId: first.birdPlotId,
+            birdSecondPlotId: first.birdSecondPlotId,
+            birdDepartAt: first.birdDepartAt,
+            birdWorkAt: first.birdWorkAt,
+            birdReturnAt: first.birdReturnAt,
+          };
+          birdsByPage = birds;
+        }
+        return !!trip;
+      }, { timeout: 15_000, intervals: [25, 50] })
+      .toBe(true);
+
+    expect(trip!.birdWorkAt - trip!.birdDepartAt).toBe(4_000);
+    expect(trip!.birdReturnAt - trip!.birdWorkAt).toBe(5_800);
+    for (const pair of birdsByPage) {
+      expect(pair.map(({ plotId, textureKey }) => ({ plotId, textureKey }))).toEqual([
+        { plotId: 3, textureKey: "farm-bird-ice" },
+        { plotId: 4, textureKey: "farm-bird-fire" },
+      ]);
+      expect(pair[0].x !== pair[1].x || pair[0].y !== pair[1].y).toBe(true);
+    }
+    for (const page of pages) {
+      const before = await snap(page);
+      expect(countOf(before.farm.pests, aloe.id)).toBe(0);
+      expect([3, 4, 5].map((plotId) => before.farm.plots[plotId].pest)).toEqual([true, true, true]);
+    }
+
+    await expect
+      .poll(async () => {
+        const states = await Promise.all(pages.map((page) => snap(page)));
+        return states.every(
+          ({ farm: state }) =>
+            countOf(state.pests, aloe.id) === 2 &&
+            !state.plots[3].pest &&
+            !state.plots[4].pest &&
+            state.plots[5].pest,
+        );
+      }, { timeout: 8_000, intervals: [25, 50] })
+      .toBe(true);
+
+    await expect
+      .poll(async () => {
+        const states = await Promise.all(pages.map((page) => snap(page)));
+        const birds = await Promise.all(pages.map((page) => page.evaluate(() => window.__GAME__!.farmBirds())));
+        return states.every(
+          ({ farm: state }) =>
+            state.birdPlotId === -1 &&
+            state.birdSecondPlotId === -1 &&
+            state.birdDepartAt === 0 &&
+            state.birdWorkAt === 0 &&
+            state.birdReturnAt === 0 &&
+            countOf(state.pests, aloe.id) === 2,
+        ) && birds.every((visible) => visible.length === 0);
+      }, { timeout: 10_000, intervals: [25, 50] })
+      .toBe(true);
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});
+
+test("T96 T2: a saved two-bird trip catches only its remaining pest and does not repeat after reopening", async ({ page }) => {
+  test.setTimeout(90_000);
+  const user = uniqueUser();
+  const now = Date.now();
+  const departAt = now - 14_000;
+  const workAt = departAt + 4_000;
+  const returnAt = workAt + 5_800;
+  const farm = emptyFarmSave(departAt + 100);
+  for (const plotId of [4, 5]) {
+    Object.assign(farm.plots[plotId], {
+      owned: true,
+      tilled: true,
+      pot: { level: 1 },
+      crop: { species: aloe.id, phase: "mature", phaseEndsAt: workAt + 1_000 },
+      pest: true,
+    });
+  }
+  farm.plots[4].pest = false;
+  farm.plots[4].pestCooldownUntil = workAt + 4_000;
+  farm.storage.pests = { [aloe.id]: 1 };
+  farm.birdLevel = 1;
+  farm.birdNextAt = workAt;
+  farm.birdTrip = { plotId: 4, secondPlotId: 5, departAt, workAt, returnAt };
+  await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
+
+  await joinAsHost(page, user);
+  await enterFarm(page);
+
+  await expect
+    .poll(async () => {
+      const state = (await snap(page)).farm;
+      return {
+        plotId: state.birdPlotId,
+        secondPlotId: state.birdSecondPlotId,
+        processed: state.processedAt >= returnAt,
+        stored: countOf(state.pests, aloe.id),
+        pests: [state.plots[4].pest, state.plots[5].pest],
+      };
+    }, { timeout: 15_000 })
+    .toEqual({ plotId: -1, secondPlotId: -1, processed: true, stored: 2, pests: [false, false] });
+  expect(await page.evaluate(() => window.__GAME__!.farmBirds())).toEqual([]);
+
+  type SavedTwoBirdFarm = {
+    farm?: {
+      processedAt: number;
+      birdTrip?: unknown;
+      storage: { pests: Record<string, number> };
+      plots: Array<{ pest: boolean }>;
+    };
+  };
+  const readSave = async (): Promise<SavedTwoBirdFarm | undefined> => {
+    try {
+      return JSON.parse(await readFile(shopFile(user), "utf8")) as SavedTwoBirdFarm;
+    } catch {
+      return undefined;
+    }
+  };
+  await expect
+    .poll(async () => {
+      const saved = await readSave();
+      return !!(
+        saved?.farm &&
+        saved.farm.processedAt >= returnAt &&
+        saved.farm.birdTrip === undefined &&
+        !saved.farm.plots[4].pest &&
+        !saved.farm.plots[5].pest &&
+        (saved.farm.storage.pests[aloe.id] ?? 0) === 2
+      );
+    }, { timeout: 15_000 })
+    .toBe(true);
+
+  await page.locator("#leave-btn").click();
+  await expect(page.locator("#create-btn")).toBeVisible();
+  await page.locator("#create-btn").click();
+  await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+  await enterFarm(page);
+
+  const reopened = await snap(page);
+  expect(reopened.farm.birdPlotId).toBe(-1);
+  expect(reopened.farm.birdSecondPlotId).toBe(-1);
+  expect(reopened.farm.plots[4].pest).toBe(false);
+  expect(reopened.farm.plots[5].pest).toBe(false);
+  expect(countOf(reopened.farm.pests, aloe.id)).toBe(2);
+  expect(await page.evaluate(() => window.__GAME__!.farmBirds())).toEqual([]);
+  const reopenedSave = (await readSave())!;
+  expect(reopenedSave.farm?.birdTrip).toBeUndefined();
+  expect(reopenedSave.farm?.storage.pests[aloe.id]).toBe(2);
 });
 
 type T88Area = "shop" | "restaurant" | "yard" | "pond" | "farm";

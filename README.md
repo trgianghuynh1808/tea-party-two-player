@@ -217,18 +217,21 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   bình tưới (tưới nước), liềm (thu hoạch) — for about 0.8s, following the character as they move or turn; both
   players in the room see it. Catching pests stays bare-handed, and refused actions or panel trades show nothing.
 - The host buys bird levels in order from **Cửa hàng**: I **Chim sẻ** ($200), II **Chim sáo** ($450),
-  III **Chim ưng** ($900), and IV **Chim Băng** ($1200). Levels I–III use the fire-bird sprite; level IV
-  uses the ice-blue sprite.
-- The bird flies straight from the workers' house to the first infested plot in 4s, flaps above the plant
-  for 0.8s, then flies back in 5s and disappears. It adds one pest to the shared warehouse on arrival only if
-  that plot still has a pest. Both players see the same trip, even if one enters the garden mid-flight.
+  III **Chim ưng** ($900), and IV **Chim Băng** ($1200). At levels I–III all flying birds use the fire-bird sprite.
+  At level IV the lead bird is ice-blue and the second bird, when present, is still a fire bird.
+- One bird flies if just one plot is infested. If two or more plots are infested, two birds leave the workers'
+  house together for the first two infested plots, one per plot. They reach their plots in 4s, flap above them
+  for 0.8s, then fly home in 5s and disappear. Each adds one pest to the shared warehouse on arrival only if
+  its original target still has a pest; it never switches targets mid-flight. Both players see the same trip,
+  even if one enters the garden mid-flight.
 - The bird's check interval is 12/8/5/5s at levels I/II/III/IV. If there are no pests, it waits a full interval before
   checking again. After a flight it checks once it is home and the interval since takeoff has elapsed, so a
-  trip always takes at least 9.8s. Upgrading a bird mid-flight keeps the same route and timing; upgrading to
-  level IV changes its sprite immediately.
-- Leaving the garden does not stop the workers or bird. The host's shop saves their in-progress trips along
-  with the plots, pots, crop phases and warehouse. Absolute deadlines let the server catch up when the shop
-  reopens without awarding a catch a second time. Older saves without a bird trip load the bird as idle.
+  trip always takes at least 9.8s. Upgrading mid-flight keeps the same routes and timing; upgrading to level IV
+  changes the lead bird's sprite immediately.
+- Leaving the garden does not stop the workers or birds. The host's shop saves their in-progress trips,
+  including both targets when two birds are flying, along with the plots, pots, crop phases and warehouse.
+  Absolute deadlines let the server catch up when the shop reopens without awarding a catch a second time.
+  Older single-target trips resume with one bird; saves without a bird trip load the birds as idle.
 - The garden is not a shift and has no furniture, so build / decorate modes are off there. Numbers live in
   `shared/src/farm.ts`; rendering is in `client/src/scenes/FarmView.ts` (plant sprites picked by
   `client/src/scenes/farmArt.ts`, worker sprites by `client/src/scenes/farmWorkerArt.ts`) and the panel in
@@ -316,7 +319,7 @@ WebSocket from the same origin. Then either:
   and a **shops** collection (money + furniture + garden + progression). A user record is created the first time a
   name joins, and links to that user's shop by `shopId`. Redis keys: `boba:user:<id>`, `boba:shop:<shopId>`; files: `data/users/`,
   `data/shops/`. The garden's absolute deadlines are replayed on restore (`SharedShop.tickFarm` → `advanceFarm`), so
-  crops, workers and the bird catch up while the shop was closed without processing the same span twice
+  crops, workers and birds catch up while the shop was closed without processing the same span twice
   (`farm.processedAt`).
 - Admin API for backups / restores, enabled when `ADMIN_TOKEN` is set (header `Authorization: Bearer <token>`):
   - `GET /admin/users/<name>`: user record + shop (money + furniture + progression).
