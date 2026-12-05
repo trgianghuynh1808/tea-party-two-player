@@ -2,6 +2,8 @@
 // Balancing numbers live here so the server (simulation, validation) and the client (labels, prices)
 // agree on the rules. Ids are saved in shop files and synced to clients: keep existing ones when editing.
 
+import { HARVEST_EXP } from "./progression.js";
+
 // ---------------------------------------------------------------- Crops
 
 /** One crop species the garden can grow (each has its own pest; pots are shared, see FARM_POT_PRICE). */
@@ -13,6 +15,10 @@ export interface FarmCropDef {
   seedPrice: number;
   /** Price paid for one harvested vegetable sold from the warehouse (must be > 0). */
   sellPrice: number;
+  /** EXP a player earns for harvesting one plant of this crop by hand (must be > 0). */
+  exp: number;
+  /** Multiplies every growth phase (seed, sprout, mature) of this crop, on top of the pot factor (must be >= 1). */
+  growthFactor: number;
   /** Pest that infests this crop's mature plants; caught pests upgrade pots. */
   pestId: string;
   /** Player-facing pest name (Vietnamese). */
@@ -29,19 +35,19 @@ export interface FarmCropDef {
 
 /** Every crop, new species first (the shop lists them in this order). Ids are saved / synced: keep existing ones when editing. */
 export const FARM_CROPS: readonly FarmCropDef[] = [
-  { id: "aloe", name: "Nha đam", seedPrice: 5, sellPrice: 12, pestId: "sau_nha_dam", pestName: "Sâu nha đam" },
-  { id: "echeveria", name: "Sen đá Echeveria", seedPrice: 5, sellPrice: 12, pestId: "sau_echeveria", pestName: "Sâu sen đá Echeveria" },
-  { id: "haworthia", name: "Sen đá Haworthia", seedPrice: 5, sellPrice: 12, pestId: "sau_haworthia", pestName: "Sâu sen đá Haworthia" },
-  { id: "jade-plant", name: "Kim tiền", seedPrice: 5, sellPrice: 12, pestId: "sau_kim_tien", pestName: "Sâu kim tiền" },
-  { id: "small-succulent", name: "Sen đá nhỏ", seedPrice: 5, sellPrice: 12, pestId: "sau_sen_da_nho", pestName: "Sâu sen đá nhỏ" },
-  { id: "barrel-cactus", name: "Xương rồng tròn", seedPrice: 5, sellPrice: 12, pestId: "sau_xuong_rong_tron", pestName: "Sâu xương rồng tròn" },
-  { id: "saguaro-cactus", name: "Xương rồng saguaro", seedPrice: 5, sellPrice: 12, pestId: "sau_saguaro", pestName: "Sâu xương rồng saguaro" },
-  { id: "bunny-ear-cactus", name: "Xương rồng thỏ", seedPrice: 5, sellPrice: 12, pestId: "sau_xuong_rong_tho", pestName: "Sâu xương rồng thỏ" },
-  { id: "christmas-cactus", name: "Xương rồng Noel", seedPrice: 5, sellPrice: 12, pestId: "sau_xuong_rong_noel", pestName: "Sâu xương rồng Noel" },
-  { id: "string-of-pearls", name: "Chuỗi ngọc", seedPrice: 5, sellPrice: 12, pestId: "sau_chuoi_ngoc", pestName: "Sâu chuỗi ngọc" },
+  { id: "aloe", name: "Nha đam", seedPrice: 5, sellPrice: 12, exp: 5, growthFactor: 1, pestId: "sau_nha_dam", pestName: "Sâu nha đam" },
+  { id: "echeveria", name: "Sen đá Echeveria", seedPrice: 10, sellPrice: 26, exp: 9, growthFactor: 1.4, pestId: "sau_echeveria", pestName: "Sâu sen đá Echeveria" },
+  { id: "haworthia", name: "Sen đá Haworthia", seedPrice: 14, sellPrice: 36, exp: 12, growthFactor: 1.6, pestId: "sau_haworthia", pestName: "Sâu sen đá Haworthia" },
+  { id: "jade-plant", name: "Kim tiền", seedPrice: 42, sellPrice: 110, exp: 30, growthFactor: 2.6, pestId: "sau_kim_tien", pestName: "Sâu kim tiền" },
+  { id: "small-succulent", name: "Sen đá nhỏ", seedPrice: 8, sellPrice: 20, exp: 7, growthFactor: 1.2, pestId: "sau_sen_da_nho", pestName: "Sâu sen đá nhỏ" },
+  { id: "barrel-cactus", name: "Xương rồng tròn", seedPrice: 24, sellPrice: 64, exp: 19, growthFactor: 2, pestId: "sau_xuong_rong_tron", pestName: "Sâu xương rồng tròn" },
+  { id: "saguaro-cactus", name: "Xương rồng saguaro", seedPrice: 70, sellPrice: 190, exp: 48, growthFactor: 3.5, pestId: "sau_saguaro", pestName: "Sâu xương rồng saguaro" },
+  { id: "bunny-ear-cactus", name: "Xương rồng thỏ", seedPrice: 32, sellPrice: 84, exp: 24, growthFactor: 2.3, pestId: "sau_xuong_rong_tho", pestName: "Sâu xương rồng thỏ" },
+  { id: "christmas-cactus", name: "Xương rồng Noel", seedPrice: 55, sellPrice: 145, exp: 38, growthFactor: 3, pestId: "sau_xuong_rong_noel", pestName: "Sâu xương rồng Noel" },
+  { id: "string-of-pearls", name: "Chuỗi ngọc", seedPrice: 18, sellPrice: 48, exp: 15, growthFactor: 1.8, pestId: "sau_chuoi_ngoc", pestName: "Sâu chuỗi ngọc" },
   // Launch crops, kept for old gardens: lookup, ids, prices and saved data stay unchanged.
-  { id: "lettuce", name: "Xà lách", seedPrice: 5, sellPrice: 12, pestId: "sau_xa_lach", pestName: "Sâu xà lách", legacy: true },
-  { id: "carrot", name: "Cà rốt", seedPrice: 8, sellPrice: 20, pestId: "sau_ca_rot", pestName: "Sâu cà rốt", legacy: true },
+  { id: "lettuce", name: "Xà lách", seedPrice: 5, sellPrice: 12, exp: 5, growthFactor: 1, pestId: "sau_xa_lach", pestName: "Sâu xà lách", legacy: true },
+  { id: "carrot", name: "Cà rốt", seedPrice: 8, sellPrice: 20, exp: 7, growthFactor: 1, pestId: "sau_ca_rot", pestName: "Sâu cà rốt", legacy: true },
 ];
 
 export const getFarmCrop = (id: string | undefined): FarmCropDef | undefined =>
@@ -119,10 +125,20 @@ export const farmUpgradePestSpecies = (
 /** After a pest is caught, the plot grows no new pest for this long (seconds). */
 export const FARM_PEST_RESPAWN_SECONDS = 4;
 
+/** Seconds of one growing phase of a species, before the pot's speed factor (unknown species: factor 1). */
+export const farmGrowthSeconds = (species: string | undefined, phase: "seed" | "sprout" | "mature"): number =>
+  FARM_GROWTH_SECONDS[phase] * (getFarmCrop(species)?.growthFactor ?? 1);
+
+/** Total seconds from watering to ripe for a crop in a level-1 pot (shown in the seed shop). */
+export const farmCropGrowSeconds = (crop: FarmCropDef): number =>
+  Math.round((FARM_GROWTH_SECONDS.seed + FARM_GROWTH_SECONDS.sprout + FARM_GROWTH_SECONDS.mature) * crop.growthFactor);
+
+/** EXP of one hand harvest of this species (unknown species fall back to HARVEST_EXP). */
+export const farmCropExp = (species: string | undefined): number => getFarmCrop(species)?.exp ?? HARVEST_EXP;
+
 /** Seconds of one growing phase with a pot's speed factor (progress bars use this on both sides). */
-export const farmPhaseSeconds = (phase: FarmCropPhase, potLevel: number): number =>
-  (phase === "seed" ? FARM_GROWTH_SECONDS.seed : phase === "sprout" ? FARM_GROWTH_SECONDS.sprout : FARM_GROWTH_SECONDS.mature) *
-  farmPotFactor(potLevel);
+export const farmPhaseSeconds = (phase: FarmCropPhase, potLevel: number, species?: string): number =>
+  farmGrowthSeconds(species, phase === "seed" ? "seed" : phase === "sprout" ? "sprout" : "mature") * farmPotFactor(potLevel);
 
 // ---------------------------------------------------------------- Birds
 

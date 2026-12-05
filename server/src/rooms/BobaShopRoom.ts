@@ -13,7 +13,8 @@ import {
   FISH_SECONDS,
   FISHING_EXP,
   GamePhase,
-  HARVEST_EXP,
+  farmCropExp,
+  getFarmCrop,
   HOOK_RADIUS,
   HOOK_SPEED,
   JoinError,
@@ -1489,7 +1490,12 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       // A hand harvest credits the doer's own progression (guest included); workers never do.
       if (action.action === "harvest") {
         const key = this.sessionNames.get(client.sessionId);
-        if (key) shopOf(key).recordProgress({ harvests: 1, xp: HARVEST_EXP });
+        if (key) {
+          const exp = farmCropExp(result.harvested);
+          shopOf(key).recordProgress({ harvests: 1, xp: exp });
+          const name = getFarmCrop(result.harvested)?.name ?? "cây";
+          client.send(ServerEvents.InteractFailed, { reason: `Thu hoạch ${name}: +${exp} EXP` });
+        }
       }
     } else {
       client.send(ServerEvents.InteractFailed, { reason: result.reason });

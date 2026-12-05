@@ -19,7 +19,9 @@ import {
   SHOP_ENTRY_SPAWN,
   YARD,
   emptyFarmSave,
+  farmGrowthSeconds,
   getCharacter,
+  getFarmCrop,
   type FarmToolAction,
 } from "@boba/shared";
 import { joinAsHost, shopFile, submitPlayerName, writeShopSave } from "./helpers";
@@ -56,6 +58,8 @@ const aloe = FARM_CROPS.find((crop) => crop.id === "aloe")!;
 /** T68: pots are shared, so the seed picked at sow time decides the species. */
 const echeveria = FARM_CROPS.find((crop) => crop.id === "echeveria")!;
 const haworthia = FARM_CROPS.find((crop) => crop.id === "haworthia")!;
+/** T108: the priciest cactus (×3.5 growth, 48 EXP) next to aloe (×1, 5 EXP). */
+const saguaro = FARM_CROPS.find((crop) => crop.id === "saguaro-cactus")!;
 
 type PlotSnap = {
   id: number;
@@ -521,7 +525,10 @@ test("T1: one pot, two species (buy separately, pick the seed at sow time, re-so
   const potLevelAfter = upgraded.farm.plots[0].potLevel;
 
   // Wait for the ripe phase on the absolute deadline, then harvest exactly one echeveria.
-  await expect.poll(async () => (await snap(page)).farm.plots[0].cropPhase, { timeout: 35_000 }).toBe("ripe");
+  // T108: echeveria grows ×1.4 (all phases), so the ripe wait is longer than the old 35 s.
+  await expect
+    .poll(async () => (await snap(page)).farm.plots[0].cropPhase, { timeout: Math.ceil(30 * 1.4 * 1000) + 15_000 })
+    .toBe("ripe");
   await send(page, "farm_action", { action: "harvest", plot: 0 });
   await expect.poll(async () => countOf((await snap(page)).farm.vegetables, echeveria.id)).toBe(1);
   const harvested = (await snap(page)).farm.plots[0];
@@ -2915,4 +2922,88 @@ test("T104 T2: the garden tab has no tending buttons or plot picking, and the sh
   expect(countOf(after.farm.pests, aloe.id)).toBe(1);
   expect(after.farm.plots[1].potLevel).toBe(1);
   expect(after.me.money).toBe(200);
+});
+
+// ------------------------------------------------ T108: per-species price, growth time and EXP
+
+test("T108 T1: thu hoạch cộng EXP theo loài — kiểm tra EXP khác nhau và dòng thông báo", async ({ page }) => {
+  test.setTimeout(120_000);
+  const user = uniqueUser();
+  const base = Date.now();
+  // Two ripe plants in two plots sharing the same pot level: aloe (5 EXP) and saguaro (48 EXP).
+  const farm = emptyFarmSave(base);
+  const ripe: [number, string][] = [
+    [0, aloe.id],
+    [1, saguaro.id],
+  ];
+  for (const [index, species] of ripe) {
+    const plot = farm.plots[index];
+    plot.owned = true;
+    plot.tilled = true;
+    plot.pot = { level: 1 };
+    plot.crop = { species, phase: "ripe", phaseEndsAt: base - 1_000 };
+  }
+  await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
+  await joinAsHost(page, user);
+  await enterFarm(page);
+  await expect.poll(async () => (await readProgress(page)).xp).toBe(0);
+
+  // Harvesting aloe credits its own EXP and says so in the outcome line.
+  await send(page, "farm_action", { action: "harvest", plot: 0 });
+  await expect.poll(async () => countOf((await snap(page)).farm.vegetables, aloe.id)).toBe(1);
+  await expect.poll(async () => (await readProgress(page)).xp).toBe(getFarmCrop(aloe.id)!.exp);
+  await expect(page.locator("#farm-msg")).toContainText(`+${getFarmCrop(aloe.id)!.exp} EXP`);
+
+  // Saguaro gives a different amount: the total is the sum of both harvests.
+  await send(page, "farm_action", { action: "harvest", plot: 1 });
+  await expect.poll(async () => countOf((await snap(page)).farm.vegetables, saguaro.id)).toBe(1);
+  const afterBoth = getFarmCrop(aloe.id)!.exp + getFarmCrop(saguaro.id)!.exp;
+  expect(afterBoth).toBe(5 + 48);
+  await expect.poll(async () => (await readProgress(page)).xp).toBe(afterBoth);
+  await expect(page.locator("#farm-msg")).toContainText(`+${getFarmCrop(saguaro.id)!.exp} EXP`);
+  expect((await readProgress(page)).harvests).toBe(2);
+});
+
+test("T108 T2: thời gian lớn khác nhau theo loài — nha đam lớn nhanh hơn xương rồng saguaro, nhãn hạt hiện giá trị mới", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const user = uniqueUser();
+  const base = Date.now();
+  // Two bought plots with a pot each, both tilled; one seed of aloe and one of saguaro in storage.
+  const farm = emptyFarmSave(base);
+  for (const plot of [farm.plots[0], farm.plots[1]]) {
+    plot.owned = true;
+    plot.tilled = true;
+    plot.pot = { level: 1 };
+  }
+  farm.storage.seeds = { [aloe.id]: 1, [saguaro.id]: 1 };
+  await writeShopSave(user, { version: 1, money: 300, decorations: [], farm });
+  await joinAsHost(page, user);
+  await enterFarm(page);
+
+  // The shop lists the price, the total grow time and the EXP of the cactus seed.
+  await page.locator('.farm-tab[data-tab="shop"]').click();
+  const label = page.locator(`.farm-buy-seeds[data-species="${saguaro.id}"] .farm-buy-label`);
+  await expect(label).toContainText(`$${saguaro.seedPrice}`);
+  await expect(label).toContainText(`+${saguaro.exp} EXP`);
+
+  await page.locator('.farm-tab[data-tab="garden"]').click();
+  await send(page, "farm_action", { action: "sow", plot: 0, species: aloe.id });
+  await send(page, "farm_action", { action: "sow", plot: 1, species: saguaro.id });
+  await expect.poll(async () => (await snap(page)).farm.plots[0].cropPhase).toBe("sown");
+  await expect.poll(async () => (await snap(page)).farm.plots[1].cropPhase).toBe("sown");
+
+  // Watering starts the seed phase on each plot's own clock (×1 for aloe, ×3.5 for saguaro).
+  const t0 = Date.now();
+  await send(page, "farm_action", { action: "water", plot: 0 });
+  await send(page, "farm_action", { action: "water", plot: 1 });
+  await expect.poll(async () => (await snap(page)).farm.plots[0].cropPhase).toBe("seed");
+  await expect.poll(async () => (await snap(page)).farm.plots[1].cropPhase).toBe("seed");
+  const after = await snap(page);
+  const aloeLeft = after.farm.plots[0].phaseEndsAt - t0;
+  const saguaroLeft = after.farm.plots[1].phaseEndsAt - t0;
+  expect(Math.abs(aloeLeft - farmGrowthSeconds(aloe.id, "seed") * 1000)).toBeLessThan(1500);
+  expect(Math.abs(saguaroLeft - farmGrowthSeconds(saguaro.id, "seed") * 1000)).toBeLessThan(1500);
+  expect(saguaroLeft).toBeGreaterThan(aloeLeft);
 });
