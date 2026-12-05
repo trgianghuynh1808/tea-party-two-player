@@ -136,6 +136,9 @@ export const FARM_ENTRY_SPAWN = { x: FARM.x + 480, y: 120 };
 /** The worker house's door foot (world px): the shared anchor for the house art and, in T85, where a
  *  hired worker starts and ends each garden trip. The house stands left of the plots, facing the open lawn. */
 export const FARM_WORKER_HOME = { x: FARM.x + 76, y: FARM.y + 138 } as const;
+/** The bird nest on the garden's top-right corner, facing the worker house across the plots (world px).
+ *  Its centre is the nest's mouth: the point where the garden birds take off and land. */
+export const FARM_BIRD_NEST = { x: FARM.x + FARM.width - 76, y: FARM.y + 116 } as const;
 
 /** Where a position is: inside the tea shop, inside the restaurant, at the pond, in the garden, or outdoors. */
 export type Area = "shop" | "restaurant" | "yard" | "pond" | "farm";

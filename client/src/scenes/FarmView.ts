@@ -4,6 +4,7 @@ import {
   FARM,
   FARM_EXIT_ZONE,
   FARM_WORKER_HOME,
+  FARM_BIRD_NEST,
   FARM_PLOT_COUNT,
   FARM_PLOT_PRICES,
   FARM_PHASE_LABELS,
@@ -54,7 +55,6 @@ const plotSpot = (i: number) => ({
 
 const BIRD_FLAP_FRAMES = [0, 1, 2, 3, 2, 1];
 const BIRD_FRAME_MS = 100;
-const BIRD_HOME_Y = FARM_WORKER_HOME.y - 22;
 const BIRD_TARGET_LIFT = 64;
 
 /** The live bird sprite's chest position and frame, in world coordinates. */
@@ -197,6 +197,7 @@ export class FarmView {
   ) {
     this.drawGround();
     this.drawWorkerHome();
+    this.drawBirdNest();
     this.drawExit();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.plots.push(this.createPlotView(i));
     this.bird = this.createBirdView();
@@ -250,7 +251,7 @@ export class FarmView {
     // Keep each endpoint fixed even if the pest is removed or the crop changes mid-flight.
     view.plotId = plotId;
     const target = plotSpot(plotId);
-    const dx = target.x - FARM_WORKER_HOME.x;
+    const dx = target.x - FARM_BIRD_NEST.x;
     const { sprite } = view;
     if (sprite.texture.key !== textureKey) {
       sprite.setTexture(textureKey, frame);
@@ -258,7 +259,7 @@ export class FarmView {
       sprite.setFrame(frame);
     }
     sprite
-      .setPosition(FARM_WORKER_HOME.x + dx * progress, BIRD_HOME_Y + (target.y - BIRD_TARGET_LIFT - BIRD_HOME_Y) * progress)
+      .setPosition(FARM_BIRD_NEST.x + dx * progress, FARM_BIRD_NEST.y + (target.y - BIRD_TARGET_LIFT - FARM_BIRD_NEST.y) * progress)
       .setFlipX(returning ? dx > 0 : dx < 0)
       .setVisible(true);
   }
@@ -491,6 +492,40 @@ export class FarmView {
     g.lineStyle(2, edge).strokeRect(doorX - doorW / 2, doorY - doorH, doorW, doorH);
     g.fillStyle(0xe8c25a).fillCircle(doorX + doorW / 2 - 5, doorY - doorH / 2, 2.5);
 
+    this.disposables.push(g);
+  }
+
+  /**
+   * The birds' nest on the top-right corner of the garden, across the plots from the worker house: a
+   * wooden post topped by a straw nest with a few eggs. Anchored on FARM_BIRD_NEST (the nest's mouth),
+   * where the birds take off and land. Drawn under the bird sprites, with no collision or interaction.
+   */
+  private drawBirdNest() {
+    const g = this.scene.add.graphics().setDepth(HOME_DEPTH);
+    const cx = FARM_BIRD_NEST.x;
+    const cy = FARM_BIRD_NEST.y;
+    const edge = 0x3d2c29;
+    const wood = 0x8d6e63;
+    const straw = 0xc9a45c;
+    const strawDark = 0x9a7b3a;
+
+    // Post: from a small mound on the ground up to the underside of the nest.
+    const footY = FARM.y + 140;
+    g.fillStyle(0x5f8f4a).fillEllipse(cx, footY, 40, 10);
+    g.fillStyle(wood).fillRect(cx - 5, cy + 6, 10, footY - cy - 6);
+    g.lineStyle(2, edge).strokeRect(cx - 5, cy + 6, 10, footY - cy - 6);
+    // A short side branch with a leaf.
+    g.lineStyle(4, wood).lineBetween(cx - 4, cy + 22, cx - 18, cy + 14);
+    g.fillStyle(0x7cb342).fillEllipse(cx - 20, cy + 12, 10, 6);
+
+    // Nest: a straw bowl whose rim sits on the take-off point.
+    g.fillStyle(strawDark).fillEllipse(cx, cy + 6, 46, 20);
+    g.fillStyle(straw).fillEllipse(cx, cy + 3, 42, 14);
+    g.lineStyle(2, edge).strokeEllipse(cx, cy + 3, 42, 14);
+    g.fillStyle(0xf5efe0).fillEllipse(cx - 8, cy + 1, 8, 6).fillEllipse(cx + 2, cy, 8, 6).fillEllipse(cx + 11, cy + 2, 8, 6);
+    g.lineStyle(1, edge).strokeEllipse(cx - 8, cy + 1, 8, 6).strokeEllipse(cx + 2, cy, 8, 6).strokeEllipse(cx + 11, cy + 2, 8, 6);
+    // Straw ends sticking out of the rim.
+    g.lineStyle(2, strawDark).lineBetween(cx - 22, cy + 6, cx - 28, cy + 8).lineBetween(cx + 22, cy + 6, cx + 28, cy + 9);
     this.disposables.push(g);
   }
 

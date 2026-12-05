@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import {
   FARM,
+  FARM_BIRD_NEST,
   FARM_CROPS,
   FARM_ENTER_ZONE,
   FARM_EXIT_ZONE,
@@ -2187,7 +2188,7 @@ test("T93 T1: both players see the fire bird fly to plot 5, catch once and retur
       pages.map((page) => sampleBirdTrip(page, trip!.birdReturnAt, true)),
     );
 
-    const home = { x: FARM_WORKER_HOME.x, y: FARM_WORKER_HOME.y - 22 };
+    const home = { x: FARM_BIRD_NEST.x, y: FARM_BIRD_NEST.y };
     const target = { x: FARM.x + 250 + 2 * 220, y: 210 + 170 - 64 };
     for (const pageSamples of samples) {
       const visible = pageSamples.filter((sample) => sample.bird !== null);
@@ -2199,7 +2200,7 @@ test("T93 T1: both players see the fire bird fly to plot 5, catch once and retur
         (sample) => sample.at >= trip!.birdDepartAt + 500 && sample.at <= trip!.birdWorkAt - 300,
       );
       expect(outbound.length).toBeGreaterThan(1);
-      expect(outbound.at(-1)!.bird!.x - outbound[0].bird!.x).toBeGreaterThan(50);
+      expect(outbound[0].bird!.x - outbound.at(-1)!.bird!.x).toBeGreaterThan(50);
       expect(outbound.at(-1)!.bird!.y - outbound[0].bird!.y).toBeGreaterThan(20);
       for (const sample of outbound) {
         const progress = (sample.bird!.x - home.x) / (target.x - home.x);
@@ -2218,7 +2219,7 @@ test("T93 T1: both players see the fire bird fly to plot 5, catch once and retur
         (sample) => sample.at >= trip!.birdWorkAt + 1_300 && sample.at <= trip!.birdReturnAt - 300,
       );
       expect(returning.length).toBeGreaterThan(1);
-      expect(returning[0].bird!.x - returning.at(-1)!.bird!.x).toBeGreaterThan(50);
+      expect(returning.at(-1)!.bird!.x - returning[0].bird!.x).toBeGreaterThan(50);
       expect(returning[0].bird!.y - returning.at(-1)!.bird!.y).toBeGreaterThan(20);
       expect(pageSamples.some((sample) => sample.at < trip!.birdWorkAt && sample.pest && sample.stored === 0)).toBe(true);
       expect(
@@ -2280,7 +2281,7 @@ test("T94 T1: host buys the ice bird and it catches one pest on its round trip",
   const visible = samples.filter(s => s.at < end && s.bird !== null);
   expect(new Set(visible.map(s => s.bird!.textureKey))).toEqual(new Set(["farm-bird-ice"]));
   expect(new Set(visible.map(s => s.bird!.frame)).size).toBeGreaterThanOrEqual(2);
-  const home = { x: FARM_WORKER_HOME.x, y: FARM_WORKER_HOME.y - 22 };
+  const home = { x: FARM_BIRD_NEST.x, y: FARM_BIRD_NEST.y };
   const target = { x: FARM.x + 250 + 2 * 220, y: 210 + 170 - 64 };
   const hover = visible.filter(s => s.at > work + 100 && s.at < work + 700);
   expect(hover.length).toBeGreaterThan(0);

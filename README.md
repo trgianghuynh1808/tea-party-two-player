@@ -223,9 +223,10 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - The host buys bird levels in order from **Cửa hàng**: I **Chim sẻ** ($200), II **Chim sáo** ($450),
   III **Chim ưng** ($900), and IV **Chim Băng** ($1200). At levels I–III all flying birds use the fire-bird sprite.
   At level IV the lead bird is ice-blue and the second bird, when present, is still a fire bird.
-- One bird flies if just one plot is infested. If two or more plots are infested, two birds leave the workers'
-  house together for the first two infested plots, one per plot. They reach their plots in 4s, flap above them
-  for 0.8s, then fly home in 5s and disappear. Each adds one pest to the shared warehouse on arrival only if
+- Birds live in a nest on the right side of the garden, opposite the workers' house (top-right corner). One bird
+  flies if just one plot is infested. If two or more plots are infested, two birds leave the nest together for the
+  first two infested plots, one per plot. They reach their plots in 4s, flap above them
+  for 0.8s, then fly back to the nest in 5s and disappear. Each adds one pest to the shared warehouse on arrival only if
   its original target still has a pest; it never switches targets mid-flight. Both players see the same trip,
   even if one enters the garden mid-flight.
 - The bird's check interval is 12/8/5/5s at levels I/II/III/IV. If there are no pests, it waits a full interval before
