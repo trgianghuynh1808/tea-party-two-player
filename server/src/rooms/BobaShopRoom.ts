@@ -123,7 +123,7 @@ import {
   type PositionMessage,
   type RoomMetadata,
 } from "@boba/shared";
-import { BobaShopState, Decoration, FarmPlot, FarmWorker, Fish, Order, Player, Station } from "@boba/shared/schema";
+import { BobaShopState, Decoration, FarmBird, FarmPlot, FarmWorker, Fish, Order, Player, Station } from "@boba/shared/schema";
 import { openShop, shopOf, type Piece, type SharedShop, type ShopEvent } from "../shop/SharedShop.js";
 import { loadUser } from "../persistence/ShopStore.js";
 import { registerJoinRequestHandler, registerSeatLookup, sendInvite, sendToPlayer } from "./PresenceRoom.js";
@@ -784,13 +784,19 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       row.returnAt = worker.trip?.returnAt ?? 0;
       mirror.workers.push(row);
     }
-    mirror.birdLevel = farm.birdLevel;
-    mirror.birdNextAt = farm.birdNextAt;
-    mirror.birdPlotId = farm.birdTrip?.plotId ?? -1;
-    mirror.birdSecondPlotId = farm.birdTrip?.secondPlotId ?? -1;
-    mirror.birdDepartAt = farm.birdTrip?.departAt ?? 0;
-    mirror.birdWorkAt = farm.birdTrip?.workAt ?? 0;
-    mirror.birdReturnAt = farm.birdTrip?.returnAt ?? 0;
+    // Birds are rebuilt the same way (at most FARM_BIRD_MAX rows).
+    mirror.birds.clear();
+    for (const bird of farm.birds) {
+      const row = new FarmBird();
+      row.level = bird.level;
+      row.nextActAt = bird.nextActAt;
+      // -1 / 0 while the bird is idle at the nest.
+      row.plotId = bird.trip?.plotId ?? -1;
+      row.departAt = bird.trip?.departAt ?? 0;
+      row.workAt = bird.trip?.workAt ?? 0;
+      row.returnAt = bird.trip?.returnAt ?? 0;
+      mirror.birds.push(row);
+    }
     mirror.processedAt = farm.processedAt;
   }
 

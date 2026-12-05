@@ -126,12 +126,12 @@ export const farmPhaseSeconds = (phase: FarmCropPhase, potLevel: number): number
 
 // ---------------------------------------------------------------- Birds
 
-/** The farm bird catches pests into shared storage. */
+/** A farm bird species: each bird the host buys catches pests into shared storage. */
 export interface FarmBirdDef {
-  /** Levels start at 1 and are bought in order. */
+  /** Species number 1..FARM_BIRD_MAX_LEVEL; any species can be bought at any time. */
   level: number;
   name: string;
-  /** Price of this level at the farm shop (must be > 0). */
+  /** Price of this species at the farm shop (must be > 0). */
   price: number;
   /** Catch interval in seconds. */
   catchSeconds: number;
@@ -144,7 +144,10 @@ export const FARM_BIRDS: readonly FarmBirdDef[] = [
   { level: 4, name: "Chim Băng", price: 1200, catchSeconds: 5 },
 ];
 
+/** Number of bird species (valid `level` values are 1..this). */
 export const FARM_BIRD_MAX_LEVEL = FARM_BIRDS.length;
+/** Most birds a whole garden can own. */
+export const FARM_BIRD_MAX = 2;
 
 export const getFarmBird = (level: number): FarmBirdDef | undefined => FARM_BIRDS.find((b) => b.level === level);
 
@@ -257,9 +260,14 @@ export interface FarmWorkerTripSave {
   returnAt: number;
 }
 
-/** The birds share one schedule; a second bird may fly to a different plot. */
-export interface FarmBirdTripSave extends FarmWorkerTripSave {
-  secondPlotId?: number;
+/** One bought bird: its species, its next event deadline and the trip in progress. */
+export interface FarmBirdSave {
+  /** Species 1..FARM_BIRD_MAX_LEVEL (see FARM_BIRDS). */
+  level: number;
+  /** Next idle check or in-flight milestone (absolute unix ms). */
+  nextActAt: number;
+  /** The trip in progress (absent while the bird is idle at the nest). */
+  trip?: FarmWorkerTripSave;
 }
 
 /** One hired worker: its look, its next event deadline and the trip in progress (with the task of that trip). */
@@ -289,16 +297,13 @@ export interface FarmSave {
   plots: FarmPlotSave[];
   storage: FarmStorageSave;
   workers: FarmWorkerSave[];
-  /** Bird level 0 (none) .. FARM_BIRD_MAX_LEVEL. */
-  birdLevel: number;
-  /** Next idle check or in-flight milestone (absolute unix ms). */
-  birdNextAt: number;
-  birdTrip?: FarmBirdTripSave;
+  /** Bought birds, at most FARM_BIRD_MAX; each flies its own trips. */
+  birds: FarmBirdSave[];
   /** The garden's simulated time is processed up to here (see advanceFarm). */
   processedAt: number;
 }
 
-/** A fresh garden: every plot unbought, empty storage, no workers, no bird. */
+/** A fresh garden: every plot unbought, empty storage, no workers, no birds. */
 export function emptyFarmSave(now = 0): FarmSave {
   return {
     plots: Array.from({ length: FARM_PLOT_COUNT }, (_, id) => ({
@@ -312,8 +317,7 @@ export function emptyFarmSave(now = 0): FarmSave {
     })),
     storage: { vegetables: {}, seeds: {}, pests: {} },
     workers: [],
-    birdLevel: 0,
-    birdNextAt: 0,
+    birds: [],
     processedAt: now,
   };
 }
@@ -340,7 +344,7 @@ export type FarmAction =
   | { action: "catch_pest"; plot: number }
   | { action: "upgrade_pot"; plot: number }
   | { action: "hire_worker"; appearance: FarmWorkerAppearance }
-  | { action: "buy_bird" }
+  | { action: "buy_bird"; level: number }
   | { action: "sell"; species: string; count: number };
 
 /** Narrow an untrusted payload to a valid FarmAction (ids / tasks / counts checked against the catalog). */
@@ -374,7 +378,9 @@ export function parseFarmAction(payload: unknown): FarmAction | undefined {
       return appearance ? { action: "hire_worker", appearance } : undefined;
     }
     case "buy_bird":
-      return { action: "buy_bird" };
+      return typeof p.level === "number" && Number.isInteger(p.level) && p.level >= 1 && p.level <= FARM_BIRD_MAX_LEVEL
+        ? { action: "buy_bird", level: p.level }
+        : undefined;
     case "sell":
       return validCrop(p.species) && Number.isInteger(p.count) && (p.count as number) >= 1
         ? { action: "sell", species: p.species, count: p.count as number }

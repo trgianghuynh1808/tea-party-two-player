@@ -6,7 +6,8 @@ import {
   FARM_PLOT_PRICES,
   FARM_POT_MAX_LEVEL,
   FARM_POT_PRICE,
-  FARM_BIRD_MAX_LEVEL,
+  FARM_BIRD_MAX,
+  FARM_BIRDS,
   FARM_WORKER_APPEARANCES,
   FARM_WORKER_APPEARANCE_LABELS,
   FARM_WORKER_HIRE_PRICE,
@@ -107,6 +108,14 @@ export class FarmPanel {
   private seedPick = "";
   private readonly buyPlotBtn = el("button", "btn small") as HTMLButtonElement;
   private readonly birdBtn = el("button", "btn small") as HTMLButtonElement;
+  private readonly birdTitle = el("h3", "");
+  private readonly birdPicks = new Map<number, HTMLButtonElement>();
+  /** The species the buy button purchases (1..FARM_BIRD_MAX_LEVEL). */
+  private birdPick = 1;
+  /** Bird status section of the Vườn tab: one row per bird, rebuilt only when the count changes. */
+  private readonly birdStatusEl = el("div", "farm-section");
+  private readonly birdStatusRows: { row: HTMLElement; state: HTMLElement }[] = [];
+  private birdEmptyEl?: HTMLElement;
   private readonly buyPotBtn = el("button", "btn small farm-buy-pot") as HTMLButtonElement;
   /** Label span inside the pot button: updateShop rewrites its text, keeping the thumbnail. */
   private readonly buyPotLabel = el("span", "farm-buy-label", `Chậu dùng chung · $${FARM_POT_PRICE}`);
@@ -143,6 +152,9 @@ export class FarmPanel {
     this.buyPotBtn.id = "farm-buy-pot";
     this.seedSelect.id = "farm-seed-select";
     this.birdBtn.id = "farm-buy-bird";
+    this.birdBtn.type = "button";
+    this.birdTitle.id = "farm-bird-title";
+    this.birdStatusEl.id = "farm-bird-status";
     this.workerTitle.id = "farm-worker-title";
     this.hireBtn.id = "farm-hire-worker";
     this.hireBtn.type = "button";
@@ -225,7 +237,8 @@ export class FarmPanel {
     // Grid order: sới | tưới, chọn hạt | gieo, bắt sâu | thu hoạch, nâng chậu.
     actions.append(this.tillBtn, this.waterBtn, this.seedSelect, this.sowBtn, this.catchBtn, this.harvestBtn, this.upgradeBtn);
     this.workerStatusEl.append(el("h3", "", "Nhân viên"));
-    garden.append(el("h2", "", "Ô đất & cây"), plotsEl, actions, this.workerStatusEl);
+    this.birdStatusEl.append(el("h3", "", "Chim bắt sâu"));
+    garden.append(el("h2", "", "Ô đất & cây"), plotsEl, actions, this.workerStatusEl, this.birdStatusEl);
     this.pages.garden = garden;
 
     // 🛒 Cửa hàng: everything host-only, aimed at the picked plot where a plot is needed.
@@ -293,9 +306,27 @@ export class FarmPanel {
     wire(this.hireBtn, () => ({ action: "hire_worker", appearance: this.workerLook }));
     workers.append(picks, this.hireBtn);
     const birds = el("div", "farm-section");
-    birds.append(el("h3", "", "Chim bắt sâu"));
-    wire(this.birdBtn, () => ({ action: "buy_bird" }));
-    birds.append(this.birdBtn);
+    birds.append(this.birdTitle);
+    // The host picks one of the four species; each bird flies its own trips (at most FARM_BIRD_MAX).
+    const birdPicks = el("div", "farm-bird-picks");
+    for (const def of FARM_BIRDS) {
+      const btn = el("button", "farm-bird-pick") as HTMLButtonElement;
+      btn.type = "button";
+      btn.dataset.level = String(def.level);
+      btn.append(
+        el("strong", "", def.name),
+        el("span", "", `$${def.price} · bắt mỗi ${def.catchSeconds}s`),
+      );
+      btn.addEventListener("click", () => {
+        this.birdPick = def.level;
+        this.render();
+        btn.blur(); // keep Space for the game
+      });
+      this.birdPicks.set(def.level, btn);
+      birdPicks.append(btn);
+    }
+    wire(this.birdBtn, () => ({ action: "buy_bird", level: this.birdPick }));
+    birds.append(birdPicks, this.birdBtn);
     shop.append(el("h2", "", "Cửa hàng vườn"), target, land, seeds, workers, birds);
     this.pages.shop = shop;
 
@@ -453,6 +484,7 @@ export class FarmPanel {
     const plot = farm.plots[this.selectedPlot];
     this.updateActions(plot, host);
     this.updateWorkers(now);
+    this.updateBirds(now);
     this.updateShop(plot, host, money);
     this.updateStore(host, farm);
   }
@@ -692,12 +724,25 @@ export class FarmPanel {
 
     this.updateWorkerShop(host, money);
 
-    const next = getFarmBird(farm.birdLevel + 1);
-    this.birdBtn.disabled = !host || !next || money < (next?.price ?? 0);
-    this.birdBtn.textContent = next
-      ? `🐦 Mua ${next.name} · $${next.price} (bắt mỗi ${next.catchSeconds}s)`
-      : `🏆 Chim đã cấp cao nhất (${FARM_BIRD_MAX_LEVEL})`;
-    this.birdBtn.title = !host ? "Chỉ chủ vườn mua chim" : next ? "Chim tự bắt sâu vào kho chung" : "Đã có chim cấp cao nhất rồi";
+    this.updateBirdShop(host, money);
+  }
+
+  /** The bird controls: title with the count, the species picker and the one buy button. */
+  private updateBirdShop(host: boolean, money: number) {
+    const count = this.room.state.farm.birds.length;
+    const full = count >= FARM_BIRD_MAX;
+    const def = getFarmBird(this.birdPick) ?? FARM_BIRDS[0];
+    this.birdTitle.textContent = `Chim ${count}/${FARM_BIRD_MAX}`;
+    for (const [level, btn] of this.birdPicks) btn.classList.toggle("selected", level === def.level);
+    this.birdBtn.disabled = !host || full || money < def.price;
+    this.birdBtn.textContent = full ? `✓ Đã đủ ${FARM_BIRD_MAX} chim` : `Mua ${def.name} · $${def.price}`;
+    this.birdBtn.title = !host
+      ? "Chỉ chủ vườn mua chim"
+      : full
+        ? `Đã đủ ${FARM_BIRD_MAX} chim`
+        : money < def.price
+          ? "Không đủ tiền"
+          : "Chim tự bắt sâu vào kho chung, kể cả khi bạn thoát";
   }
 
   /** The hire controls: title with the count, the look picker and the one hire button. */
@@ -756,6 +801,47 @@ export class FarmPanel {
       else text = "🏠 Đang về nhà";
       if (state.textContent !== text) state.textContent = text;
       row.classList.toggle("active", w.plotId >= 0);
+    });
+  }
+
+  // ---------------------------------------------------------------- 🌱 Vườn: bird status
+
+  /** One line per bird, from the synced trip milestones; nodes are rebuilt only when the count changes. */
+  private updateBirds(now: number) {
+    const birds = Array.from(this.room.state.farm.birds);
+    if (this.birdStatusRows.length !== birds.length) {
+      for (const { row } of this.birdStatusRows) row.remove();
+      this.birdStatusRows.length = 0;
+      this.birdEmptyEl?.remove();
+      this.birdEmptyEl = undefined;
+      if (birds.length === 0) {
+        this.birdEmptyEl = el("p", "farm-note", "Chưa có chim nào");
+        this.birdStatusEl.append(this.birdEmptyEl);
+      }
+      birds.forEach((_, i) => {
+        const row = el("div", "farm-bird-row");
+        row.dataset.index = String(i);
+        const state = el("span", "farm-bird-state");
+        const info = el("span", "farm-bird-info");
+        const name = el("strong", "");
+        info.append(name, state);
+        row.append(el("span", "farm-bird-icon", "🐦"), info);
+        this.birdStatusEl.append(row);
+        this.birdStatusRows.push({ row, state });
+      });
+    }
+    birds.forEach((b, i) => {
+      const { row, state } = this.birdStatusRows[i];
+      const name = row.querySelector("strong")!;
+      const title = `${getFarmBird(b.level)?.name ?? "Chim"} ${i + 1}`;
+      if (name.textContent !== title) name.textContent = title;
+      let text: string;
+      if (b.plotId < 0) text = "😴 Đang đậu ở tổ";
+      else if (now < b.workAt) text = `🕊️ Bay tới ô ${b.plotId + 1}`;
+      else if (now < b.workAt + FARM_WORKER_WORK_SECONDS * 1000) text = `🐦 Đang bắt sâu ô ${b.plotId + 1}`;
+      else text = "🏠 Đang về tổ";
+      if (state.textContent !== text) state.textContent = text;
+      row.classList.toggle("active", b.plotId >= 0);
     });
   }
 

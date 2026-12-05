@@ -3,7 +3,7 @@ import { getCharacter } from "@boba/shared";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX_LEVEL, FARM_PHASE_LABELS, FARM_PLOT_COUNT, FARM_POT_MAX_LEVEL, FARM_WORKER_APPEARANCES, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type ShopSave } from "@boba/shared";
+import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_MAX_LEVEL, FARM_PHASE_LABELS, FARM_PLOT_COUNT, FARM_POT_MAX_LEVEL, FARM_WORKER_APPEARANCES, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type ShopSave } from "@boba/shared";
 
 /**
  * The game's database: three collections.
@@ -425,15 +425,23 @@ function parseFarmSave(data: unknown): FarmSave {
       farm.workers.push({ ...(task ? { task } : {}), nextActAt, appearance, ...(trip ? { trip } : {}) });
     }
   }
-  farm.birdLevel = clampInt(data.birdLevel, 0, FARM_BIRD_MAX_LEVEL, 0);
-  farm.birdNextAt = validTime(data.birdNextAt);
-  if (farm.birdLevel > 0 && isRecord(data.birdTrip)) {
-    const trip = parseWorkerTrip(data.birdTrip, farm.birdNextAt);
-    const secondPlotId = data.birdTrip.secondPlotId;
-    if (trip) {
-      farm.birdTrip = isFarmPlotId(secondPlotId) && secondPlotId !== trip.plotId
-        ? { ...trip, secondPlotId }
-        : trip;
+  if (Array.isArray(data.birds)) {
+    for (const entry of data.birds) {
+      if (!isRecord(entry)) continue;
+      if (farm.birds.length >= FARM_BIRD_MAX) break;
+      const level = clampInt(entry.level, 1, FARM_BIRD_MAX_LEVEL, 1);
+      const nextActAt = validTime(entry.nextActAt);
+      const trip = parseWorkerTrip(entry.trip, nextActAt);
+      farm.birds.push({ level, nextActAt, ...(trip ? { trip } : {}) });
+    }
+  } else {
+    // Saves from before birds were bought one by one: one bird of the same species, keeping the
+    // trip in flight (only its main target; the old second target is dropped).
+    const level = clampInt(data.birdLevel, 0, FARM_BIRD_MAX_LEVEL, 0);
+    if (level > 0) {
+      const nextActAt = validTime(data.birdNextAt);
+      const trip = parseWorkerTrip(data.birdTrip, nextActAt);
+      farm.birds.push({ level, nextActAt, ...(trip ? { trip } : {}) });
     }
   }
   farm.processedAt = validTime(data.processedAt);

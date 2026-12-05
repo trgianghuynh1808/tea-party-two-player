@@ -1072,6 +1072,72 @@ h1 {
   color: #6b5b57;
 }
 
+/* Bird species picker (Cửa hàng) and bird status lines (Vườn), like the worker ones above. */
+.farm-bird-picks {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.farm-bird-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 6px;
+  border: 2px solid #3d2c29;
+  border-radius: 10px;
+  background: #fff;
+  color: #3d2c29;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.farm-bird-pick span {
+  font-size: 11.5px;
+  color: #6b5b57;
+}
+
+.farm-bird-pick.selected {
+  border-color: #e76f51;
+  background: #fff4ef;
+}
+
+.farm-bird-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  padding: 3px 6px;
+  border: 2px solid #eee2d4;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.farm-bird-row.active {
+  border-color: #2a9d8f;
+  background: #effaf8;
+}
+
+.farm-bird-icon {
+  flex: none;
+  font-size: 20px;
+}
+
+.farm-bird-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.3;
+}
+
+.farm-bird-state {
+  color: #6b5b57;
+}
+
 .farm-store-row {
   display: flex;
   align-items: center;

@@ -3,6 +3,7 @@
 // applyFarmAction for each client message (see shared/src/farm.ts for the catalog and types).
 
 import {
+  FARM_BIRD_MAX,
   FARM_BIRDS,
   FARM_CROPS,
   FARM_GROWTH_SECONDS,
@@ -28,6 +29,7 @@ import {
   getFarmCrop,
   isFarmSeedRetired,
   type FarmAction,
+  type FarmBirdSave,
   type FarmPlotSave,
   type FarmSave,
   type FarmWorkerSave,
@@ -188,11 +190,12 @@ export function applyFarmAction(
       return ok(ctx.money - FARM_WORKER_HIRE_PRICE);
     }
     case "buy_bird": {
-      const bird = getFarmBird(save.birdLevel + 1);
-      if (!bird) return fail("Chim đã cấp cao nhất");
+      // Every bird is one species (level 1..4); the garden holds at most FARM_BIRD_MAX of them.
+      const bird = getFarmBird(action.level);
+      if (!bird) return fail("Không có loại chim này");
+      if (save.birds.length >= FARM_BIRD_MAX) return fail(`Đã đủ ${FARM_BIRD_MAX} chim`);
       if (ctx.money < bird.price) return fail("Không đủ tiền");
-      save.birdLevel = bird.level;
-      if (!save.birdTrip) save.birdNextAt = now + bird.catchSeconds * 1000;
+      save.birds.push({ level: bird.level, nextActAt: now + bird.catchSeconds * 1000 });
       return ok(ctx.money - bird.price);
     }
     case "sell": {
@@ -276,8 +279,9 @@ function earliestEvent(save: FarmSave, now: number): FarmEvent | undefined {
       run: () => runWorker(save, worker, at),
     });
   }
-  if (save.birdLevel > 0) {
-    consider({ at: save.birdNextAt, kind: "bird", index: 0, run: () => runBird(save, save.birdNextAt) });
+  for (const [index, bird] of save.birds.entries()) {
+    const at = bird.nextActAt;
+    consider({ at, kind: "bird", index, run: () => runBird(save, bird, at) });
   }
   return best;
 }
@@ -381,31 +385,38 @@ function startFarmTrip(plotId: number, departAt: number) {
   return { plotId, departAt, workAt, returnAt: workAt + (FARM_WORKER_WORK_SECONDS + FARM_WORKER_RETURN_SECONDS) * 1000 };
 }
 
-/** Lock up to two targets on departure; only the arrival milestone can award pests. */
-function runBird(save: FarmSave, at: number): void {
-  const bird = getFarmBird(save.birdLevel) ?? FARM_BIRDS[0];
-  const interval = bird.catchSeconds * 1000;
-  const trip = save.birdTrip;
+/**
+ * One bird event at `at`. An idle bird picks the first plot with a crop and a pest that the other
+ * bird is not already heading to and flies one trip (no retargeting); with no such plot it checks
+ * again after its catch interval. Only the arrival milestone (`workAt`) can award a pest, and only
+ * if the plot still has both a crop and a pest. Back home, the next check is at least one interval
+ * after departure.
+ */
+function runBird(save: FarmSave, bird: FarmBirdSave, at: number): void {
+  const interval = (getFarmBird(bird.level) ?? FARM_BIRDS[0]).catchSeconds * 1000;
+  const trip = bird.trip;
   if (!trip) {
-    const [first, second] = save.plots.filter((p) => p.pest && p.crop);
-    if (first) {
-      save.birdTrip = startFarmTrip(first.id, at);
-      if (second) save.birdTrip.secondPlotId = second.id;
+    const taken = new Set<number>();
+    for (const other of save.birds) {
+      if (other !== bird && other.trip) taken.add(other.trip.plotId);
     }
-    save.birdNextAt = save.birdTrip?.workAt ?? at + interval;
+    const target = save.plots.find((p) => p.pest && p.crop && !taken.has(p.id));
+    if (target) {
+      bird.trip = startFarmTrip(target.id, at);
+      bird.nextActAt = bird.trip.workAt;
+    } else {
+      bird.nextActAt = at + interval;
+    }
     return;
   }
   if (at === trip.workAt) {
-    for (const plotId of [trip.plotId, trip.secondPlotId]) {
-      if (plotId === undefined) continue;
-      const plot = farmPlotAt(save, plotId);
-      if (plot) catchPlotPest(save, plot, at);
-    }
-    save.birdNextAt = trip.returnAt;
+    const plot = farmPlotAt(save, trip.plotId);
+    if (plot) catchPlotPest(save, plot, at);
+    bird.nextActAt = trip.returnAt;
     return;
   }
-  delete save.birdTrip;
-  save.birdNextAt = Math.max(trip.returnAt, trip.departAt + interval);
+  delete bird.trip;
+  bird.nextActAt = Math.max(trip.returnAt, trip.departAt + interval);
 }
 
 // ---------------------------------------------------------------- Shared rules

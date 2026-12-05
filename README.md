@@ -194,7 +194,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   **Hủy** (or Esc, or leaving the garden) just closes it. An upgrade costs no money: it spends one caught pest —
   the planted crop's own kind first, else the first kind in store (65% / 35% for level 2 / 3) and only loses that
   pest on a failed attempt — the pot never drops a level.
-- The garden belongs to the host: the host buys plots / pots / seeds, hires workers, buys the bird and sells the
+- The garden belongs to the host: the host buys plots / pots / seeds, hires workers, buys birds and sells the
   harvest (money goes to the host's wallet). Both players may till, sow, water, harvest and catch pests.
 - The shop's **Nhân viên** section has one hire button, **Thuê nhân viên · $150**, and two looks to pick from,
   **Hoa hướng dương** (sunflower) or **Nấm** (mushroom). The look you pick is the one the new worker gets. The garden
@@ -222,23 +222,25 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - A successful tending action briefly puts the matching tool in the doer's hand — cuốc (sới đất), xẻng (gieo hạt),
   bình tưới (tưới nước), liềm (thu hoạch) — for about 0.8s, following the character as they move or turn; both
   players in the room see it. Catching pests stays bare-handed, and refused actions or panel trades show nothing.
-- The host buys bird levels in order from **Cửa hàng**: I **Chim sẻ** ($200), II **Chim sáo** ($450),
-  III **Chim ưng** ($900), and IV **Chim Băng** ($1200). At levels I–III all flying birds use the fire-bird sprite.
-  At level IV the lead bird is ice-blue and the second bird, when present, is still a fire bird.
-- Birds live in a nest on the right side of the garden, opposite the workers' house (top-right corner). One bird
-  flies if just one plot is infested. If two or more plots are infested, two birds leave the nest together for the
-  first two infested plots, one per plot. They reach their plots in 4s, flap above them
-  for 0.8s, then fly back to the nest in 5s and disappear. Each adds one pest to the shared warehouse on arrival only if
-  its original target still has a pest; it never switches targets mid-flight. Both players see the same trip,
-  even if one enters the garden mid-flight.
-- The bird's check interval is 12/8/5/5s at levels I/II/III/IV. If there are no pests, it waits a full interval before
-  checking again. After a flight it checks once it is home and the interval since takeoff has elapsed, so a
-  trip always takes at least 9.8s. Upgrading mid-flight keeps the same routes and timing; upgrading to level IV
-  changes the lead bird's sprite immediately.
-- Leaving the garden does not stop the workers or birds. The host's shop saves their in-progress trips,
-  including both targets when two birds are flying, along with the plots, pots, crop phases and warehouse.
-  Absolute deadlines let the server catch up when the shop reopens without awarding a catch a second time.
-  Older single-target trips resume with one bird; saves without a bird trip load the birds as idle.
+- Birds are bought one at a time from **Cửa hàng**: pick a species, then **Mua <tên> · $<giá>**. The four species are
+  I **Chim sẻ** ($200), II **Chim sáo** ($450), III **Chim ưng** ($900) and IV **Chim Băng** ($1200); two birds may
+  share a species. The garden holds at most **2 birds** (the title shows `Chim n/2`); the button is disabled when the
+  garden is full or the host has less than the price. The server refuses a third bird.
+- Each bird flies its own trips, on its own schedule. A bird that is due checks the garden and takes the first plot
+  that has both a crop and a pest and that the other bird is not already heading to, so two birds never head for the
+  same plot. A bird with no such plot waits its catch interval and checks again. Each trip: 4s to the plot, 0.8s
+  hovering above it, then 5s back to the nest. On arrival the bird catches one pest into the shared warehouse, but
+  only if that plot still has both a crop and a pest; a bird never switches targets mid-flight.
+- Bird sprites: a level IV (Chim Băng) bird is ice-blue; the other species use the fire-bird sprite. Each bird is drawn
+  as its own sprite on both players' screens, from the nest in the top-right corner of the garden.
+- The catch interval is 12/8/5/5s for I/II/III/IV. A bird checks again once it is home and at least one interval has
+  passed since it took off, so a trip never ends sooner than its interval.
+- The **🌱 Vườn** tab lists every bird with what it is doing: resting in the nest, flying to plot N, catching a pest on
+  plot N, or heading home. Both players see the same list.
+- Leaving the garden does not stop the workers or birds. The host's shop saves each bird and its in-progress trip,
+  along with the plots, pots, crop phases and warehouse. Absolute deadlines let the server catch up when the shop
+  reopens without awarding a catch a second time. Older saves with one bird (`birdLevel`) load as one bird of the same
+  species, keeping its trip; the old second target is dropped.
 - The garden is not a shift and has no furniture, so build / decorate modes are off there. Numbers live in
   `shared/src/farm.ts`; rendering is in `client/src/scenes/FarmView.ts` (plant sprites picked by
   `client/src/scenes/farmArt.ts`, worker sprites by `client/src/scenes/farmWorkerArt.ts`) and the panel in
