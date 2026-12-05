@@ -3,7 +3,7 @@ import { getCharacter } from "@boba/shared";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_MAX_LEVEL, FARM_PHASE_LABELS, FARM_PLOT_COUNT, FARM_POT_MAX_LEVEL, FARM_WORKER_APPEARANCES, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type ShopSave } from "@boba/shared";
+import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_PHASE_LABELS, FARM_PLOT_COUNT, FARM_POT_MAX_LEVEL, FARM_WORKER_APPEARANCES, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type ShopSave } from "@boba/shared";
 
 /**
  * The game's database: three collections.
@@ -366,6 +366,17 @@ function parseWorkerTrip(data: unknown, nextActAt: number): FarmWorkerTripSave |
  * plots are rebuilt 0..FARM_PLOT_COUNT-1 so the garden is always whole. A missing or unreadable garden
  * (saves from before the farm existed) comes back empty.
  */
+/**
+ * Old saves had four bird species (1 sẻ, 2 sáo, 3 ưng, 4 Băng); now there are two looks
+ * (1 = Chim lửa, 2 = Chim Băng). Species 4 becomes the ice look and the fire-drawn ones the fire look.
+ * `inBirdsArray` saves may already hold new codes, so 2 must stay 2 there (re-reading a migrated save
+ * must not turn ice birds into fire birds); the single-bird `birdLevel` format is always old.
+ */
+function birdLookFromSaved(level: number, inBirdsArray: boolean): number {
+  if (level >= 4) return 2;
+  return inBirdsArray && level === 2 ? 2 : 1;
+}
+
 function parseFarmSave(data: unknown): FarmSave {
   const farm = emptyFarmSave();
   if (!isRecord(data)) return farm;
@@ -429,7 +440,7 @@ function parseFarmSave(data: unknown): FarmSave {
     for (const entry of data.birds) {
       if (!isRecord(entry)) continue;
       if (farm.birds.length >= FARM_BIRD_MAX) break;
-      const level = clampInt(entry.level, 1, FARM_BIRD_MAX_LEVEL, 1);
+      const level = birdLookFromSaved(clampInt(entry.level, 1, 4, 1), true);
       const nextActAt = validTime(entry.nextActAt);
       const trip = parseWorkerTrip(entry.trip, nextActAt);
       farm.birds.push({ level, nextActAt, ...(trip ? { trip } : {}) });
@@ -437,8 +448,9 @@ function parseFarmSave(data: unknown): FarmSave {
   } else {
     // Saves from before birds were bought one by one: one bird of the same species, keeping the
     // trip in flight (only its main target; the old second target is dropped).
-    const level = clampInt(data.birdLevel, 0, FARM_BIRD_MAX_LEVEL, 0);
-    if (level > 0) {
+    const saved = clampInt(data.birdLevel, 0, 4, 0);
+    if (saved > 0) {
+      const level = birdLookFromSaved(saved, false);
       const nextActAt = validTime(data.birdNextAt);
       const trip = parseWorkerTrip(data.birdTrip, nextActAt);
       farm.birds.push({ level, nextActAt, ...(trip ? { trip } : {}) });

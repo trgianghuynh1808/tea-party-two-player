@@ -6,7 +6,7 @@
 export const SHIFT_EXP = 20;
 /** EXP for one fishing session that landed at least one fish. */
 export const FISHING_EXP = 15;
-/** EXP for one hand harvest in the garden (hired workers never count). */
+/** Fallback EXP for one garden harvest of an unknown species; known species use their own EXP (farmCropExp). Hired workers' harvests credit the host. */
 export const HARVEST_EXP = 5;
 
 /** EXP needed to go from level L to L+1; everyone starts at level 1 with 0 xp. */
