@@ -196,21 +196,23 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   pest on a failed attempt — the pot never drops a level.
 - The garden belongs to the host: the host buys plots / pots / seeds, hires workers, buys the bird and sells the
   harvest (money goes to the host's wallet). Both players may till, sow, water, harvest and catch pests.
-- The shop's **Nhân viên** section offers four slots — **Sới đất**, **Gieo hạt**, **Tưới nước**, **Thu hoạch** —
-  at $150 each (each button shows its task's name). Each task starts with one main worker; the same task can be
-  hired again as an extra worker (the **Nhân viên thêm n/4** row: pick a task, then **Thuê thêm**), at most 4 extras
-  for the whole garden (8 workers in all with the four main ones). Two workers on the same task never walk to the same plot. A worker first checks for work
-  6s after being hired and checks again every 6s if there's nothing to do, even while nobody is in the garden.
-  When it finds work, it walks to the first suitable plot in 4s, spends 0.8s at the plot, then takes 5s to walk
-  home and rests for 2s before checking again. On arrival it re-checks that exact plot (and the seed store, for
-  the sower); if a player already did that job in the
-  meantime it skips it and heads home instead of switching to another plot mid-trip. The sower never buys anything:
-  it takes the first species that still has a seed in the shared store (catalog order, nha đam first) and sows it
-  into the first owned, tilled, free plot with a pot; out of seeds or plots it just waits for its next check. Each
-  main hire rolls one of two looks (sunflower or mushroom); extras take the looks in hire order, repeating
-  sunflower, mushroom, sunflower, mushroom.
-  Looks are kept across trips and reloads and shared by both players.
-  Older saves keep any in-progress trip's original schedule and assign a stable look to workers missing one.
+- The shop's **Nhân viên** section has one hire button, **Thuê nhân viên · $150**, and two looks to pick from,
+  **Hoa hướng dương** (sunflower) or **Nấm** (mushroom). The look you pick is the one the new worker gets. The garden
+  holds up to **5 workers** (the title shows `Nhân viên n/5`); the button is disabled when the garden is full or the
+  host has less than $150.
+- Every worker does all four tasks itself. A free worker takes the first job in the order **thu hoạch → tưới nước →
+  gieo hạt → sới đất** that has a plot it can work on, and skips a plot another worker is already walking to, so two
+  workers never head for the same plot. A worker first checks for work 6s after being hired and checks again every
+  6s if there's nothing to do, even while nobody is in the garden. When it finds work, it walks to that plot in 4s,
+  spends 0.8s there, then takes 5s to walk home and rests for 2s before checking again. On arrival it re-checks that
+  exact plot (and the seed store, for sowing); if the job was already done meanwhile it skips it and heads home.
+  Sowing takes the first species that still has a seed in the shared store (catalog order, nha đam first) into the
+  first owned, tilled, free plot with a pot. A worker never buys anything.
+- The **🌱 Vườn** tab lists every worker as **Nhân viên 1…n** with what it is doing: resting at home, walking to a
+  plot, working on it, or heading home. A worker on a trip is highlighted. Both players see the same list.
+- Looks are kept across trips and reloads and shared by both players. Older saves: each old per-task worker becomes
+  one general worker, keeping at most 5 (the first ones in the save). An in-progress trip keeps its original schedule
+  and task; free workers are saved without a task.
 - Both players see the same trip: the worker takes the grass lane above the upper row or between the rows,
   turns to stand beside its plot without crossing soil, then retraces the route home and disappears. Its position
   follows the trip's absolute schedule (someone joining mid-trip sees the worker at the right point). At the plot

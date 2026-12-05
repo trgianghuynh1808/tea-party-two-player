@@ -3,7 +3,7 @@ import { getCharacter } from "@boba/shared";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX_LEVEL, FARM_PHASE_LABELS, FARM_PLOT_COUNT, FARM_POT_MAX_LEVEL, FARM_WORKER_APPEARANCES, FARM_WORKER_EXTRA_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type ShopSave } from "@boba/shared";
+import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX_LEVEL, FARM_PHASE_LABELS, FARM_PLOT_COUNT, FARM_POT_MAX_LEVEL, FARM_WORKER_APPEARANCES, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type ShopSave } from "@boba/shared";
 
 /**
  * The game's database: three collections.
@@ -408,28 +408,21 @@ function parseFarmSave(data: unknown): FarmSave {
     farm.storage.pests = parseFarmCounts(data.storage.pests);
   }
   if (Array.isArray(data.workers)) {
-    const seenTasks = new Set<string>();
-    let extras = 0;
     for (const entry of data.workers) {
       if (!isRecord(entry)) continue;
-      const task = FARM_WORKER_TASKS.find((t) => t === entry.task);
-      if (!task) continue;
-      // The first worker of a task is its main one; repeats are extras (T97), kept in order up to the cap.
-      if (seenTasks.has(task)) {
-        if (extras >= FARM_WORKER_EXTRA_MAX) continue;
-        extras += 1;
-      }
-      seenTasks.add(task);
-      // Workers are species-free since T70: an old save's `species` field is ignored, so a sower
-      // saved before the change keeps its task and schedule (it picks seeds on its own now).
+      if (farm.workers.length >= FARM_WORKER_MAX) break;
+      // Workers do every task now: an old save's per-task worker becomes a general one, and `species` is ignored.
       const nextActAt = validTime(entry.nextActAt);
-      // A worker saved without a look (before T84) gets a deterministic one per task, so reloads agree.
+      const trip = parseWorkerTrip(entry.trip, nextActAt);
+      // `task` is the task of the trip in progress: kept only with a valid trip, dropped for a free worker.
+      const task = trip ? FARM_WORKER_TASKS.find((t) => t === entry.task) : undefined;
+      // A worker saved without a look gets one from its old task if it had one, else the sunflower.
+      const oldTask = FARM_WORKER_TASKS.find((t) => t === entry.task);
       const appearance: FarmWorkerAppearance =
         typeof entry.appearance === "string" && (FARM_WORKER_APPEARANCES as readonly string[]).includes(entry.appearance)
           ? (entry.appearance as FarmWorkerAppearance)
-          : farmWorkerAppearanceFor(task);
-      const trip = parseWorkerTrip(entry.trip, nextActAt);
-      farm.workers.push({ task, nextActAt, appearance, ...(trip ? { trip } : {}) });
+          : oldTask ? farmWorkerAppearanceFor(oldTask) : "sunflower";
+      farm.workers.push({ ...(task ? { task } : {}), nextActAt, appearance, ...(trip ? { trip } : {}) });
     }
   }
   farm.birdLevel = clampInt(data.birdLevel, 0, FARM_BIRD_MAX_LEVEL, 0);
