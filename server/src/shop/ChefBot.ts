@@ -34,7 +34,7 @@ export interface ChefWorld {
   /** true only during a restaurant shift. */
   working: boolean;
   /** Every order still running, with the menu ids it still awaits. */
-  orders: { tableId: string; timeLeft: number; pending: string[] }[];
+  orders: { id: string; tableId: string; timeLeft: number; pending: string[] }[];
   /** Tables customers sit at: center and footprint height (decoration id -> shape). */
   tables: Map<string, { x: number; y: number; height: number }>;
 }
@@ -44,6 +44,12 @@ export interface ChefServeAction {
   kind: "serve";
   /** "" = take-away counter. */
   tableId: string;
+  dishId: string;
+}
+
+/** The dish an order is waiting for that the chef is making right now. */
+export interface ChefClaim {
+  orderId: string;
   dishId: string;
 }
 
@@ -81,6 +87,8 @@ export class ChefBot {
   direction: Direction = "down";
   held: string = EMPTY_HAND;
   want: string = "";
+  /** The order dish being made, or null when idle (BobaShopRoom marks it in Order.staffMask). */
+  claim: ChefClaim | null = null;
 
   private dish: DishDef | undefined;
   private stops: Stop[] = [];
@@ -108,8 +116,8 @@ export class ChefBot {
     }
 
     if (!this.busy) {
-      const dish = this.nextDish(world);
-      if (dish) this.startJob(dish, world);
+      const next = this.nextDish(world);
+      if (next) this.startJob(next.dish, next.orderId, world);
       else {
         if (this.path.length === 0 && distance(this, CHEF_HOME) > ARRIVE_EPSILON) this.path = this.route(CHEF_HOME);
         this.walk(dt);
@@ -132,19 +140,19 @@ export class ChefBot {
   // ---------------------------------------------------------------- Jobs
 
   /** The first missing glass dish of the most urgent order (tables that no longer exist are skipped). */
-  private nextDish(world: ChefWorld): DishDef | undefined {
+  private nextDish(world: ChefWorld): { dish: DishDef; orderId: string } | undefined {
     const orders = [...world.orders].sort((a, b) => a.timeLeft - b.timeLeft);
     for (const order of orders) {
       if (order.tableId && !world.tables.has(order.tableId)) continue;
       for (const id of order.pending) {
         const dish = getDish(id);
-        if (dish && isChefDish(dish)) return dish;
+        if (dish && isChefDish(dish)) return { dish, orderId: order.id };
       }
     }
     return undefined;
   }
 
-  private startJob(dish: DishDef, world: ChefWorld) {
+  private startJob(dish: DishDef, orderId: string, world: ChefWorld) {
     const stops: Stop[] = [];
     const stand = (def: StationDef) => chefStandPoint(def);
     const shelf = stand(GLASS_SHELF);
@@ -179,6 +187,7 @@ export class ChefBot {
     }
     stops.push({ kind: "serve", want: "serve", point: { x: 0, y: 0 }, face: "down", seconds: STAFF_PAUSE_SECONDS });
     this.dish = dish;
+    this.claim = { orderId, dishId: dish.id };
     this.stops = stops;
     this.index = 0;
     this.beginStop(world);
@@ -212,19 +221,20 @@ export class ChefBot {
   /** Aim the serve stop at the most urgent order that still awaits the dish. false when no order awaits it any more. */
   private aimServe(stop: Stop, world: ChefWorld): boolean {
     const dishId = (this.dish as DishDef).id;
-    let target: string | undefined;
+    let target: { id: string; tableId: string } | undefined;
     let best = Infinity;
     for (const o of world.orders) {
       if (!o.pending.includes(dishId)) continue;
       if (o.tableId && !world.tables.has(o.tableId)) continue;
       if (o.timeLeft < best) {
         best = o.timeLeft;
-        target = o.tableId;
+        target = o;
       }
     }
     if (target === undefined) return false;
-    stop.tableId = target;
-    const table = world.tables.get(target);
+    stop.tableId = target.tableId;
+    this.claim = { orderId: target.id, dishId };
+    const table = world.tables.get(target.tableId);
     const stand: ChefStand = table ? chefTableStandPoint(table) : chefStandPoint(DELIVERY);
     stop.point = { x: stand.x, y: stand.y };
     stop.face = stand.face;
@@ -266,6 +276,7 @@ export class ChefBot {
   private cancelJob() {
     this.held = EMPTY_HAND;
     this.want = "";
+    this.claim = null;
     this.dish = undefined;
     this.stops = [];
     this.index = 0;

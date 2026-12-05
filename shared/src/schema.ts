@@ -103,6 +103,7 @@ export class Order extends Schema {
   @type("string") kind: string = "normal"; // see CustomerKind in @boba/shared
   @type("string") drinks: string = ""; // comma-separated menu ids: drinks or dishes (see getMenuItem / orderDrinkIds)
   @type("number") servedMask: number = 0; // bit i set = drink i already delivered
+  @type("number") staffMask: number = 0; // bit i set = drink i is being made by an NPC (tea shop staff / chef) right now
   @type("number") timeLeft: number = 0; // seconds
   @type("number") duration: number = 0; // seconds
   /** Table (decoration id) the customers sit at; "" = take-away, served at the delivery counter. */

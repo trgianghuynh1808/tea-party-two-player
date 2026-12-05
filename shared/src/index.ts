@@ -26,7 +26,7 @@ export type Direction = "up" | "down" | "left" | "right";
 export * from "./characters";
 
 export * from "./menu";
-/** The tea shop's staff NPC: rules for what it pours and where it stands (T117). */
+/** The tea shop's staff NPC: rules for where it stands and how fast it walks (T117, T123). */
 export * from "./staff";
 /** The restaurant's chef NPC: which dishes it makes and where it stands (T118). */
 export * from "./chef";

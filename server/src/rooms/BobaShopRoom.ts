@@ -3,7 +3,6 @@ import { Room, ServerError, type Client, type Deferred } from "colyseus";
 import type { MapSchema } from "@colyseus/schema";
 import {
   ALL_STATIONS,
-  STAFF_COUNTERS,
   STAFF_HOME,
   CHEF_HOME,
   footprintOf,
@@ -47,6 +46,7 @@ import {
   getRod,
   getVenue,
   isVenue,
+  isDrinkServed,
   orderDrinkIds,
   pendingDrinkIds,
   pendingDrinksAt,
@@ -917,6 +917,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
     this.updateStaff(dt);
     this.updateChef(dt);
+    this.syncStaffMask();
     this.updateFishing(dt);
 
     // The garden runs on absolute deadlines: one sparse tick per second keeps it (and catch-up) moving.
@@ -939,21 +940,32 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     }
   }
 
+  /** Orders and tables the NPCs look at: the tables of the open orders that stand in `venue`'s area. */
+  private npcWorld(venue: Venue): { orders: { id: string; tableId: string; timeLeft: number; pending: string[] }[]; tables: Map<string, { x: number; y: number; height: number }> } {
+    const orders = this.state.orders.map((o) => ({
+      id: o.id,
+      tableId: o.tableId,
+      timeLeft: o.timeLeft,
+      pending: pendingDrinkIds(o.drinks, o.servedMask),
+    }));
+    const tables = new Map<string, { x: number; y: number; height: number }>();
+    const wanted = new Set(orders.map((o) => o.tableId).filter((id) => id !== ""));
+    for (const d of this.state.decorations) {
+      if (!wanted.has(d.id) || areaOf(d) !== venue) continue;
+      const def = getDecorationDef(d.kind);
+      if (def) tables.set(d.id, { x: d.x, y: d.y, height: footprintOf(def, d.rotation).height });
+    }
+    return { orders, tables };
+  }
+
   /** The staff NPC works only during a tea shop shift; anywhere else it waits at home with empty hands. */
   private updateStaff(dt: number) {
     const working = this.state.phase === GamePhase.Playing && this.state.venue === "shop";
-    const action = this.staff.tick(dt, {
-      working,
-      pendingDrinkIds: working ? pendingOrderDrinkIds(this.state.orders) : [],
-      counters: STAFF_COUNTERS.map((def) => ({ id: def.id, item: this.state.stations.get(def.id)?.item ?? EMPTY_HAND })),
-    });
+    const { orders, tables } = working ? this.npcWorld("shop") : { orders: [], tables: new Map() };
+    const action = this.staff.tick(dt, { working, orders, tables });
     if (action) {
-      const station = this.state.stations.get(action.counterId);
-      if (station) {
-        station.item = action.cup;
-        station.progress = 0;
-        station.overflow = 0;
-      }
+      const drink = getMenuItem(action.drinkId);
+      if (drink) this.serveOrder("staff", drink, action.tableId);
     }
     this.syncStaff();
   }
@@ -971,28 +983,31 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   /** The chef NPC works only during a restaurant shift; anywhere else it waits at home with empty hands. */
   private updateChef(dt: number) {
     const working = this.state.phase === GamePhase.Playing && this.state.venue === "restaurant";
-    const orders = working
-      ? this.state.orders.map((o) => ({
-          tableId: o.tableId,
-          timeLeft: o.timeLeft,
-          pending: pendingDrinkIds(o.drinks, o.servedMask),
-        }))
-      : [];
-    const tables = new Map<string, { x: number; y: number; height: number }>();
-    if (working) {
-      const wanted = new Set(orders.map((o) => o.tableId).filter((id) => id !== ""));
-      for (const d of this.state.decorations) {
-        if (!wanted.has(d.id) || areaOf(d) !== "restaurant") continue;
-        const def = getDecorationDef(d.kind);
-        if (def) tables.set(d.id, { x: d.x, y: d.y, height: footprintOf(def, d.rotation).height });
-      }
-    }
+    const { orders, tables } = working ? this.npcWorld("restaurant") : { orders: [], tables: new Map() };
     const action = this.chef.tick(dt, { working, orders, tables });
     if (action) {
       const dish = getMenuItem(action.dishId);
       if (dish) this.serveOrder("staff", dish, action.tableId);
     }
     this.syncChef();
+  }
+
+  /**
+   * Mark on every order which drink an NPC is making right now (Order.staffMask, bit i = drink i): the first
+   * undelivered drink with the claimed id. Cleared for every other order, so a delivered or abandoned drink loses it.
+   */
+  private syncStaffMask() {
+    const claims = [this.staff.claim && { orderId: this.staff.claim.orderId, drinkId: this.staff.claim.drinkId }, this.chef.claim && { orderId: this.chef.claim.orderId, drinkId: this.chef.claim.dishId }];
+    this.state.orders.forEach((order) => {
+      let mask = 0;
+      const ids = orderDrinkIds(order.drinks);
+      for (const claim of claims) {
+        if (!claim || claim.orderId !== order.id) continue;
+        const slot = ids.findIndex((id, i) => id === claim.drinkId && !isDrinkServed(order.servedMask, i) && !(mask & (1 << i)));
+        if (slot >= 0) mask |= 1 << slot;
+      }
+      if (order.staffMask !== mask) order.staffMask = mask;
+    });
   }
 
   /** Mirror the chef bot into the synced schema. */

@@ -30,7 +30,7 @@ export interface StaffRenderInfo {
   bubbleDy: number;
 }
 
-/** Which NPC a StaffView draws: the tea shop's staff (cup/ingredient/counter bubbles) or the restaurant's chef. */
+/** Which NPC a StaffView draws: the tea shop's staff (cup/ingredient/serve bubbles) or the restaurant's chef. */
 export type StaffViewMode = "tea" | "chef";
 
 /** Further than this from the synced position the view snaps instead of sliding (e.g. after a shift reset). */
@@ -57,7 +57,7 @@ const BUBBLE_SCALE = 0.6;
  * A staff NPC: a character sprite that follows a `Staff` state (the server walks it), the item in its hand and a
  * thought bubble beside it (to the right, to the left near the right edge of the view) showing what it is about to
  * fetch or do (`want`). Visible to both players.
- * - "tea" (`state.staff`): an empty cup, an ingredient, or the cup it carries to a counter.
+ * - "tea" (`state.staff`): an empty cup, an ingredient, or the finished drink it carries to serve.
  * - "chef" (`state.chef`): a glass, a food crate, a machine (emoji + name), or the drink it carries to serve.
  */
 export class StaffView {
@@ -185,7 +185,7 @@ export class StaffView {
       this.shownWant = "\0";
       return;
     }
-    const content = `${want}|${want === "counter" || want === "serve" ? held : ""}`;
+    const content = `${want}|${want === "serve" ? held : ""}`;
     if (content === this.shownWant) return;
     this.shownWant = content;
 
@@ -200,14 +200,15 @@ export class StaffView {
       this.updateChefBubble(want, held);
       return;
     }
-    if (want === "cup" || want === "counter") {
-      this.bubbleCup.setItem(want === "counter" && held ? held : EMPTY_CUP);
-      if (want === "counter") {
-        this.bubbleCup.setX(-16);
-        this.bubbleText.setText("Bàn").setPosition(18, cy).setVisible(true);
-      } else {
-        this.bubbleCup.setX(0);
-      }
+    if (want === "cup") {
+      this.bubbleCup.setItem(EMPTY_CUP);
+      this.bubbleCup.setX(0);
+      return;
+    }
+    if (want === "serve") {
+      this.bubbleCup.setItem(held || EMPTY_CUP);
+      this.bubbleCup.setX(-16);
+      this.bubbleText.setText("Giao").setPosition(18, cy).setVisible(true);
       return;
     }
     const icon = this.iconFor(want);
