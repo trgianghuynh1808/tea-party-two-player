@@ -24,6 +24,8 @@ export interface StaffRenderInfo {
   bubbleVisible: boolean;
   bubbleWant: string;
   bubbleScale: number;
+  /** Pixels between the bottom of the bubble's tail and the top of the head (only meaningful while the bubble shows). */
+  bubbleTailGap: number;
 }
 
 /** Which NPC a StaffView draws: the tea shop's staff (cup/ingredient/counter bubbles) or the restaurant's chef. */
@@ -38,8 +40,10 @@ const BUBBLE_CUP_HEIGHT = 30;
 const BUBBLE_DEPTH = 9000;
 const BUBBLE_W = 84;
 const BUBBLE_H = 54;
-/** Cloud centre above the feet origin: clear of the name label and the carried cup. */
-const BUBBLE_CENTER_Y = HEAD_Y - 96;
+/** Cloud centre above the feet origin: low enough to sit just over the head. */
+const BUBBLE_CENTER_Y = HEAD_Y - 66;
+/** Bottom of the tail dots in the bubble's local coordinates. */
+const BUBBLE_TAIL_BOTTOM = BUBBLE_CENTER_Y + BUBBLE_H / 2 + 19;
 /** Scale of the whole thought bubble (cloud + contents), so it fits the 60 px character. */
 const BUBBLE_SCALE = 0.6;
 
@@ -86,11 +90,8 @@ export class StaffView {
       .sprite(0, FEET_Y, hasArt ? key : "__MISSING", hasArt ? character.standColumn : undefined)
       .setOrigin(0.5, character.feetRow / character.frameHeight)
       .setScale(CHARACTER_BODY_PX / character.bodyHeight);
-    const name = scene.add
-      .text(0, HEAD_Y - 8, character.name, { fontFamily: "sans-serif", fontSize: "11px", fontStyle: "bold", color: "#8d4a5a" })
-      .setOrigin(0.5);
     this.heldCup = new CupView(scene, 0, HEAD_Y - 18, HELD_CUP_HEIGHT);
-    this.container = scene.add.container(this.staff?.x ?? 0, this.staff?.y ?? 0, [shadow, this.sprite, name, this.heldCup]);
+    this.container = scene.add.container(this.staff?.x ?? 0, this.staff?.y ?? 0, [shadow, this.sprite, this.heldCup]);
 
     // Thought bubble: its own container on top of everything so furniture and players never hide it.
     const cloud = scene.add.graphics();
@@ -226,6 +227,7 @@ export class StaffView {
       bubbleVisible: this.bubble.visible,
       bubbleWant: this.bubbleWant,
       bubbleScale: this.bubble.scaleX,
+      bubbleTailGap: this.container.y + HEAD_Y - (this.bubble.y + this.bubble.scaleY * BUBBLE_TAIL_BOTTOM),
     };
   }
 

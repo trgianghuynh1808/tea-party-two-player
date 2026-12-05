@@ -10,6 +10,7 @@ type ChefRender = {
   bubbleVisible: boolean;
   bubbleWant: string;
   bubbleScale: number;
+  bubbleTailGap: number;
 } | null;
 
 /** Menu ids of the drinks the chef cooks (container "glass"). */
@@ -126,6 +127,8 @@ test("T2: chef is present from the start and shows a thought bubble", async ({ p
   expect(during.render.bubbleScale).toBeGreaterThan(0);
   expect(during.render.bubbleScale).toBeLessThan(1);
   expect(Math.hypot(during.render.x - during.chef.x, during.render.y - during.chef.y)).toBeLessThan(60);
+  expect(during.render.bubbleTailGap).toBeGreaterThanOrEqual(0);
+  expect(during.render.bubbleTailGap).toBeLessThanOrEqual(16);
 });
 
 test("T3: chef stays idle during a tea-shop shift", async ({ page }) => {
