@@ -9,5 +9,7 @@ export const DIRECTION_ROW: Record<string, number> = { down: 0, left: 1, right: 
 /** Walk cycle over the sheet columns for multi-frame characters (step, stand, step, stand). */
 export const WALK_COLUMNS = [0, 1, 2, 1];
 export const WALK_FPS = 8;
+/** Seconds a character keeps the walking pose after its position stops changing (hides single dropped frames). */
+export const WALK_GRACE_S = 0.15;
 export const characterKey = (id: string) => `char-${id}`;
 export const characterOf = (id: string) => getCharacter(id) ?? CHARACTERS[0];

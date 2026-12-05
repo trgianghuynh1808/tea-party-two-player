@@ -59,7 +59,7 @@ import {
   type Direction,
   type StationDef,
 } from "@boba/shared";
-import { isTestMode, type MapFrameStats } from "../testHook";
+import { isTestMode, type FrameStats, type MapFrameStats, type PlayerRenderInfo } from "../testHook";
 import { KeyboardState } from "../input/KeyboardState";
 import { SCREEN_UI, TouchControls, isTouchDevice } from "../input/TouchControls";
 import { DECOR_ROTATE, PALETTE_DRAG_START, type PaletteDragStart } from "../ui/DecorPanel";
@@ -79,7 +79,7 @@ import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
 import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
 import { BuildController } from "./BuildController";
-import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, characterKey, characterOf } from "./characterArt";
+import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf } from "./characterArt";
 
 import type { BobaShopState, Player } from "@boba/shared/schema";
 
@@ -171,6 +171,10 @@ interface PlayerView {
   lastX: number;
   lastY: number;
   walkPhase: number;
+  /** Seconds since the drawn position last moved (> 0.3 px); the walk pose holds until WALK_GRACE_S. */
+  idleFor: number;
+  /** Whether animateWalk drew the walking pose this frame (after the grace period). */
+  moving: boolean;
   /** Garden tool briefly held after a successful tending action (hidden until FarmToolUsed). */
   farmTool: Phaser.GameObjects.Image;
   /** Which tending action the shown tool belongs to; "" while nothing is shown. */
@@ -321,6 +325,8 @@ export class ShopScene extends Phaser.Scene {
   /** Area the camera currently shows (undefined until the local player exists). */
   private area?: Area;
   private pondUpdates = 0;
+  private updateCount = 0;
+  private slowFrameCount = 0;
   private farmRenders = 0;
   private lastDoorAt = 0;
   private lastLeaveBedAt = 0;
@@ -603,6 +609,8 @@ export class ShopScene extends Phaser.Scene {
   // ---------------------------------------------------------------- Game loop
 
   update(_time: number, deltaMs: number) {
+    this.updateCount += 1;
+    if (deltaMs > 25) this.slowFrameCount += 1;
     const dt = deltaMs / 1000;
     this.handleInput(dt);
 
@@ -919,6 +927,18 @@ export class ShopScene extends Phaser.Scene {
     return this.area === "farm" ? this.farmView?.birdsRenderInfo() ?? [] : [];
   }
 
+  /** How a player's sprite is drawn right now (position, frame index, walking pose); null for an unknown session. */
+  playerRenderInfo(sessionId: string): PlayerRenderInfo | null {
+    const view = this.players.get(sessionId);
+    if (!view) return null;
+    return { x: view.container.x, y: view.container.y, frame: Number(view.sprite.frame.name), moving: view.moving };
+  }
+
+  /** Number of `update` calls so far and how many of them had a delta over 25 ms (e2e smoothness check). */
+  frameStats(): FrameStats {
+    return { updates: this.updateCount, slowFrames: this.slowFrameCount };
+  }
+
   /** Current area and map-view call counts for the e2e performance sampler. */
   mapFrameStats(): MapFrameStats | null {
     if (!this.area) return null;
@@ -1088,6 +1108,8 @@ export class ShopScene extends Phaser.Scene {
       lastX: state.x,
       lastY: state.y,
       walkPhase: 0,
+      idleFor: WALK_GRACE_S,
+      moving: false,
       character,
       direction: "down",
       farmTool,
@@ -1259,9 +1281,13 @@ export class ShopScene extends Phaser.Scene {
 
   private animateWalk(view: PlayerView, dt: number) {
     const { x, y } = view.container;
-    const moving = Math.hypot(x - view.lastX, y - view.lastY) > 0.3;
+    const movedNow = Math.hypot(x - view.lastX, y - view.lastY) > 0.3;
     view.lastX = x;
     view.lastY = y;
+    view.idleFor = movedNow ? 0 : view.idleFor + dt;
+    // One frame without movement (dropped frame, empty interpolation buffer) must not flash the standing pose.
+    const moving = movedNow || view.idleFor < WALK_GRACE_S;
+    view.moving = moving;
     view.walkPhase = moving ? view.walkPhase + dt : 0;
     if (view.character.columns > 1) {
       // Real walk cycle from the sheet.
