@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
-import { EMPTY_CUP, INGREDIENTS, STAFF_CHARACTER, type IngredientId } from "@boba/shared";
+import { EMPTY_CUP, INGREDIENTS, PROCESSES, isProcess, type CharacterDef, type IngredientId } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { CupView } from "./CupView";
 import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, characterKey } from "./characterArt";
@@ -25,6 +25,9 @@ export interface StaffRenderInfo {
   bubbleWant: string;
 }
 
+/** Which NPC a StaffView draws: the tea shop's staff (cup/ingredient/counter bubbles) or the restaurant's chef. */
+export type StaffViewMode = "tea" | "chef";
+
 /** Further than this from the synced position the view snaps instead of sliding (e.g. after a shift reset). */
 const SNAP_DISTANCE = 200;
 /** Exponential smoothing rate toward the synced position (per second). */
@@ -38,12 +41,14 @@ const BUBBLE_H = 54;
 const BUBBLE_CENTER_Y = HEAD_Y - 96;
 
 /**
- * The tea shop's staff NPC: a character sprite that follows `state.staff` (the server walks it), the cup in its
- * hand and a thought bubble showing what it is about to fetch (`staff.want`): an empty cup, an ingredient, or
- * the cup it carries to a counter. Visible to both players.
+ * A staff NPC: a character sprite that follows a `Staff` state (the server walks it), the item in its hand and a
+ * thought bubble showing what it is about to fetch or do (`want`). Visible to both players.
+ * - "tea" (`state.staff`): an empty cup, an ingredient, or the cup it carries to a counter.
+ * - "chef" (`state.chef`): a glass, a food crate, a machine (emoji + name), or the drink it carries to serve.
  */
 export class StaffView {
   private readonly staff: BobaShopState["staff"];
+  private readonly character: CharacterDef;
   private readonly container: Phaser.GameObjects.Container;
   private readonly sprite: Phaser.GameObjects.Sprite;
   private readonly heldCup: CupView;
@@ -65,10 +70,12 @@ export class StaffView {
   constructor(
     private readonly scene: Phaser.Scene,
     room: Room<BobaShopState>,
+    private readonly mode: StaffViewMode,
+    character: CharacterDef,
     private readonly iconFor: (ingredient: string) => StaffBubbleIcon | undefined,
   ) {
-    this.staff = room.state.staff;
-    const character = STAFF_CHARACTER;
+    this.staff = mode === "chef" ? room.state.chef : room.state.staff;
+    this.character = character;
     const key = characterKey(character.id);
     const hasArt = scene.textures.exists(key);
     const shadow = scene.add.ellipse(0, FEET_Y, 44, 16, 0x6d4c41, 0.35);
@@ -125,9 +132,9 @@ export class StaffView {
     this.lastY = c.y;
     this.walkPhase = moving ? this.walkPhase + dt : 0;
     this.direction = staff.direction in DIRECTION_ROW ? staff.direction : "down";
-    if (this.scene.textures.exists(characterKey(STAFF_CHARACTER.id))) {
-      const column = moving ? WALK_COLUMNS[Math.floor(this.walkPhase * WALK_FPS) % WALK_COLUMNS.length] : STAFF_CHARACTER.standColumn;
-      this.sprite.setFrame(DIRECTION_ROW[this.direction] * STAFF_CHARACTER.columns + column);
+    if (this.scene.textures.exists(characterKey(this.character.id))) {
+      const column = moving ? WALK_COLUMNS[Math.floor(this.walkPhase * WALK_FPS) % WALK_COLUMNS.length] : this.character.standColumn;
+      this.sprite.setFrame(DIRECTION_ROW[this.direction] * this.character.columns + column);
     }
 
     if (staff.held !== this.shownHeld) {
@@ -146,7 +153,7 @@ export class StaffView {
       this.shownWant = "\0";
       return;
     }
-    const content = `${want}|${want === "counter" ? held : ""}`;
+    const content = `${want}|${want === "counter" || want === "serve" ? held : ""}`;
     if (content === this.shownWant) return;
     this.shownWant = content;
 
@@ -156,6 +163,11 @@ export class StaffView {
     this.bubbleDot.setVisible(false);
     this.bubbleText.setVisible(false);
     const cy = BUBBLE_CENTER_Y;
+    this.bubbleEmoji.setFontSize(30).setPosition(0, cy);
+    if (this.mode === "chef") {
+      this.updateChefBubble(want, held);
+      return;
+    }
     if (want === "cup" || want === "counter") {
       this.bubbleCup.setItem(want === "counter" && held ? held : EMPTY_CUP);
       if (want === "counter") {
@@ -178,6 +190,27 @@ export class StaffView {
       this.bubbleDot.setFillStyle(def.color).setPosition(-22, cy).setVisible(true);
       this.bubbleText.setText(def.short).setPosition(14, cy).setVisible(true);
     }
+  }
+
+  /** Chef bubble: "glass", "food:<id>" (a cup item), "process:<id>" (machine emoji + name) or "serve" (carried drink). */
+  private updateChefBubble(want: string, held: string) {
+    const cy = BUBBLE_CENTER_Y;
+    if (want === "serve") {
+      this.bubbleCup.setItem(held || EMPTY_CUP);
+      this.bubbleCup.setX(-16);
+      this.bubbleText.setText("Giao").setPosition(18, cy).setVisible(true);
+      return;
+    }
+    if (want.startsWith("process:")) {
+      const id = want.slice("process:".length);
+      if (!isProcess(id)) return;
+      this.bubbleEmoji.setFontSize(24).setText(PROCESSES[id].icon).setPosition(0, cy - 8).setVisible(true);
+      this.bubbleText.setText(PROCESSES[id].station).setPosition(0, cy + 14).setVisible(true);
+      return;
+    }
+    // "glass" and "food:<id>" are items the cup view already draws.
+    this.bubbleCup.setX(0);
+    this.bubbleCup.setItem(want);
   }
 
   renderInfo(): StaffRenderInfo {

@@ -5,6 +5,9 @@ import {
   ALL_STATIONS,
   STAFF_COUNTERS,
   STAFF_HOME,
+  CHEF_HOME,
+  footprintOf,
+  getDecorationDef,
   BURN_SECONDS,
   BURNT_ITEM,
   EMPTY_CUP,
@@ -104,6 +107,7 @@ import {
   type SeatSpot,
   type DebugReelModeMessage,
   type DebugSpawnMermaidMessage,
+  type DebugOrderMessage,
   type DebugWarpMessage,
   type FarmSave,
   type FishDef,
@@ -138,6 +142,7 @@ import {
   type RoomMetadata,
 } from "@boba/shared";
 import { StaffBot } from "../shop/StaffBot.js";
+import { ChefBot } from "../shop/ChefBot.js";
 import { BobaShopState, Decoration, FarmBird, FarmPlot, FarmWorker, Fish, Order, Player, Station } from "@boba/shared/schema";
 import { openShop, shopOf, type Piece, type SharedShop, type ShopEvent } from "../shop/SharedShop.js";
 import { loadUser } from "../persistence/ShopStore.js";
@@ -279,6 +284,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private farmTickLeft = FARM_TICK_SECONDS;
   /** The tea shop's staff NPC (mirrored into state.staff by syncStaff). */
   private staff = new StaffBot();
+  /** The restaurant's chef NPC (mirrored into state.chef by syncChef). */
+  private chef = new ChefBot();
 
   private moveBudgets = new Map<string, MoveBudget>();
   private deliveryTimers = new Map<string, number>();
@@ -392,6 +399,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
           debug_spawn_mermaid: (client: Client, payload?: DebugSpawnMermaidMessage) => {
             this.handleDebugSpawnMermaid(client, payload);
           },
+          debug_order: (_client: Client, payload: DebugOrderMessage) => {
+            this.handleDebugOrder(payload);
+          },
         }
       : {}),
   };
@@ -427,6 +437,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
     this.state.staff.x = STAFF_HOME.x;
     this.state.staff.y = STAFF_HOME.y;
+    this.state.chef.x = CHEF_HOME.x;
+    this.state.chef.y = CHEF_HOME.y;
 
     // Server-authoritative simulation at 60Hz; patches go out at ~30Hz (smoother fish/hook for clients).
     this.setSimulationInterval((deltaTime) => this.update(deltaTime / 1000), 1000 / 60);
@@ -904,6 +916,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     }
 
     this.updateStaff(dt);
+    this.updateChef(dt);
     this.updateFishing(dt);
 
     // The garden runs on absolute deadlines: one sparse tick per second keeps it (and catch-up) moving.
@@ -955,6 +968,43 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     state.want = this.staff.want;
   }
 
+  /** The chef NPC works only during a restaurant shift; anywhere else it waits at home with empty hands. */
+  private updateChef(dt: number) {
+    const working = this.state.phase === GamePhase.Playing && this.state.venue === "restaurant";
+    const orders = working
+      ? this.state.orders.map((o) => ({
+          tableId: o.tableId,
+          timeLeft: o.timeLeft,
+          pending: pendingDrinkIds(o.drinks, o.servedMask),
+        }))
+      : [];
+    const tables = new Map<string, { x: number; y: number; height: number }>();
+    if (working) {
+      const wanted = new Set(orders.map((o) => o.tableId).filter((id) => id !== ""));
+      for (const d of this.state.decorations) {
+        if (!wanted.has(d.id) || areaOf(d) !== "restaurant") continue;
+        const def = getDecorationDef(d.kind);
+        if (def) tables.set(d.id, { x: d.x, y: d.y, height: footprintOf(def, d.rotation).height });
+      }
+    }
+    const action = this.chef.tick(dt, { working, orders, tables });
+    if (action) {
+      const dish = getMenuItem(action.dishId);
+      if (dish) this.serveOrder("staff", dish, action.tableId);
+    }
+    this.syncChef();
+  }
+
+  /** Mirror the chef bot into the synced schema. */
+  private syncChef() {
+    const state = this.state.chef;
+    state.x = this.chef.x;
+    state.y = this.chef.y;
+    state.direction = this.chef.direction;
+    state.held = this.chef.held;
+    state.want = this.chef.want;
+  }
+
   /** Reset the kitchen and start a new timed shift. Players' wallets are kept. */
   private startShift(venue: Venue) {
     this.state.venue = venue;
@@ -964,6 +1014,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.deliveryTimers.clear();
     this.staff.reset();
     this.syncStaff();
+    this.chef.reset();
+    this.syncChef();
 
     this.state.players.forEach((player, sessionId) => {
       const spawns = spawnPoints(venue);
@@ -995,6 +1047,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.state.orders.clear();
     this.staff.reset();
     this.syncStaff();
+    this.chef.reset();
+    this.syncChef();
     // Closing time clears whatever each player is holding; placed items stay where they are.
     this.state.players.forEach((player) => {
       player.heldItem = EMPTY_HAND;
@@ -1746,6 +1800,23 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.spawnMermaid(player.x, WATER.top + 10, species);
   }
 
+  /** Test-only: add a take-away order for the given menu ids while a shift is running. */
+  private handleDebugOrder(payload: DebugOrderMessage) {
+    if (this.state.phase !== GamePhase.Playing) return;
+    const ids = Array.isArray(payload?.drinks) ? payload.drinks.filter((id) => typeof id === "string" && getMenuItem(id)) : [];
+    if (ids.length === 0 || ids.length > 4) return;
+    const order = new Order();
+    order.id = "order_" + ++this.orderSeq;
+    order.kind = CustomerKind.Normal;
+    order.drinks = ids.join(",");
+    order.duration = 120;
+    order.timeLeft = 120;
+    order.tableId = "";
+    order.seats = "";
+    order.looks = ids.map(() => CUSTOMER_CHARACTERS[0].id).join(",");
+    this.state.orders.push(order);
+  }
+
   // ---------------------------------------------------------------- Movement
 
   private resetMoveBudget(sessionId: string) {
@@ -2055,13 +2126,21 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
   /** Serve a drink to an order at `tableId` ("" = take-away at the counter). */
   private deliver(client: Client, player: Player, drink: MenuItem, tableId: string) {
+    if (this.serveOrder(client.sessionId, drink, tableId)) player.heldItem = EMPTY_HAND;
+  }
+
+  /**
+   * Serve a drink to an order at `tableId` ("" = take-away) on behalf of `by` (a player's session id, or "staff"
+   * for the restaurant's chef): marks the slot, pays a finished order. false when no order awaits the drink.
+   */
+  private serveOrder(by: string, drink: MenuItem, tableId: string): boolean {
     // Serve the most urgent order there still waiting for this drink (the plan already checked one exists).
     let index = -1;
     this.state.orders.forEach((o, i) => {
       if (o.tableId !== tableId || !pendingDrinkIds(o.drinks, o.servedMask).includes(drink.id)) return;
       if (index < 0 || o.timeLeft < this.state.orders[index].timeLeft) index = i;
     });
-    if (index < 0) return;
+    if (index < 0) return false;
     const order = this.state.orders[index];
 
     // Mark the first matching undelivered slot of the order.
@@ -2069,16 +2148,16 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const slot = drinks.findIndex((id, i) => id === drink.id && !(order.servedMask & (1 << i)));
     order.servedMask |= 1 << slot;
 
-    player.heldItem = EMPTY_HAND;
     this.state.servedCount++;
 
     const served = drinks.filter((_, i) => order.servedMask & (1 << i)).length;
-    const event: DeliveredEvent = { by: client.sessionId, orderId: order.id, drinkName: drink.name, served, total: drinks.length, amount: 0, notes: [] };
+    const event: DeliveredEvent = { by, orderId: order.id, drinkName: drink.name, served, total: drinks.length, amount: 0, notes: [] };
     if (served === drinks.length) {
       this.removeOrder(index);
       Object.assign(event, this.payOrder(order, drinks));
     }
     this.broadcast(ServerEvents.Delivered, event);
+    return true;
   }
 
   /** Whole order delivered: compute the pay (customer rules + fast tip + combo) and add it. */

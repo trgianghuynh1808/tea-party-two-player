@@ -3,6 +3,7 @@ import { Callbacks, type Room } from "@colyseus/sdk";
 import {
   EMPTY_HAND,
   CHARACTERS,
+  CHEF_CHARACTER,
   STAFF_CHARACTER,
   FARM,
   FARM_TOOL_ACTIONS,
@@ -294,6 +295,7 @@ export class ShopScene extends Phaser.Scene {
   private pond?: PondView;
   private farmView?: FarmView;
   private staffView?: StaffView;
+  private chefView?: StaffView;
   private build?: BuildController;
   /** Area the camera currently shows (undefined until the local player exists). */
   private area?: Area;
@@ -345,6 +347,10 @@ export class ShopScene extends Phaser.Scene {
       frameWidth: STAFF_CHARACTER.frameWidth,
       frameHeight: STAFF_CHARACTER.frameHeight,
     });
+    this.load.spritesheet(characterKey(CHEF_CHARACTER.id), CHEF_CHARACTER.sheet, {
+      frameWidth: CHEF_CHARACTER.frameWidth,
+      frameHeight: CHEF_CHARACTER.frameHeight,
+    });
     for (const [id, url] of Object.entries(STATION_TEXTURES)) {
       if (url) this.load.image(stationTextureKey(id), url);
     }
@@ -375,7 +381,7 @@ export class ShopScene extends Phaser.Scene {
   create() {
     this.highlightedStationId = undefined;
     // Pixel-art sprites: nearest-neighbour scaling for these textures only (text stays smooth).
-    for (const c of [...CHARACTERS, STAFF_CHARACTER]) {
+    for (const c of [...CHARACTERS, STAFF_CHARACTER, CHEF_CHARACTER]) {
       if (this.textures.exists(characterKey(c.id))) this.textures.get(characterKey(c.id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
     for (const action of FARM_TOOL_ACTIONS) this.textures.get(farmToolTextureKey(action)).setFilter(Phaser.Textures.FilterMode.NEAREST);
@@ -441,6 +447,7 @@ export class ShopScene extends Phaser.Scene {
       this.pond?.destroy();
       this.farmView?.destroy();
       this.staffView?.destroy();
+      this.chefView?.destroy();
       this.build?.destroy();
       this.highlightedStationId = undefined;
     });
@@ -465,7 +472,8 @@ export class ShopScene extends Phaser.Scene {
     });
     // The garden's interior (plots, pots, crops, pests, automation), redrawn from state.farm.
     this.farmView = new FarmView(this, room);
-    this.staffView = new StaffView(this, room, staffBubbleIcon);
+    this.staffView = new StaffView(this, room, "tea", STAFF_CHARACTER, staffBubbleIcon);
+    this.chefView = new StaffView(this, room, "chef", CHEF_CHARACTER, staffBubbleIcon);
 
     $.onAdd("players", (player, sessionId) => {
       const view = this.createPlayerView(player, sessionId === room.sessionId);
@@ -526,7 +534,8 @@ export class ShopScene extends Phaser.Scene {
     room.onMessage(ServerEvents.Delivered, (msg: DeliveredEvent) => {
       // Arrives before the order's removal: the last servedMask change of a removed order isn't synced.
       if (msg.served >= msg.total) this.customers?.markServed(msg.orderId);
-      const who = msg.by === room.sessionId ? "Bạn" : room.state.players.get(msg.by)?.name || "Đồng đội";
+      const who =
+        msg.by === room.sessionId ? "Bạn" : msg.by === "staff" ? "Nhân viên" : room.state.players.get(msg.by)?.name || "Đồng đội";
       if (msg.served < msg.total) {
         this.toast(`${who} giao ${msg.drinkName} (${msg.served}/${msg.total}) · nhóm khách chờ đủ món`, "#2a9d8f");
         return;
@@ -588,6 +597,7 @@ export class ShopScene extends Phaser.Scene {
     }
     this.customers?.update(dt);
     this.staffView?.update(dt);
+    this.chefView?.update(dt);
     const areaChanged = this.updateArea();
     if (this.pond && this.area === "pond") {
       if (areaChanged) this.pond.resumeFromState();
@@ -867,6 +877,11 @@ export class ShopScene extends Phaser.Scene {
   /** The tea-shop staff NPC as drawn right now (sprite, frame, thought bubble). */
   staffRenderInfo(): StaffRenderInfo | null {
     return this.staffView?.renderInfo() ?? null;
+  }
+
+  /** The restaurant's chef NPC as drawn right now (sprite, frame, thought bubble). */
+  chefRenderInfo(): StaffRenderInfo | null {
+    return this.chefView?.renderInfo() ?? null;
   }
 
   /** Every hired garden worker's sprite as it is drawn right now (read from the sprites, not the schema). */

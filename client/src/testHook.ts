@@ -18,6 +18,7 @@ type StationLabelScene = {
   farmToolInfo(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null;
   farmWorkerRenderInfo(): WorkerRenderSnapshot[];
   staffRenderInfo(): StaffRenderInfo | null;
+  chefRenderInfo(): StaffRenderInfo | null;
   farmBirdRenderInfo(): BirdRenderInfo | null;
   farmBirdsRenderInfo(): BirdTripRenderInfo[];
   mapFrameStats(): { area: Area; pondUpdates: number; farmRenders: number } | null;
@@ -64,6 +65,8 @@ export type GameTestHook = {
   farmWorkers(): WorkerRenderSnapshot[];
   /** The tea-shop staff NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
   staffRender(): StaffRenderInfo | null;
+  /** The restaurant chef NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
+  chefRender(): StaffRenderInfo | null;
   /** The primary bird's live sprite, or null when it is not visible in the garden. */
   farmBird(): BirdRenderInfo | null;
   /** Visible bird sprites and their targets, primary first. Empty outside the garden or between trips. */
@@ -96,6 +99,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     farmTool: (sessionId) => getShopScene()?.farmToolInfo(sessionId) ?? null,
     farmWorkers: () => getShopScene()?.farmWorkerRenderInfo() ?? [],
     staffRender: () => getShopScene()?.staffRenderInfo() ?? null,
+    chefRender: () => getShopScene()?.chefRenderInfo() ?? null,
     farmBird: () => getShopScene()?.farmBirdRenderInfo() ?? null,
     farmBirds: () => getShopScene()?.farmBirdsRenderInfo() ?? [],
     mapFrameStats: () => getShopScene()?.mapFrameStats() ?? null,

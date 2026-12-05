@@ -57,6 +57,10 @@ To play from another machine on the same LAN, open the **Network** URL printed b
 - **Nhân viên** (free, always there): during a tea-shop shift a staff NPC fetches a cup, pours only the liquid part of a
   pending drink (tea, milk, juice, never pearls, cheese foam or passion) at the machines and sets it on an empty counter
   for you to finish. A thought bubble over her head shows what she is about to fetch. She does nothing in the restaurant.
+- **Nhân viên nhà hàng** (free, always there): during a restaurant shift this NPC makes the glass drinks (orange juice, black coffee,
+  latte) from start to finish at the restaurant's crates and machines, then carries each one to the table or the take-away
+  counter that ordered it. Her payment is the same as a player's delivery. Finished drinks she can't deliver to a waiting order are
+  dropped. A thought bubble shows what she is fetching. She does nothing in the tea shop.
 - Customers order drinks (see the **Đơn hàng** panel). Each order has a timer; serve it before it runs out.
 - Every drink has its own recipe (ordered steps), shown on its order card; the **?** next to it opens a step-by-step
   cooking guide (`client/src/ui/RecipeGuide.ts`).
@@ -310,7 +314,7 @@ WebSocket from the same origin. Then either:
 - `SHIFT_SECONDS=20 npm run dev` — shorter shifts for testing (server only).
 - `FISH_SECONDS=20 npm run dev` — shorter fishing sessions for testing (server only; default 600).
 - `FISH_TEST=1 npm run dev` — test fishing mode: every fish is a Cá rô that always bites; the VIPs never appear on their own (summon one with `debug_spawn_mermaid`) (server only).
-- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode` and `debug_spawn_mermaid` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`; server only; used by e2e).
+- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid` and `debug_order` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add a take-away order `{ drinks: [...] }` during a shift; server only; used by e2e).
 - `VITE_SERVER_URL=http://host:2567` — point the client at another game server.
 - `npx playwright test` — e2e tests run on their own ports (server 2568, client 5174) and never reuse your dev server on 2567/5173.
 - Each build writes a `version.json` (a fresh `BUILD_ID`, or your `BUILD_ID` env). Open pages fetch it at load,
