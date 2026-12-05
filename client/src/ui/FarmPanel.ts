@@ -8,6 +8,7 @@ import {
   FARM_POT_PRICE,
   FARM_BIRD_MAX,
   FARM_BIRDS,
+  FARM_BIRD_PRICE,
   FARM_WORKER_APPEARANCES,
   FARM_WORKER_APPEARANCE_LABELS,
   FARM_WORKER_HIRE_PRICE,
@@ -31,6 +32,7 @@ import {
   type FarmWorkerTask,
 } from "@boba/shared";
 import { farmArtUrl, farmPotArtUrl } from "../scenes/farmArt";
+import { farmBirdSheetUrl } from "../scenes/farmBirdArt";
 import { WORKER_ART_DIR } from "../scenes/farmWorkerArt";
 import type { BobaShopState, FarmPlot } from "@boba/shared/schema";
 
@@ -51,6 +53,13 @@ const TASK_EMOJI: Record<FarmWorkerTask, string> = { till: "⛏️", sow: "🌱"
 const workerAvatar = (look: string) => {
   const avatar = el("span", "farm-worker-avatar");
   avatar.style.backgroundImage = `url(${WORKER_ART_DIR}/${look}.png)`;
+  return avatar;
+};
+
+/** A small avatar: the first pose of a bird look's sheet (4 poses of 120x100), cut with CSS. */
+const birdAvatar = (level: number) => {
+  const avatar = el("span", "farm-bird-avatar");
+  avatar.style.backgroundImage = `url(${farmBirdSheetUrl(level)})`;
   return avatar;
 };
 
@@ -272,16 +281,13 @@ export class FarmPanel {
     workers.append(picks, this.hireBtn);
     const birds = el("div", "farm-section");
     birds.append(this.birdTitle);
-    // The host picks one of the four species; each bird flies its own trips (at most FARM_BIRD_MAX).
+    // The host picks one of the two looks (same price and speed); each bird flies its own trips (at most FARM_BIRD_MAX).
     const birdPicks = el("div", "farm-bird-picks");
     for (const def of FARM_BIRDS) {
       const btn = el("button", "farm-bird-pick") as HTMLButtonElement;
       btn.type = "button";
       btn.dataset.level = String(def.level);
-      btn.append(
-        el("strong", "", def.name),
-        el("span", "", `$${def.price} · bắt mỗi ${def.catchSeconds}s`),
-      );
+      btn.append(birdAvatar(def.level), el("span", "", def.name));
       btn.addEventListener("click", () => {
         this.birdPick = def.level;
         this.render();
@@ -646,20 +652,20 @@ export class FarmPanel {
     this.updateBirdShop(host, money);
   }
 
-  /** The bird controls: title with the count, the species picker and the one buy button. */
+  /** The bird controls: title with the count, the look picker and the one buy button. */
   private updateBirdShop(host: boolean, money: number) {
     const count = this.room.state.farm.birds.length;
     const full = count >= FARM_BIRD_MAX;
     const def = getFarmBird(this.birdPick) ?? FARM_BIRDS[0];
     this.birdTitle.textContent = `Chim ${count}/${FARM_BIRD_MAX}`;
     for (const [level, btn] of this.birdPicks) btn.classList.toggle("selected", level === def.level);
-    this.birdBtn.disabled = !host || full || money < def.price;
-    this.birdBtn.textContent = full ? `✓ Đã đủ ${FARM_BIRD_MAX} chim` : `Mua ${def.name} · $${def.price}`;
+    this.birdBtn.disabled = !host || full || money < FARM_BIRD_PRICE;
+    this.birdBtn.textContent = full ? `✓ Đã đủ ${FARM_BIRD_MAX} chim` : `Mua ${def.name} · $${FARM_BIRD_PRICE}`;
     this.birdBtn.title = !host
       ? "Chỉ chủ vườn mua chim"
       : full
         ? `Đã đủ ${FARM_BIRD_MAX} chim`
-        : money < def.price
+        : money < FARM_BIRD_PRICE
           ? "Không đủ tiền"
           : "Chim tự bắt sâu vào kho chung, kể cả khi bạn thoát";
   }

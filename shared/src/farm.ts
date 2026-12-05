@@ -142,25 +142,24 @@ export const farmPhaseSeconds = (phase: FarmCropPhase, potLevel: number, species
 
 // ---------------------------------------------------------------- Birds
 
-/** A farm bird species: each bird the host buys catches pests into shared storage. */
+/** A farm bird look: the host picks one when buying, like a worker's look. All looks cost and work the same. */
 export interface FarmBirdDef {
-  /** Species number 1..FARM_BIRD_MAX_LEVEL; any species can be bought at any time. */
+  /** Look number 1..FARM_BIRD_MAX_LEVEL: 1 = Chim lửa (fire), 2 = Chim Băng (ice). */
   level: number;
   name: string;
-  /** Price of this species at the farm shop (must be > 0). */
-  price: number;
-  /** Catch interval in seconds. */
-  catchSeconds: number;
 }
 
 export const FARM_BIRDS: readonly FarmBirdDef[] = [
-  { level: 1, name: "Chim sẻ", price: 200, catchSeconds: 12 },
-  { level: 2, name: "Chim sáo", price: 450, catchSeconds: 8 },
-  { level: 3, name: "Chim ưng", price: 900, catchSeconds: 5 },
-  { level: 4, name: "Chim Băng", price: 1200, catchSeconds: 5 },
+  { level: 1, name: "Chim lửa" },
+  { level: 2, name: "Chim Băng" },
 ];
 
-/** Number of bird species (valid `level` values are 1..this). */
+/** Price of any bird at the farm shop. */
+export const FARM_BIRD_PRICE = 900;
+/** Catch interval in seconds, the same for every bird. */
+export const FARM_BIRD_CATCH_SECONDS = 5;
+
+/** Number of bird looks (valid `level` values are 1..this). */
 export const FARM_BIRD_MAX_LEVEL = FARM_BIRDS.length;
 /** Most birds a whole garden can own. */
 export const FARM_BIRD_MAX = 2;
@@ -281,7 +280,7 @@ export interface FarmWorkerTripSave {
 
 /** One bought bird: its species, its next event deadline and the trip in progress. */
 export interface FarmBirdSave {
-  /** Species 1..FARM_BIRD_MAX_LEVEL (see FARM_BIRDS). */
+  /** Look 1..FARM_BIRD_MAX_LEVEL (see FARM_BIRDS). */
   level: number;
   /** Next idle check or in-flight milestone (absolute unix ms). */
   nextActAt: number;

@@ -4,7 +4,8 @@
 
 import {
   FARM_BIRD_MAX,
-  FARM_BIRDS,
+  FARM_BIRD_CATCH_SECONDS,
+  FARM_BIRD_PRICE,
   FARM_CROPS,
   FARM_MAX_EVENTS_PER_TICK,
   FARM_PEST_RESPAWN_SECONDS,
@@ -193,13 +194,13 @@ export function applyFarmAction(
       return ok(ctx.money - FARM_WORKER_HIRE_PRICE);
     }
     case "buy_bird": {
-      // Every bird is one species (level 1..4); the garden holds at most FARM_BIRD_MAX of them.
+      // Every bird has one look (level 1..FARM_BIRD_MAX_LEVEL), same price and speed; the garden holds at most FARM_BIRD_MAX of them.
       const bird = getFarmBird(action.level);
       if (!bird) return fail("Không có loại chim này");
       if (save.birds.length >= FARM_BIRD_MAX) return fail(`Đã đủ ${FARM_BIRD_MAX} chim`);
-      if (ctx.money < bird.price) return fail("Không đủ tiền");
-      save.birds.push({ level: bird.level, nextActAt: now + bird.catchSeconds * 1000 });
-      return ok(ctx.money - bird.price);
+      if (ctx.money < FARM_BIRD_PRICE) return fail("Không đủ tiền");
+      save.birds.push({ level: bird.level, nextActAt: now + FARM_BIRD_CATCH_SECONDS * 1000 });
+      return ok(ctx.money - FARM_BIRD_PRICE);
     }
     case "sell": {
       const crop = getFarmCrop(action.species);
@@ -401,7 +402,7 @@ function startFarmTrip(
  * after departure.
  */
 function runBird(save: FarmSave, bird: FarmBirdSave, at: number): void {
-  const interval = (getFarmBird(bird.level) ?? FARM_BIRDS[0]).catchSeconds * 1000;
+  const interval = FARM_BIRD_CATCH_SECONDS * 1000;
   const trip = bird.trip;
   if (!trip) {
     const taken = new Set<number>();

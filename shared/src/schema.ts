@@ -159,9 +159,9 @@ export class FarmWorker extends Schema {
   @type("number") returnAt: number = 0;
 }
 
-/** One bought bird (mirrors FarmBirdSave): species, next deadline and the trip in progress. */
+/** One bought bird (mirrors FarmBirdSave): look, next deadline and the trip in progress. */
 export class FarmBird extends Schema {
-  /** Species 1..4 (see FARM_BIRDS). */
+  /** Look 1 = fire, 2 = ice (see FARM_BIRDS). */
   @type("number") level: number = 0;
   /** Next event deadline (absolute unix ms): an idle check or the trip's next milestone. */
   @type("number") nextActAt: number = 0;
