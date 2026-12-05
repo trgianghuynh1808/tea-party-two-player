@@ -55,6 +55,18 @@ export class Player extends Schema {
   @type("string") bestCatch: string = "";
   /** Bumped every time a hooked fish escapes. */
   @type("number") escapeSeq: number = 0;
+  /** True while the mermaid duet ("bắt nhịp") replaces the reel bar (see DUET_* in shared/src/fishing.ts). */
+  @type("boolean") duetActive: boolean = false;
+  /** Seconds until the next beat centre (negative inside the late window); 0 in the easy test mode. */
+  @type("number") duetBeatIn: number = 0;
+  /** Beats already judged. */
+  @type("number") duetBeat: number = 0;
+  /** Beats hit so far. */
+  @type("number") duetHits: number = 0;
+  /** Bumped every time a beat is judged. */
+  @type("number") duetSeq: number = 0;
+  /** Result of the last judged beat: "hit" | "miss" | "". */
+  @type("string") duetLast: string = "";
 
   // Progression (see shared/src/progression.ts): mirrored from the player's saved progress;
   // level and the xp bar are derived client-side with levelFromExp.

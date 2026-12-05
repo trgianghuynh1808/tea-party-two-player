@@ -1852,6 +1852,77 @@ h1 {
   touch-action: none;
 }
 
+/* Mermaid duet ("bắt nhịp"): a shrinking glow ring converges on the fixed target ring. */
+.fishing-duet {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.fishing-duet[hidden] {
+  display: none;
+}
+
+.duet-stage {
+  position: relative;
+  width: 150px;
+  height: 150px;
+}
+
+.duet-ring,
+.duet-pulse {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.duet-ring {
+  width: 64px;
+  height: 64px;
+  transform: translate(-50%, -50%);
+  border: 4px solid #3d2c29;
+  background: rgba(253, 246, 236, 0.55);
+  transition: background 0.1s, border-color 0.1s;
+}
+
+.duet-ring.duet-hit {
+  border-color: #2e9e44;
+  background: rgba(46, 158, 68, 0.6);
+}
+
+.duet-ring.duet-miss {
+  border-color: #d9453a;
+  background: rgba(217, 69, 58, 0.6);
+}
+
+.duet-pulse {
+  width: 64px;
+  height: 64px;
+  transform: translate(-50%, -50%);
+  border: 4px solid #b388eb;
+  box-shadow: 0 0 12px rgba(179, 136, 235, 0.9);
+  opacity: 0;
+}
+
+.duet-score {
+  font-size: 13px;
+  font-weight: 800;
+  color: #3d2c29;
+  text-shadow: 0 1px 0 #f6efe6;
+}
+
+.duet-hint {
+  font-size: 12px;
+  font-weight: 700;
+  color: #6a4a8c;
+  text-shadow: 0 1px 0 #f6efe6;
+  text-align: center;
+}
+
 /* Session results (fishPhase "ended"). */
 .fish-card {
   position: absolute;

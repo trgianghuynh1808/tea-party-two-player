@@ -126,7 +126,13 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   drifts back and forth and jerks to a new spot every few seconds; rarer fish get a narrower, faster zone with
   more jerks, while a better rod widens it a little. Stay outside too long and the fish escapes. A landed fish
   is sold straight into your own wallet; fishing money is never split.
-- There are 15 fish in 5 rarities and 5 rods. A better rod makes rare fish bite more often and reels faster, and
+- **Nàng tiên cá** (VIP, sells for $2500) is a rare mermaid who swims into the pond for about 40 seconds every
+  50–100 seconds, then dives away. Her bite is never missed: a cast that touches her takes the hook. Instead of
+  the green zone, she starts a beat-matching duet: 6 beats, 1.1 s apart; the glow ring shrinks onto the target
+  ring, and you press Space (or the **🎵 NHỊP!** button) when it lines up. Four hits within the window land her;
+  three misses make her swim away. She is listed in the fish guide under **VIP**, and a toast announces when she
+  appears.
+- There are 15 random fish in 5 rarities (plus the VIP mermaid) and 5 rods. A better rod makes rare fish bite more often and reels faster, and
   its line has its own colour (brown, green, blue, purple, gold for levels 1–5); buy the next level with your own
   money in the pond HUD. The rod level is saved per username (like the wallet).
 - While at the pond, the sidebar swaps the orders panel for a read-only fish & rod guide: every species grouped by
@@ -295,8 +301,8 @@ WebSocket from the same origin. Then either:
 
 - `SHIFT_SECONDS=20 npm run dev` — shorter shifts for testing (server only).
 - `FISH_SECONDS=20 npm run dev` — shorter fishing sessions for testing (server only; default 600).
-- `FISH_TEST=1 npm run dev` — test fishing mode: every fish is a Cá rô that always bites (server only).
-- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp` message that teleports the player (server only; used by e2e).
+- `FISH_TEST=1 npm run dev` — test fishing mode: every fish is a Cá rô that always bites; the mermaid never appears on her own (summon her with `debug_spawn_mermaid`) (server only).
+- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode` and `debug_spawn_mermaid` messages (teleport, real reel judging, summon the mermaid under the hook; server only; used by e2e).
 - `VITE_SERVER_URL=http://host:2567` — point the client at another game server.
 - `npx playwright test` — e2e tests run on their own ports (server 2568, client 5174) and never reuse your dev server on 2567/5173.
 - Each build writes a `version.json` (a fresh `BUILD_ID`, or your `BUILD_ID` env). Open pages fetch it at load,
@@ -374,6 +380,7 @@ pieces and can delete them, unless a shop still owns one.
 - At the pond: Space casts the hook / pulls it back (the hook then rises, and can still hook a fish on the way up).
   To reel a biting fish, hold Space or press-and-hold the control bar with the green safe zone (mouse or touch) —
   the pointer runs right while held and drifts left when released; the **🤜 GIỮ để kéo** button does the same.
+  When the mermaid is on the line, press Space (or **🎵 NHỊP!**) on each beat instead.
   The action button only casts / retracts. You can also start a session from the yard with the **🎣 Câu cá** card
   in the shift picker.
 - In the garden: watch the plots and staff in the **🌱 Vườn** tab; buy plots, pots, upgrades, hire and sell in the

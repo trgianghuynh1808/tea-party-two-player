@@ -29,6 +29,7 @@ const TIER_LOOK: Record<FishTier, { color: number; width: number; height: number
   rare: { color: 0x9d6b94, width: 34, height: 14 },
   epic: { color: 0xf4a261, width: 40, height: 16 },
   mythic: { color: 0xe9c46a, width: 46, height: 19 },
+  vip: { color: 0xb388eb, width: 40, height: 52 },
 };
 
 /** Sprites whose art faces LEFT; every other species' art faces right. `update` combines this
@@ -44,6 +45,14 @@ const POND_DECOR = [
 ] as const;
 
 const fishTextureKey = (id: string) => `fish_${id}`;
+
+/** The mermaid's 4-frame swim strip (cut_mermaid.py: 4 equal 240x267 frames, head right). */
+const MERMAID_SPECIES = "nang_tien_ca";
+const MERMAID_SWIM_TEXTURE = "fish_nang_tien_ca_swim";
+const MERMAID_SWIM_ANIM = "mermaid-swim";
+const MERMAID_FRAME = { width: 240, height: 267 };
+/** Display height of the mermaid in the pond (px). */
+const MERMAID_HEIGHT = 64;
 const pondTextureKey = (name: string) => `pond_${name}`;
 
 /** The angler's rod sprite: one art for every level, the line colour differs per level. */
@@ -59,6 +68,10 @@ const ROD_SCALE = 0.4;
 /** Load every fish sprite, the pond's decoration art and the rod (call from the scene's preload). */
 export function preloadPondTextures(scene: Phaser.Scene) {
   for (const f of FISH) scene.load.image(fishTextureKey(f.id), `assets/fish/${f.id}.png`);
+  scene.load.spritesheet(MERMAID_SWIM_TEXTURE, `assets/fish/${MERMAID_SPECIES}_swim.png`, {
+    frameWidth: MERMAID_FRAME.width,
+    frameHeight: MERMAID_FRAME.height,
+  });
   for (const name of POND_DECOR) scene.load.image(pondTextureKey(name), `assets/pond/${name}.png`);
   scene.load.image(ROD_TEXTURE, "assets/rod.png");
 }
@@ -291,7 +304,24 @@ export class PondView {
     const container = this.scene.add.container(fish.x, fish.y);
     let bodyH = look.height;
     const texKey = fishTextureKey(fish.species);
-    if (def && this.scene.textures.exists(texKey)) {
+    if (def?.vip && this.scene.textures.exists(MERMAID_SWIM_TEXTURE)) {
+      // The VIP mermaid: soft pulsing glow behind a looping 4-frame swim sprite.
+      const glow = this.scene.add.ellipse(0, 0, MERMAID_HEIGHT * 1.1, MERMAID_HEIGHT * 1.1, 0xe9c9ff, 0.35);
+      const pulse = this.scene.tweens.add({ targets: glow, alpha: 0.12, scale: 1.18, duration: 900, yoyo: true, repeat: -1 });
+      container.once("destroy", () => pulse.remove());
+      if (!this.scene.anims.exists(MERMAID_SWIM_ANIM)) {
+        this.scene.anims.create({
+          key: MERMAID_SWIM_ANIM,
+          frames: this.scene.anims.generateFrameNumbers(MERMAID_SWIM_TEXTURE, { start: 0, end: 3 }),
+          frameRate: 6,
+          repeat: -1,
+        });
+      }
+      const body = this.scene.add.sprite(0, 0, MERMAID_SWIM_TEXTURE).setScale(MERMAID_HEIGHT / MERMAID_FRAME.height);
+      body.play(MERMAID_SWIM_ANIM);
+      bodyH = MERMAID_HEIGHT;
+      container.add([glow, body]);
+    } else if (def && this.scene.textures.exists(texKey)) {
       // cut_fish.py already levels the sprite (body horizontal, head right); scale to tier width, aspect kept.
       const body = this.scene.add.image(0, 0, texKey);
       body.setScale(look.width / body.width);
@@ -310,15 +340,16 @@ export class PondView {
 
     // Every fish wears its (small) name so both players see what is in the pond; rare and
     // better also show their tier.
+    const vip = def?.vip === true;
     const rare = tier === "rare" || tier === "epic" || tier === "mythic";
     const name = def?.name ?? fish.species;
     const label = this.scene.add
-      .text(0, 0, rare ? `${name} · ${TIER_LABELS[tier]}` : name, {
+      .text(0, 0, vip ? `🧜‍♀️ ${name} · ${TIER_LABELS[tier]}` : rare ? `${name} · ${TIER_LABELS[tier]}` : name, {
         fontFamily: "sans-serif",
-        fontSize: "9px",
+        fontSize: vip ? "11px" : "9px",
         fontStyle: "bold",
-        color: "#3d2c29",
-        backgroundColor: "#fdf6eccc",
+        color: vip ? "#7a4b00" : "#3d2c29",
+        backgroundColor: vip ? "#ffd84dee" : "#fdf6eccc",
         padding: { x: 3, y: 1 },
       })
       .setOrigin(0.5)

@@ -51,6 +51,12 @@ type PlayerSnap = {
   fishCaught: number;
   fishEarned: number;
   lastCatch: string;
+  escapeSeq: number;
+  catchSeq: number;
+  duetActive: boolean;
+  duetBeat: number;
+  duetHits: number;
+  duetLast: string;
 };
 type FishSnap = { id: string; species: string; x: number; y: number; dir: number };
 type Snap = { fishPhase: string; fishTimeLeft: number; fishSize: number; fish: FishSnap[]; me: PlayerSnap };
@@ -97,6 +103,12 @@ const snap = (page: Page): Promise<Snap> =>
         fishCaught: me.fishCaught,
         fishEarned: me.fishEarned,
         lastCatch: me.lastCatch,
+        escapeSeq: me.escapeSeq,
+        catchSeq: me.catchSeq,
+        duetActive: me.duetActive,
+        duetBeat: me.duetBeat,
+        duetHits: me.duetHits,
+        duetLast: me.duetLast,
       },
     };
   });
@@ -1203,4 +1215,105 @@ test("T81 T2: a blank session counts a turn but no EXP; the next session pays th
     harvests: 0,
     earnedMoney: 8,
   });
+});
+
+// ------------------------------------------------- T112: Nàng tiên cá (VIP mermaid, beat-matching duet)
+
+const MERMAID_ID = "nang_tien_ca";
+
+test("T112 T1: beat-matching the mermaid lands her and her price goes into the wallet", async ({ page }) => {
+  test.setTimeout(90_000);
+  await joinAsHost(page, uniqueUser());
+  await enterPond(page);
+  await send(page, "start_fishing");
+  await expect.poll(async () => (await snap(page)).fishPhase).toBe("fishing");
+  await expect.poll(async () => (await snap(page)).fishSize).toBe(FISH_COUNT);
+
+  // 1. Summon the mermaid under the hook line: she is in the pond on top of the random fish.
+  await send(page, "debug_spawn_mermaid");
+  await expect.poll(async () => (await snap(page)).fishSize).toBe(FISH_COUNT + 1);
+  expect((await snap(page)).fish.some((f) => f.species === MERMAID_ID)).toBe(true);
+
+  // 2. Cast straight down: she takes the hook and the duet starts (the reel bar is replaced).
+  await send(page, "cast");
+  await expect.poll(async () => (await snap(page)).me.hookState, { timeout: 10_000 }).toBe("reel");
+  await expect.poll(async () => (await snap(page)).me.duetActive).toBe(true);
+  await expect(page.locator("#fishing-duet")).toBeVisible();
+
+  // 3. Four presses: FISH_TEST is the easy duet, every press is a hit on the next beat.
+  for (let i = 1; i <= 4; i++) {
+    await send(page, "reel", { holding: true });
+    await send(page, "reel", { holding: false });
+    await expect.poll(async () => (await snap(page)).me.duetBeat, { timeout: 10_000 }).toBeGreaterThanOrEqual(i);
+  }
+
+  // 4. Four hits: she is landed, sold into the catcher's wallet and gone from the pond.
+  await expect.poll(async () => (await snap(page)).me.fishCaught, { timeout: 10_000 }).toBe(1);
+  const after = await snap(page);
+  expect(after.me.duetHits).toBe(4);
+  expect(after.me.money).toBe(getFish(MERMAID_ID)!.price);
+  expect(after.me.lastCatch).toBe(MERMAID_ID);
+  expect(after.me.hookState).toBe("");
+  expect(after.fishSize).toBe(FISH_COUNT);
+  expect(after.fish.some((f) => f.species === MERMAID_ID)).toBe(false);
+  await expect(page.locator("#fishing-toast")).toContainText("Nàng tiên cá");
+});
+
+test("T112 T2: letting her go without a beat press ends the duet with no catch and no money", async ({ page }) => {
+  test.setTimeout(90_000);
+  await joinAsHost(page, uniqueUser());
+  await enterPond(page);
+  await send(page, "start_fishing");
+  await expect.poll(async () => (await snap(page)).fishPhase).toBe("fishing");
+  await expect.poll(async () => (await snap(page)).fishSize).toBe(FISH_COUNT);
+  // Real judging for this session: beats are timed, so silence counts as misses.
+  await send(page, "debug_reel_mode", { real: true });
+
+  await send(page, "debug_spawn_mermaid");
+  await expect.poll(async () => (await snap(page)).fishSize).toBe(FISH_COUNT + 1);
+  const escapeBefore = (await snap(page)).me.escapeSeq;
+
+  // 1. She bites and the duet is running.
+  await send(page, "cast");
+  await expect.poll(async () => (await snap(page)).me.hookState, { timeout: 10_000 }).toBe("reel");
+  expect((await snap(page)).me.duetActive).toBe(true);
+
+  // 2. No presses: the beats are missed until she gets away.
+  await expect.poll(async () => (await snap(page)).me.hookState, { timeout: 10_000 }).toBe("");
+  const after = await snap(page);
+  expect(after.me.escapeSeq).toBe(escapeBefore + 1);
+  expect(after.me.fishCaught).toBe(0);
+  expect(after.me.money).toBe(0);
+  expect(after.fish.some((f) => f.species === MERMAID_ID)).toBe(false);
+  expect(after.me.duetActive).toBe(false);
+});
+
+test("T112 T3: the mermaid has both sprites and a VIP guide row, and is not in the random pond", async ({ page }) => {
+  await joinAsHost(page, uniqueUser());
+  await enterPond(page);
+  await send(page, "start_fishing");
+  await expect.poll(async () => (await snap(page)).fishPhase, { timeout: 10_000 }).toBe("fishing");
+
+  // 1. Both PNGs load (static icon and the 4-frame swim strip).
+  for (const file of [`${MERMAID_ID}.png`, `${MERMAID_ID}_swim.png`]) {
+    const res = await page.request.get(new URL(`assets/fish/${file}`, page.url()).href);
+    expect(res.status(), `${file} status`).toBe(200);
+    expect(res.headers()["content-type"], `${file} content-type`).toContain("image/png");
+  }
+
+  // 2. She does not appear on her own: the pond has only the random fish.
+  const state = await snap(page);
+  expect(state.fishSize).toBe(FISH_COUNT);
+  expect(state.fish.filter((f) => f.species === MERMAID_ID)).toEqual([]);
+
+  // 3. The sổ cá has her row with its icon, under the VIP tier heading.
+  const row = page.locator(`#fish-guide .fish-guide-row[data-fish="${MERMAID_ID}"]`);
+  await expect(row).toHaveCount(1);
+  await expect(row.locator("img.fish-guide-icon")).toHaveCount(1);
+  const tierTitle = await row.evaluate((node) => {
+    let n: Element | null = node.previousElementSibling;
+    while (n && !n.classList.contains("fish-guide-tier")) n = n.previousElementSibling;
+    return n?.textContent ?? "";
+  });
+  expect(tierTitle).toContain("VIP");
 });

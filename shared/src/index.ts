@@ -100,6 +100,8 @@ export const Messages = {
   DebugWarp: "debug_warp",
   /** Test-only (DEBUG_WARP=1): switch the sender's reel to the real moving safe zone: DebugReelModeMessage. */
   DebugReelMode: "debug_reel_mode",
+  /** Test-only (DEBUG_WARP=1): spawn the mermaid VIP fish above the sender (no payload). */
+  DebugSpawnMermaid: "debug_spawn_mermaid",
 } as const;
 
 export interface StartShiftMessage {

@@ -2,10 +2,10 @@
 // client (labels, colors). Balancing numbers live here so both sides agree (see the task file).
 
 /** Rarity rank of a fish, common → mythic. Order matches the rods' bite tables. */
-export type FishTier = "common" | "uncommon" | "rare" | "epic" | "mythic";
+export type FishTier = "common" | "uncommon" | "rare" | "epic" | "mythic" | "vip";
 
 /** Tier order used by rod bite tables and drawings. */
-export const FISH_TIERS: readonly FishTier[] = ["common", "uncommon", "rare", "epic", "mythic"];
+export const FISH_TIERS: readonly FishTier[] = ["common", "uncommon", "rare", "epic", "mythic", "vip"];
 
 /** Vietnamese tier names (player-facing UI). */
 export const TIER_LABELS: Record<FishTier, string> = {
@@ -14,6 +14,7 @@ export const TIER_LABELS: Record<FishTier, string> = {
   rare: "Hiếm",
   epic: "Sử thi",
   mythic: "Huyền thoại",
+  vip: "VIP",
 };
 
 export interface FishDef {
@@ -28,6 +29,8 @@ export interface FishDef {
   speed: number;
   /** Relative chance of being picked when a new fish spawns. */
   weight: number;
+  /** VIP fish never spawn from the random pool; the server schedules them (see MERMAID_*). */
+  vip?: true;
 }
 
 /** Every species, common → mythic. Ids are saved / synced; keep existing ones when editing. */
@@ -47,6 +50,7 @@ export const FISH: readonly FishDef[] = [
   { id: "ca_mat_trang", name: "Cá mặt trăng", tier: "epic", price: 450, hold: 8, speed: 104, weight: 2 },
   { id: "ca_rong", name: "Cá rồng", tier: "mythic", price: 900, hold: 9, speed: 110, weight: 1 },
   { id: "ca_map", name: "Cá mập", tier: "mythic", price: 1200, hold: 10, speed: 118, weight: 1 },
+  { id: "nang_tien_ca", name: "Nàng tiên cá", tier: "vip", price: 2500, hold: 10, speed: 70, weight: 0, vip: true },
 ];
 
 export const getFish = (id: string): FishDef | undefined => FISH.find((f) => f.id === id);
@@ -104,7 +108,7 @@ export const rodLineColor = (level: number) => getRod(level)?.lineColor ?? RODS[
 export function biteChance(rodLevel: number, tier: FishTier): number {
   const rod = getRod(rodLevel);
   const index = FISH_TIERS.indexOf(tier);
-  return rod && index >= 0 ? rod.bite[index] : 0;
+  return rod && index >= 0 ? (rod.bite[index] ?? 0) : 0;
 }
 
 /** Reel progress gained per second while holding, with `rodLevel` against `fish`. */
@@ -143,6 +147,8 @@ export const REEL_DIFFICULTY: Record<FishTier, ReelDifficulty> = {
   rare: { zoneWidth: 0.42, zoneSpeed: 0.18, jerkEvery: 6 },
   epic: { zoneWidth: 0.36, zoneSpeed: 0.22, jerkEvery: 5 },
   mythic: { zoneWidth: 0.3, zoneSpeed: 0.26, jerkEvery: 4 },
+  // The mermaid uses the duet minigame instead; these values are only a fallback.
+  vip: { zoneWidth: 0.3, zoneSpeed: 0.26, jerkEvery: 4 },
 };
 
 /** Difficulty for `tier` with `rodLevel`; higher rods widen the zone a little (5% per level above 1). */
@@ -156,13 +162,37 @@ export const REEL_POS_RISE = 0.6;
 /** Reel pointer fall per second while released. */
 export const REEL_POS_FALL = 0.6;
 
-/** Pick a species for a new fish, weighted (common 40/30/30, uncommon 12/8/8/8, rare 4/3/3, epic 2/2/2, mythic 1/1). */
+// Mermaid VIP fish: appears now and then, stays a while, caught with the "bắt nhịp" duet
+// minigame (simulated server-side, see updateHookDuet) instead of the reel bar.
+
+/** Seconds between mermaid appearances: random in [MIN, MAX]. */
+export const MERMAID_APPEAR_MIN = 50;
+export const MERMAID_APPEAR_MAX = 100;
+/** Seconds the mermaid stays in the pond before diving away. */
+export const MERMAID_STAY = 40;
+/** Beats in one duet. */
+export const DUET_BEATS = 6;
+/** Seconds from the bite to the first beat centre. */
+export const DUET_FIRST_BEAT = 1.5;
+/** Seconds between beat centres. */
+export const DUET_BEAT_GAP = 1.1;
+/** A press within ± this many seconds of a beat centre is a hit. */
+export const DUET_WINDOW = 0.3;
+/** Hits needed to land the mermaid. */
+export const DUET_HITS_NEEDED = 4;
+/** Missed beats after which the mermaid leaves. */
+export const DUET_MAX_MISSES = 3;
+/** Client: the shrinking ring starts this many seconds before a beat. */
+export const DUET_LEAD = 1.0;
+
+/** Pick a species for a new fish, weighted (common 40/30/30, uncommon 12/8/8/8, rare 4/3/3, epic 2/2/2, mythic 1/1; VIP fish have weight 0 and are never picked). */
 export function pickFishSpecies(rng: () => number = Math.random): FishDef {
-  const total = FISH.reduce((sum, f) => sum + f.weight, 0);
+  const pool = FISH.filter((f) => !f.vip);
+  const total = pool.reduce((sum, f) => sum + f.weight, 0);
   let roll = rng() * total;
-  for (const f of FISH) {
+  for (const f of pool) {
     roll -= f.weight;
     if (roll <= 0) return f;
   }
-  return FISH[0];
+  return pool[0];
 }

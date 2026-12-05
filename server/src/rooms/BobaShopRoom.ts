@@ -49,6 +49,15 @@ import {
   pickCustomerKind,
   pickFishSpecies,
   reelDifficulty,
+  DUET_BEATS,
+  DUET_BEAT_GAP,
+  DUET_FIRST_BEAT,
+  DUET_HITS_NEEDED,
+  DUET_MAX_MISSES,
+  DUET_WINDOW,
+  MERMAID_APPEAR_MAX,
+  MERMAID_APPEAR_MIN,
+  MERMAID_STAY,
   seatTableMap,
   tablesWaiting,
   SEAT_COOLDOWN_SECONDS,
@@ -188,6 +197,18 @@ interface MoveBudget {
 }
 
 /** A fish as simulated (its synced body lives in the schema; this is the authoritative position). */
+/** One mermaid duet in progress (room-internal; the synced bits are Player.duet*). */
+interface DuetSim {
+  /** Seconds since the bite. */
+  clock: number;
+  /** Beats judged so far (hits + misses). */
+  judged: number;
+  hits: number;
+  misses: number;
+  /** Press edges received since the last tick (so a quick press-release inside one tick is kept). */
+  taps: number;
+}
+
 interface FishSim {
   x: number;
   y: number;
@@ -276,6 +297,12 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private reelZone = new Map<string, { dir: 1 | -1; jerkTimer: number }>();
   /** Test-only (debug_reel_mode, DEBUG_WARP=1): sessions whose reel uses the real safe zone. */
   private reelReal = new Set<string>();
+  /** sessionId -> the mermaid duet on that player's hook. */
+  private duets = new Map<string, DuetSim>();
+  /** Seconds until the mermaid next appears (counts down while she is not in the pond). */
+  private mermaidTimer = 0;
+  /** Seconds the mermaid still stays in the pond (paused while she is on a hook). */
+  private mermaidLeft = 0;
   /** Usernames that took part in the current fishing session (started it or cast a valid line). */
   private fishingParticipants = new Set<string>();
 
@@ -354,6 +381,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
           },
           debug_reel_mode: (client: Client, payload: DebugReelModeMessage) => {
             this.handleDebugReelMode(client, payload);
+          },
+          debug_spawn_mermaid: (client: Client) => {
+            this.handleDebugSpawnMermaid(client);
           },
         }
       : {}),
@@ -1165,7 +1195,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       if (!fish || fish.hooked) continue;
       const def = getFish(sim.species);
       if (!def) continue;
-      sim.x += sim.dir * def.speed * dt;
+      // In FISH_TEST the mermaid holds still so tests can hit her with a fixed cast.
+      sim.x += sim.dir * (FISH_TEST && def.vip ? 0 : def.speed) * dt;
       if (sim.x <= WATER.left) {
         sim.x = WATER.left;
         sim.dir = 1;
@@ -1178,6 +1209,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
         fish.dir = sim.dir;
       }
     }
+
+    this.updateMermaid(dt);
 
     this.state.players.forEach((player, sessionId) => {
       if (player.hookState === "drop") this.updateHookDrop(sessionId, player, dt);
@@ -1207,6 +1240,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.state.fish.clear();
     this.fishSim.clear();
     this.fishSyncTimer = 0;
+    this.mermaidLeft = 0;
+    this.scheduleMermaid();
     console.log(`[BobaShopRoom] ${this.roomId} fishing session ended`);
   }
 
@@ -1229,8 +1264,61 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   private removeFish(id: string) {
+    const species = this.fishSim.get(id)?.species;
     this.fishSim.delete(id);
     this.state.fish.delete(id);
+    // The mermaid dived away (caught, escaped or timed out): book her next appearance.
+    if (species && getFish(species)?.vip) {
+      this.mermaidLeft = 0;
+      this.scheduleMermaid();
+    }
+  }
+
+  /** Id of the mermaid swimming in the pond, if she is there. */
+  private mermaidId(): string | undefined {
+    for (const [id, sim] of this.fishSim) if (getFish(sim.species)?.vip) return id;
+    return undefined;
+  }
+
+  /** Book the mermaid's next appearance (MERMAID_APPEAR_MIN..MAX s); FISH_TEST never schedules her. */
+  private scheduleMermaid() {
+    this.mermaidTimer = FISH_TEST
+      ? 0
+      : MERMAID_APPEAR_MIN + Math.random() * (MERMAID_APPEAR_MAX - MERMAID_APPEAR_MIN);
+  }
+
+  /** Put the mermaid in the pond at (x, y) (random spot when omitted). */
+  private spawnMermaid(x?: number, y?: number) {
+    const def = getFish("nang_tien_ca");
+    if (!def || this.mermaidId()) return;
+    const id = `fish_${++this.fishSeq}`;
+    const fx = x ?? WATER.left + Math.random() * (WATER.right - WATER.left);
+    const fy = y ?? WATER.top + 40 + Math.random() * (WATER.bottom - WATER.top - 80);
+    const dir: 1 | -1 = Math.random() < 0.5 ? -1 : 1;
+    this.fishSim.set(id, { x: fx, y: fy, dir, species: def.id });
+    const fish = new Fish();
+    fish.id = id;
+    fish.species = def.id;
+    fish.x = fx;
+    fish.y = fy;
+    fish.dir = dir;
+    this.state.fish.set(id, fish);
+    this.mermaidLeft = MERMAID_STAY;
+    this.mermaidTimer = 0;
+  }
+
+  /** Appearance timer while she is away, stay timer while she is here (paused on a hook). */
+  private updateMermaid(dt: number) {
+    const id = this.mermaidId();
+    if (!id) {
+      if (this.mermaidTimer <= 0) return; // not scheduled (FISH_TEST)
+      this.mermaidTimer -= dt;
+      if (this.mermaidTimer <= 0) this.spawnMermaid();
+      return;
+    }
+    if (this.state.fish.get(id)?.hooked) return;
+    this.mermaidLeft -= dt;
+    if (this.mermaidLeft <= 0) this.removeFish(id);
   }
 
   /** A dropped hook sinks; the first fish it touches may take it (one roll per drop each), the floor sends it back up. */
@@ -1265,8 +1353,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       const def = getFish(fish.species);
       if (!def) continue;
       rolled.add(id);
-      // Rare fish shake hooks off: the rod's bite table decides (tests force the bite).
-      if (!FISH_TEST && Math.random() >= biteChance(player.rodLevel, def.tier)) continue;
+      // Rare fish shake hooks off: the rod's bite table decides (tests force the bite). The mermaid
+      // always bites; the rod only matters for the ordinary fish.
+      if (!FISH_TEST && !def.vip && Math.random() >= biteChance(player.rodLevel, def.tier)) continue;
       // On the line: the fish freezes at the hook and reeling starts part-way through.
       sim.x = player.hookX;
       sim.y = player.hookY;
@@ -1277,7 +1366,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       this.hookTimer.set(sessionId, 0);
       player.hookState = "reel";
       player.reelProgress = REEL_START;
-      this.startReelZone(sessionId, player, def);
+      if (def.vip) this.startDuet(sessionId, player);
+      else this.startReelZone(sessionId, player, def);
       return true;
     }
     return false;
@@ -1313,6 +1403,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const fish = fishId ? this.state.fish.get(fishId) : undefined;
     const def = fish ? getFish(fish.species) : undefined;
     if (!fish || !def) return this.loseHook(sessionId, player);
+    if (def.vip) return this.updateHookDuet(sessionId, player, fish, def, timer, dt);
 
     const rod = getRod(player.rodLevel);
     const holding = this.reelHolding.get(sessionId) === true;
@@ -1353,6 +1444,58 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     }
   }
 
+  /** The mermaid took the hook: the reel bar is replaced by the beat-matching duet. */
+  private startDuet(sessionId: string, player: Player) {
+    this.duets.set(sessionId, { clock: 0, judged: 0, hits: 0, misses: 0, taps: 0 });
+    player.duetActive = true;
+    player.duetBeat = 0;
+    player.duetHits = 0;
+    player.duetLast = "";
+    player.duetBeatIn = this.reelReal.has(sessionId) || !FISH_TEST ? DUET_FIRST_BEAT : 0;
+  }
+
+  /**
+   * Judge the duet. Real mode (not FISH_TEST, or debug_reel_mode): a press within ±DUET_WINDOW of
+   * the next beat centre is a hit, earlier presses are ignored, a beat nobody pressed in time is a
+   * miss. Easy mode (FISH_TEST): every press is a hit, nothing misses, only REEL_TIMEOUT ends it.
+   */
+  private updateHookDuet(sessionId: string, player: Player, fish: Fish, def: FishDef, timer: number, dt: number) {
+    const duet = this.duets.get(sessionId);
+    if (!duet) return this.loseHook(sessionId, player);
+    const easy = FISH_TEST && !this.reelReal.has(sessionId);
+    duet.clock += dt;
+
+    const judge = (result: "hit" | "miss") => {
+      duet.judged++;
+      if (result === "hit") duet.hits++;
+      else duet.misses++;
+      player.duetBeat = duet.judged;
+      player.duetHits = duet.hits;
+      player.duetLast = result;
+      player.duetSeq++;
+    };
+    const centre = (i: number) => DUET_FIRST_BEAT + i * DUET_BEAT_GAP;
+
+    // Presses first (they happened before this tick's end), then beats whose window ran out.
+    for (; duet.taps > 0; duet.taps--) {
+      if (duet.judged >= DUET_BEATS) break;
+      if (easy) judge("hit");
+      else if (Math.abs(duet.clock - centre(duet.judged)) <= DUET_WINDOW) judge("hit");
+      if (duet.hits >= DUET_HITS_NEEDED) break;
+    }
+    duet.taps = 0;
+    if (!easy) {
+      while (duet.judged < DUET_BEATS && duet.hits < DUET_HITS_NEEDED && duet.clock > centre(duet.judged) + DUET_WINDOW) {
+        judge("miss");
+        if (duet.misses >= DUET_MAX_MISSES) break;
+      }
+    }
+
+    if (duet.hits >= DUET_HITS_NEEDED) return this.landFish(sessionId, player, fish, def);
+    if (duet.misses >= DUET_MAX_MISSES || timer >= REEL_TIMEOUT) return this.loseHook(sessionId, player);
+    player.duetBeatIn = easy || duet.judged >= DUET_BEATS ? 0 : centre(duet.judged) - duet.clock;
+  }
+
   /** Landed: the fish sells straight into the catcher's own wallet (never split), and a new one spawns. */
   private landFish(sessionId: string, player: Player, fish: Fish, def: FishDef) {
     const key = this.sessionNames.get(sessionId);
@@ -1367,15 +1510,20 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.catchSeq++;
     // Track the priciest species of the session for the end-of-session summary.
     if (!player.bestCatch || def.price > (getFish(player.bestCatch)?.price ?? 0)) player.bestCatch = def.id;
-    this.removeFish(fish.id);
-    this.spawnFish();
+    // Clear the hook first (it unhooks the fish), then replace the fish; the mermaid just dives away.
     this.clearHook(sessionId, player);
+    this.removeFish(fish.id);
+    if (!def.vip) this.spawnFish();
   }
 
   /** The fish got away (progress hit zero, or nobody landed it within REEL_TIMEOUT). */
   private loseHook(sessionId: string, player: Player) {
     player.escapeSeq++;
+    const fishId = this.hookedFish.get(sessionId);
+    const vip = fishId ? this.fishSim.get(fishId)?.species : undefined;
     this.clearHook(sessionId, player);
+    // A mermaid who got away does not stay to be hooked again: she dives and reappears later.
+    if (fishId && vip && getFish(vip)?.vip) this.removeFish(fishId);
   }
 
   /** Take the hook back: releases any fish on it and clears the player's fishing bookkeeping. */
@@ -1390,7 +1538,13 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.reelHolding.delete(sessionId);
     this.biteRolled.delete(sessionId);
     this.reelZone.delete(sessionId);
-    if (player) player.hookState = "";
+    this.duets.delete(sessionId);
+    if (player) {
+      player.hookState = "";
+      // The score fields stay for the toast/tests until the next duet; only the mode flag drops.
+      player.duetActive = false;
+      player.duetBeatIn = 0;
+    }
   }
 
   /** Start a fishing session: warps the sender to the pond, never during a shift, never twice in a row. */
@@ -1428,6 +1582,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const seconds = fishDuration();
     this.state.fishTimeLeft = seconds;
     for (let i = 0; i < FISH_COUNT; i++) this.spawnFish();
+    this.mermaidLeft = 0;
+    this.scheduleMermaid();
     this.state.fishPhase = "fishing";
     console.log(`[BobaShopRoom] ${this.roomId} fishing session started (${seconds}s)`);
   }
@@ -1447,7 +1603,12 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   /** Hold / release the reel (only matters while a fish is on the line). */
   private handleReel(client: Client, payload: ReelMessage) {
     if (!this.state.players.has(client.sessionId)) return;
-    this.reelHolding.set(client.sessionId, payload?.holding === true);
+    const holding = payload?.holding === true;
+    // A press edge during a mermaid duet is a beat press; count it so a press and release inside
+    // one tick are not lost.
+    const duet = this.duets.get(client.sessionId);
+    if (duet && holding && this.reelHolding.get(client.sessionId) !== true) duet.taps++;
+    this.reelHolding.set(client.sessionId, holding);
   }
 
   /** Pull the hook back up: it rises instead of vanishing, so fish may still take it on the way. */
@@ -1523,6 +1684,16 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (!this.state.players.has(client.sessionId)) return;
     if (payload?.real === true) this.reelReal.add(client.sessionId);
     else this.reelReal.delete(client.sessionId);
+  }
+
+  /**
+   * Test-only (DEBUG_WARP=1): put the mermaid right under the sender's hook line (x = player.x,
+   * just below the surface) so an immediate cast touches her. Ignored when she is already there.
+   */
+  private handleDebugSpawnMermaid(client: Client) {
+    const player = this.state.players.get(client.sessionId);
+    if (!player || this.state.fishPhase !== "fishing") return;
+    this.spawnMermaid(player.x, WATER.top + 10);
   }
 
   // ---------------------------------------------------------------- Movement
