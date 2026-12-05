@@ -568,6 +568,8 @@ export function bedExitPoint(bed: BedSpot, tiles?: TileGetter): Vec2 {
 export interface SeatSpot extends PlacedDecoration {
   /** Where the sitter's position is kept while sitting: the seat surface, near the footprint's bottom. */
   sit: Vec2;
+  /** One sitting point per person (slot 0 = `sit`); a plain chair has one, a bath tub two. */
+  slots: Vec2[];
   /** Drawing depth of the seat's artwork (the sitter is drawn just above it). */
   depth: number;
 }
@@ -582,10 +584,18 @@ export interface RotationGetter {
 
 const isSeat = (kind: string) => getDecorationDef(kind)?.role === "seat";
 
+/** Sitting points of a seat: `sit` plus its `seatSlots` offsets (just `sit` when it has none). */
+function seatSlotPoints(kind: string, sit: Vec2): Vec2[] {
+  const offsets = getDecorationDef(kind)?.seatSlots;
+  if (!offsets || offsets.length === 0) return [sit];
+  return offsets.map((o) => ({ x: sit.x + o.dx, y: sit.y + o.dy }));
+}
+
 function shopSeatSpot(d: PlacedDecoration): SeatSpot {
   const box = footprintBox(d);
   const bottom = box?.bottom ?? d.y;
-  return { id: d.id, kind: d.kind, x: d.x, y: d.y, rotation: d.rotation, sit: { x: d.x, y: bottom - 10 }, depth: d.y };
+  const sit = { x: d.x, y: bottom - 10 };
+  return { id: d.id, kind: d.kind, x: d.x, y: d.y, rotation: d.rotation, sit, slots: seatSlotPoints(d.kind, sit), depth: d.y };
 }
 
 /** The yard prop on structure tile `key`, if it's a seat. */
@@ -598,13 +608,15 @@ function yardSeatSpot(key: string, buildKind: string | undefined, rotation?: num
   const at = propAnchor(cell.cx, cell.cy);
   const bottom = at.y + PROP_ART_DROP;
   const { height } = footprintOf(def, rotation ?? 0);
+  const sit = { x: at.x, y: bottom - 10 };
   return {
     id: `${YARD_SEAT_PREFIX}${cell.cx},${cell.cy}`,
     kind: def.kind,
     x: at.x,
     y: bottom - height / 2,
     rotation: rotation ?? 0,
-    sit: { x: at.x, y: bottom - 10 },
+    sit,
+    slots: seatSlotPoints(def.kind, sit),
     depth: at.y,
   };
 }

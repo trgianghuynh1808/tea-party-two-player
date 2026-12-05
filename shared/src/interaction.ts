@@ -251,11 +251,14 @@ export function planLieDown(ctx: { held: string; occupied: boolean }): InteractP
 /** Label of the action key while lying in bed (Space or walking gets up). */
 export const GET_UP_LABEL = "Dậy";
 
-/** Sitting down on a chair. `occupied` = someone else is already sitting on it. */
-export function planSit(ctx: { held: string; occupied: boolean }): InteractPlanSimple {
-  if (ctx.occupied) return fail("Ghế có người ngồi rồi");
-  if (ctx.held !== EMPTY_HAND) return fail("Đặt ly xuống trước rồi hẵng ngồi");
-  return { ok: true, label: "Ngồi" };
+/**
+ * Sitting down on a chair. `occupied` = every place on it is taken; `soak` = it is a bath tub
+ * (a seat with several places), which changes the wording.
+ */
+export function planSit(ctx: { held: string; occupied: boolean; soak?: boolean }): InteractPlanSimple {
+  if (ctx.occupied) return fail(ctx.soak ? "Bồn tắm đủ người rồi" : "Ghế có người ngồi rồi");
+  if (ctx.held !== EMPTY_HAND) return fail(ctx.soak ? "Đặt ly xuống trước rồi hẵng ngâm bồn" : "Đặt ly xuống trước rồi hẵng ngồi");
+  return { ok: true, label: ctx.soak ? "Ngâm bồn" : "Ngồi" };
 }
 
 /** Label of the action key while sitting on a chair (Space or walking stands up). */

@@ -48,6 +48,13 @@ export interface DecorationDef {
   role?: "seat" | "table" | "bed";
   /** Seat only players use: customers never pick it (seatTableMap skips it). */
   playerOnly?: boolean;
+  /**
+   * Seats that hold several people (bath tub): one sitting point per person, as an offset from the
+   * usual `sit` point. Slot 0 is the first free place. No `seatSlots` = a single place at `sit`.
+   */
+  seatSlots?: { dx: number; dy: number }[];
+  /** Seats: share of the sitter's body drawn from the top (default 0.7); the tub shows only head and shoulders. */
+  sitVisibleShare?: number;
   /** Beds: where the sleeper's head goes, as a fraction of the artwork (0..1 from its top-left, as drawn). */
   pillow?: { x: number; y: number };
   /** Beds with per-facing artwork: the pillow point of each view instead of the single `pillow`. */
@@ -85,6 +92,9 @@ export function footprintOf(def: DecorationDef, rotation = 0): { width: number; 
     ? { width: def.height, height: def.width }
     : { width: def.width, height: def.height };
 }
+
+/** Two soaking places side by side in a bath tub (94 wide): 44 px apart. */
+const TUB_SLOTS: { dx: number; dy: number }[] = [{ dx: -22, dy: 0 }, { dx: 22, dy: 0 }];
 
 const decor = (
   kind: string,
@@ -376,8 +386,8 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     wallArt("bath_towel_hook", "Khăn treo móc", 35, "bathroom/towel_hook", 38, 34, 0xb7543f),
     wallArt("bath_towel_shelf_wood", "Kệ khăn & chai", 65, "bathroom/towel_shelf_wood", 64, 50, 0xcb6e28),
     wallArt("bath_water_heater", "Bình nước nóng", 110, "bathroom/water_heater", 38, 68, 0xe5e2dd),
-    decor("bath_tub_empty", "Bồn tắm", 120, "bathroom/tub_empty", 94, 30, 48, 0xf2f2f2),
-    decor("bath_tub_water", "Bồn tắm đầy nước", 130, "bathroom/tub_water", 94, 30, 48, 0x4a90e2),
+    { ...decor("bath_tub_empty", "Bồn tắm", 120, "bathroom/tub_empty", 94, 30, 48, 0xf2f2f2), role: "seat", playerOnly: true, seatSlots: TUB_SLOTS, sitVisibleShare: 0.45 },
+    { ...decor("bath_tub_water", "Bồn tắm đầy nước", 130, "bathroom/tub_water", 94, 30, 48, 0x4a90e2), role: "seat", playerOnly: true, seatSlots: TUB_SLOTS, sitVisibleShare: 0.45 },
     decor("bath_sink_empty", "Bồn rửa mặt", 70, "bathroom/sink_empty", 44, 16, 32, 0xf2f2f2),
     decor("bath_sink_water", "Bồn rửa có nước", 80, "bathroom/sink_water", 44, 16, 32, 0x4a90e2),
     decor("bath_toilet_top", "Bồn cầu (nhìn từ trên)", 75, "bathroom/toilet_top", 28, 24, 66, 0xf2f2f2),

@@ -153,6 +153,10 @@ interface PlayerView {
   bedId: string;
   /** Seat (decoration id) this player is drawn sitting on; "" = standing. */
   seatId: string;
+  /** Which place of the seat (SeatSpot.slots index) this player is drawn at. */
+  seatSlot: number;
+  /** Share of the body currently shown while sitting (see SITTER_VISIBLE_SHARE / sitVisibleShare). */
+  sitShare: number;
   heldCup: CupView;
   heldLabel: Phaser.GameObjects.Text;
   nameLabel: Phaser.GameObjects.Text;
@@ -1073,6 +1077,8 @@ export class ShopScene extends Phaser.Scene {
       zzz,
       bedId: "",
       seatId: "",
+      seatSlot: 0,
+      sitShare: SITTER_VISIBLE_SHARE,
       heldCup,
       heldLabel,
       nameLabel: name,
@@ -1092,7 +1098,7 @@ export class ShopScene extends Phaser.Scene {
     this.applyHeldItem(view, state.heldItem);
     this.applyName(view, state);
     this.applyBed(view, state.bedId, state.heldItem);
-    this.applySeat(view, state.seatId);
+    this.applySeat(view, state.seatId, state.seatSlot);
     return view;
   }
 
@@ -1140,28 +1146,50 @@ export class ShopScene extends Phaser.Scene {
    * Sitting on a chair: face the viewer and show only the upper body (the seat hides the rest).
    * Where it's drawn is updated every frame by placeSitter (the chair may move).
    */
-  private applySeat(view: PlayerView, seatId: string) {
-    if (view.seatId === seatId) return;
+  private applySeat(view: PlayerView, seatId: string, slot: number) {
+    if (view.seatId === seatId && view.seatSlot === slot) return;
+    const wasSitting = !!view.seatId;
     view.seatId = seatId;
+    view.seatSlot = slot;
     const { character, sprite } = view;
     const sitting = !!seatId;
     view.ring.setVisible(!sitting);
     if (sitting) {
-      view.direction = "down";
-      this.setCharacterFrame(view, character.standColumn);
-      const headTop = character.feetRow - character.bodyHeight;
-      sprite.setCrop(0, 0, character.frameWidth, headTop + character.bodyHeight * SITTER_VISIBLE_SHARE);
+      if (!wasSitting) {
+        view.direction = "down";
+        this.setCharacterFrame(view, character.standColumn);
+      }
+      this.cropSitter(view, this.sitShareOf(seatId));
     } else {
       sprite.setCrop();
+      view.sitShare = SITTER_VISIBLE_SHARE;
     }
   }
 
-  /** Draw a sitter on their chair's seat surface, just above the chair. false = the chair isn't there (draw normally). */
+  /** Share of the sitter's body shown on this seat: the seat's own `sitVisibleShare` (bath tub) or the default. */
+  private sitShareOf(seatId: string): number {
+    const decorations = this.room?.state.decorations;
+    const seat = decorations && findSeatSpot(seatId, decorations, this.tiles, this.tileRotations);
+    return (seat && getDecorationDef(seat.kind)?.sitVisibleShare) || SITTER_VISIBLE_SHARE;
+  }
+
+  private cropSitter(view: PlayerView, share: number) {
+    const { character, sprite } = view;
+    const headTop = character.feetRow - character.bodyHeight;
+    sprite.setCrop(0, 0, character.frameWidth, headTop + character.bodyHeight * share);
+    view.sitShare = share;
+  }
+
+  /** Draw a sitter on their seat's place, just above the seat. false = the seat isn't there (draw normally). */
   private placeSitter(view: PlayerView): boolean {
     const decorations = this.room?.state.decorations;
     const seat = decorations && findSeatSpot(view.seatId, decorations, this.tiles, this.tileRotations);
     if (!seat) return false;
-    view.container.setPosition(seat.sit.x, seat.sit.y).setDepth(seat.depth + 1);
+    // The seat's artwork may arrive after the sitter (or be swapped): keep the crop in step with it.
+    const share = getDecorationDef(seat.kind)?.sitVisibleShare ?? SITTER_VISIBLE_SHARE;
+    if (share !== view.sitShare) this.cropSitter(view, share);
+    const at = seat.slots[view.seatSlot] ?? seat.sit;
+    view.container.setPosition(at.x, at.y).setDepth(seat.depth + 1);
     return true;
   }
 
@@ -1196,7 +1224,7 @@ export class ShopScene extends Phaser.Scene {
 
   private onPlayerChanged(view: PlayerView, player: Player) {
     this.applyBed(view, player.bedId, player.heldItem);
-    this.applySeat(view, player.seatId);
+    this.applySeat(view, player.seatId, player.seatSlot);
     const teleported = player.teleportSeq !== view.teleportSeq;
     view.teleportSeq = player.teleportSeq;
     if (view.isLocal) {
@@ -1424,9 +1452,13 @@ export class ShopScene extends Phaser.Scene {
       if (plan.ok) label = plan.label;
       else reason = plan.reason;
     } else if (player && target?.type === "seat") {
-      let occupied = false;
-      state!.players.forEach((p) => (occupied ||= p.seatId === target.seat.id));
-      const plan = planSit({ held: player.heldItem, occupied });
+      // Same rule as the server: full when every place (bath tub: two) has someone else on it.
+      let sitters = 0;
+      state!.players.forEach((p, id) => {
+        if (id !== room!.sessionId && p.seatId === target.seat.id) sitters++;
+      });
+      const places = target.seat.slots.length;
+      const plan = planSit({ held: player.heldItem, occupied: sitters >= places, soak: places >= 2 });
       if (plan.ok) label = plan.label;
       else reason = plan.reason;
     } else if (room && state?.orders && player && target?.type === "table") {
