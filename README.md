@@ -198,8 +198,8 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   harvest (money goes to the host's wallet). Both players may till, sow, water, harvest and catch pests.
 - The shop's **Nhân viên** section offers four slots — **Sới đất**, **Gieo hạt**, **Tưới nước**, **Thu hoạch** —
   at $150 each (each button shows its task's name). Each task starts with one main worker; the same task can be
-  hired again as an extra worker (the **Nhân viên thêm n/2** row: pick a task, then **Thuê thêm**), at most 2 extras
-  for the whole garden. Two workers on the same task never walk to the same plot. A worker first checks for work
+  hired again as an extra worker (the **Nhân viên thêm n/4** row: pick a task, then **Thuê thêm**), at most 4 extras
+  for the whole garden (8 workers in all with the four main ones). Two workers on the same task never walk to the same plot. A worker first checks for work
   6s after being hired and checks again every 6s if there's nothing to do, even while nobody is in the garden.
   When it finds work, it walks to the first suitable plot in 4s, spends 0.8s at the plot, then takes 5s to walk
   home and rests for 2s before checking again. On arrival it re-checks that exact plot (and the seed store, for
@@ -207,7 +207,8 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   meantime it skips it and heads home instead of switching to another plot mid-trip. The sower never buys anything:
   it takes the first species that still has a seed in the shared store (catalog order, nha đam first) and sows it
   into the first owned, tilled, free plot with a pot; out of seeds or plots it just waits for its next check. Each
-  main hire rolls one of two looks (sunflower or mushroom); the first extra is a sunflower and the second a mushroom.
+  main hire rolls one of two looks (sunflower or mushroom); extras take the looks in hire order, repeating
+  sunflower, mushroom, sunflower, mushroom.
   Looks are kept across trips and reloads and shared by both players.
   Older saves keep any in-progress trip's original schedule and assign a stable look to workers missing one.
 - Both players see the same trip: the worker takes the grass lane above the upper row or between the rows,
@@ -222,9 +223,10 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - The host buys bird levels in order from **Cửa hàng**: I **Chim sẻ** ($200), II **Chim sáo** ($450),
   III **Chim ưng** ($900), and IV **Chim Băng** ($1200). At levels I–III all flying birds use the fire-bird sprite.
   At level IV the lead bird is ice-blue and the second bird, when present, is still a fire bird.
-- One bird flies if just one plot is infested. If two or more plots are infested, two birds leave the workers'
-  house together for the first two infested plots, one per plot. They reach their plots in 4s, flap above them
-  for 0.8s, then fly home in 5s and disappear. Each adds one pest to the shared warehouse on arrival only if
+- Birds live in a nest on the right side of the garden, opposite the workers' house (top-right corner). One bird
+  flies if just one plot is infested. If two or more plots are infested, two birds leave the nest together for the
+  first two infested plots, one per plot. They reach their plots in 4s, flap above them
+  for 0.8s, then fly back to the nest in 5s and disappear. Each adds one pest to the shared warehouse on arrival only if
   its original target still has a pest; it never switches targets mid-flight. Both players see the same trip,
   even if one enters the garden mid-flight.
 - The bird's check interval is 12/8/5/5s at levels I/II/III/IV. If there are no pests, it waits a full interval before

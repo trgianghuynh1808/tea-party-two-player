@@ -67,6 +67,8 @@ const nameForm = $<HTMLFormElement>("name-form");
 const usernameInput = $<HTMLInputElement>("username-input");
 const lobbyMain = $<HTMLElement>("lobby-main");
 const helloName = $<HTMLElement>("hello-name");
+const lobbyCharPreview = $<HTMLElement>("lobby-char-preview");
+const lobbyCharName = $<HTMLElement>("lobby-char-name");
 const changeNameBtn = $<HTMLButtonElement>("change-name-btn");
 const roomList = $<HTMLUListElement>("room-list");
 const createForm = $<HTMLFormElement>("create-form");
@@ -395,7 +397,11 @@ function showLobby(error = "") {
   nameForm.hidden = !!username || !!pickerName;
   characterStep.hidden = !pickerName;
   lobbyMain.hidden = !username;
-  if (username) helloName.textContent = username;
+  if (username) {
+    helloName.textContent = username;
+    applySprite(lobbyCharPreview, selectedCharacter);
+    lobbyCharName.textContent = selectedCharacter.name;
+  }
   setBusy(false);
   setUrl(invitedRoomId);
   void syncPresence();

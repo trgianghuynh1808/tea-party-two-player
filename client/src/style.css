@@ -177,6 +177,24 @@ h1 {
   z-index: 1;
 }
 
+/* Smaller stage for the lobby, above the create-room form. */
+.char-stage.lobby {
+  --feet: 26px;
+  width: 104px;
+  height: 92px;
+  margin: 12px auto 0;
+}
+
+.char-stage.lobby .char-sprite {
+  --px: 3;
+}
+
+.char-stage.lobby .char-shadow {
+  bottom: 15px;
+  width: 44px;
+  height: 10px;
+}
+
 .char-shadow {
   position: absolute;
   left: 50%;

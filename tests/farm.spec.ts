@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import {
   FARM,
+  FARM_BIRD_NEST,
   FARM_CROPS,
   FARM_ENTER_ZONE,
   FARM_EXIT_ZONE,
@@ -1322,7 +1323,7 @@ test("T84 T3: an expired trip is caught up once without replaying, and reopening
 
 // --------------------------------------------------------- T97: extra workers
 
-test("T97 T1: thuê thêm 2 nhân viên, nhân vật theo thứ tự, người thứ 3 bị từ chối", async ({ page }) => {
+test("T97 T1: thuê thêm tối đa 4 người, nhân vật theo thứ tự lặp, người thứ 5 bị từ chối", async ({ page }) => {
   test.setTimeout(90_000);
   const user = uniqueUser();
   const base = Date.now();
@@ -1332,7 +1333,7 @@ test("T97 T1: thuê thêm 2 nhân viên, nhân vật theo thứ tự, người t
   farm.plots[0].tilled = true;
   farm.plots[1].owned = true;
   farm.plots[1].tilled = true;
-  await writeShopSave(user, { version: 1, money: 1000, decorations: [], farm });
+  await writeShopSave(user, { version: 1, money: 2000, decorations: [], farm });
 
   await joinAsHost(page, user);
   await enterFarm(page);
@@ -1342,17 +1343,17 @@ test("T97 T1: thuê thêm 2 nhân viên, nhân vật theo thứ tự, người t
   const extraTitle = page.locator("h3", { hasText: "Nhân viên thêm" });
   await expect(extraTitle).toHaveText(`Nhân viên thêm 0/${FARM_WORKER_EXTRA_MAX}`);
 
-  // The main sower-like hire for till: the first worker of a task is a main one (random look).
+  // The main hire for till: the first worker of a task is a main one (random look).
   await send(page, "farm_action", { action: "hire_worker", task: "till" });
   await expect.poll(async () => (await snap(page)).farm.workers.length).toBe(1);
 
-  // Extra #1 on till: the button pays one hire price and takes the sunflower look.
+  // Extra #1 on till (index 1): the button pays one hire price and takes the sunflower look.
   await extraSelect.selectOption("till");
   await expect(extraBtn).toBeEnabled();
   await extraBtn.click();
   await expect.poll(async () => (await snap(page)).farm.workers.length).toBe(2);
   let state = await snap(page);
-  expect(state.me.money).toBe(1000 - 2 * FARM_WORKER_HIRE_PRICE);
+  expect(state.me.money).toBe(2000 - 2 * FARM_WORKER_HIRE_PRICE);
   expect(state.farm.workers[1].task).toBe("till");
   expect(state.farm.workers[1].appearance).toBe("sunflower");
   await expect(extraTitle).toHaveText(`Nhân viên thêm 1/${FARM_WORKER_EXTRA_MAX}`);
@@ -1363,56 +1364,82 @@ test("T97 T1: thuê thêm 2 nhân viên, nhân vật theo thứ tự, người t
   await send(page, "farm_action", { action: "hire_worker", task: "water" });
   await expect.poll(async () => (await snap(page)).farm.workers.length).toBe(3);
 
-  // Extra #2 on water: the last extra slot for the whole garden, with the mushroom look.
+  // Extra #2 on water (index 3): the mushroom look, the second extra slot.
   await expect(extraBtn).toBeEnabled();
   await extraBtn.click();
   await expect.poll(async () => (await snap(page)).farm.workers.length).toBe(4);
   state = await snap(page);
-  expect(state.me.money).toBe(1000 - 4 * FARM_WORKER_HIRE_PRICE);
+  expect(state.me.money).toBe(2000 - 4 * FARM_WORKER_HIRE_PRICE);
   expect(state.farm.workers[3].task).toBe("water");
   expect(state.farm.workers[3].appearance).toBe("mushroom");
+  await expect(extraTitle).toHaveText(`Nhân viên thêm 2/${FARM_WORKER_EXTRA_MAX}`);
+
+  // Extra #3 on till (index 4) and extra #4 on water (index 5): the looks repeat in order.
+  await extraSelect.selectOption("till");
+  await expect(extraBtn).toBeEnabled();
+  await extraBtn.click();
+  await expect.poll(async () => (await snap(page)).farm.workers.length).toBe(5);
+  await expect(extraTitle).toHaveText(`Nhân viên thêm 3/${FARM_WORKER_EXTRA_MAX}`);
+  await extraSelect.selectOption("water");
+  await expect(extraBtn).toBeEnabled();
+  await extraBtn.click();
+  await expect.poll(async () => (await snap(page)).farm.workers.length).toBe(6);
+  state = await snap(page);
+  expect(state.me.money).toBe(2000 - 6 * FARM_WORKER_HIRE_PRICE);
+  // Index 0 and 2 are the main hires (random look); the four extras (1, 3, 4, 5) repeat sunflower, mushroom.
+  const rows = state.farm.workers;
+  expect(rows.map((w) => w.task)).toEqual(["till", "till", "water", "water", "till", "water"]);
+  expect([rows[1], rows[3], rows[4], rows[5]].map((w) => w.appearance)).toEqual([
+    "sunflower",
+    "mushroom",
+    "sunflower",
+    "mushroom",
+  ]);
   await expect(extraTitle).toHaveText(`Nhân viên thêm ${FARM_WORKER_EXTRA_MAX}/${FARM_WORKER_EXTRA_MAX}`);
   await expect(extraBtn).toBeDisabled();
   await expect(extraBtn).toContainText(`✓ Đã đủ ${FARM_WORKER_EXTRA_MAX} người thêm`);
 
-  // A third extra is refused by the server: no new worker and no second charge.
+  // A fifth extra is refused by the server: no new worker and no second charge.
   await send(page, "farm_action", { action: "hire_worker", task: "till" });
-  await expect(page.locator("#farm-msg")).toContainText("Đã đủ 2 nhân viên thêm");
+  await expect(page.locator("#farm-msg")).toContainText(`Đã đủ ${FARM_WORKER_EXTRA_MAX} nhân viên thêm`);
   state = await snap(page);
-  expect(state.me.money).toBe(1000 - 4 * FARM_WORKER_HIRE_PRICE);
-  expect(state.farm.workers).toHaveLength(4);
+  expect(state.me.money).toBe(2000 - 6 * FARM_WORKER_HIRE_PRICE);
+  expect(state.farm.workers).toHaveLength(6);
 });
 
-test("T97 T2: hai nhân viên cùng việc không nhắm cùng ô, lưu và nạp lại đúng", async ({ page }) => {
+test("T97 T2: ba nhân viên cùng việc không nhắm cùng ô, lưu và nạp lại đúng", async ({ page }) => {
   test.setTimeout(120_000);
   const user = uniqueUser();
   const base = Date.now();
   const farm = emptyFarmSave(base);
-  // Two bought, untilled plots and two till workers (main + extra) that both start in 1 second.
+  // Three bought, untilled plots; three till and three sow workers (one main + extras each, 4 extras
+  // in total = the new cap), all starting in 1 second. Looks follow the hire order.
   farm.plots[0].owned = true;
   farm.plots[1].owned = true;
+  farm.plots[2].owned = true;
+  const looks = ["sunflower", "mushroom", "sunflower"] as const;
   farm.workers = [
-    { task: "till", appearance: "sunflower", nextActAt: base + 1_000 },
-    { task: "till", appearance: "mushroom", nextActAt: base + 1_000 },
-  ];
+    ...looks.map((appearance) => ({ task: "till", appearance, nextActAt: base + 1_000 })),
+    ...looks.map((appearance) => ({ task: "sow", appearance, nextActAt: base + 1_000 })),
+  ] as typeof farm.workers;
   await writeShopSave(user, { version: 1, money: 0, decorations: [], farm });
 
   await joinAsHost(page, user);
   await enterFarm(page);
 
-  // Both workers get a trip and the two trips never share a plot.
+  // The three till workers get a trip each and their trips never share a plot.
   await expect
     .poll(async () => {
-      const rows = (await snap(page)).farm.workers;
-      return rows.length === 2 && rows.every((row) => row.plotId >= 0);
+      const rows = (await snap(page)).farm.workers.filter((row) => row.task === "till");
+      return rows.length === 3 && rows.every((row) => row.plotId >= 0);
     }, { timeout: 15_000, intervals: [50, 100] })
     .toBe(true);
   let rows = (await snap(page)).farm.workers;
-  expect(rows.map((row) => row.task)).toEqual(["till", "till"]);
-  expect(rows.map((row) => row.plotId).sort()).toEqual([0, 1]);
-  expect(rows.map((row) => row.appearance).sort()).toEqual(["mushroom", "sunflower"]);
+  const tills = rows.filter((row) => row.task === "till");
+  expect(tills.map((row) => row.plotId).sort()).toEqual([0, 1, 2]);
+  expect(tills.map((row) => row.appearance).sort()).toEqual(["mushroom", "sunflower", "sunflower"]);
 
-  // Leave and reopen the same shop: both till workers come back with their saved looks.
+  // Leave and reopen the same shop: all six workers come back, with their saved looks and tasks.
   await page.locator("#leave-btn").click();
   await expect(page.locator("#create-btn")).toBeVisible();
   await page.locator("#create-btn").click();
@@ -1420,9 +1447,16 @@ test("T97 T2: hai nhân viên cùng việc không nhắm cùng ô, lưu và nạ
   await enterFarm(page);
 
   rows = (await snap(page)).farm.workers;
-  expect(rows).toHaveLength(2);
-  expect(rows.every((row) => row.task === "till")).toBe(true);
-  expect(rows.map((row) => row.appearance).sort()).toEqual(["mushroom", "sunflower"]);
+  expect(rows).toHaveLength(6);
+  const pairs = rows.map((row) => `${row.task}:${row.appearance}`).sort();
+  expect(pairs).toEqual([
+    "sow:mushroom",
+    "sow:sunflower",
+    "sow:sunflower",
+    "till:mushroom",
+    "till:sunflower",
+    "till:sunflower",
+  ]);
 });
 
 test("T65 T1: garden tools show on the doer for both players and only after successful tending", async ({
@@ -2154,7 +2188,7 @@ test("T93 T1: both players see the fire bird fly to plot 5, catch once and retur
       pages.map((page) => sampleBirdTrip(page, trip!.birdReturnAt, true)),
     );
 
-    const home = { x: FARM_WORKER_HOME.x, y: FARM_WORKER_HOME.y - 22 };
+    const home = { x: FARM_BIRD_NEST.x, y: FARM_BIRD_NEST.y };
     const target = { x: FARM.x + 250 + 2 * 220, y: 210 + 170 - 64 };
     for (const pageSamples of samples) {
       const visible = pageSamples.filter((sample) => sample.bird !== null);
@@ -2166,7 +2200,7 @@ test("T93 T1: both players see the fire bird fly to plot 5, catch once and retur
         (sample) => sample.at >= trip!.birdDepartAt + 500 && sample.at <= trip!.birdWorkAt - 300,
       );
       expect(outbound.length).toBeGreaterThan(1);
-      expect(outbound.at(-1)!.bird!.x - outbound[0].bird!.x).toBeGreaterThan(50);
+      expect(outbound[0].bird!.x - outbound.at(-1)!.bird!.x).toBeGreaterThan(50);
       expect(outbound.at(-1)!.bird!.y - outbound[0].bird!.y).toBeGreaterThan(20);
       for (const sample of outbound) {
         const progress = (sample.bird!.x - home.x) / (target.x - home.x);
@@ -2185,7 +2219,7 @@ test("T93 T1: both players see the fire bird fly to plot 5, catch once and retur
         (sample) => sample.at >= trip!.birdWorkAt + 1_300 && sample.at <= trip!.birdReturnAt - 300,
       );
       expect(returning.length).toBeGreaterThan(1);
-      expect(returning[0].bird!.x - returning.at(-1)!.bird!.x).toBeGreaterThan(50);
+      expect(returning.at(-1)!.bird!.x - returning[0].bird!.x).toBeGreaterThan(50);
       expect(returning[0].bird!.y - returning.at(-1)!.bird!.y).toBeGreaterThan(20);
       expect(pageSamples.some((sample) => sample.at < trip!.birdWorkAt && sample.pest && sample.stored === 0)).toBe(true);
       expect(
@@ -2247,7 +2281,7 @@ test("T94 T1: host buys the ice bird and it catches one pest on its round trip",
   const visible = samples.filter(s => s.at < end && s.bird !== null);
   expect(new Set(visible.map(s => s.bird!.textureKey))).toEqual(new Set(["farm-bird-ice"]));
   expect(new Set(visible.map(s => s.bird!.frame)).size).toBeGreaterThanOrEqual(2);
-  const home = { x: FARM_WORKER_HOME.x, y: FARM_WORKER_HOME.y - 22 };
+  const home = { x: FARM_BIRD_NEST.x, y: FARM_BIRD_NEST.y };
   const target = { x: FARM.x + 250 + 2 * 220, y: 210 + 170 - 64 };
   const hover = visible.filter(s => s.at > work + 100 && s.at < work + 700);
   expect(hover.length).toBeGreaterThan(0);
