@@ -618,8 +618,9 @@ function startGame(room: Room<BobaShopState>) {
     },
     // Ask for the discrete GPU where there is one (laptops with two GPUs); no effect on the canvas size.
     render: { powerPreference: "high-performance" },
-    // Cap the game loop at 60 fps: on 120/144 Hz screens the game would otherwise run (and redraw) twice as often.
-    fps: { target: 60, limit: 60 },
+    // Target 60 fps without a hard limit: Phaser's `limit` drops frames on 60 Hz displays
+    // (the smoothed delta is compared with 16.67 ms and often falls just under it), which makes walking stutter.
+    fps: { target: 60 },
   });
   patchPhaserForRotation(game);
   game.scene.add("ShopScene", ShopScene, true, data);

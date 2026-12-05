@@ -16,6 +16,12 @@ export type MapFrameStats = {
   objects: number;
 };
 
+/** How a player's sprite is drawn: feet position, current frame index and whether the walking pose is shown. */
+export type PlayerRenderInfo = { x: number; y: number; frame: number; moving: boolean };
+
+/** Running count of scene `update` calls, and how many of them had a delta over 25 ms. */
+export type FrameStats = { updates: number; slowFrames: number };
+
 /** URL param that turns on the e2e test hook (`?test=1`). */
 export const TEST_MODE_PARAM = "test";
 
@@ -34,6 +40,8 @@ type StationLabelScene = {
   farmBirdRenderInfo(): BirdRenderInfo | null;
   farmBirdsRenderInfo(): BirdTripRenderInfo[];
   mapFrameStats(): MapFrameStats | null;
+  playerRenderInfo(sessionId: string): PlayerRenderInfo | null;
+  frameStats(): FrameStats;
 };
 
 /** One hired worker's sprite as it is actually drawn (see FarmView.workerRenderInfo). */
@@ -85,6 +93,11 @@ export type GameTestHook = {
   farmBirds(): BirdTripRenderInfo[];
   /** Active map and cumulative pond/garden view calls; null until the scene knows the local area. */
   mapFrameStats(): MapFrameStats | null;
+  /** A player's sprite as drawn (any session): feet x/y, frame index and the walking-pose flag
+   *  (after the WALK_GRACE_S grace period); null for an unknown sessionId or without a scene. */
+  playerRender(sessionId: string): PlayerRenderInfo | null;
+  /** Count of scene `update` calls and of slow ones (delta > 25 ms); null without a scene. */
+  frameStats(): FrameStats | null;
 };
 
 declare global {
@@ -115,5 +128,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     farmBird: () => getShopScene()?.farmBirdRenderInfo() ?? null,
     farmBirds: () => getShopScene()?.farmBirdsRenderInfo() ?? [],
     mapFrameStats: () => getShopScene()?.mapFrameStats() ?? null,
+    playerRender: (sessionId) => getShopScene()?.playerRenderInfo(sessionId) ?? null,
+    frameStats: () => getShopScene()?.frameStats() ?? null,
   };
 }
