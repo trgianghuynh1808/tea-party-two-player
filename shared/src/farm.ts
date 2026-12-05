@@ -224,6 +224,12 @@ export type FarmWorkerAppearance = "sunflower" | "mushroom";
 /** Every worker look a hire can roll. */
 export const FARM_WORKER_APPEARANCES: readonly FarmWorkerAppearance[] = ["sunflower", "mushroom"];
 
+/** Most extra workers (a second or later worker on an already-staffed task) a whole garden can hire. */
+export const FARM_WORKER_EXTRA_MAX = 2;
+
+/** The looks the extra workers get, in hire order: the first extra is a sunflower, the second a mushroom. */
+export const FARM_WORKER_EXTRA_APPEARANCES: readonly FarmWorkerAppearance[] = ["sunflower", "mushroom"];
+
 /**
  * The look a worker saved without one gets (saves from before appearances existed): deterministic
  * per task, so an old save loads the same appearance every time.
@@ -373,3 +379,7 @@ export function parseFarmAction(payload: unknown): FarmAction | undefined {
       return undefined;
   }
 }
+
+/** How many workers are extras: those beyond the first one of each task (`workers.length` minus the distinct tasks). */
+export const farmExtraWorkerCount = (workers: readonly { task: string }[]): number =>
+  workers.length - new Set(workers.map((w) => w.task)).size;

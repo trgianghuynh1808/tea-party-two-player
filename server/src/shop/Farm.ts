@@ -12,7 +12,10 @@ import {
   FARM_POT_MAX_LEVEL,
   FARM_POT_PRICE,
   FARM_WORKER_ACT_SECONDS,
+  FARM_WORKER_EXTRA_APPEARANCES,
+  FARM_WORKER_EXTRA_MAX,
   FARM_WORKER_HIRE_PRICE,
+  farmExtraWorkerCount,
   FARM_WORKER_TASKS,
   FARM_WORKER_OUTBOUND_SECONDS,
   FARM_WORKER_WORK_SECONDS,
@@ -176,15 +179,20 @@ export function applyFarmAction(
       return ok(ctx.money, `Nâng thất bại, mất 1 sâu ${pestCrop.pestName}.`);
     }
     case "hire_worker": {
-      // One hire per task, no species pick (T70): the sower takes seeds from the shared store.
+      // No species pick (T70): the sower takes seeds from the shared store.
       if (!FARM_WORKER_TASKS.includes(action.task)) return fail("Không có việc này");
-      if (save.workers.some((w) => w.task === action.task)) return fail("Đã có nhân viên làm việc này");
+      // A task with nobody yet gets its main worker; a staffed task gets an extra one (T97), capped for the whole garden.
+      const extraCount = farmExtraWorkerCount(save.workers);
+      const isExtra = save.workers.some((w) => w.task === action.task);
+      if (isExtra && extraCount >= FARM_WORKER_EXTRA_MAX) return fail("Đã đủ 2 nhân viên thêm");
       if (ctx.money < FARM_WORKER_HIRE_PRICE) return fail("Không đủ tiền");
-      // One of two looks, rolled evenly; kept forever after (T84).
+      // A main worker rolls one of two looks evenly (T84); extras take theirs in order (sunflower, mushroom).
       save.workers.push({
         task: action.task,
         nextActAt: now + FARM_WORKER_ACT_SECONDS * 1000,
-        appearance: rng() < 0.5 ? "sunflower" : "mushroom",
+        appearance: isExtra
+          ? FARM_WORKER_EXTRA_APPEARANCES[extraCount]
+          : rng() < 0.5 ? "sunflower" : "mushroom",
       });
       return ok(ctx.money - FARM_WORKER_HIRE_PRICE);
     }
@@ -288,18 +296,26 @@ function hasSowSeed(save: FarmSave): boolean {
   return FARM_CROPS.some((c) => (save.storage.seeds[c.id] ?? 0) >= 1);
 }
 
-/** The first plot that needs this task (stable plot order), or undefined when there is nothing to do. */
-function pickWorkerPlot(save: FarmSave, task: FarmWorkerSave["task"]): FarmPlotSave | undefined {
-  switch (task) {
+/**
+ * The first plot that needs this worker's task (stable plot order), or undefined when there is nothing
+ * to do. A plot another worker of the same task is already heading to is skipped (T97).
+ */
+function pickWorkerPlot(save: FarmSave, worker: FarmWorkerSave): FarmPlotSave | undefined {
+  const taken = new Set<number>();
+  for (const other of save.workers) {
+    if (other !== worker && other.task === worker.task && other.trip) taken.add(other.trip.plotId);
+  }
+  const free = (p: FarmPlotSave) => !taken.has(p.id);
+  switch (worker.task) {
     case "till":
-      return save.plots.find((p) => p.owned && !p.tilled && !p.crop);
+      return save.plots.find((p) => free(p) && p.owned && !p.tilled && !p.crop);
     case "sow":
       if (!hasSowSeed(save)) return undefined;
-      return save.plots.find((p) => p.owned && p.tilled && !p.crop && p.pot);
+      return save.plots.find((p) => free(p) && p.owned && p.tilled && !p.crop && p.pot);
     case "water":
-      return save.plots.find((p) => p.crop?.phase === "sown");
+      return save.plots.find((p) => free(p) && p.crop?.phase === "sown");
     case "harvest":
-      return save.plots.find((p) => p.crop?.phase === "ripe");
+      return save.plots.find((p) => free(p) && p.crop?.phase === "ripe");
   }
 }
 
@@ -338,7 +354,7 @@ function doWorkerTask(save: FarmSave, task: FarmWorkerSave["task"], plot: FarmPl
 function runWorker(save: FarmSave, worker: FarmWorkerSave, at: number): void {
   const trip = worker.trip;
   if (!trip) {
-    const plot = pickWorkerPlot(save, worker.task);
+    const plot = pickWorkerPlot(save, worker);
     if (!plot) {
       worker.nextActAt = at + FARM_WORKER_ACT_SECONDS * 1000;
       return;

@@ -8,12 +8,14 @@ import {
   FARM_POT_PRICE,
   FARM_BIRD_MAX_LEVEL,
   FARM_WORKER_ACT_SECONDS,
+  FARM_WORKER_EXTRA_MAX,
   FARM_WORKER_HIRE_PRICE,
   FARM_WORKER_TASKS,
   FARM_WORKER_TASK_LABELS,
   Messages,
   ServerEvents,
   canUseFarmShopCrop,
+  farmExtraWorkerCount,
   farmPhaseSeconds,
   farmPotUpgradeChance,
   farmUpgradePestSpecies,
@@ -101,6 +103,9 @@ export class FarmPanel {
   private readonly seedLabels = new Map<string, HTMLElement>();
   private readonly seedCounts = new Map<string, HTMLElement>();
   private readonly hireBtns: HTMLButtonElement[] = [];
+  private readonly extraTitle = el("h3", "");
+  private readonly extraSelect = el("select") as HTMLSelectElement;
+  private readonly extraBtn = el("button", "btn small") as HTMLButtonElement;
   private readonly storeCounts = new Map<string, HTMLElement>();
   /** Store rows by "<kind>:<species>", so legacy rows can hide when nothing is left to show. */
   private readonly storeRows = new Map<string, HTMLElement>();
@@ -122,6 +127,9 @@ export class FarmPanel {
     this.buyPotBtn.id = "farm-buy-pot";
     this.seedSelect.id = "farm-seed-select";
     this.birdBtn.id = "farm-buy-bird";
+    this.extraSelect.id = "farm-extra-task";
+    this.extraBtn.id = "farm-hire-extra";
+    this.extraBtn.type = "button";
     this.msgEl.id = "farm-msg";
     this.msgEl.hidden = true;
 
@@ -260,6 +268,18 @@ export class FarmPanel {
       this.hireBtns.push(btn);
       workers.append(btn);
     }
+    // Extra workers (T97): up to FARM_WORKER_EXTRA_MAX for the whole garden, on a task chosen by the host.
+    for (const task of FARM_WORKER_TASKS) {
+      const option = el("option", "", FARM_WORKER_TASK_LABELS[task]) as HTMLOptionElement;
+      option.value = task;
+      this.extraSelect.append(option);
+    }
+    this.extraSelect.addEventListener("change", () => {
+      this.extraSelect.blur(); // keep Space for the game
+      this.render();
+    });
+    wire(this.extraBtn, () => ({ action: "hire_worker", task: this.extraSelect.value }));
+    workers.append(this.extraTitle, this.extraSelect, this.extraBtn);
     const birds = el("div", "farm-section");
     birds.append(el("h3", "", "Chim bắt sâu"));
     wire(this.birdBtn, () => ({ action: "buy_bird" }));
@@ -672,6 +692,28 @@ export class FarmPanel {
             ? "Không đủ tiền"
             : `Nhân viên tự ${label.toLowerCase()} mỗi ${FARM_WORKER_ACT_SECONDS}s, kể cả khi bạn thoát`;
     }
+
+    // Extra workers: a second or later worker on a task that already has its main one (T97).
+    const extraCount = farmExtraWorkerCount(Array.from(farm.workers));
+    const extraFull = extraCount >= FARM_WORKER_EXTRA_MAX;
+    const extraTask = this.extraSelect.value as FarmWorkerTask;
+    const extraLabel = FARM_WORKER_TASK_LABELS[extraTask] ?? extraTask;
+    const extraHasMain = farm.workers.some((w) => w.task === extraTask);
+    this.extraTitle.textContent = `Nhân viên thêm ${extraCount}/${FARM_WORKER_EXTRA_MAX}`;
+    this.extraSelect.disabled = !host || extraFull;
+    this.extraBtn.disabled = !host || extraFull || !extraHasMain || money < FARM_WORKER_HIRE_PRICE;
+    this.extraBtn.textContent = extraFull
+      ? `✓ Đã đủ ${FARM_WORKER_EXTRA_MAX} người thêm`
+      : `Thuê thêm: ${extraLabel} · $${FARM_WORKER_HIRE_PRICE}`;
+    this.extraBtn.title = !host
+      ? "Chỉ chủ vườn thuê nhân viên"
+      : extraFull
+        ? "Đã thuê đủ nhân viên thêm"
+        : !extraHasMain
+          ? "Việc này chưa có nhân viên chính, hãy thuê bằng nút ở trên"
+          : money < FARM_WORKER_HIRE_PRICE
+            ? "Không đủ tiền"
+            : `Thêm một người cùng làm ${extraLabel.toLowerCase()}`;
 
     const next = getFarmBird(farm.birdLevel + 1);
     this.birdBtn.disabled = !host || !next || money < (next?.price ?? 0);
