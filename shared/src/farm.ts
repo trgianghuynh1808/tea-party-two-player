@@ -247,6 +247,11 @@ export interface FarmWorkerTripSave {
   returnAt: number;
 }
 
+/** The birds share one schedule; a second bird may fly to a different plot. */
+export interface FarmBirdTripSave extends FarmWorkerTripSave {
+  secondPlotId?: number;
+}
+
 /** One hired worker: its task, its look, its next event deadline and the trip in progress. */
 export interface FarmWorkerSave {
   task: FarmWorkerTask;
@@ -277,7 +282,7 @@ export interface FarmSave {
   birdLevel: number;
   /** Next idle check or in-flight milestone (absolute unix ms). */
   birdNextAt: number;
-  birdTrip?: FarmWorkerTripSave;
+  birdTrip?: FarmBirdTripSave;
   /** The garden's simulated time is processed up to here (see advanceFarm). */
   processedAt: number;
 }

@@ -363,20 +363,26 @@ function startFarmTrip(plotId: number, departAt: number) {
   return { plotId, departAt, workAt, returnAt: workAt + (FARM_WORKER_WORK_SECONDS + FARM_WORKER_RETURN_SECONDS) * 1000 };
 }
 
-/** Lock the target on departure; only the arrival milestone can award a pest. */
+/** Lock up to two targets on departure; only the arrival milestone can award pests. */
 function runBird(save: FarmSave, at: number): void {
   const bird = getFarmBird(save.birdLevel) ?? FARM_BIRDS[0];
   const interval = bird.catchSeconds * 1000;
   const trip = save.birdTrip;
   if (!trip) {
-    const plot = save.plots.find((p) => p.pest && p.crop);
-    if (plot) save.birdTrip = startFarmTrip(plot.id, at);
+    const [first, second] = save.plots.filter((p) => p.pest && p.crop);
+    if (first) {
+      save.birdTrip = startFarmTrip(first.id, at);
+      if (second) save.birdTrip.secondPlotId = second.id;
+    }
     save.birdNextAt = save.birdTrip?.workAt ?? at + interval;
     return;
   }
   if (at === trip.workAt) {
-    const plot = farmPlotAt(save, trip.plotId);
-    if (plot) catchPlotPest(save, plot, at);
+    for (const plotId of [trip.plotId, trip.secondPlotId]) {
+      if (plotId === undefined) continue;
+      const plot = farmPlotAt(save, plotId);
+      if (plot) catchPlotPest(save, plot, at);
+    }
     save.birdNextAt = trip.returnAt;
     return;
   }

@@ -179,6 +179,8 @@ export class FarmState extends Schema {
   @type("number") birdReturnAt: number = 0;
   /** The garden's simulated time is processed up to here (unix ms). */
   @type("number") processedAt: number = 0;
+  /** The second bird's target, or -1 when only one or no bird is flying. */
+  @type("number") birdSecondPlotId: number = -1;
 }
 
 export class BobaShopState extends Schema {

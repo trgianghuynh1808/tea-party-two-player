@@ -66,7 +66,7 @@ import { DecorController, bedPillowPoint, preloadDecorTextures } from "./DecorCo
 import { CustomerController } from "./CustomerController";
 import { YardView, preloadBuildTextures } from "./YardView";
 import { PondView, preloadPondTextures } from "./PondView";
-import { FarmView, type BirdRenderInfo, type WorkerRenderInfo } from "./FarmView";
+import { FarmView, type BirdRenderInfo, type BirdTripRenderInfo, type WorkerRenderInfo } from "./FarmView";
 import { preloadFarmTextures } from "./farmArt";
 import { preloadFarmBirdTexture } from "./farmBirdArt";
 import { preloadFarmWorkerTextures } from "./farmWorkerArt";
@@ -853,6 +853,10 @@ export class ShopScene extends Phaser.Scene {
 
   farmBirdRenderInfo(): BirdRenderInfo | null {
     return this.area === "farm" ? this.farmView?.birdRenderInfo() ?? null : null;
+  }
+
+  farmBirdsRenderInfo(): BirdTripRenderInfo[] {
+    return this.area === "farm" ? this.farmView?.birdsRenderInfo() ?? [] : [];
   }
 
   /** Current area and map-view call counts for the e2e performance sampler. */
