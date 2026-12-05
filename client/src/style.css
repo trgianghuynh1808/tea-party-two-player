@@ -1240,6 +1240,47 @@ h1 {
   font-size: 14px;
 }
 
+/* Pest recipe: one row per ingredient (sprite, "N Tên sâu", have/need). */
+.farm-upgrade-costs {
+  margin-top: 10px;
+}
+
+.farm-upgrade-costs .farm-upgrade-cost {
+  margin: 0 0 4px;
+}
+
+.farm-upgrade-ingredient {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid #e3d6c4;
+  background: #fdf9f3;
+  font-size: 14px;
+}
+
+.farm-upgrade-ingredient-img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  flex: none;
+}
+
+.farm-upgrade-ingredient-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.farm-upgrade-ingredient-count {
+  font-weight: 700;
+}
+
+.farm-upgrade-ingredient.missing .farm-upgrade-ingredient-count {
+  color: #c0392b;
+}
+
 .farm-upgrade-actions {
   display: flex;
   gap: 8px;
@@ -1269,6 +1310,15 @@ h1 {
   .farm-upgrade-cost {
     margin-top: 8px;
     font-size: 13px;
+  }
+
+  .farm-upgrade-ingredient {
+    font-size: 13px;
+  }
+
+  .farm-upgrade-ingredient-img {
+    width: 26px;
+    height: 26px;
   }
 }
 

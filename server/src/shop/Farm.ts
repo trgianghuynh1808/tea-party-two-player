@@ -27,7 +27,7 @@ import {
   farmPlotAt,
   farmPotFactor,
   farmPotUpgradeChance,
-  farmUpgradePestSpecies,
+  farmPotUpgradeCost,
   getFarmBird,
   getFarmCrop,
   isFarmSeedRetired,
@@ -171,17 +171,24 @@ export function applyFarmAction(
       if (plot.pot.level >= FARM_POT_MAX_LEVEL) return fail("Chậu đã cấp cao nhất");
       const chance = farmPotUpgradeChance(plot.pot.level + 1);
       if (chance === undefined) return fail("Không nâng được chậu này");
-      // Any stored pest works: the planted crop's own first, then the first one stored (FARM_CROPS order).
-      const pestCrop = getFarmCrop(farmUpgradePestSpecies(plot.crop?.species, save.storage.pests));
-      if (!pestCrop) return fail("Chưa bắt được sâu nào để nâng chậu");
-      // Spend the pest, then roll: a failure only loses the pest, the pot never drops a level.
-      save.storage.pests[pestCrop.id] -= 1;
+      const cost = farmPotUpgradeCost(plot.pot.level + 1);
+      if (!cost) return fail("Không nâng được chậu này");
+      // Validate every ingredient before spending anything.
+      const missing = cost.filter((c) => (save.storage.pests[c.species] ?? 0) < c.count);
+      if (missing.length > 0) {
+        const need = missing
+          .map((c) => `${c.count} ${getFarmCrop(c.species)?.pestName ?? c.species} (có ${save.storage.pests[c.species] ?? 0})`)
+          .join(", ");
+        return fail(`Chưa đủ sâu để nâng chậu: cần ${need}`);
+      }
+      // Spend the whole recipe, then roll: a failure still loses the pests, the pot never drops a level.
+      for (const c of cost) save.storage.pests[c.species] -= c.count;
       const planted = getFarmCrop(plot.crop?.species);
       if (rng() < chance) {
         plot.pot.level += 1;
         return ok(ctx.money, `Nâng chậu${planted ? ` ${planted.name}` : ""} lên cấp ${plot.pot.level}!`);
       }
-      return ok(ctx.money, `Nâng thất bại, mất 1 sâu ${pestCrop.pestName}.`);
+      return ok(ctx.money, "Nâng thất bại, mất các sâu đã dùng.");
     }
     case "hire_worker": {
       // Every worker does all four tasks; the host only picks the look. The sower takes seeds from the shared store.

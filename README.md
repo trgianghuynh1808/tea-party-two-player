@@ -201,11 +201,13 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - Pests appear while the plant is mature, wiggling on its leaves as one of six pixel-art insects chosen by crop
   species. Crops can share a sprite, but catching a pest still stores it by crop species in the shared warehouse.
   ⬆️ nâng chậu (in the 🛒 Cửa hàng tab) opens a preview first: the target plot (the first potted plot below the top level), the current → next pot picture with their level labels
-  (I → II …), the pest
-  and how many ("Nguyên liệu: 1 …"), "Tiền cần: $0" and the success rate. Nothing is spent until **Xác nhận**;
-  **Hủy** (or Esc, or leaving the garden) just closes it. An upgrade costs no money: it spends one caught pest —
-  the planted crop's own kind first, else the first kind in store (65% / 35% for level 2 / 3) and only loses that
-  pest on a failed attempt — the pot never drops a level.
+  (I → II / II → III), and the recipe of pests the level needs, one row per species with its picture, name, and
+  "có/cần" (stored/needed; a short row is marked). The recipe depends only on the target level, not on the crop
+  planted on the plot: level II takes 3 Sâu nha đam + 2 Sâu sen đá nhỏ; level III takes 3 Sâu sen đá Echeveria +
+  2 Sâu xương rồng tròn + 1 Sâu kim tiền. "Tiền cần: $0" and the success rate (65% for level II, 35% for level III)
+  follow. Nothing is spent until **Xác nhận**; **Hủy** (or Esc, or leaving the garden) just closes it. An upgrade
+  costs no money. The button is disabled unless the whole recipe is in the warehouse, and the server checks it too.
+  A confirmed attempt spends the whole recipe, whatever the roll; a failed attempt keeps the pot at its level.
 - The garden belongs to the host: the host buys plots / pots / seeds, hires workers, buys birds and sells the
   harvest (money goes to the host's wallet). The **🏚️ Nhà kho** tab has one **Bán hết · +$X** button that sells every
   vegetable in the warehouse (legacy lettuce included); there are no per-crop sell buttons. Tending (till, sow, water,

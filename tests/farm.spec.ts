@@ -61,6 +61,10 @@ const echeveria = FARM_CROPS.find((crop) => crop.id === "echeveria")!;
 const haworthia = FARM_CROPS.find((crop) => crop.id === "haworthia")!;
 /** T108: the priciest cactus (×3.5 growth, 48 EXP) next to aloe (×1, 5 EXP). */
 const saguaro = FARM_CROPS.find((crop) => crop.id === "saguaro-cactus")!;
+/** T113: the pot-upgrade recipes (FARM_POT_UPGRADE_COST) use these pest species. */
+const smallSucculent = FARM_CROPS.find((crop) => crop.id === "small-succulent")!;
+const barrelCactus = FARM_CROPS.find((crop) => crop.id === "barrel-cactus")!;
+const jadePlant = FARM_CROPS.find((crop) => crop.id === "jade-plant")!;
 
 type PlotSnap = {
   id: number;
@@ -385,8 +389,11 @@ test("T1: one pot, two species (buy separately, pick the seed at sow time, re-so
 }) => {
   test.setTimeout(150_000);
   const user = uniqueUser();
-  // Old save without a farm: the garden starts empty.
-  await writeShopSave(user, { version: 1, money: 200, decorations: [] });
+  // Old save without a farm: the garden starts empty. The pest stock covers the level I -> II recipe (T113).
+  const base = Date.now();
+  const farm = emptyFarmSave(base);
+  farm.storage.pests = { [aloe.id]: 3, [smallSucculent.id]: 2 };
+  await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
   await joinAsHost(page, user);
   await expect(page.locator("#farm-panel")).toBeHidden();
 
@@ -472,8 +479,8 @@ test("T1: one pot, two species (buy separately, pick the seed at sow time, re-so
   await expect.poll(async () => countOf((await snap(page)).farm.pests, echeveria.id)).toBe(1);
   await expect.poll(async () => (await snap(page)).farm.plots[0].pest).toBe(false);
 
-  // T77: Nâng chậu previews first. The popup shows the frozen facts (plot, pot I -> II, the one
-  // stored pest, $0, 65%) and Hủy closes it without spending anything.
+  // T77: Nâng chậu previews first. The popup shows the frozen facts (plot, pot I -> II, the recipe
+  // of 3 aloe + 2 small succulent pests with the stored counts, $0, 65%) and Hủy closes it without spending anything.
   const beforeUpgrade = await snap(page);
   const levelBefore = beforeUpgrade.farm.plots[0].potLevel;
   expect(levelBefore).toBe(1);
@@ -488,7 +495,9 @@ test("T1: one pot, two species (buy separately, pick the seed at sow time, re-so
   await expect(popup).toBeVisible();
   await expect(popup).toContainText("Ô 1");
   await expect(popup).toContainText("Chậu I");
-  await expect(page.locator("#farm-upgrade-popup .farm-upgrade-cost").first()).toContainText("1 Sâu sen đá Echeveria");
+  await expect(popup.locator(".farm-upgrade-ingredient")).toHaveCount(2);
+  await expect(popup.locator('.farm-upgrade-ingredient[data-species="aloe"]')).toContainText("3 Sâu nha đam");
+  await expect(popup.locator('.farm-upgrade-ingredient[data-species="small-succulent"]')).toContainText("2 Sâu sen đá nhỏ");
   await expect(popup).toContainText("Tiền cần: $0");
   await expect(popup).toContainText("Tỉ lệ thành công: 65%");
   await expect(popup.locator(".farm-upgrade-level")).toHaveText(["I", "II"]);
@@ -508,10 +517,12 @@ test("T1: one pot, two species (buy separately, pick the seed at sow time, re-so
   const afterCancel = await snap(page);
   expect(afterCancel.farm.plots[0].potLevel).toBe(levelBefore);
   expect(countOf(afterCancel.farm.pests, echeveria.id)).toBe(1);
+  expect(countOf(afterCancel.farm.pests, aloe.id)).toBe(3);
+  expect(countOf(afterCancel.farm.pests, smallSucculent.id)).toBe(2);
   expect(afterCancel.me.money).toBe(moneyBeforeUpgrade);
 
-  // Opening again and confirming spends that pest: either the pot levels up or the attempt fails
-  // (the pot never drops), and the wallet stays put either way.
+  // Opening again and confirming spends the whole recipe (3 aloe + 2 small succulent): either the pot
+  // levels up or the attempt fails (the pot never drops), and the wallet stays put either way.
   await page.locator("#farm-upgrade").click();
   await expect(popup).toBeVisible();
   await page.locator("#farm-upgrade-confirm").click();
@@ -519,8 +530,11 @@ test("T1: one pot, two species (buy separately, pick the seed at sow time, re-so
   const result = page.locator("#farm-msg");
   await expect(result).toContainText(/lên cấp|thất bại/);
   const outcome = (await result.textContent()) ?? "";
-  await expect.poll(async () => countOf((await snap(page)).farm.pests, echeveria.id)).toBe(0);
+  await expect.poll(async () => countOf((await snap(page)).farm.pests, aloe.id)).toBe(0);
   const upgraded = await snap(page);
+  // The echeveria pest is not part of the level I -> II recipe, so it stays in the warehouse.
+  expect(countOf(upgraded.farm.pests, smallSucculent.id)).toBe(0);
+  expect(countOf(upgraded.farm.pests, echeveria.id)).toBe(1);
   expect(upgraded.me.money).toBe(moneyBeforeUpgrade);
   expect(upgraded.farm.plots[0].potLevel).toBe(/lên cấp/.test(outcome) ? levelBefore + 1 : levelBefore);
   const potLevelAfter = upgraded.farm.plots[0].potLevel;
@@ -2982,7 +2996,8 @@ test("T104 T2: the garden tab has no tending buttons or plot picking, and the sh
   farm.plots[0].pot = { level: FARM_POT_MAX_LEVEL };
   farm.plots[1].owned = true;
   farm.plots[1].pot = { level: 1 };
-  farm.storage.pests = { [aloe.id]: 1 };
+  // Stock covers the level I -> II recipe (3 aloe + 2 small succulent) for the upgrade on Ô 2.
+  farm.storage.pests = { [aloe.id]: 3, [smallSucculent.id]: 2 };
   await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
 
   await joinAsHost(page, user);
@@ -3010,11 +3025,149 @@ test("T104 T2: the garden tab has no tending buttons or plot picking, and the sh
   await page.locator("#farm-upgrade-cancel").click();
   await expect(popup).toBeHidden();
 
-  // Cancelling spends nothing: the stored pest and the wallet stay as they were.
+  // Cancelling spends nothing: the stored pests and the wallet stay as they were.
   const after = await snap(page);
-  expect(countOf(after.farm.pests, aloe.id)).toBe(1);
+  expect(countOf(after.farm.pests, aloe.id)).toBe(3);
+  expect(countOf(after.farm.pests, smallSucculent.id)).toBe(2);
   expect(after.farm.plots[1].potLevel).toBe(1);
   expect(after.me.money).toBe(200);
+});
+
+// ------------------------------------------- T113: per-level pest recipe for the pot upgrade
+
+test("T113 T1: the upgrade box lists each pest of the level I -> II recipe with its image and the stored count", async ({
+  page,
+}) => {
+  const user = uniqueUser();
+  const base = Date.now();
+  const farm = emptyFarmSave(base);
+  farm.plots[0].owned = true;
+  farm.plots[0].pot = { level: 1 };
+  farm.storage.pests = { [aloe.id]: 3, [smallSucculent.id]: 2 };
+  await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
+
+  await joinAsHost(page, user);
+  await enterFarm(page);
+  await page.locator('.farm-tab[data-tab="shop"]').click();
+  await page.locator("#farm-upgrade").click();
+  const popup = page.locator("#farm-upgrade-popup");
+  await expect(popup).toBeVisible();
+
+  await expect(popup.locator(".farm-upgrade-ingredient")).toHaveCount(2);
+  const aloeRow = popup.locator('.farm-upgrade-ingredient[data-species="aloe"]');
+  await expect(aloeRow).toContainText("3 Sâu nha đam");
+  await expect(aloeRow.locator(".farm-upgrade-ingredient-count")).toHaveText("3/3");
+  const smallRow = popup.locator('.farm-upgrade-ingredient[data-species="small-succulent"]');
+  await expect(smallRow).toContainText("2 Sâu sen đá nhỏ");
+  await expect(smallRow.locator(".farm-upgrade-ingredient-count")).toHaveText("2/2");
+
+  // Each ingredient shows its own pest sprite, loaded.
+  const pestImages: [ReturnType<typeof aloeRow.locator>, RegExp][] = [
+    [aloeRow.locator("img.farm-upgrade-ingredient-img"), /pest-yellow-bee\.png$/],
+    [smallRow.locator("img.farm-upgrade-ingredient-img"), /pest-pink-butterfly\.png$/],
+  ];
+  for (const [img, src] of pestImages) {
+    await expect(img).toHaveAttribute("src", src);
+    await expect.poll(() => img.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);
+  }
+
+  await expect(popup).toContainText("Tiền cần: $0");
+  await expect(popup).toContainText("Tỉ lệ thành công: 65%");
+});
+
+test("T113 T2: a short recipe blocks the upgrade (button and server); a full recipe is spent whatever the roll", async ({
+  browser,
+  page,
+}) => {
+  const short = uniqueUser();
+  const base = Date.now();
+  const farm = emptyFarmSave(base);
+  farm.plots[0].owned = true;
+  farm.plots[0].pot = { level: 1 };
+  // Short by one small succulent pest.
+  farm.storage.pests = { [aloe.id]: 3, [smallSucculent.id]: 1 };
+  await writeShopSave(short, { version: 1, money: 200, decorations: [], farm });
+
+  await joinAsHost(page, short);
+  await enterFarm(page);
+  await page.locator('.farm-tab[data-tab="shop"]').click();
+  await expect(page.locator("#farm-upgrade")).toBeDisabled();
+
+  // The server refuses the upgrade too, and spends nothing.
+  await send(page, "farm_action", { action: "upgrade_pot", plot: 0 });
+  await expect(page.locator("#farm-msg")).toContainText("Chưa đủ sâu");
+  const refused = await snap(page);
+  expect(refused.farm.plots[0].potLevel).toBe(1);
+  expect(countOf(refused.farm.pests, aloe.id)).toBe(3);
+  expect(countOf(refused.farm.pests, smallSucculent.id)).toBe(1);
+  expect(refused.me.money).toBe(200);
+
+  // A full recipe in a fresh session (its own username): the button is enabled and confirming spends it all.
+  const full = uniqueUser();
+  await writeShopSave(full, {
+    version: 1,
+    money: 200,
+    decorations: [],
+    farm: { ...farm, storage: { ...farm.storage, pests: { [aloe.id]: 4, [smallSucculent.id]: 2 } } },
+  });
+  const fullCtx = await browser.newContext();
+  const fullPage = await fullCtx.newPage();
+  try {
+    await joinAsHost(fullPage, full);
+    await enterFarm(fullPage);
+    await fullPage.locator('.farm-tab[data-tab="shop"]').click();
+    await expect(fullPage.locator("#farm-upgrade")).toBeEnabled();
+    await fullPage.locator("#farm-upgrade").click();
+    await expect(fullPage.locator("#farm-upgrade-popup")).toBeVisible();
+    await fullPage.locator("#farm-upgrade-confirm").click();
+    await expect(fullPage.locator("#farm-upgrade-popup")).toBeHidden();
+    await expect(fullPage.locator("#farm-msg")).toContainText(/lên cấp|thất bại/);
+    await expect.poll(async () => countOf((await snap(fullPage)).farm.pests, smallSucculent.id)).toBe(0);
+    const spent = await snap(fullPage);
+    expect(countOf(spent.farm.pests, aloe.id)).toBe(1);
+    expect(spent.me.money).toBe(200);
+  } finally {
+    await fullCtx.close();
+  }
+});
+
+test("T113 T3: level II -> III asks for its own recipe (3 Echeveria, 2 barrel cactus, 1 jade) and never the aloe stock", async ({
+  page,
+}) => {
+  const user = uniqueUser();
+  const base = Date.now();
+  const farm = emptyFarmSave(base);
+  farm.plots[0].owned = true;
+  farm.plots[0].pot = { level: 2 };
+  farm.storage.pests = { [echeveria.id]: 3, [barrelCactus.id]: 2, [jadePlant.id]: 1, [aloe.id]: 5 };
+  await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
+
+  await joinAsHost(page, user);
+  await enterFarm(page);
+  await page.locator('.farm-tab[data-tab="shop"]').click();
+  await page.locator("#farm-upgrade").click();
+  const popup = page.locator("#farm-upgrade-popup");
+  await expect(popup).toBeVisible();
+
+  await expect(popup.locator(".farm-upgrade-ingredient")).toHaveCount(3);
+  await expect(popup.locator('.farm-upgrade-ingredient[data-species="aloe"]')).toHaveCount(0);
+  await expect(popup.locator('.farm-upgrade-ingredient[data-species="echeveria"]')).toContainText("3 Sâu sen đá Echeveria");
+  await expect(popup.locator('.farm-upgrade-ingredient[data-species="echeveria"] .farm-upgrade-ingredient-count')).toHaveText("3/3");
+  await expect(popup.locator('.farm-upgrade-ingredient[data-species="barrel-cactus"]')).toContainText("2 Sâu xương rồng tròn");
+  await expect(popup.locator('.farm-upgrade-ingredient[data-species="barrel-cactus"] .farm-upgrade-ingredient-count')).toHaveText("2/2");
+  await expect(popup.locator('.farm-upgrade-ingredient[data-species="jade-plant"]')).toContainText("1 Sâu kim tiền");
+  await expect(popup.locator('.farm-upgrade-ingredient[data-species="jade-plant"] .farm-upgrade-ingredient-count')).toHaveText("1/1");
+  await expect(popup).toContainText("Tỉ lệ thành công: 35%");
+  await expect(popup.locator(".farm-upgrade-level")).toHaveText(["II", "III"]);
+
+  await page.locator("#farm-upgrade-confirm").click();
+  await expect(popup).toBeHidden();
+  await expect(page.locator("#farm-msg")).toContainText(/lên cấp|thất bại/);
+  await expect.poll(async () => countOf((await snap(page)).farm.pests, echeveria.id)).toBe(0);
+  const spent = await snap(page);
+  expect(countOf(spent.farm.pests, barrelCactus.id)).toBe(0);
+  expect(countOf(spent.farm.pests, jadePlant.id)).toBe(0);
+  expect(countOf(spent.farm.pests, aloe.id)).toBe(5);
 });
 
 // ------------------------------------------------ T108: per-species price, growth time and EXP
