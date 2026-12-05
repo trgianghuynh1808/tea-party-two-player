@@ -179,6 +179,9 @@ export const FARM_WORKER_OUTBOUND_SECONDS = 4;
 export const FARM_WORKER_WORK_SECONDS = 0.8;
 export const FARM_WORKER_RETURN_SECONDS = 5;
 export const FARM_WORKER_REST_SECONDS = 2;
+/** Birds fly faster than workers: seconds to the plot and back to the nest (hovering uses FARM_WORKER_WORK_SECONDS). */
+export const FARM_BIRD_OUTBOUND_SECONDS = 2;
+export const FARM_BIRD_RETURN_SECONDS = 2.5;
 
 /** At most this many seeds per purchase (payload cap). */
 export const FARM_SEED_BUY_MAX = 20;

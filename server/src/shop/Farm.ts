@@ -20,6 +20,8 @@ import {
   FARM_WORKER_WORK_SECONDS,
   FARM_WORKER_RETURN_SECONDS,
   FARM_WORKER_REST_SECONDS,
+  FARM_BIRD_OUTBOUND_SECONDS,
+  FARM_BIRD_RETURN_SECONDS,
   canUseFarmShopCrop,
   farmPlotAt,
   farmPotFactor,
@@ -380,9 +382,14 @@ function runWorker(save: FarmSave, worker: FarmWorkerSave, at: number): void {
   delete worker.task;
 }
 
-function startFarmTrip(plotId: number, departAt: number) {
-  const workAt = departAt + FARM_WORKER_OUTBOUND_SECONDS * 1000;
-  return { plotId, departAt, workAt, returnAt: workAt + (FARM_WORKER_WORK_SECONDS + FARM_WORKER_RETURN_SECONDS) * 1000 };
+function startFarmTrip(
+  plotId: number,
+  departAt: number,
+  outboundSeconds = FARM_WORKER_OUTBOUND_SECONDS,
+  returnSeconds = FARM_WORKER_RETURN_SECONDS,
+) {
+  const workAt = departAt + outboundSeconds * 1000;
+  return { plotId, departAt, workAt, returnAt: workAt + (FARM_WORKER_WORK_SECONDS + returnSeconds) * 1000 };
 }
 
 /**
@@ -402,7 +409,7 @@ function runBird(save: FarmSave, bird: FarmBirdSave, at: number): void {
     }
     const target = save.plots.find((p) => p.pest && p.crop && !taken.has(p.id));
     if (target) {
-      bird.trip = startFarmTrip(target.id, at);
+      bird.trip = startFarmTrip(target.id, at, FARM_BIRD_OUTBOUND_SECONDS, FARM_BIRD_RETURN_SECONDS);
       bird.nextActAt = bird.trip.workAt;
     } else {
       bird.nextActAt = at + interval;

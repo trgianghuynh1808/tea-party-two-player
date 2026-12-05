@@ -231,8 +231,8 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   garden is full or the host has less than the price. The server refuses a third bird.
 - Each bird flies its own trips, on its own schedule. A bird that is due checks the garden and takes the first plot
   that has both a crop and a pest and that the other bird is not already heading to, so two birds never head for the
-  same plot. A bird with no such plot waits its catch interval and checks again. Each trip: 4s to the plot, 0.8s
-  hovering above it, then 5s back to the nest. On arrival the bird catches one pest into the shared warehouse, but
+  same plot. A bird with no such plot waits its catch interval and checks again. Each trip: 2s to the plot, 0.8s
+  hovering above it, then 2.5s back to the nest. On arrival the bird catches one pest into the shared warehouse, but
   only if that plot still has both a crop and a pest; a bird never switches targets mid-flight.
 - Bird sprites: a level IV (Chim Băng) bird is ice-blue; the other species use the fire-bird sprite. Each bird is drawn
   as its own sprite on both players' screens, from the nest in the top-right corner of the garden.

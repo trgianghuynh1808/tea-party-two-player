@@ -2213,8 +2213,8 @@ test("T93 T1: both players see the fire bird fly to plot 5, catch once and retur
       }, { timeout: 15_000, intervals: [25, 50] })
       .toBe(true);
 
-    expect(trip!.workAt - trip!.departAt).toBe(4_000);
-    expect(trip!.returnAt - trip!.workAt).toBe(5_800);
+    expect(trip!.workAt - trip!.departAt).toBe(2_000);
+    expect(trip!.returnAt - trip!.workAt).toBe(3_300);
     for (const page of pages) {
       const before = await snap(page);
       expect(before.farm.plots[5].pest).toBe(true);
@@ -2314,8 +2314,8 @@ test("T94 T1: host buys the ice bird and it catches one pest on its round trip",
   await expect.poll(async () => (await snap(page)).farm.birds[0]?.plotId, { timeout: 15_000, intervals: [50] }).toBe(5);
   const bird = (await snap(page)).farm.birds[0];
   const { departAt: depart, workAt: work, returnAt: end } = bird;
-  expect(work - depart).toBe(4_000);
-  expect(end - work).toBe(5_800);
+  expect(work - depart).toBe(2_000);
+  expect(end - work).toBe(3_300);
   const samples = await sampleBirdTrip(page, end);
   const visible = samples.filter(s => s.at < end && s.bird !== null);
   expect(new Set(visible.map(s => s.bird!.textureKey))).toEqual(new Set(["farm-bird-ice"]));
@@ -2325,11 +2325,11 @@ test("T94 T1: host buys the ice bird and it catches one pest on its round trip",
   const hover = visible.filter(s => s.at > work + 100 && s.at < work + 700);
   expect(hover.length).toBeGreaterThan(0);
   for (const { at, bird: sprite } of visible) {
-    const progress = at < work ? (at - depart) / 4_000 : Math.min(1, (end - at) / 5_000);
+    const progress = at < work ? (at - depart) / 2_000 : Math.min(1, (end - at) / 2_500);
     expect(Math.abs(sprite!.x - (home.x + progress * (target.x - home.x)))).toBeLessThan(12);
     expect(Math.abs(sprite!.y - (home.y + progress * (target.y - home.y)))).toBeLessThan(12);
   }
-  expect(visible.some(s => s.at < work - 2_000)).toBe(true);
+  expect(visible.some(s => s.at < work - 1_000)).toBe(true);
   expect(visible.some(s => s.at > end - 500)).toBe(true);
   expect(samples.some(s => s.at < work && s.pest && s.stored === 0)).toBe(true);
   expect(samples.some(s => s.at >= work && s.at < end && !s.pest && s.stored === 1)).toBe(true);
@@ -2515,7 +2515,7 @@ test("T103 T2: two birds fly on their own schedules to two different plots, and 
       .poll(async () => (await snap(host)).farm.birds[1]?.plotId ?? -1, { timeout: 15_000, intervals: [50] })
       .not.toBe(-1);
 
-    // Both trips overlap from +10 s to +17.8 s: both pages draw two sprites in index order.
+    // Both trips overlap from +10 s to +13.3 s: both pages draw two sprites in index order.
     await expect
       .poll(async () => {
         const sprites = await Promise.all(pages.map((page) => page.evaluate(() => window.__GAME__!.farmBirds())));
@@ -2533,8 +2533,8 @@ test("T103 T2: two birds fly on their own schedules to two different plots, and 
     expect(birds.map((bird) => bird.plotId)).toEqual([3, 4]);
     expect(birds[1].departAt - birds[0].departAt).toBe(2_000);
     for (const bird of birds) {
-      expect(bird.workAt - bird.departAt).toBe(4_000);
-      expect(bird.returnAt - bird.workAt).toBe(5_800);
+      expect(bird.workAt - bird.departAt).toBe(2_000);
+      expect(bird.returnAt - bird.workAt).toBe(3_300);
     }
 
     // Bird 1 catches plot 3 at its own workAt; bird 2 catches plot 4 two seconds later.
