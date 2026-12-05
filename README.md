@@ -147,7 +147,8 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - Every player has EXP and lifetime stats, saved per username in the same place as the wallet and the fish log
   (`shared/src/progression.ts`), so levels and stats survive changing rooms and server restarts.
 - EXP is earned when a shift finishes (+20 for either venue), when a fishing session ends with at least one fish
-  caught (+15), and for each successful hand harvest in the garden (+5; hired workers don't count). A fishing
+  caught (+15), and for each successful hand harvest in the garden (the species' own EXP, from 5 for nha đam up to
+  48 for saguaro; hired workers don't count; the outcome line shows "Thu hoạch …: +N EXP"). A fishing
   session that ends empty-handed still counts a turn, just no EXP.
 - Levels start at 1; going from level L to L+1 costs `50 × L` EXP and the remainder carries over. There are no
   level rewards yet.
@@ -173,9 +174,11 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - A plot needs a pot before sowing. Pots are shared: the shop's one "Mua chậu" button ($20) puts the same pot on
   the next owned plot without one, the sown seed decides the species, and after a harvest the same pot can grow
   something else. Seeds are sold per species in the shop's own Hạt giống section — 10 succulents and cacti (nha đam, sen đá
-  Echeveria / Haworthia / nhỏ, kim tiền, xương rồng tròn / saguaro / thỏ / Noel, chuỗi ngọc) at $5 a seed and $12
-  a harvested plant. Workers sow one of the species still in the shared seed store (catalog order); a watered crop
-  grows through seed → sprout → mature → ripe (5/5/20s; a higher pot level grows faster); an unwatered plot waits
+  Echeveria / Haworthia / nhỏ, kim tiền, xương rồng tròn / saguaro / thỏ / Noel, chuỗi ngọc). Each species has its
+  own seed price, sell price, growth time and harvest EXP (the seed row shows the price, the total grow time and the
+  EXP; e.g. nha đam $5 / $12, grows in about 30s, 5 EXP; saguaro $70 / $190, about 105s, 48 EXP). Workers sow one of
+  the species still in the shared seed store (catalog order); a watered crop grows through seed → sprout → mature →
+  ripe (5/5/20s × the species' growth factor; a higher pot level grows faster); an unwatered plot waits
   at "đã gieo, chờ tưới".
 - Every pot and plant is a pixel-art sprite: a new pot starts at level I in terracotta, then turns pink (II) and
   cream (III) as it is upgraded; a growing crop shows its own sprite in that same colour, growing with each phase

@@ -720,7 +720,7 @@ export class FarmView {
 
     // The phase progress bar (absolute deadline, the same maths as the panel).
     if (plot.cropSpecies && (phase === "seed" || phase === "sprout" || phase === "mature") && plot.phaseEndsAt > 0) {
-      const dur = farmPhaseSeconds(phase, potLevel) * 1000;
+      const dur = farmPhaseSeconds(phase, potLevel, plot.cropSpecies) * 1000;
       const left = Math.max(0, plot.phaseEndsAt - now);
       const pct = dur > 0 ? Math.min(1, 1 - left / dur) : 1;
       v.barBg.setVisible(true);

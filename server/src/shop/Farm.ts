@@ -6,7 +6,6 @@ import {
   FARM_BIRD_MAX,
   FARM_BIRDS,
   FARM_CROPS,
-  FARM_GROWTH_SECONDS,
   FARM_MAX_EVENTS_PER_TICK,
   FARM_PEST_RESPAWN_SECONDS,
   FARM_PLOT_PRICES,
@@ -23,6 +22,7 @@ import {
   FARM_BIRD_OUTBOUND_SECONDS,
   FARM_BIRD_RETURN_SECONDS,
   canUseFarmShopCrop,
+  farmGrowthSeconds,
   farmPlotAt,
   farmPotFactor,
   farmPotUpgradeChance,
@@ -47,7 +47,7 @@ export interface FarmActionContext {
 }
 
 export type FarmActionResult =
-  | { ok: true; money: number; message?: string }
+  | { ok: true; money: number; message?: string; /** Species of the plant a harvest just took. */ harvested?: string }
   | { ok: false; reason: string };
 
 /** Transactions only the host may perform (tending is open to every player in the garden). */
@@ -152,8 +152,9 @@ export function applyFarmAction(
       if (!plot) return fail("Không tìm thấy ô đất này");
       if (!plot.crop) return fail("Ô này chưa gieo hạt");
       if (plot.crop.phase !== "ripe") return fail("Cây chưa chín");
+      const harvested = plot.crop.species;
       harvestPlot(save, plot);
-      return ok(ctx.money);
+      return { ...(ok(ctx.money) as { ok: true; money: number }), harvested };
     }
     case "catch_pest": {
       const plot = farmPlotAt(save, action.plot);
@@ -433,7 +434,7 @@ function waterPlot(plot: FarmPlotSave, at: number): void {
   const crop = plot.crop;
   if (!crop || crop.phase !== "sown" || !plot.pot) return;
   crop.phase = "seed";
-  crop.phaseEndsAt = at + FARM_GROWTH_SECONDS.seed * 1000 * farmPotFactor(plot.pot.level);
+  crop.phaseEndsAt = at + farmGrowthSeconds(crop.species, "seed") * 1000 * farmPotFactor(plot.pot.level);
 }
 
 /** Move a growing crop to its next phase at the phase boundary `at` (deadlines chain absolutely). */
@@ -443,10 +444,10 @@ function advancePlotPhase(plot: FarmPlotSave, at: number): void {
   const factor = farmPotFactor(plot.pot?.level ?? 1);
   if (crop.phase === "seed") {
     crop.phase = "sprout";
-    crop.phaseEndsAt += FARM_GROWTH_SECONDS.sprout * 1000 * factor;
+    crop.phaseEndsAt += farmGrowthSeconds(crop.species, "sprout") * 1000 * factor;
   } else if (crop.phase === "sprout") {
     crop.phase = "mature";
-    crop.phaseEndsAt += FARM_GROWTH_SECONDS.mature * 1000 * factor;
+    crop.phaseEndsAt += farmGrowthSeconds(crop.species, "mature") * 1000 * factor;
     // A pest may move in as soon as the plant is mature (one per plot at a time, cooldown respected).
     if (!plot.pest && plot.pestCooldownUntil <= at) plot.pest = true;
   } else if (crop.phase === "mature") {

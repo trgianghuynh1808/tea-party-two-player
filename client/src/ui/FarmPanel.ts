@@ -15,8 +15,10 @@ import {
   FARM_WORKER_TASK_LABELS,
   FARM_WORKER_WORK_SECONDS,
   Messages,
+  type FarmCropDef,
   ServerEvents,
   canUseFarmShopCrop,
+  farmCropGrowSeconds,
   farmPhaseSeconds,
   farmPotUpgradeChance,
   farmUpgradePestSpecies,
@@ -69,6 +71,10 @@ const workerAvatar = (look: string) => {
  * Hủy / Esc / leaving the garden only close it; Xác nhận closes it, re-checks the frozen facts
  * against live state and then sends one upgrade_pot for the frozen plot.
  */
+/** Seed button text: price, total grow time (level-1 pot) and EXP per hand harvest. */
+const seedLabel = (crop: FarmCropDef): string =>
+  `+1 hạt ${crop.name} · $${crop.seedPrice} · ~${farmCropGrowSeconds(crop)}s · +${crop.exp} EXP`;
+
 export class FarmPanel {
   private area: Area = "shop";
   private page: "garden" | "shop" | "store" = "garden";
@@ -232,7 +238,7 @@ export class FarmPanel {
       thumb.src = grownUrl ?? "";
       thumb.alt = "";
       thumb.hidden = !grownUrl;
-      const label = el("span", "farm-buy-label", `+1 hạt ${crop.name} · $${crop.seedPrice}`);
+      const label = el("span", "farm-buy-label", seedLabel(crop));
       btn.append(thumb, label);
       wire(btn, () => ({ action: "buy_seed", species: crop.id, count: 1 }));
       const count = el("span", "farm-count", "0 hạt");
@@ -463,7 +469,7 @@ export class FarmPanel {
           text = `${cropName}${pot} — thu được!`;
           pct = 1;
         } else {
-          const dur = farmPhaseSeconds(phase, level) * 1000;
+          const dur = farmPhaseSeconds(phase, level, plot.cropSpecies) * 1000;
           const left = Math.max(0, plot.phaseEndsAt - now);
           pct = dur > 0 ? Math.min(1, 1 - left / dur) : 0;
           text = `${FARM_PHASE_LABELS[phase] ?? phase} · ${cropName}${pot} · còn ${Math.ceil(left / 1000)}s`;
@@ -627,7 +633,7 @@ export class FarmPanel {
       // A legacy seed row only stays while a pot carrying its marker stands in the garden (or
       // its leftover seeds are still around); fresh gardens hide the retired species.
       this.seedRows.get(crop.id)!.hidden = !!crop.legacy && !shopOk && have < 1;
-      label.textContent = `+1 hạt ${crop.name} · $${crop.seedPrice}`;
+      label.textContent = seedLabel(crop);
       btn.title = !host
         ? "Chỉ chủ vườn mua hạt"
         : !shopOk
