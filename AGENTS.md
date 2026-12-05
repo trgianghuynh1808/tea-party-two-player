@@ -77,7 +77,7 @@ npx playwright test  # e2e tests on dedicated ports (server 2568, client 5174); 
 
 ## Testing Rules
 
-- After each coding step, run `npm run typecheck` and only the specs the step names (`npx playwright test tests/<file>.spec.ts -g "T1"`). The whole suite is for the Verify phase. Playwright starts its own servers on dedicated ports (`tests/ports.ts`: server 2568, client 5174) with `reuseExistingServer: false`, so tests never touch a running dev server on 2567/5173.
+- After each coding step, run `npm run typecheck` and only the specs the step names (`npx playwright test tests/<file>.spec.ts -g "T1"`). Never run the whole suite (`npx playwright test` with no spec files), not even in the Verify phase: run only the specs for the feature you changed. Playwright starts its own servers on dedicated ports (`tests/ports.ts`: server 2568, client 5174) with `reuseExistingServer: false`, so tests never touch a running dev server on 2567/5173.
 - When tests fail, read `test-results/results.json` first (the JSON reporter writes it).
 - In "Test status", report every test case from the task file (T1, T2...) as PASS / FAIL / not written yet, not just an overall result.
 - When a plan step writes a spec, tick the matching test case in "Test cases" once the spec exists.
