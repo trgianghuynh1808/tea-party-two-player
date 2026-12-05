@@ -14,6 +14,28 @@ export const FARM_ART_DIR = "assets/farm";
 /** The tilled-soil tile (task T66), repeated across a plot's inner area. */
 export const FARM_SOIL_TILLED_KEY = "tile-soil-tilled";
 
+const DEFAULT_PEST_KEY = "pest-green-beetle";
+const PEST_ART_BY_SPECIES = new Map<string, string>([
+  ["aloe", "pest-yellow-bee"],
+  ["saguaro-cactus", "pest-yellow-bee"],
+  ["echeveria", "pest-striped-wasp"],
+  ["bunny-ear-cactus", "pest-striped-wasp"],
+  ["haworthia", "pest-blue-fly"],
+  ["christmas-cactus", "pest-blue-fly"],
+  ["jade-plant", DEFAULT_PEST_KEY],
+  ["lettuce", DEFAULT_PEST_KEY],
+  ["small-succulent", "pest-pink-butterfly"],
+  ["string-of-pearls", "pest-pink-butterfly"],
+  ["barrel-cactus", "pest-red-ladybug"],
+  ["carrot", "pest-red-ladybug"],
+]);
+const PEST_ART_KEYS = new Set(PEST_ART_BY_SPECIES.values());
+
+/** The pest sprite is cosmetic; the crop species still identifies the caught item. */
+export function farmPestArtKey(species: string): string {
+  return PEST_ART_BY_SPECIES.get(species) ?? DEFAULT_PEST_KEY;
+}
+
 /** Species id -> the asset pack's model name; most ids already match, this maps the exceptions. */
 const MODEL_OF_SPECIES: Record<string, string> = { "small-succulent": "plant-small" };
 
@@ -98,7 +120,7 @@ export const farmPotArtUrl = (level: number): string => `${FARM_ART_DIR}/${farmP
 
 /** Load every garden sprite once (call from the scene's preload; keys are the file stems). */
 export function preloadFarmTextures(scene: Phaser.Scene): void {
-  for (const key of FARM_ART_KEYS) {
+  for (const key of [...FARM_ART_KEYS, ...PEST_ART_KEYS]) {
     if (!scene.textures.exists(key)) scene.load.image(key, `${FARM_ART_DIR}/${key}.png`);
   }
   if (!scene.textures.exists(FARM_SOIL_TILLED_KEY)) {

@@ -13,7 +13,7 @@ import {
   type FarmCropPhase,
 } from "@boba/shared";
 import type { BobaShopState, FarmPlot, FarmWorker } from "@boba/shared/schema";
-import { FARM_SOIL_TILLED_KEY, farmArtKey, farmPotArtKey } from "./farmArt";
+import { FARM_SOIL_TILLED_KEY, farmArtKey, farmPestArtKey, farmPotArtKey } from "./farmArt";
 import { WORKER_STEP_MS, workerFrameIndex, workerTextureKey, type WorkerFacing } from "./farmWorkerArt";
 import { FARM_TOOL_LONG_EDGE_PX, farmToolTextureKey } from "./farmToolArt";
 
@@ -81,7 +81,7 @@ interface PlotView {
   /** The pot / plant sprite of the new species, reused every frame (legacy keeps the text below). */
   plantImage: Phaser.GameObjects.Image;
   plant: Phaser.GameObjects.Text;
-  pest: Phaser.GameObjects.Text;
+  pest: Phaser.GameObjects.Image;
   barBg: Phaser.GameObjects.Rectangle;
   bar: Phaser.GameObjects.Rectangle;
   left: Phaser.GameObjects.Text;
@@ -474,7 +474,7 @@ export class FarmView {
         .setDepth(PLANT_DEPTH),
     );
     const plant = add(this.scene.add.text(at.x, at.y + PLANT_EMOJI_Y, "", { fontSize: "24px" }).setOrigin(0.5).setDepth(PLANT_DEPTH));
-    const pest = add(this.scene.add.text(at.x, at.y + PLANT_BASE_Y, "🐛", { fontSize: "16px" }).setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
+    const pest = add(this.scene.add.image(at.x, at.y + PLANT_BASE_Y, "__DEFAULT").setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
     const barBg = add(this.scene.add.rectangle(at.x + BAR_X, at.y + LABEL_ROW3_Y, BAR_W, 6, 0xf1e6d6).setOrigin(0, 0.5).setDepth(TAG_DEPTH));
     const bar = add(this.scene.add.rectangle(at.x + BAR_X, at.y + LABEL_ROW3_Y, 0, 6, 0x2a9d8f).setOrigin(0, 0.5).setDepth(TAG_DEPTH));
     const left = add(
@@ -546,9 +546,13 @@ export class FarmView {
 
     // The pest: a wiggling bug on the plant's leaves (not on the label row), only while a crop is drawn.
     const at = plotSpot(i);
-    const pestShowing = plot.pest && growing;
-    v.pest.setVisible(pestShowing);
-    if (pestShowing) {
+    const pestKey = plot.pest && growing ? farmPestArtKey(plot.cropSpecies) : undefined;
+    if (pestKey && this.scene.textures.exists(pestKey)) {
+      if (v.pest.texture.key !== pestKey) {
+        v.pest.setTexture(pestKey);
+        v.pest.setScale(22 / Math.max(v.pest.width, v.pest.height));
+      }
+      v.pest.setVisible(true);
       const wobble = Math.sin(this.time * 6) * 2;
       if (hasCropArt) {
         const w = v.plantImage.displayWidth;
@@ -557,6 +561,8 @@ export class FarmView {
       } else {
         v.pest.setPosition(v.plant.x + wobble, v.plant.y - v.plant.displayHeight * 0.15);
       }
+    } else {
+      v.pest.setVisible(false);
     }
 
     // The phase progress bar (absolute deadline, the same maths as the panel).

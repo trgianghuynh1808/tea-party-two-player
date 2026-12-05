@@ -186,8 +186,10 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   marker rule: its seeds stay buyable (and sowable) while the garden still holds a pot carrying that species'
   compatibility marker. The panel hides a legacy species once neither its marker pot nor any of its stock is
   left; legacy crops keep their emoji art over the shared pot (the sprite pack has no lettuce or carrot).
-- Pests appear while the plant is mature; catching one puts it in the shared warehouse. ⬆️ nâng chậu opens a
-  preview first: the picked plot, the current → next pot picture with their level labels (I → II …), the pest
+- Pests appear while the plant is mature, wiggling on its leaves as one of six pixel-art insects chosen by crop
+  species. Crops can share a sprite, but catching a pest still stores it by crop species in the shared warehouse.
+  ⬆️ nâng chậu opens a preview first: the picked plot, the current → next pot picture with their level labels
+  (I → II …), the pest
   and how many ("Nguyên liệu: 1 …"), "Tiền cần: $0" and the success rate. Nothing is spent until **Xác nhận**;
   **Hủy** (or Esc, or leaving the garden) just closes it. An upgrade costs no money: it spends one caught pest —
   the planted crop's own kind first, else the first kind in store (65% / 35% for level 2 / 3) and only loses that
