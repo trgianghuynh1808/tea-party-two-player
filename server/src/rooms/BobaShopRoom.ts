@@ -37,6 +37,7 @@ import {
   comboBonusRate,
   getCustomer,
   getFish,
+  VIP_FISH,
   getMenuItem,
   getRod,
   getVenue,
@@ -100,6 +101,7 @@ import {
   type BedSpot,
   type SeatSpot,
   type DebugReelModeMessage,
+  type DebugSpawnMermaidMessage,
   type DebugWarpMessage,
   type FarmSave,
   type FishDef,
@@ -382,8 +384,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
           debug_reel_mode: (client: Client, payload: DebugReelModeMessage) => {
             this.handleDebugReelMode(client, payload);
           },
-          debug_spawn_mermaid: (client: Client) => {
-            this.handleDebugSpawnMermaid(client);
+          debug_spawn_mermaid: (client: Client, payload?: DebugSpawnMermaidMessage) => {
+            this.handleDebugSpawnMermaid(client, payload);
           },
         }
       : {}),
@@ -1287,10 +1289,13 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       : MERMAID_APPEAR_MIN + Math.random() * (MERMAID_APPEAR_MAX - MERMAID_APPEAR_MIN);
   }
 
-  /** Put the mermaid in the pond at (x, y) (random spot when omitted). */
-  private spawnMermaid(x?: number, y?: number) {
-    const def = getFish("nang_tien_ca");
-    if (!def || this.mermaidId()) return;
+  /**
+   * Put a VIP in the pond at (x, y) (random spot when omitted). The species is random among
+   * VIP_FISH unless given; skipped when a VIP is already in the pond.
+   */
+  private spawnMermaid(x?: number, y?: number, species?: string) {
+    const def = species ? getFish(species) : VIP_FISH[Math.floor(Math.random() * VIP_FISH.length)];
+    if (!def?.vip || this.mermaidId()) return;
     const id = `fish_${++this.fishSeq}`;
     const fx = x ?? WATER.left + Math.random() * (WATER.right - WATER.left);
     const fy = y ?? WATER.top + 40 + Math.random() * (WATER.bottom - WATER.top - 80);
@@ -1688,12 +1693,15 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
   /**
    * Test-only (DEBUG_WARP=1): put the mermaid right under the sender's hook line (x = player.x,
-   * just below the surface) so an immediate cast touches her. Ignored when she is already there.
+   * just below the surface) so an immediate cast touches her. Payload `{ species }` picks the VIP
+   * (must have `vip`; default `nang_tien_ca`). Ignored when a VIP is already there.
    */
-  private handleDebugSpawnMermaid(client: Client) {
+  private handleDebugSpawnMermaid(client: Client, payload?: DebugSpawnMermaidMessage) {
     const player = this.state.players.get(client.sessionId);
     if (!player || this.state.fishPhase !== "fishing") return;
-    this.spawnMermaid(player.x, WATER.top + 10);
+    const species = typeof payload?.species === "string" ? payload.species : "nang_tien_ca";
+    if (!getFish(species)?.vip) return;
+    this.spawnMermaid(player.x, WATER.top + 10, species);
   }
 
   // ---------------------------------------------------------------- Movement

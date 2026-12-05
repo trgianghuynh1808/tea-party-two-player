@@ -11,8 +11,6 @@ const UPDATE_MS = 100;
 const TOAST_MS = 2400;
 /** How long the target ring flashes green / red after a judged beat. */
 const DUET_FLASH_MS = 300;
-/** Species id of the VIP mermaid (see FISH): her arrival is announced. */
-const MERMAID_ID = "nang_tien_ca";
 /** Pulse ring scale at the start of a beat's lead-in (the target ring is scale 1). */
 const DUET_PULSE_MAX = 2.4;
 
@@ -52,8 +50,8 @@ export class FishingPanel {
   /** Last duetSeq shown: a higher one means a beat was just judged (flash the ring). */
   private lastDuetSeq = 0;
   private duetFlashTimer?: ReturnType<typeof setTimeout>;
-  /** Whether the mermaid was in the pond at the last poll (announce only her arrival). */
-  private mermaidHere = false;
+  /** Species id of the VIP (mermaid / merman) in the pond at the last poll, "" if none (announce only arrivals). */
+  private vipHere = "";
   private summaryKey = "";
   /** True once the player closes the results card: keeps it hidden until a new session ends. */
   private summaryDismissed = false;
@@ -265,7 +263,7 @@ export class FishingPanel {
     this.lastHookState = me?.hookState ?? "";
     this.lastJerkSeq = me?.jerkSeq ?? 0;
     this.lastDuetSeq = me?.duetSeq ?? 0;
-    this.mermaidHere = this.mermaidInPond();
+    this.vipHere = this.vipInPond();
     this.update();
   }
 
@@ -337,24 +335,29 @@ export class FishingPanel {
     if (me.hookState !== this.lastHookState) {
       this.lastHookState = me.hookState;
       if (me.hookState === "reel") {
+        const vipDef = getFish(this.vipHere);
         this.toast(
           me.duetActive
-            ? "🧜‍♀️ Nàng tiên cá cắn câu! Nhấn đúng nhịp khi vòng sáng khớp"
+            ? `${vipDef?.emoji ?? "🧜"} ${vipDef?.name ?? "Cá VIP"} cắn câu! Nhấn đúng nhịp khi vòng sáng khớp`
             : "❗ Cá cắn câu! Giữ thanh để kéo ▶ phải, thả ◀ trái (trong vùng xanh)",
         );
       }
     }
 
-    // The mermaid showed up in the pond (only her arrival, not what was already there).
-    const here = this.mermaidInPond();
-    if (here && !this.mermaidHere) this.toast("🧜‍♀️ Nàng tiên cá xuất hiện! Thả câu trúng nàng rồi bắt nhịp");
-    this.mermaidHere = here;
+    // A VIP showed up in the pond (only its arrival, not what was already there).
+    const here = this.vipInPond();
+    if (here && here !== this.vipHere) {
+      const def = getFish(here);
+      this.toast(`${def?.emoji ?? "🧜"} ${def?.name ?? "Cá VIP"} xuất hiện! Thả câu trúng rồi bắt nhịp`);
+    }
+    this.vipHere = here;
   }
 
-  private mermaidInPond(): boolean {
-    let found = false;
+  /** Species id of the VIP currently in the pond ("" if none; the pond holds at most one). */
+  private vipInPond(): string {
+    let found = "";
     this.room.state.fish.forEach((fish) => {
-      if (fish.species === MERMAID_ID) found = true;
+      if (getFish(fish.species)?.vip) found = fish.species;
     });
     return found;
   }

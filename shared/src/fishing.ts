@@ -31,6 +31,8 @@ export interface FishDef {
   weight: number;
   /** VIP fish never spawn from the random pool; the server schedules them (see MERMAID_*). */
   vip?: true;
+  /** Emoji shown beside a VIP's name (toasts, pond label). */
+  emoji?: string;
 }
 
 /** Every species, common → mythic. Ids are saved / synced; keep existing ones when editing. */
@@ -50,8 +52,12 @@ export const FISH: readonly FishDef[] = [
   { id: "ca_mat_trang", name: "Cá mặt trăng", tier: "epic", price: 450, hold: 8, speed: 104, weight: 2 },
   { id: "ca_rong", name: "Cá rồng", tier: "mythic", price: 900, hold: 9, speed: 110, weight: 1 },
   { id: "ca_map", name: "Cá mập", tier: "mythic", price: 1200, hold: 10, speed: 118, weight: 1 },
-  { id: "nang_tien_ca", name: "Nàng tiên cá", tier: "vip", price: 2500, hold: 10, speed: 70, weight: 0, vip: true },
+  { id: "nang_tien_ca", name: "Nàng tiên cá", tier: "vip", price: 2500, hold: 10, speed: 70, weight: 0, vip: true, emoji: "🧜‍♀️" },
+  { id: "chang_tien_ca", name: "Chàng tiên cá", tier: "vip", price: 3000, hold: 10, speed: 70, weight: 0, vip: true, emoji: "🧜‍♂️" },
 ];
+
+/** VIP species (never in the random pool; one of them shows up per scheduled appearance). */
+export const VIP_FISH: readonly FishDef[] = FISH.filter((f) => f.vip);
 
 export const getFish = (id: string): FishDef | undefined => FISH.find((f) => f.id === id);
 

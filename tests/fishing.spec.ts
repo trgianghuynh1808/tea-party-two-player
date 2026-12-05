@@ -1317,3 +1317,85 @@ test("T112 T3: the mermaid has both sprites and a VIP guide row, and is not in t
   });
   expect(tierTitle).toContain("VIP");
 });
+
+// ------------------------------------------------- T114: Chàng tiên cá (second VIP, same mechanics)
+
+const MERMAN_ID = "chang_tien_ca";
+
+test("T114 T1: beat-matching the merman lands him and his price goes into the wallet", async ({ page }) => {
+  test.setTimeout(90_000);
+  await joinAsHost(page, uniqueUser());
+  await enterPond(page);
+  await send(page, "start_fishing");
+  await expect.poll(async () => (await snap(page)).fishPhase).toBe("fishing");
+  await expect.poll(async () => (await snap(page)).fishSize).toBe(FISH_COUNT);
+
+  // 1. Summon the merman: he is the only VIP in the pond.
+  await send(page, "debug_spawn_mermaid", { species: MERMAN_ID });
+  await expect.poll(async () => (await snap(page)).fishSize).toBe(FISH_COUNT + 1);
+  const spawned = await snap(page);
+  expect(spawned.fish.some((f) => f.species === MERMAN_ID)).toBe(true);
+  expect(spawned.fish.some((f) => f.species === MERMAID_ID)).toBe(false);
+
+  // 2. Cast straight down: he takes the hook and the duet starts.
+  await send(page, "cast");
+  await expect.poll(async () => (await snap(page)).me.hookState, { timeout: 10_000 }).toBe("reel");
+  await expect.poll(async () => (await snap(page)).me.duetActive).toBe(true);
+  await expect(page.locator("#fishing-duet")).toBeVisible();
+
+  // 3. Four presses: the easy duet counts every press as a hit.
+  for (let i = 1; i <= 4; i++) {
+    await send(page, "reel", { holding: true });
+    await send(page, "reel", { holding: false });
+    await expect.poll(async () => (await snap(page)).me.duetBeat, { timeout: 10_000 }).toBeGreaterThanOrEqual(i);
+  }
+
+  // 4. Landed, sold at his price, gone from the pond.
+  await expect.poll(async () => (await snap(page)).me.fishCaught, { timeout: 10_000 }).toBe(1);
+  const after = await snap(page);
+  expect(after.me.duetHits).toBe(4);
+  expect(after.me.money).toBe(getFish(MERMAN_ID)!.price);
+  expect(after.me.lastCatch).toBe(MERMAN_ID);
+  expect(after.fishSize).toBe(FISH_COUNT);
+  await expect(page.locator("#fishing-toast")).toContainText("Chàng tiên cá");
+});
+
+test("T114 T2: the merman has both sprites and a VIP guide row, is not random, and only one VIP at a time", async ({ page }) => {
+  test.setTimeout(60_000);
+  await joinAsHost(page, uniqueUser());
+  await enterPond(page);
+  await send(page, "start_fishing");
+  await expect.poll(async () => (await snap(page)).fishPhase, { timeout: 10_000 }).toBe("fishing");
+
+  // 1. Both PNGs load.
+  for (const file of [`${MERMAN_ID}.png`, `${MERMAN_ID}_swim.png`]) {
+    const res = await page.request.get(new URL(`assets/fish/${file}`, page.url()).href);
+    expect(res.status(), `${file} status`).toBe(200);
+    expect(res.headers()["content-type"], `${file} content-type`).toContain("image/png");
+  }
+
+  // 2. No VIP at the start.
+  const state = await snap(page);
+  expect(state.fishSize).toBe(FISH_COUNT);
+  expect(state.fish.filter((f) => getFish(f.species)?.vip)).toEqual([]);
+
+  // 3. The sổ cá has his row with an icon, under the VIP tier heading.
+  const row = page.locator(`#fish-guide .fish-guide-row[data-fish="${MERMAN_ID}"]`);
+  await expect(row).toHaveCount(1);
+  await expect(row.locator("img.fish-guide-icon")).toHaveCount(1);
+  const tierTitle = await row.evaluate((node) => {
+    let n: Element | null = node.previousElementSibling;
+    while (n && !n.classList.contains("fish-guide-tier")) n = n.previousElementSibling;
+    return n?.textContent ?? "";
+  });
+  expect(tierTitle).toContain("VIP");
+
+  // 4. Only one VIP at a time: the mermaid summoned after the merman is ignored.
+  await send(page, "debug_spawn_mermaid", { species: MERMAN_ID });
+  await send(page, "debug_spawn_mermaid");
+  await expect.poll(async () => (await snap(page)).fishSize).toBe(FISH_COUNT + 1);
+  await page.waitForTimeout(500);
+  const after = await snap(page);
+  expect(after.fishSize).toBe(FISH_COUNT + 1);
+  expect(after.fish.filter((f) => getFish(f.species)?.vip).map((f) => f.species)).toEqual([MERMAN_ID]);
+});

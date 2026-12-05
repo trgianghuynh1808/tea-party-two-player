@@ -1,6 +1,8 @@
 """Cut the mermaid (Nàng tiên cá, T112) out of the user sheet.
 
-    python3 cut_mermaid.py        # needs pillow, numpy, scipy (see cut_fish.py for a venv)
+    python3 cut_mermaid.py          # mermaid (nang_tien_ca); needs pillow, numpy, scipy (see cut_fish.py for a venv)
+
+    python3 cut_mermaid.py merman   # merman (Chàng tiên cá, T114, ../sheets/merman-t114.jpg, same layout)
 
 Source: ../sheets/mermaid-t112.jpg (896x1200, opaque WHITE background, 4x4 grid of
 ~224x300 cells; copied from .agents/attachments/T112/req-1.jpg when missing).
@@ -17,14 +19,17 @@ Outputs (RGBA, transparent background):
 """
 import os
 import shutil
+import sys
 
 import numpy as np
 from PIL import Image
 from scipy import ndimage as ndi
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SHEET = os.path.join(HERE, "../sheets/mermaid-t112.jpg")
-ATTACH = os.path.join(HERE, "../../../.agents/attachments/T112/req-1.jpg")
+VARIANTS = {
+    "mermaid": ("mermaid-t112.jpg", "T112", "nang_tien_ca"),
+    "merman": ("merman-t114.jpg", "T114", "chang_tien_ca"),
+}
 OUT = os.path.join(HERE, "../../public/assets/fish")
 
 COLS, CELL_W, CELL_H = 4, 224, 300
@@ -44,6 +49,10 @@ def sprite_alpha(rgb: np.ndarray) -> np.ndarray:
 
 
 def main() -> None:
+    variant = sys.argv[1] if len(sys.argv) > 1 else "mermaid"
+    sheet_name, task, fish_id = VARIANTS[variant]
+    SHEET = os.path.join(HERE, "../sheets", sheet_name)
+    ATTACH = os.path.join(HERE, f"../../../.agents/attachments/{task}/req-1.jpg")
     if not os.path.exists(SHEET):
         shutil.copy(ATTACH, SHEET)
     rgb = np.array(Image.open(SHEET).convert("RGB"))
@@ -74,7 +83,7 @@ def main() -> None:
     # Frame 1, tight crop.
     rgba, _, (y0, y1, x0, x1) = frames[0]
     os.makedirs(OUT, exist_ok=True)
-    Image.fromarray(rgba[y0:y1, x0:x1]).save(os.path.join(OUT, "nang_tien_ca.png"))
+    Image.fromarray(rgba[y0:y1, x0:x1]).save(os.path.join(OUT, f"{fish_id}.png"))
 
     # Swim strip: one common frame size, each sprite centred on its centre of mass.
     coms = [ndi.center_of_mass(m) for _, m, _ in frames]
@@ -87,7 +96,7 @@ def main() -> None:
         px = int(round(i * fw + fw / 2 - (cx - x0)))
         py = int(round(fh / 2 - (cy - y0)))
         strip.alpha_composite(crop, (px, py))
-    strip.save(os.path.join(OUT, "nang_tien_ca_swim.png"))
+    strip.save(os.path.join(OUT, f"{fish_id}_swim.png"))
     print(f"frame size {fw}x{fh}, icon {x1 - x0}x{y1 - y0}")
 
 
