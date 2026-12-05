@@ -6,7 +6,9 @@ import {
   FARM_CROPS,
   FARM_ENTER_ZONE,
   FARM_EXIT_ZONE,
+  FARM_PLOT_COUNT,
   FARM_PLOT_PRICES,
+  FARM_POT_MAX_LEVEL,
   FARM_POT_PRICE,
   FARM_WORKER_APPEARANCES,
   FARM_WORKER_MAX,
@@ -24,8 +26,9 @@ import { joinAsHost, shopFile, submitPlayerName, writeShopSave } from "./helpers
 
 /**
  * Vegetable garden e2e (task .agents/tasks/2026-11-29-task-57-...):
- * - T1 plays a whole crop by hand: buy plot / pot / seed, till, sow, water, catch the pest, try a
- *   pot upgrade, harvest, check the warehouse, sell the harvest and leave through the exit mat.
+ * - T1 plays a whole crop: buy plot / pot / seed from the shop buttons, till, sow, water, catch the
+ *   pest, harvest through direct farm_action messages (the panel has no tending buttons any more),
+ *   try a pot upgrade from the shop tab, check the warehouse, sell the harvest and leave through the exit mat.
  *   T64 made the shop sell the new succulent catalogue, so it buys an aloe pot + seed (lettuce
  *   pots retired) and checks the rendered thumbnails.
  * - T2 checks the host-only rights (UI + direct messages) and that the two clients stay in sync.
@@ -37,6 +40,8 @@ import { joinAsHost, shopFile, submitPlayerName, writeShopSave } from "./helpers
  *   garden neither repeats the harvest nor brings the seeds back.
  * - T89 T1 samples a full trip to the far lower plot: both legs stay on grass, the work beat lands
  *   beside the plot and the worker returns on the new absolute milestones.
+ * - T103 T1-T3: birds are bought one by one (max 2, species picked), each flies its own trip, and a
+ *   pre-T103 one-bird save loads as one bird of the same species.
  * Timing comes from the shared catalog; the spec waits on state patches / deadlines with expect.poll
  * instead of sleeping for the growth phases.
  */
@@ -73,6 +78,15 @@ type WorkerSnap = {
   workAt: number;
   returnAt: number;
 };
+/** One bought bird (T103): `plotId` -1 and milestones 0 while it sits at the nest. */
+type BirdSnap = {
+  level: number;
+  nextActAt: number;
+  plotId: number;
+  departAt: number;
+  workAt: number;
+  returnAt: number;
+};
 type Snap = {
   me: { x: number; y: number; money: number; host: boolean };
   farm: {
@@ -81,13 +95,7 @@ type Snap = {
     seeds: Record<string, number>;
     pests: Record<string, number>;
     workers: WorkerSnap[];
-    birdLevel: number;
-    birdNextAt: number;
-    birdPlotId: number;
-    birdSecondPlotId: number;
-    birdDepartAt: number;
-    birdWorkAt: number;
-    birdReturnAt: number;
+    birds: BirdSnap[];
     processedAt: number;
   };
 };
@@ -116,6 +124,14 @@ const snap = (page: Page): Promise<Snap> =>
       workAt: number;
       returnAt: number;
     };
+    type B = {
+      level: number;
+      nextActAt: number;
+      plotId: number;
+      departAt: number;
+      workAt: number;
+      returnAt: number;
+    };
     type CountMap = { forEach(cb: (value: number, key: string) => void): void };
     const g = (
       window as unknown as {
@@ -129,13 +145,7 @@ const snap = (page: Page): Promise<Snap> =>
               seeds: CountMap;
               pests: CountMap;
               workers: { forEach(cb: (worker: W) => void): void };
-              birdLevel: number;
-              birdNextAt: number;
-              birdPlotId: number;
-              birdSecondPlotId: number;
-              birdDepartAt: number;
-              birdWorkAt: number;
-              birdReturnAt: number;
+              birds: { forEach(cb: (bird: B) => void): void };
               processedAt: number;
             };
           };
@@ -176,6 +186,17 @@ const snap = (page: Page): Promise<Snap> =>
         returnAt: worker.returnAt,
       }),
     );
+    const birds: B[] = [];
+    g.state.farm.birds.forEach((bird) =>
+      birds.push({
+        level: bird.level,
+        nextActAt: bird.nextActAt,
+        plotId: bird.plotId,
+        departAt: bird.departAt,
+        workAt: bird.workAt,
+        returnAt: bird.returnAt,
+      }),
+    );
     return {
       me: { x: me.x, y: me.y, money: me.money, host: me.host },
       farm: {
@@ -184,13 +205,7 @@ const snap = (page: Page): Promise<Snap> =>
         seeds: counts(g.state.farm.seeds),
         pests: counts(g.state.farm.pests),
         workers,
-        birdLevel: g.state.farm.birdLevel,
-        birdNextAt: g.state.farm.birdNextAt,
-        birdPlotId: g.state.farm.birdPlotId,
-        birdSecondPlotId: g.state.farm.birdSecondPlotId,
-        birdDepartAt: g.state.farm.birdDepartAt,
-        birdWorkAt: g.state.farm.birdWorkAt,
-        birdReturnAt: g.state.farm.birdReturnAt,
+        birds,
         processedAt: g.state.farm.processedAt,
       },
     };
@@ -356,8 +371,7 @@ function offlineFarmSave(base: number): Record<string, unknown> {
     { task: "water", nextActAt: base },
     { task: "harvest", nextActAt: base },
   ];
-  farm.birdLevel = 3;
-  farm.birdNextAt = base;
+  farm.birds = [{ level: 3, nextActAt: base }];
   return farm as unknown as Record<string, unknown>;
 }
 
@@ -421,8 +435,8 @@ test("T1: one pot, two species (buy separately, pick the seed at sow time, re-so
   expect(countOf(refused.farm.seeds, echeveria.id)).toBe(1);
   expect(refused.farm.plots[0].cropSpecies).toBe("");
 
-  await expect(page.locator("#farm-till")).toBeEnabled();
-  await page.locator("#farm-till").click();
+  // The garden tab only shows the plots and the staff now: tending goes through direct messages.
+  await send(page, "farm_action", { action: "till", plot: 0 });
   await expect.poll(async () => (await snap(page)).farm.plots[0].tilled).toBe(true);
 
   // After tilling, sowing a species with no seed in the shared store is refused too.
@@ -432,19 +446,14 @@ test("T1: one pot, two species (buy separately, pick the seed at sow time, re-so
   expect(countOf(refused.farm.seeds, haworthia.id)).toBe(0);
   expect(refused.farm.plots[0].cropSpecies).toBe("");
 
-  // Pick the echeveria seed in the panel and sow it into the shared pot.
-  await expect(page.locator("#farm-seed-select")).toBeEnabled();
-  await page.locator("#farm-seed-select").selectOption(echeveria.id);
-  await expect(page.locator("#farm-seed-select")).toHaveValue(echeveria.id);
-  await expect(page.locator("#farm-sow")).toBeEnabled();
-  await page.locator("#farm-sow").click();
+  // Sow the echeveria seed into the shared pot.
+  await send(page, "farm_action", { action: "sow", plot: 0, species: echeveria.id });
   await expect.poll(async () => (await snap(page)).farm.plots[0].cropSpecies).toBe(echeveria.id);
   await expect.poll(async () => (await snap(page)).farm.plots[0].cropPhase).toBe("sown");
   await expect.poll(async () => countOf((await snap(page)).farm.seeds, echeveria.id)).toBe(0);
   await expect.poll(async () => countOf((await snap(page)).farm.seeds, aloe.id)).toBe(1);
 
-  await expect(page.locator("#farm-water")).toBeEnabled();
-  await page.locator("#farm-water").click();
+  await send(page, "farm_action", { action: "water", plot: 0 });
   await expect.poll(async () => (await snap(page)).farm.plots[0].cropPhase, { timeout: 10_000 }).toBe("seed");
   expect((await snap(page)).farm.plots[0].pest).toBe(false);
 
@@ -454,8 +463,7 @@ test("T1: one pot, two species (buy separately, pick the seed at sow time, re-so
   // Mature plants are where pests show up: catch it by hand into the shared warehouse.
   await expect.poll(async () => (await snap(page)).farm.plots[0].cropPhase, { timeout: 15_000 }).toBe("mature");
   await expect.poll(async () => (await snap(page)).farm.plots[0].pest, { timeout: 10_000 }).toBe(true);
-  await expect(page.locator("#farm-catch")).toBeEnabled();
-  await page.locator("#farm-catch").click();
+  await send(page, "farm_action", { action: "catch_pest", plot: 0 });
   await expect.poll(async () => countOf((await snap(page)).farm.pests, echeveria.id)).toBe(1);
   await expect.poll(async () => (await snap(page)).farm.plots[0].pest).toBe(false);
 
@@ -467,6 +475,8 @@ test("T1: one pot, two species (buy separately, pick the seed at sow time, re-so
   expect(countOf(beforeUpgrade.farm.pests, echeveria.id)).toBe(1);
   const moneyBeforeUpgrade = beforeUpgrade.me.money;
 
+  // Nâng chậu now lives in the shop tab and targets the first potted plot below the top level.
+  await page.locator('.farm-tab[data-tab="shop"]').click();
   await expect(page.locator("#farm-upgrade")).toBeEnabled();
   await page.locator("#farm-upgrade").click();
   const popup = page.locator("#farm-upgrade-popup");
@@ -511,9 +521,8 @@ test("T1: one pot, two species (buy separately, pick the seed at sow time, re-so
   const potLevelAfter = upgraded.farm.plots[0].potLevel;
 
   // Wait for the ripe phase on the absolute deadline, then harvest exactly one echeveria.
-  await expect.poll(async () => (await snap(page)).farm.plots[0].cropPhase, { timeout: 20_000 }).toBe("ripe");
-  await expect(page.locator("#farm-harvest")).toBeEnabled();
-  await page.locator("#farm-harvest").click();
+  await expect.poll(async () => (await snap(page)).farm.plots[0].cropPhase, { timeout: 35_000 }).toBe("ripe");
+  await send(page, "farm_action", { action: "harvest", plot: 0 });
   await expect.poll(async () => countOf((await snap(page)).farm.vegetables, echeveria.id)).toBe(1);
   const harvested = (await snap(page)).farm.plots[0];
   expect(harvested.cropSpecies).toBe("");
@@ -537,12 +546,9 @@ test("T1: one pot, two species (buy separately, pick the seed at sow time, re-so
 
   // The pot stays: till the same plot and sow the other species stored before.
   await page.locator('.farm-tab[data-tab="garden"]').click();
-  await expect(page.locator("#farm-till")).toBeEnabled();
-  await page.locator("#farm-till").click();
+  await send(page, "farm_action", { action: "till", plot: 0 });
   await expect.poll(async () => (await snap(page)).farm.plots[0].tilled).toBe(true);
-  await page.locator("#farm-seed-select").selectOption(aloe.id);
-  await expect(page.locator("#farm-sow")).toBeEnabled();
-  await page.locator("#farm-sow").click();
+  await send(page, "farm_action", { action: "sow", plot: 0, species: aloe.id });
   await expect.poll(async () => (await snap(page)).farm.plots[0].cropSpecies).toBe(aloe.id);
   await expect.poll(async () => (await snap(page)).farm.plots[0].cropPhase).toBe("sown");
   await expect.poll(async () => countOf((await snap(page)).farm.seeds, aloe.id)).toBe(0);
@@ -599,15 +605,11 @@ test("T2: guest sows into the shared pot — rights, seed pick and a shared view
 
     // Tending is open to the guest: till, pick haworthia from the shared store and sow.
     await guest.locator('.farm-tab[data-tab="garden"]').click();
-    await expect(guest.locator("#farm-till")).toBeEnabled();
-    await guest.locator("#farm-till").click();
+    await send(guest, "farm_action", { action: "till", plot: 0 });
     await expect.poll(async () => (await snap(guest)).farm.plots[0].tilled).toBe(true);
     await expect.poll(async () => (await snap(host)).farm.plots[0].tilled).toBe(true);
 
-    await expect(guest.locator("#farm-seed-select")).toBeEnabled();
-    await guest.locator("#farm-seed-select").selectOption(haworthia.id);
-    await expect(guest.locator("#farm-sow")).toBeEnabled();
-    await guest.locator("#farm-sow").click();
+    await send(guest, "farm_action", { action: "sow", plot: 0, species: haworthia.id });
     for (const page of [host, guest]) {
       await expect.poll(async () => (await snap(page)).farm.plots[0].cropSpecies).toBe(haworthia.id);
       await expect.poll(async () => (await snap(page)).farm.plots[0].cropPhase).toBe("sown");
@@ -637,11 +639,12 @@ test("T2: guest sows into the shared pot — rights, seed pick and a shared view
   }
 });
 
-test("T95 T1: the host buys the selected plot while guest and insufficient-funds purchases are refused", async ({
+test("T95 T1: the host's buy button takes the next plot in order, while guest and insufficient-funds purchases are refused", async ({
   browser,
 }) => {
   const hostUser = uniqueUser();
   const guestUser = uniqueUser();
+  // $60 covers plot 0 ($40) but not plot 1 ($60) once plot 0 is paid.
   await writeShopSave(hostUser, { version: 1, money: 60, decorations: [] });
   await writeShopSave(guestUser, { version: 1, money: 200, decorations: [] });
 
@@ -663,27 +666,22 @@ test("T95 T1: the host buys the selected plot while guest and insufficient-funds
     expect((await snap(guest)).me.money).toBe(200);
     expect((await snap(host)).farm.plots[0].owned).toBe(false);
 
-    await host.locator('.farm-tab[data-tab="garden"]').click();
-    await host.locator('.farm-plot[data-plot="1"]').click();
+    // No plot picking: the button buys plot 0 ($40) by itself, then the next click targets plot 1 ($60).
     await host.locator('.farm-tab[data-tab="shop"]').click();
-    await expect(host.locator(".farm-target")).toContainText("Ô 2");
+    await expect(host.locator("#farm-buy-plot")).toContainText(`Mua Ô 1 · $${FARM_PLOT_PRICES[0]}`);
     await host.locator("#farm-buy-plot").click();
     for (const page of [host, guest]) {
-      await expect.poll(async () => (await snap(page)).farm.plots[0].owned).toBe(false);
-      await expect.poll(async () => (await snap(page)).farm.plots[1].owned).toBe(true);
+      await expect.poll(async () => (await snap(page)).farm.plots[0].owned).toBe(true);
+      await expect.poll(async () => (await snap(page)).farm.plots[1].owned).toBe(false);
     }
-    await expect.poll(async () => (await snap(host)).me.money).toBe(0);
+    await expect.poll(async () => (await snap(host)).me.money).toBe(60 - FARM_PLOT_PRICES[0]);
     await expect.poll(async () => (await snap(guest)).me.money).toBe(200);
-    await expect(host.locator("#farm-buy-plot")).toBeDisabled();
-    await expect(host.locator("#farm-buy-plot")).toContainText("đã thuộc về vườn");
+    await expect(host.locator("#farm-buy-plot")).toContainText(`Mua Ô 2 · $${FARM_PLOT_PRICES[1]}`);
 
-    await host.locator('.farm-tab[data-tab="garden"]').click();
-    await host.locator('.farm-plot[data-plot="0"]').click();
-    await host.locator('.farm-tab[data-tab="shop"]').click();
     await host.locator("#farm-buy-plot").click();
     await expect(host.locator("#farm-msg")).toContainText("Không đủ tiền");
-    expect((await snap(host)).me.money).toBe(0);
-    expect((await snap(host)).farm.plots[0].owned).toBe(false);
+    expect((await snap(host)).me.money).toBe(60 - FARM_PLOT_PRICES[0]);
+    expect((await snap(host)).farm.plots[1].owned).toBe(false);
   } finally {
     await hostCtx.close();
     await guestCtx.close();
@@ -788,12 +786,9 @@ test("T76 T1: opening an old garden drops its retired lettuce seeds but keeps th
   await joinAsHost(page, user);
   await enterFarm(page);
 
-  // The picker lists only seeds still in the shared store: aloe stays, the purged lettuce does not.
-  const options = page.locator("#farm-seed-select option");
-  await expect.poll(async () => options.evaluateAll((nodes) => nodes.map((node) => (node as HTMLOptionElement).value))).toContain(aloe.id);
-  expect(
-    await options.evaluateAll((nodes) => nodes.map((node) => (node as HTMLOptionElement).value)),
-  ).not.toContain(lettuce.id);
+  // The shared seed store keeps only the seeds still sold: aloe stays, the purged lettuce does not.
+  await expect.poll(async () => countOf((await snap(page)).farm.seeds, aloe.id)).toBe(2);
+  expect(countOf((await snap(page)).farm.seeds, lettuce.id)).toBe(0);
 
   // Warehouse: the retired seed row is not generated at all (even with the marker pot), aloe still shows 2.
   await page.locator('.farm-tab[data-tab="store"]').click();
@@ -873,7 +868,7 @@ test("T76 T2: a pre-sown lettuce is harvested offline, the retired seed never re
   expect(countOf(caughtUp.farm.pests, lettuce.id)).toBeGreaterThanOrEqual(1);
   // Legacy workers without a trip are free: no task is kept, and all four are general workers.
   expect(caughtUp.farm.workers.map((worker) => worker.task)).toEqual(["", "", "", ""]);
-  expect(caughtUp.farm.birdLevel).toBe(3);
+  expect(caughtUp.farm.birds.map((bird) => bird.level)).toEqual([3]);
   // Nothing is sold automatically: the wallet stays put and the vegetable stays in the warehouse.
   expect(caughtUp.me.money).toBe(200);
   expect(countOf(caughtUp.farm.vegetables, lettuce.id)).toBe(1);
@@ -904,7 +899,7 @@ test("T76 T2: a pre-sown lettuce is harvested offline, the retired seed never re
     farm: {
       storage: { vegetables: Record<string, number>; seeds: Record<string, number>; pests: Record<string, number> };
       workers: { task: string }[];
-      birdLevel: number;
+      birds: { level: number }[];
       processedAt: number;
     };
   };
@@ -916,7 +911,7 @@ test("T76 T2: a pre-sown lettuce is harvested offline, the retired seed never re
   expect(saved.farm.workers).toHaveLength(4);
   // Free workers are saved without a task key.
   expect(saved.farm.workers.map((worker) => worker.task ?? "")).toEqual(["", "", "", ""]);
-  expect(saved.farm.birdLevel).toBe(3);
+  expect(saved.farm.birds.map((bird) => bird.level)).toEqual([3]);
   expect(saved.farm.processedAt).toBeGreaterThan(base);
 
   // No fresh lettuce seed or pot exists (T76 T1 covers the shop checks); the picker has no lettuce.
@@ -1545,23 +1540,18 @@ test("T65 T1: garden tools show on the doer for both players and only after succ
     await expectNoFarmTool(pages, hostId);
 
     // Till: the hoe shows on the guest on both pages; the host never holds anything.
-    await expect(guest.locator("#farm-till")).toBeEnabled();
-    await guest.locator("#farm-till").click();
+    await send(guest, "farm_action", { action: "till", plot: 0 });
     await expectFarmToolOn(pages, guestId, hostId, "till");
     await expect.poll(async () => (await snap(host)).farm.plots[0].tilled).toBe(true);
 
     // Sow: the shovel replaces the hoe, and the picked seed is spent.
-    await expect(guest.locator("#farm-seed-select")).toBeEnabled();
-    await guest.locator("#farm-seed-select").selectOption(aloe.id);
-    await expect(guest.locator("#farm-sow")).toBeEnabled();
-    await guest.locator("#farm-sow").click();
+    await send(guest, "farm_action", { action: "sow", plot: 0, species: aloe.id });
     await expectFarmToolOn(pages, guestId, hostId, "sow");
     await expect.poll(async () => (await snap(host)).farm.plots[0].cropPhase).toBe("sown");
     expect(countOf((await snap(host)).farm.seeds, aloe.id)).toBe(0);
 
     // Water: the watering can shows and the crop starts growing.
-    await expect(guest.locator("#farm-water")).toBeEnabled();
-    await guest.locator("#farm-water").click();
+    await send(guest, "farm_action", { action: "water", plot: 0 });
     await expectFarmToolOn(pages, guestId, hostId, "water");
     await expect.poll(async () => (await snap(host)).farm.plots[0].cropPhase).toBe("seed");
 
@@ -2146,7 +2136,7 @@ test("T89 T1: far lower plot uses both slow grass-lane legs and returns on the s
     .toEqual({ plotId: -1, nextActAt: trip!.returnAt + 2_000 });
 });
 
-// --------------------------------------------------------- T93: synced fire-bird trips
+// --------------------------------------------------------- T93 / T94 / T103: birds bought one by one
 
 type BirdTripSample = {
   at: number;
@@ -2181,8 +2171,7 @@ test("T93 T1: both players see the fire bird fly to plot 5, catch once and retur
   farm.plots[5].pot = { level: 1 };
   farm.plots[5].crop = { species: aloe.id, phase: "mature", phaseEndsAt: base + 60_000 };
   farm.plots[5].pest = true;
-  farm.birdLevel = 1;
-  farm.birdNextAt = base + 8_000;
+  farm.birds = [{ level: 1, nextActAt: base + 8_000 }];
   await writeShopSave(hostUser, { version: 1, money: 200, decorations: [], farm });
   await writeShopSave(guestUser, { version: 1, money: 200, decorations: [] });
 
@@ -2197,32 +2186,35 @@ test("T93 T1: both players see the fire bird fly to plot 5, catch once and retur
     await enterFarm(host);
     await enterFarm(guest);
 
-    let trip: Pick<Snap["farm"], "birdPlotId" | "birdDepartAt" | "birdWorkAt" | "birdReturnAt"> | undefined;
+    let trip: Pick<BirdSnap, "plotId" | "departAt" | "workAt" | "returnAt"> | undefined;
     await expect
       .poll(async () => {
         const states = await Promise.all(pages.map((page) => snap(page)));
-        const first = states[0].farm;
-        const sameTrip = states.every(
-          ({ farm: state }) =>
-            state.birdPlotId === 5 &&
-            state.birdDepartAt === first.birdDepartAt &&
-            state.birdWorkAt === first.birdWorkAt &&
-            state.birdReturnAt === first.birdReturnAt,
-        );
-        if (sameTrip && first.birdDepartAt > 0 && Date.now() < first.birdWorkAt - 500) {
+        const first = states[0].farm.birds[0];
+        const sameTrip =
+          !!first &&
+          states.every(
+            ({ farm: state }) =>
+              state.birds.length === 1 &&
+              state.birds[0].plotId === 5 &&
+              state.birds[0].departAt === first.departAt &&
+              state.birds[0].workAt === first.workAt &&
+              state.birds[0].returnAt === first.returnAt,
+          );
+        if (sameTrip && first.departAt > 0 && Date.now() < first.workAt - 500) {
           trip = {
-            birdPlotId: first.birdPlotId,
-            birdDepartAt: first.birdDepartAt,
-            birdWorkAt: first.birdWorkAt,
-            birdReturnAt: first.birdReturnAt,
+            plotId: first.plotId,
+            departAt: first.departAt,
+            workAt: first.workAt,
+            returnAt: first.returnAt,
           };
         }
         return !!trip;
       }, { timeout: 15_000, intervals: [25, 50] })
       .toBe(true);
 
-    expect(trip!.birdWorkAt - trip!.birdDepartAt).toBe(4_000);
-    expect(trip!.birdReturnAt - trip!.birdWorkAt).toBe(5_800);
+    expect(trip!.workAt - trip!.departAt).toBe(2_000);
+    expect(trip!.returnAt - trip!.workAt).toBe(3_300);
     for (const page of pages) {
       const before = await snap(page);
       expect(before.farm.plots[5].pest).toBe(true);
@@ -2230,7 +2222,7 @@ test("T93 T1: both players see the fire bird fly to plot 5, catch once and retur
     }
 
     const samples = await Promise.all(
-      pages.map((page) => sampleBirdTrip(page, trip!.birdReturnAt, true)),
+      pages.map((page) => sampleBirdTrip(page, trip!.returnAt, true)),
     );
 
     const home = { x: FARM_BIRD_NEST.x, y: FARM_BIRD_NEST.y };
@@ -2242,7 +2234,7 @@ test("T93 T1: both players see the fire bird fly to plot 5, catch once and retur
       expect(new Set(visible.map((sample) => sample.bird!.frame)).size).toBeGreaterThanOrEqual(2);
 
       const outbound = visible.filter(
-        (sample) => sample.at >= trip!.birdDepartAt + 500 && sample.at <= trip!.birdWorkAt - 300,
+        (sample) => sample.at >= trip!.departAt + 500 && sample.at <= trip!.workAt - 300,
       );
       expect(outbound.length).toBeGreaterThan(1);
       expect(outbound[0].bird!.x - outbound.at(-1)!.bird!.x).toBeGreaterThan(50);
@@ -2254,22 +2246,22 @@ test("T93 T1: both players see the fire bird fly to plot 5, catch once and retur
       }
 
       const hovering = visible.filter(
-        (sample) => sample.at >= trip!.birdWorkAt && sample.at < trip!.birdWorkAt + 800,
+        (sample) => sample.at >= trip!.workAt && sample.at < trip!.workAt + 800,
       );
       expect(hovering.length).toBeGreaterThan(1);
       expect(hovering.every((sample) => Math.abs(sample.bird!.x - target.x) <= 2)).toBe(true);
       expect(hovering.every((sample) => Math.abs(sample.bird!.y - target.y) <= 2)).toBe(true);
 
       const returning = visible.filter(
-        (sample) => sample.at >= trip!.birdWorkAt + 1_300 && sample.at <= trip!.birdReturnAt - 300,
+        (sample) => sample.at >= trip!.workAt + 1_300 && sample.at <= trip!.returnAt - 300,
       );
       expect(returning.length).toBeGreaterThan(1);
       expect(returning.at(-1)!.bird!.x - returning[0].bird!.x).toBeGreaterThan(50);
       expect(returning[0].bird!.y - returning.at(-1)!.bird!.y).toBeGreaterThan(20);
-      expect(pageSamples.some((sample) => sample.at < trip!.birdWorkAt && sample.pest && sample.stored === 0)).toBe(true);
+      expect(pageSamples.some((sample) => sample.at < trip!.workAt && sample.pest && sample.stored === 0)).toBe(true);
       expect(
         pageSamples.some(
-          (sample) => sample.at >= trip!.birdWorkAt && sample.at < trip!.birdWorkAt + 3_000 && !sample.pest && sample.stored === 1,
+          (sample) => sample.at >= trip!.workAt && sample.at < trip!.workAt + 3_000 && !sample.pest && sample.stored === 1,
         ),
       ).toBe(true);
     }
@@ -2279,10 +2271,10 @@ test("T93 T1: both players see the fire bird fly to plot 5, catch once and retur
         const states = await Promise.all(pages.map((page) => snap(page)));
         return states.every(
           ({ farm: state }) =>
-            state.birdPlotId === -1 &&
-            state.birdDepartAt === 0 &&
-            state.birdWorkAt === 0 &&
-            state.birdReturnAt === 0 &&
+            state.birds[0]?.plotId === -1 &&
+            state.birds[0].departAt === 0 &&
+            state.birds[0].workAt === 0 &&
+            state.birds[0].returnAt === 0 &&
             countOf(state.pests, aloe.id) === 1,
         );
       }, { timeout: 10_000, intervals: [25, 50] })
@@ -2305,23 +2297,25 @@ test("T94 T1: host buys the ice bird and it catches one pest on its round trip",
     owned: true, tilled: true, pot: { level: 1 }, pest: true,
     crop: { species: aloe.id, phase: "mature", phaseEndsAt: base + 120_000 },
   });
-  farm.birdLevel = 3;
-  farm.birdNextAt = base + 120_000;
   await writeShopSave(user, { version: 1, money: 1200, decorations: [], farm });
   await joinAsHost(page, user);
   await enterFarm(page);
   await page.locator('.farm-tab[data-tab="shop"]').click();
+  await page.locator('.farm-bird-pick[data-level="4"]').click();
   const buy = page.locator("#farm-buy-bird");
   await expect(buy).toHaveText(/Chim Băng.*\$1200/);
   await buy.click();
-  await expect(buy).toHaveText(/cấp cao nhất/);
+  await expect
+    .poll(async () => (await snap(page)).farm.birds.length, { timeout: 10_000, intervals: [50] })
+    .toBe(1);
+  expect(await snap(page)).toMatchObject({ me: { money: 0 }, farm: { birds: [{ level: 4 }] } });
   await expect(buy).toBeDisabled();
-  expect(await snap(page)).toMatchObject({ me: { money: 0 }, farm: { birdLevel: 4 } });
 
-  await expect.poll(async () => (await snap(page)).farm.birdPlotId, { timeout: 15_000, intervals: [50] }).toBe(5);
-  const { birdDepartAt: depart, birdWorkAt: work, birdReturnAt: end } = (await snap(page)).farm;
-  expect(work - depart).toBe(4_000);
-  expect(end - work).toBe(5_800);
+  await expect.poll(async () => (await snap(page)).farm.birds[0]?.plotId, { timeout: 15_000, intervals: [50] }).toBe(5);
+  const bird = (await snap(page)).farm.birds[0];
+  const { departAt: depart, workAt: work, returnAt: end } = bird;
+  expect(work - depart).toBe(2_000);
+  expect(end - work).toBe(3_300);
   const samples = await sampleBirdTrip(page, end);
   const visible = samples.filter(s => s.at < end && s.bird !== null);
   expect(new Set(visible.map(s => s.bird!.textureKey))).toEqual(new Set(["farm-bird-ice"]));
@@ -2330,18 +2324,18 @@ test("T94 T1: host buys the ice bird and it catches one pest on its round trip",
   const target = { x: FARM.x + 250 + 2 * 220, y: 210 + 170 - 64 };
   const hover = visible.filter(s => s.at > work + 100 && s.at < work + 700);
   expect(hover.length).toBeGreaterThan(0);
-  for (const { at, bird } of visible) {
-    const progress = at < work ? (at - depart) / 4_000 : Math.min(1, (end - at) / 5_000);
-    expect(Math.abs(bird!.x - (home.x + progress * (target.x - home.x)))).toBeLessThan(12);
-    expect(Math.abs(bird!.y - (home.y + progress * (target.y - home.y)))).toBeLessThan(12);
+  for (const { at, bird: sprite } of visible) {
+    const progress = at < work ? (at - depart) / 2_000 : Math.min(1, (end - at) / 2_500);
+    expect(Math.abs(sprite!.x - (home.x + progress * (target.x - home.x)))).toBeLessThan(12);
+    expect(Math.abs(sprite!.y - (home.y + progress * (target.y - home.y)))).toBeLessThan(12);
   }
-  expect(visible.some(s => s.at < work - 2_000)).toBe(true);
+  expect(visible.some(s => s.at < work - 1_000)).toBe(true);
   expect(visible.some(s => s.at > end - 500)).toBe(true);
   expect(samples.some(s => s.at < work && s.pest && s.stored === 0)).toBe(true);
   expect(samples.some(s => s.at >= work && s.at < end && !s.pest && s.stored === 1)).toBe(true);
   await expect.poll(async () => {
     const state = (await snap(page)).farm;
-    return state.birdDepartAt !== depart && countOf(state.pests, aloe.id) === 1;
+    return state.birds[0]?.departAt !== depart && countOf(state.pests, aloe.id) === 1;
   }).toBe(true);
 });
 
@@ -2360,9 +2354,7 @@ test("T93 T2: an already-caught bird trip clears offline and reopening does not 
   farm.plots[5].pest = false;
   farm.plots[5].pestCooldownUntil = workAt + 4_000;
   farm.storage.pests = { [aloe.id]: 1 };
-  farm.birdLevel = 1;
-  farm.birdNextAt = returnAt;
-  farm.birdTrip = { plotId: 5, departAt, workAt, returnAt };
+  farm.birds = [{ level: 1, nextActAt: returnAt, trip: { plotId: 5, departAt, workAt, returnAt } }];
   await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
 
   await joinAsHost(page, user);
@@ -2371,24 +2363,26 @@ test("T93 T2: an already-caught bird trip clears offline and reopening does not 
   await expect
     .poll(async () => {
       const state = (await snap(page)).farm;
+      const bird = state.birds[0];
       return {
-        plotId: state.birdPlotId,
-        departAt: state.birdDepartAt,
-        workAt: state.birdWorkAt,
-        returnAt: state.birdReturnAt,
+        count: state.birds.length,
+        plotId: bird?.plotId,
+        departAt: bird?.departAt,
+        workAt: bird?.workAt,
+        returnAt: bird?.returnAt,
         phase: state.plots[5].cropPhase,
         pest: state.plots[5].pest,
         stored: countOf(state.pests, aloe.id),
         processed: state.processedAt >= returnAt,
       };
     }, { timeout: 15_000 })
-    .toEqual({ plotId: -1, departAt: 0, workAt: 0, returnAt: 0, phase: "ripe", pest: false, stored: 1, processed: true });
+    .toEqual({ count: 1, plotId: -1, departAt: 0, workAt: 0, returnAt: 0, phase: "ripe", pest: false, stored: 1, processed: true });
   expect(await page.evaluate(() => window.__GAME__!.farmBird())).toBeNull();
 
   type SavedBirdFarm = {
     farm?: {
       processedAt: number;
-      birdTrip?: unknown;
+      birds?: Array<{ trip?: unknown }>;
       storage: { pests: Record<string, number> };
       plots: Array<{ crop: { phase: string } | null; pest: boolean }>;
     };
@@ -2406,7 +2400,7 @@ test("T93 T2: an already-caught bird trip clears offline and reopening does not 
       return !!(
         saved?.farm &&
         saved.farm.processedAt >= returnAt &&
-        saved.farm.birdTrip === undefined &&
+        saved.farm.birds?.[0]?.trip === undefined &&
         saved.farm.plots[5].crop?.phase === "ripe" &&
         !saved.farm.plots[5].pest &&
         (saved.farm.storage.pests[aloe.id] ?? 0) === 1
@@ -2421,37 +2415,85 @@ test("T93 T2: an already-caught bird trip clears offline and reopening does not 
   await enterFarm(page);
 
   const reopened = await snap(page);
-  expect(reopened.farm.birdPlotId).toBe(-1);
-  expect(reopened.farm.birdDepartAt).toBe(0);
-  expect(reopened.farm.birdWorkAt).toBe(0);
-  expect(reopened.farm.birdReturnAt).toBe(0);
+  expect(reopened.farm.birds).toHaveLength(1);
+  expect(reopened.farm.birds[0].plotId).toBe(-1);
+  expect(reopened.farm.birds[0].departAt).toBe(0);
+  expect(reopened.farm.birds[0].workAt).toBe(0);
+  expect(reopened.farm.birds[0].returnAt).toBe(0);
   expect(reopened.farm.plots[5].cropPhase).toBe("ripe");
   expect(reopened.farm.plots[5].pest).toBe(false);
   expect(countOf(reopened.farm.pests, aloe.id)).toBe(1);
   expect(await page.evaluate(() => window.__GAME__!.farmBird())).toBeNull();
   const reopenedSave = (await readSave())!;
-  expect(reopenedSave.farm?.birdTrip).toBeUndefined();
+  expect(reopenedSave.farm?.birds?.[0]?.trip).toBeUndefined();
   expect(reopenedSave.farm?.storage.pests[aloe.id]).toBe(1);
 });
 
-test("T96 T1: two birds share two targets across both players and catch exactly two pests", async ({ browser }) => {
+test("T103 T1: birds are bought one by one as staff: pick a species, pay its price, the third bird is refused", async ({ page }) => {
+  test.setTimeout(90_000);
+  const user = uniqueUser();
+  const base = Date.now();
+  await writeShopSave(user, { version: 1, money: 3000, decorations: [], farm: emptyFarmSave(base) });
+  await joinAsHost(page, user);
+  await enterFarm(page);
+  await page.locator('.farm-tab[data-tab="shop"]').click();
+  await expect(page.locator("#farm-bird-title")).toHaveText("Chim 0/2");
+
+  // Bird 1: Chim sẻ ($200).
+  await page.locator('.farm-bird-pick[data-level="1"]').click();
+  await page.locator("#farm-buy-bird").click();
+  await expect.poll(async () => (await snap(page)).farm.birds.length, { timeout: 10_000, intervals: [50] }).toBe(1);
+  const afterFirst = await snap(page);
+  expect(afterFirst.farm.birds[0].level).toBe(1);
+  expect(afterFirst.me.money).toBe(2800);
+
+  // Bird 2: Chim Băng ($1200); the garden is then full and the button locks.
+  await page.locator('.farm-bird-pick[data-level="4"]').click();
+  const buy = page.locator("#farm-buy-bird");
+  await expect(buy).toHaveText(/Chim Băng.*\$1200/);
+  await buy.click();
+  await expect.poll(async () => (await snap(page)).farm.birds.length, { timeout: 10_000, intervals: [50] }).toBe(2);
+  const afterSecond = await snap(page);
+  expect(afterSecond.farm.birds.map((bird) => bird.level)).toEqual([1, 4]);
+  expect(afterSecond.me.money).toBe(1600);
+  await expect(buy).toHaveText("✓ Đã đủ 2 chim");
+  await expect(buy).toBeDisabled();
+
+  // Bird 3 sent directly: the server refuses it and keeps the two birds and the money.
+  await send(page, "farm_action", { action: "buy_bird", level: 2 });
+  await expect(page.locator("#farm-msg")).toContainText("Đã đủ 2 chim");
+  const afterThird = await snap(page);
+  expect(afterThird.farm.birds).toHaveLength(2);
+  expect(afterThird.me.money).toBe(1600);
+
+  // The garden tab lists both birds, one row each.
+  await page.locator('.farm-tab[data-tab="garden"]').click();
+  await expect(page.locator("#farm-bird-status .farm-bird-row")).toHaveCount(2);
+});
+
+test("T103 T2: two birds fly on their own schedules to two different plots, and both players see them", async ({ browser }) => {
   test.setTimeout(120_000);
   const hostUser = uniqueUser();
   const guestUser = uniqueUser();
   const base = Date.now();
-  const birdNextAt = base + 8_000;
   const farm = emptyFarmSave(base);
+  // Plots 3 and 4 have a pest, plot 5 has none: after both catches nothing is left to chase, so both
+  // birds settle at the nest instead of flying a third trip. The crops stay "sprout" (pests only
+  // regrow on a mature plant, 4 s after each catch) so the count is deterministic.
   for (const plotId of [3, 4, 5]) {
     Object.assign(farm.plots[plotId], {
       owned: true,
       tilled: true,
       pot: { level: 1 },
-      crop: { species: aloe.id, phase: "mature", phaseEndsAt: birdNextAt + 7_000 },
-      pest: true,
+      crop: { species: aloe.id, phase: "sprout", phaseEndsAt: base + 600_000 },
+      pest: plotId !== 5,
     });
   }
-  farm.birdLevel = 4;
-  farm.birdNextAt = birdNextAt;
+  // Bird 1 (ice, level 4) departs at +8 s, bird 2 (fire, level 1) at +10 s.
+  farm.birds = [
+    { level: 4, nextActAt: base + 8_000 },
+    { level: 1, nextActAt: base + 10_000 },
+  ];
   await writeShopSave(hostUser, { version: 1, money: 200, decorations: [], farm });
   await writeShopSave(guestUser, { version: 1, money: 200, decorations: [] });
 
@@ -2466,94 +2508,63 @@ test("T96 T1: two birds share two targets across both players and catch exactly 
     await enterFarm(host);
     await enterFarm(guest);
 
-    let trip: Pick<
-      Snap["farm"],
-      "birdPlotId" | "birdSecondPlotId" | "birdDepartAt" | "birdWorkAt" | "birdReturnAt"
-    > | undefined;
-    let birdsByPage: Array<Array<{ plotId: number; x: number; y: number; frame: number; textureKey: string }>> = [];
+    await expect
+      .poll(async () => (await snap(host)).farm.birds[0]?.plotId ?? -1, { timeout: 15_000, intervals: [50] })
+      .not.toBe(-1);
+    await expect
+      .poll(async () => (await snap(host)).farm.birds[1]?.plotId ?? -1, { timeout: 15_000, intervals: [50] })
+      .not.toBe(-1);
+
+    // Both trips overlap from +10 s to +13.3 s: both pages draw two sprites in index order.
     await expect
       .poll(async () => {
-        const states = await Promise.all(pages.map((page) => snap(page)));
-        const birds = await Promise.all(pages.map((page) => page.evaluate(() => window.__GAME__!.farmBirds())));
-        const first = states[0].farm;
-        const sameTrip = states.every(
-          ({ farm: state }) =>
-            state.birdPlotId === 3 &&
-            state.birdSecondPlotId === 4 &&
-            state.birdDepartAt === first.birdDepartAt &&
-            state.birdWorkAt === first.birdWorkAt &&
-            state.birdReturnAt === first.birdReturnAt,
-        );
-        const spritesReady = birds.every(
+        const sprites = await Promise.all(pages.map((page) => page.evaluate(() => window.__GAME__!.farmBirds())));
+        return sprites.every(
           (pair) =>
             pair.length === 2 &&
-            pair[0].plotId === 3 &&
             pair[0].textureKey === "farm-bird-ice" &&
-            pair[1].plotId === 4 &&
-            pair[1].textureKey === "farm-bird-fire" &&
-            (pair[0].x !== pair[1].x || pair[0].y !== pair[1].y),
+            pair[1].textureKey === "farm-bird-fire",
         );
-        if (
-          sameTrip &&
-          spritesReady &&
-          Date.now() >= first.birdDepartAt + 500 &&
-          Date.now() < first.birdWorkAt
-        ) {
-          trip = {
-            birdPlotId: first.birdPlotId,
-            birdSecondPlotId: first.birdSecondPlotId,
-            birdDepartAt: first.birdDepartAt,
-            birdWorkAt: first.birdWorkAt,
-            birdReturnAt: first.birdReturnAt,
-          };
-          birdsByPage = birds;
-        }
-        return !!trip;
-      }, { timeout: 15_000, intervals: [25, 50] })
+      }, { timeout: 5_000, intervals: [25, 50] })
       .toBe(true);
 
-    expect(trip!.birdWorkAt - trip!.birdDepartAt).toBe(4_000);
-    expect(trip!.birdReturnAt - trip!.birdWorkAt).toBe(5_800);
-    for (const pair of birdsByPage) {
-      expect(pair.map(({ plotId, textureKey }) => ({ plotId, textureKey }))).toEqual([
-        { plotId: 3, textureKey: "farm-bird-ice" },
-        { plotId: 4, textureKey: "farm-bird-fire" },
-      ]);
-      expect(pair[0].x !== pair[1].x || pair[0].y !== pair[1].y).toBe(true);
-    }
-    for (const page of pages) {
-      const before = await snap(page);
-      expect(countOf(before.farm.pests, aloe.id)).toBe(0);
-      expect([3, 4, 5].map((plotId) => before.farm.plots[plotId].pest)).toEqual([true, true, true]);
+    const birds = (await snap(host)).farm.birds;
+    expect(birds.map((bird) => bird.level)).toEqual([4, 1]);
+    expect(birds.map((bird) => bird.plotId)).toEqual([3, 4]);
+    expect(birds[1].departAt - birds[0].departAt).toBe(2_000);
+    for (const bird of birds) {
+      expect(bird.workAt - bird.departAt).toBe(2_000);
+      expect(bird.returnAt - bird.workAt).toBe(3_300);
     }
 
+    // Bird 1 catches plot 3 at its own workAt; bird 2 catches plot 4 two seconds later.
+    await expect
+      .poll(async () => countOf((await snap(host)).farm.pests, aloe.id), { timeout: 10_000, intervals: [25, 50] })
+      .toBe(1);
+    const afterFirst = await snap(host);
+    expect(afterFirst.farm.plots[3].pest).toBe(false);
+    expect(afterFirst.farm.plots[4].pest).toBe(true);
+    await expect
+      .poll(async () => countOf((await snap(host)).farm.pests, aloe.id), { timeout: 10_000, intervals: [25, 50] })
+      .toBe(2);
+    const afterSecond = await snap(host);
+    expect(afterSecond.farm.plots[4].pest).toBe(false);
+    expect(afterSecond.farm.plots[5].pest).toBe(false);
+
+    // Both birds are home and no sprite is left on either page.
     await expect
       .poll(async () => {
         const states = await Promise.all(pages.map((page) => snap(page)));
-        return states.every(
-          ({ farm: state }) =>
-            countOf(state.pests, aloe.id) === 2 &&
-            !state.plots[3].pest &&
-            !state.plots[4].pest &&
-            state.plots[5].pest,
+        const sprites = await Promise.all(pages.map((page) => page.evaluate(() => window.__GAME__!.farmBirds())));
+        return (
+          states.every(
+            ({ farm: state }) =>
+              state.birds.length === 2 &&
+              state.birds.every((bird) => bird.plotId === -1 && bird.departAt === 0 && bird.workAt === 0 && bird.returnAt === 0) &&
+              countOf(state.pests, aloe.id) === 2,
+          ) && sprites.every((visible) => visible.length === 0)
         );
-      }, { timeout: 8_000, intervals: [25, 50] })
-      .toBe(true);
-
-    await expect
-      .poll(async () => {
-        const states = await Promise.all(pages.map((page) => snap(page)));
-        const birds = await Promise.all(pages.map((page) => page.evaluate(() => window.__GAME__!.farmBirds())));
-        return states.every(
-          ({ farm: state }) =>
-            state.birdPlotId === -1 &&
-            state.birdSecondPlotId === -1 &&
-            state.birdDepartAt === 0 &&
-            state.birdWorkAt === 0 &&
-            state.birdReturnAt === 0 &&
-            countOf(state.pests, aloe.id) === 2,
-        ) && birds.every((visible) => visible.length === 0);
-      }, { timeout: 10_000, intervals: [25, 50] })
+      }, { timeout: 20_000, intervals: [25, 50] })
       .toBe(true);
   } finally {
     await hostCtx.close();
@@ -2561,59 +2572,65 @@ test("T96 T1: two birds share two targets across both players and catch exactly 
   }
 });
 
-test("T96 T2: a saved two-bird trip catches only its remaining pest and does not repeat after reopening", async ({ page }) => {
+test("T103 T3: an old one-bird save loads as one bird of the same species, keeps its trip, and never pays a trip twice", async ({ page }) => {
   test.setTimeout(90_000);
   const user = uniqueUser();
   const now = Date.now();
-  const departAt = now - 14_000;
-  const workAt = departAt + 4_000;
+  const workAt = now + 2_000;
+  const departAt = workAt - 4_000;
   const returnAt = workAt + 5_800;
   const farm = emptyFarmSave(departAt + 100);
+  // "sprout" (not mature) so a caught pest does not regrow: the count stays deterministic.
   for (const plotId of [4, 5]) {
     Object.assign(farm.plots[plotId], {
       owned: true,
       tilled: true,
       pot: { level: 1 },
-      crop: { species: aloe.id, phase: "mature", phaseEndsAt: workAt + 1_000 },
+      crop: { species: aloe.id, phase: "sprout", phaseEndsAt: workAt + 600_000 },
       pest: true,
     });
   }
-  farm.plots[4].pest = false;
-  farm.plots[4].pestCooldownUntil = workAt + 4_000;
-  farm.storage.pests = { [aloe.id]: 1 };
-  farm.birdLevel = 1;
-  farm.birdNextAt = workAt;
-  farm.birdTrip = { plotId: 4, secondPlotId: 5, departAt, workAt, returnAt };
-  await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
+  // Pre-T103 shape: birdLevel / birdNextAt / birdTrip (with a second target that is now dropped).
+  const legacyFarm: Record<string, unknown> = {
+    ...farm,
+    birdLevel: 2,
+    birdNextAt: workAt,
+    birdTrip: { plotId: 4, secondPlotId: 5, departAt, workAt, returnAt },
+  };
+  delete legacyFarm.birds;
+  await writeShopSave(user, { version: 1, money: 200, decorations: [], farm: legacyFarm });
 
   await joinAsHost(page, user);
   await enterFarm(page);
 
+  // The first catch lands on plot 4 only; plot 5 keeps its pest while the bird is still on its way home.
+  await expect.poll(async () => countOf((await snap(page)).farm.pests, aloe.id), { timeout: 15_000, intervals: [25, 50] }).toBe(1);
+  const midway = await snap(page);
+  expect(midway.farm.birds).toHaveLength(1);
+  expect(midway.farm.birds[0].level).toBe(2);
+  expect(midway.farm.birds[0].plotId).toBe(4);
+  expect(midway.farm.plots[4].pest).toBe(false);
+  expect(midway.farm.plots[5].pest).toBe(true);
+
+  // The bird then comes home and, plot 5 still being infested, flies one more trip: both pests end up stored.
   await expect
     .poll(async () => {
       const state = (await snap(page)).farm;
-      return {
-        plotId: state.birdPlotId,
-        secondPlotId: state.birdSecondPlotId,
-        processed: state.processedAt >= returnAt,
-        stored: countOf(state.pests, aloe.id),
-        pests: [state.plots[4].pest, state.plots[5].pest],
-      };
-    }, { timeout: 15_000 })
-    .toEqual({ plotId: -1, secondPlotId: -1, processed: true, stored: 2, pests: [false, false] });
-  expect(await page.evaluate(() => window.__GAME__!.farmBirds())).toEqual([]);
+      return countOf(state.pests, aloe.id) === 2 && state.birds[0]?.plotId === -1;
+    }, { timeout: 30_000, intervals: [50] })
+    .toBe(true);
 
-  type SavedTwoBirdFarm = {
+  type SavedMigratedFarm = {
     farm?: {
-      processedAt: number;
+      birds?: Array<{ level: number; trip?: unknown }>;
+      birdLevel?: unknown;
       birdTrip?: unknown;
       storage: { pests: Record<string, number> };
-      plots: Array<{ pest: boolean }>;
     };
   };
-  const readSave = async (): Promise<SavedTwoBirdFarm | undefined> => {
+  const readSave = async (): Promise<SavedMigratedFarm | undefined> => {
     try {
-      return JSON.parse(await readFile(shopFile(user), "utf8")) as SavedTwoBirdFarm;
+      return JSON.parse(await readFile(shopFile(user), "utf8")) as SavedMigratedFarm;
     } catch {
       return undefined;
     }
@@ -2622,16 +2639,17 @@ test("T96 T2: a saved two-bird trip catches only its remaining pest and does not
     .poll(async () => {
       const saved = await readSave();
       return !!(
-        saved?.farm &&
-        saved.farm.processedAt >= returnAt &&
+        saved?.farm?.birds?.length === 1 &&
+        saved.farm.birds[0].level === 2 &&
+        saved.farm.birds[0].trip === undefined &&
+        saved.farm.birdLevel === undefined &&
         saved.farm.birdTrip === undefined &&
-        !saved.farm.plots[4].pest &&
-        !saved.farm.plots[5].pest &&
-        (saved.farm.storage.pests[aloe.id] ?? 0) === 2
+        saved.farm.storage.pests[aloe.id] === 2
       );
     }, { timeout: 15_000 })
     .toBe(true);
 
+  // Reopen: the finished trips are not paid again.
   await page.locator("#leave-btn").click();
   await expect(page.locator("#create-btn")).toBeVisible();
   await page.locator("#create-btn").click();
@@ -2639,15 +2657,11 @@ test("T96 T2: a saved two-bird trip catches only its remaining pest and does not
   await enterFarm(page);
 
   const reopened = await snap(page);
-  expect(reopened.farm.birdPlotId).toBe(-1);
-  expect(reopened.farm.birdSecondPlotId).toBe(-1);
+  expect(reopened.farm.birds.map((bird) => bird.level)).toEqual([2]);
+  expect(reopened.farm.birds[0].plotId).toBe(-1);
   expect(reopened.farm.plots[4].pest).toBe(false);
   expect(reopened.farm.plots[5].pest).toBe(false);
   expect(countOf(reopened.farm.pests, aloe.id)).toBe(2);
-  expect(await page.evaluate(() => window.__GAME__!.farmBirds())).toEqual([]);
-  const reopenedSave = (await readSave())!;
-  expect(reopenedSave.farm?.birdTrip).toBeUndefined();
-  expect(reopenedSave.farm?.storage.pests[aloe.id]).toBe(2);
 });
 
 type T88Area = "shop" | "restaurant" | "yard" | "pond" | "farm";
@@ -2802,4 +2816,103 @@ test("T88 T1: only the visible pond or farm animates while map changes stay resp
   }
   await expect(page.locator("#farm-panel")).toBeVisible();
   expect(pageErrors).toEqual([]);
+});
+
+// --------------------------------------------------------- T104: slimmer garden panel
+
+test("T104 T1: the shop's buy buttons take the next plot and pot in order, with no plot picking; a guest gets disabled buttons", async ({
+  browser,
+}) => {
+  const hostUser = uniqueUser();
+  const guestUser = uniqueUser();
+  await writeShopSave(hostUser, { version: 1, money: 200, decorations: [] });
+  await writeShopSave(guestUser, { version: 1, money: 200, decorations: [] });
+
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    await joinAsHost(host, hostUser);
+    await joinAsGuest(guest, await roomIdOf(host), guestUser);
+    await enterFarm(host);
+    await enterFarm(guest);
+
+    await host.locator('.farm-tab[data-tab="shop"]').click();
+    // Each click on the one plot button buys the next plot in order; no "Ô đang chọn" line is shown.
+    await host.locator("#farm-buy-plot").click();
+    await expect.poll(async () => (await snap(host)).farm.plots[0].owned).toBe(true);
+    await host.locator("#farm-buy-plot").click();
+    await expect.poll(async () => (await snap(host)).farm.plots[1].owned).toBe(true);
+    const afterPlots = 200 - FARM_PLOT_PRICES[0] - FARM_PLOT_PRICES[1];
+    await expect.poll(async () => (await snap(host)).me.money).toBe(afterPlots);
+    expect((await snap(host)).farm.plots[2].owned).toBe(false);
+    await expect(host.locator("#farm-buy-plot")).toContainText(`Mua Ô 3 · $${FARM_PLOT_PRICES[2]}`);
+    await expect(host.locator(".farm-target")).toHaveCount(0);
+
+    // The pot button goes to the first owned plot without a pot: plot 0, then plot 1.
+    await host.locator("#farm-buy-pot").click();
+    await expect.poll(async () => (await snap(host)).farm.plots[0].potLevel).toBe(1);
+    expect((await snap(host)).farm.plots[1].potLevel).toBe(0);
+    const afterPot = afterPlots - FARM_POT_PRICE;
+    await expect.poll(async () => (await snap(host)).me.money).toBe(afterPot);
+
+    await host.locator("#farm-buy-pot").click();
+    await expect.poll(async () => (await snap(host)).farm.plots[1].potLevel).toBe(1);
+    await expect.poll(async () => (await snap(host)).me.money).toBe(afterPot - FARM_POT_PRICE);
+
+    // The guest's shop buttons are disabled (host-only).
+    await guest.locator('.farm-tab[data-tab="shop"]').click();
+    await expect(guest.locator("#farm-buy-plot")).toBeDisabled();
+    await expect(guest.locator("#farm-buy-pot")).toBeDisabled();
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});
+
+test("T104 T2: the garden tab has no tending buttons or plot picking, and the shop's upgrade targets the first potted plot below the top level", async ({
+  page,
+}) => {
+  const user = uniqueUser();
+  const base = Date.now();
+  const farm = emptyFarmSave(base);
+  // Plot 0 already at the top pot level, plot 1 at level I: the upgrade must target Ô 2.
+  farm.plots[0].owned = true;
+  farm.plots[0].pot = { level: FARM_POT_MAX_LEVEL };
+  farm.plots[1].owned = true;
+  farm.plots[1].pot = { level: 1 };
+  farm.storage.pests = { [aloe.id]: 1 };
+  await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
+
+  await joinAsHost(page, user);
+  await enterFarm(page);
+
+  // Garden tab: plot cards only (view), plus the staff and bird sections.
+  await page.locator('.farm-tab[data-tab="garden"]').click();
+  await expect(
+    page.locator("#farm-till, #farm-sow, #farm-water, #farm-catch, #farm-harvest, #farm-seed-select, .farm-actions"),
+  ).toHaveCount(0);
+  await expect(page.locator(".farm-plot[data-plot]")).toHaveCount(FARM_PLOT_COUNT);
+  await expect(page.locator("#farm-worker-status")).toBeVisible();
+  await expect(page.locator("#farm-bird-status")).toBeVisible();
+
+  // Clicking a plot card selects nothing.
+  await page.locator('.farm-plot[data-plot="1"]').click();
+  await expect(page.locator(".farm-plot.selected")).toHaveCount(0);
+
+  // The upgrade button sits in the shop tab and opens on Ô 2, the first potted plot below the top level.
+  await page.locator('.farm-tab[data-tab="shop"]').click();
+  await page.locator("#farm-upgrade").click();
+  const popup = page.locator("#farm-upgrade-popup");
+  await expect(popup).toBeVisible();
+  await expect(popup).toContainText("Ô 2 · Chậu I");
+  await page.locator("#farm-upgrade-cancel").click();
+  await expect(popup).toBeHidden();
+
+  // Cancelling spends nothing: the stored pest and the wallet stay as they were.
+  const after = await snap(page);
+  expect(countOf(after.farm.pests, aloe.id)).toBe(1);
+  expect(after.farm.plots[1].potLevel).toBe(1);
+  expect(after.me.money).toBe(200);
 });

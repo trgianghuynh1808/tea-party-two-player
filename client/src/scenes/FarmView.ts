@@ -13,7 +13,7 @@ import {
   isFarmToolAction,
   type FarmCropPhase,
 } from "@boba/shared";
-import type { BobaShopState, FarmPlot, FarmState, FarmWorker } from "@boba/shared/schema";
+import type { BobaShopState, FarmBird, FarmPlot, FarmWorker } from "@boba/shared/schema";
 import { FARM_SOIL_TILLED_KEY, farmArtKey, farmPestArtKey, farmPotArtKey } from "./farmArt";
 import { FARM_BIRD_TEXTURE_KEY, farmBirdTextureKey } from "./farmBirdArt";
 import { WORKER_STEP_MS, workerFrameIndex, workerTextureKey, type WorkerFacing } from "./farmWorkerArt";
@@ -187,8 +187,8 @@ export class FarmView {
   private readonly disposables: Phaser.GameObjects.GameObject[] = [];
   /** Worker sprites, keyed by the worker's index in state.farm.workers. */
   private readonly workers = new Map<number, WorkerView>();
-  private readonly bird: BirdView;
-  private readonly secondBird: BirdView;
+  /** Bird sprites, keyed by the bird's index in state.farm.birds (only birds mid-trip are visible). */
+  private readonly birds = new Map<number, BirdView>();
   private time = 0;
 
   constructor(
@@ -200,8 +200,6 @@ export class FarmView {
     this.drawBirdNest();
     this.drawExit();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.plots.push(this.createPlotView(i));
-    this.bird = this.createBirdView();
-    this.secondBird = this.createBirdView();
   }
 
   private createBirdView(): BirdView {
@@ -220,31 +218,43 @@ export class FarmView {
     const now = Date.now();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.renderPlot(i, farm.plots[i], now);
     this.renderWorkers(farm.workers, now);
-    this.renderBird(farm, now);
+    this.renderBirds(farm.birds, now);
   }
 
-  private renderBird(farm: FarmState, now: number) {
-    const { birdPlotId, birdSecondPlotId, birdDepartAt, birdWorkAt, birdReturnAt } = farm;
-    const valid =
-      isBirdTarget(birdPlotId) &&
-      birdDepartAt > 0 && birdWorkAt > birdDepartAt && birdReturnAt > birdWorkAt;
-    if (!valid || now < birdDepartAt || now >= birdReturnAt) {
-      this.hideBird();
+  /** One sprite per bought bird; each follows its own absolute trip milestones. */
+  private renderBirds(birds: FarmBird[], now: number) {
+    const seen = new Set<number>();
+    birds.forEach((bird, index) => {
+      seen.add(index);
+      let view = this.birds.get(index);
+      if (!view) {
+        view = this.createBirdView();
+        this.birds.set(index, view);
+      }
+      this.renderBird(view, bird, now);
+    });
+    for (const [index, view] of this.birds) {
+      if (seen.has(index)) continue;
+      view.sprite.destroy();
+      this.birds.delete(index);
+    }
+  }
+
+  private renderBird(view: BirdView, bird: FarmBird, now: number) {
+    const { plotId, departAt, workAt, returnAt } = bird;
+    const valid = isBirdTarget(plotId) && departAt > 0 && workAt > departAt && returnAt > workAt;
+    if (!valid || now < departAt || now >= returnAt) {
+      view.sprite.setVisible(false);
       return;
     }
 
-    const workEnd = Math.min(birdWorkAt + FARM_WORKER_WORK_SECONDS * 1000, birdReturnAt);
+    const workEnd = Math.min(workAt + FARM_WORKER_WORK_SECONDS * 1000, returnAt);
     const returning = now >= workEnd;
-    const progress = now < birdWorkAt
-      ? (now - birdDepartAt) / (birdWorkAt - birdDepartAt)
-      : returning ? (birdReturnAt - now) / (birdReturnAt - workEnd) : 1;
-    const frame = BIRD_FLAP_FRAMES[Math.floor((now - birdDepartAt) / BIRD_FRAME_MS) % BIRD_FLAP_FRAMES.length];
-    this.renderBirdSprite(this.bird, birdPlotId, farmBirdTextureKey(farm.birdLevel), frame, progress, returning);
-    if (isBirdTarget(birdSecondPlotId) && birdSecondPlotId !== birdPlotId) {
-      this.renderBirdSprite(this.secondBird, birdSecondPlotId, FARM_BIRD_TEXTURE_KEY, frame, progress, returning);
-    } else {
-      this.secondBird.sprite.setVisible(false);
-    }
+    const progress = now < workAt
+      ? (now - departAt) / (workAt - departAt)
+      : returning ? (returnAt - now) / (returnAt - workEnd) : 1;
+    const frame = BIRD_FLAP_FRAMES[Math.floor((now - departAt) / BIRD_FRAME_MS) % BIRD_FLAP_FRAMES.length];
+    this.renderBirdSprite(view, plotId, farmBirdTextureKey(bird.level), frame, progress, returning);
   }
 
   private renderBirdSprite(view: BirdView, plotId: number, textureKey: string, frame: number, progress: number, returning: boolean) {
@@ -265,17 +275,20 @@ export class FarmView {
   }
 
   hideBird(): void {
-    this.bird.sprite.setVisible(false);
-    this.secondBird.sprite.setVisible(false);
+    for (const view of this.birds.values()) view.sprite.setVisible(false);
   }
 
+  /** The first visible bird (lowest index), or null when none is flying. */
   birdRenderInfo(): BirdRenderInfo | null {
-    return this.readBirdSprite(this.bird.sprite);
+    return this.birdsRenderInfo()[0] ?? null;
   }
 
+  /** Every visible bird in farm.birds order. */
   birdsRenderInfo(): BirdTripRenderInfo[] {
     const out: BirdTripRenderInfo[] = [];
-    for (const { sprite, plotId } of [this.bird, this.secondBird]) {
+    const indexes = [...this.birds.keys()].sort((a, b) => a - b);
+    for (const index of indexes) {
+      const { sprite, plotId } = this.birds.get(index)!;
       const info = this.readBirdSprite(sprite);
       if (info) out.push({ plotId, ...info });
     }
@@ -408,8 +421,8 @@ export class FarmView {
   }
 
   destroy() {
-    this.bird.sprite.destroy();
-    this.secondBird.sprite.destroy();
+    for (const view of this.birds.values()) view.sprite.destroy();
+    this.birds.clear();
     for (const obj of this.disposables) obj.destroy();
     for (const view of this.workers.values()) {
       view.sprite.destroy();

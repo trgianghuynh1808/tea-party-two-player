@@ -6,7 +6,8 @@ import {
   FARM_PLOT_PRICES,
   FARM_POT_MAX_LEVEL,
   FARM_POT_PRICE,
-  FARM_BIRD_MAX_LEVEL,
+  FARM_BIRD_MAX,
+  FARM_BIRDS,
   FARM_WORKER_APPEARANCES,
   FARM_WORKER_APPEARANCE_LABELS,
   FARM_WORKER_HIRE_PRICE,
@@ -23,7 +24,6 @@ import {
   getFarmCrop,
   isFarmSeedRetired,
   type Area,
-  type FarmCropDef,
   type FarmCropPhase,
   type FarmWorkerAppearance,
   type FarmWorkerTask,
@@ -54,12 +54,13 @@ const workerAvatar = (look: string) => {
 
 /**
  * The garden's sidebar panel, shown while the local player is in the garden. Three tabs:
- * - 🌱 Vườn: one card per plot (tap one to pick it) and the actions on the picked plot — sới,
- *   tưới, bắt sâu, thu hoạch (open to everyone in the garden), the seed picker + gieo (any
- *   species still in the shared store grows in the plot's pot) and nâng chậu (host only).
- *   Below the actions, #farm-worker-status lists every hired worker with what it is doing now.
- * - 🛒 Cửa hàng: buy the picked plot, one shared pot for it, seeds, workers (up to FARM_WORKER_MAX,
- *   each does all four tasks; the host picks the look) and the next bird — all host-only.
+ * - 🌱 Vườn: view only. One card per plot (state + progress bar), #farm-worker-status lists every
+ *   hired worker with what it is doing now and #farm-bird-status every bird. Workers and birds
+ *   tend the garden; the panel has no plot picking and no tending buttons.
+ * - 🛒 Cửa hàng: all host-only. Mua ô and Mua chậu are one button each that always buys the next
+ *   plot / the next owned plot without a pot (computed from the synced plots when clicked);
+ *   Nâng chậu aims at the first pot below FARM_POT_MAX_LEVEL; then seeds, workers (up to
+ *   FARM_WORKER_MAX, each does all four tasks; the host picks the look) and the next bird.
  * - 🏚️ Nhà kho: how much of everything is stored; sell vegetables (host only, money to the host).
  * The buttons are built once and only their text / disabled / bar width change per render, so a
  * button the player is focused on is never torn down by a patch. Errors and pot upgrade results
@@ -71,23 +72,16 @@ const workerAvatar = (look: string) => {
 export class FarmPanel {
   private area: Area = "shop";
   private page: "garden" | "shop" | "store" = "garden";
-  private selectedPlot = 0;
   private readonly timer: ReturnType<typeof setInterval>;
   private msgTimer?: ReturnType<typeof setTimeout>;
 
   private readonly noteEl = el("p", "farm-note");
   private readonly msgEl = el("p", "farm-msg");
-  private readonly targetEl = el("strong", "", "Ô 1");
   private readonly tabs: HTMLButtonElement[] = [];
   private readonly pages: Partial<Record<"garden" | "shop" | "store", HTMLElement>> = {};
-  private readonly plotCards: HTMLButtonElement[] = [];
+  private readonly plotCards: HTMLElement[] = [];
   private readonly plotStates: HTMLElement[] = [];
   private readonly plotBars: HTMLElement[] = [];
-  private readonly tillBtn = el("button", "btn small") as HTMLButtonElement;
-  private readonly sowBtn = el("button", "btn small") as HTMLButtonElement;
-  private readonly waterBtn = el("button", "btn small") as HTMLButtonElement;
-  private readonly catchBtn = el("button", "btn small") as HTMLButtonElement;
-  private readonly harvestBtn = el("button", "btn small") as HTMLButtonElement;
   private readonly upgradeBtn = el("button", "btn small") as HTMLButtonElement;
   // Pot upgrade preview (T77): the dialog #farm-upgrade opens instead of sending right away.
   /** Facts frozen when the dialog opened; Xác nhận re-checks them against live state. */
@@ -102,11 +96,16 @@ export class FarmPanel {
   private readonly upgradeChanceEl: HTMLElement;
   private readonly upgradeCancel: HTMLButtonElement;
   private readonly upgradeConfirm: HTMLButtonElement;
-  /** The species the Gieo hạt button sows: picked from the store's seeds, kept valid across renders. */
-  private readonly seedSelect = el("select") as HTMLSelectElement;
-  private seedPick = "";
   private readonly buyPlotBtn = el("button", "btn small") as HTMLButtonElement;
   private readonly birdBtn = el("button", "btn small") as HTMLButtonElement;
+  private readonly birdTitle = el("h3", "");
+  private readonly birdPicks = new Map<number, HTMLButtonElement>();
+  /** The species the buy button purchases (1..FARM_BIRD_MAX_LEVEL). */
+  private birdPick = 1;
+  /** Bird status section of the Vườn tab: one row per bird, rebuilt only when the count changes. */
+  private readonly birdStatusEl = el("div", "farm-section");
+  private readonly birdStatusRows: { row: HTMLElement; state: HTMLElement }[] = [];
+  private birdEmptyEl?: HTMLElement;
   private readonly buyPotBtn = el("button", "btn small farm-buy-pot") as HTMLButtonElement;
   /** Label span inside the pot button: updateShop rewrites its text, keeping the thumbnail. */
   private readonly buyPotLabel = el("span", "farm-buy-label", `Chậu dùng chung · $${FARM_POT_PRICE}`);
@@ -133,16 +132,13 @@ export class FarmPanel {
     private readonly room: Room<BobaShopState>,
   ) {
     this.root.classList.add("farm-panel");
-    this.tillBtn.id = "farm-till";
-    this.sowBtn.id = "farm-sow";
-    this.waterBtn.id = "farm-water";
-    this.catchBtn.id = "farm-catch";
-    this.harvestBtn.id = "farm-harvest";
     this.upgradeBtn.id = "farm-upgrade";
     this.buyPlotBtn.id = "farm-buy-plot";
     this.buyPotBtn.id = "farm-buy-pot";
-    this.seedSelect.id = "farm-seed-select";
     this.birdBtn.id = "farm-buy-bird";
+    this.birdBtn.type = "button";
+    this.birdTitle.id = "farm-bird-title";
+    this.birdStatusEl.id = "farm-bird-status";
     this.workerTitle.id = "farm-worker-title";
     this.hireBtn.id = "farm-hire-worker";
     this.hireBtn.type = "button";
@@ -151,7 +147,7 @@ export class FarmPanel {
     this.msgEl.hidden = true;
 
     const send = (payload: object) => this.room.send(Messages.FarmAction, payload);
-    /** Click = act now on the picked plot (the server validates everything again). */
+    /** Click = act now (the server validates everything again). */
     const wire = (btn: HTMLButtonElement, payload: () => object) =>
       btn.addEventListener("click", () => {
         send(payload());
@@ -177,66 +173,36 @@ export class FarmPanel {
       tabsEl.append(tab);
     }
 
-    // 🌱 Vườn: one card per plot, then the actions on the picked plot.
+    // 🌱 Vườn: one view-only card per plot, then the worker and bird status.
     const garden = el("section", "farm-page");
     garden.dataset.page = "garden";
     const plotsEl = el("div", "farm-plots");
     for (let i = 0; i < FARM_PLOT_COUNT; i++) {
-      const card = el("button", "farm-plot") as HTMLButtonElement;
-      card.type = "button";
+      const card = el("div", "farm-plot");
       card.dataset.plot = String(i);
       const stateEl = el("span", "farm-plot-state", "Chưa mở");
       const barWrap = el("span", "farm-bar");
       const bar = el("i");
       barWrap.append(bar);
       card.append(el("strong", "", `Ô ${i + 1}`), stateEl, barWrap);
-      card.addEventListener("click", () => {
-        this.selectedPlot = i;
-        this.render();
-        card.blur();
-      });
       this.plotCards.push(card);
       this.plotStates.push(stateEl);
       this.plotBars.push(bar);
       plotsEl.append(card);
     }
-    const actions = el("div", "farm-actions");
-    for (const btn of [this.tillBtn, this.sowBtn, this.waterBtn, this.catchBtn, this.harvestBtn, this.upgradeBtn]) btn.type = "button";
-    this.tillBtn.textContent = "⛏️ Sới đất";
-    this.sowBtn.textContent = "🌱 Gieo hạt";
-    this.waterBtn.textContent = "💧 Tưới nước";
-    this.catchBtn.textContent = "🐛 Bắt sâu";
-    this.harvestBtn.textContent = "🧺 Thu hoạch";
-    this.upgradeBtn.textContent = "⬆️ Nâng chậu";
-    const picked = () => this.selectedPlot;
-    // The picker decides which seed the Gieo hạt button sows; the server re-validates everything.
-    this.seedSelect.addEventListener("change", () => {
-      this.seedPick = this.seedSelect.value;
-      this.render();
-      this.seedSelect.blur(); // keep Space for the game
-    });
-    wire(this.tillBtn, () => ({ action: "till", plot: picked() }));
-    wire(this.sowBtn, () => ({ action: "sow", plot: picked(), species: this.seedPick }));
-    wire(this.waterBtn, () => ({ action: "water", plot: picked() }));
-    wire(this.catchBtn, () => ({ action: "catch_pest", plot: picked() }));
-    wire(this.harvestBtn, () => ({ action: "harvest", plot: picked() }));
-    // The upgrade only previews first (T77); Xác nhận in the dialog sends for the frozen plot.
-    this.upgradeBtn.addEventListener("click", () => this.openUpgradeDialog());
-    // Grid order: sới | tưới, chọn hạt | gieo, bắt sâu | thu hoạch, nâng chậu.
-    actions.append(this.tillBtn, this.waterBtn, this.seedSelect, this.sowBtn, this.catchBtn, this.harvestBtn, this.upgradeBtn);
     this.workerStatusEl.append(el("h3", "", "Nhân viên"));
-    garden.append(el("h2", "", "Ô đất & cây"), plotsEl, actions, this.workerStatusEl);
+    this.birdStatusEl.append(el("h3", "", "Chim bắt sâu"));
+    garden.append(el("h2", "", "Ô đất & cây"), plotsEl, this.workerStatusEl, this.birdStatusEl);
     this.pages.garden = garden;
 
-    // 🛒 Cửa hàng: everything host-only, aimed at the picked plot where a plot is needed.
+    // 🛒 Cửa hàng: everything host-only; plot buttons aim at the next plot that needs them.
     const shop = el("section", "farm-page");
     shop.dataset.page = "shop";
     shop.hidden = true;
-    const target = el("p", "farm-target", "Ô đang chọn: ");
-    target.append(this.targetEl);
     const land = el("div", "farm-section");
     land.append(el("h3", "", "Đất & chậu"));
-    wire(this.buyPlotBtn, () => ({ action: "buy_plot", plot: picked() }));
+    this.buyPlotBtn.type = "button";
+    wire(this.buyPlotBtn, () => ({ action: "buy_plot", plot: this.nextPlotToBuy() }));
     land.append(this.buyPlotBtn);
     // One shared pot: whatever seed is sown decides the species; the shared pot art is its thumbnail.
     this.buyPotBtn.type = "button";
@@ -244,8 +210,12 @@ export class FarmPanel {
     potThumb.src = farmPotArtUrl(1);
     potThumb.alt = "";
     this.buyPotBtn.append(potThumb, this.buyPotLabel);
-    wire(this.buyPotBtn, () => ({ action: "buy_pot", plot: picked() }));
+    wire(this.buyPotBtn, () => ({ action: "buy_pot", plot: this.nextPlotForPot() }));
     land.append(this.buyPotBtn);
+    // The upgrade only previews first (T77); Xác nhận in the dialog sends for the frozen plot.
+    this.upgradeBtn.type = "button";
+    this.upgradeBtn.addEventListener("click", () => this.openUpgradeDialog());
+    land.append(this.upgradeBtn);
     const seeds = el("div", "farm-section");
     seeds.append(el("h3", "", "Hạt giống"));
     for (const crop of FARM_CROPS) {
@@ -293,10 +263,28 @@ export class FarmPanel {
     wire(this.hireBtn, () => ({ action: "hire_worker", appearance: this.workerLook }));
     workers.append(picks, this.hireBtn);
     const birds = el("div", "farm-section");
-    birds.append(el("h3", "", "Chim bắt sâu"));
-    wire(this.birdBtn, () => ({ action: "buy_bird" }));
-    birds.append(this.birdBtn);
-    shop.append(el("h2", "", "Cửa hàng vườn"), target, land, seeds, workers, birds);
+    birds.append(this.birdTitle);
+    // The host picks one of the four species; each bird flies its own trips (at most FARM_BIRD_MAX).
+    const birdPicks = el("div", "farm-bird-picks");
+    for (const def of FARM_BIRDS) {
+      const btn = el("button", "farm-bird-pick") as HTMLButtonElement;
+      btn.type = "button";
+      btn.dataset.level = String(def.level);
+      btn.append(
+        el("strong", "", def.name),
+        el("span", "", `$${def.price} · bắt mỗi ${def.catchSeconds}s`),
+      );
+      btn.addEventListener("click", () => {
+        this.birdPick = def.level;
+        this.render();
+        btn.blur(); // keep Space for the game
+      });
+      this.birdPicks.set(def.level, btn);
+      birdPicks.append(btn);
+    }
+    wire(this.birdBtn, () => ({ action: "buy_bird", level: this.birdPick }));
+    birds.append(birdPicks, this.birdBtn);
+    shop.append(el("h2", "", "Cửa hàng vườn"), land, seeds, workers, birds);
     this.pages.shop = shop;
 
     // 🏚️ Nhà kho: what's stored; selling pays the host.
@@ -442,18 +430,17 @@ export class FarmPanel {
     const money = me?.money ?? 0;
     const farm = state.farm;
     this.noteEl.textContent = host
-      ? "Vườn của bạn — khách cùng phòng cũng sới, tưới, thu và bắt sâu giúp được."
-      : "Bạn là khách: chăm cây và bắt sâu thoải mái; mua, bán và nâng cấp chỉ dành cho chủ vườn.";
+      ? "Vườn của bạn — nhân viên và chim tự chăm cây; mua ô, chậu, nhân viên ở tab Cửa hàng."
+      : "Bạn là khách: nhân viên và chim tự chăm cây; mua, bán và nâng cấp chỉ dành cho chủ vườn.";
 
     for (const tab of this.tabs) tab.classList.toggle("selected", tab.dataset.tab === this.page);
     for (const [page, node] of Object.entries(this.pages)) node!.hidden = page !== this.page;
 
     const now = Date.now();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.updatePlotCard(i, farm.plots[i], now);
-    const plot = farm.plots[this.selectedPlot];
-    this.updateActions(plot, host);
     this.updateWorkers(now);
-    this.updateShop(plot, host, money);
+    this.updateBirds(now);
+    this.updateShop(host, money);
     this.updateStore(host, farm);
   }
 
@@ -461,7 +448,6 @@ export class FarmPanel {
 
   private updatePlotCard(i: number, plot: FarmPlot | undefined, now: number) {
     const card = this.plotCards[i];
-    card.classList.toggle("selected", i === this.selectedPlot);
     let text = "Chưa mở";
     let pct = 0;
     if (plot) {
@@ -490,58 +476,23 @@ export class FarmPanel {
     this.plotBars[i].style.width = `${Math.round(pct * 100)}%`;
   }
 
-  /** Only what can happen right now is enabled; titles say why the rest can't. */
-  private updateActions(plot: FarmPlot | undefined, host: boolean) {
-    const farm = this.room.state.farm;
-    const btns = [this.tillBtn, this.sowBtn, this.waterBtn, this.catchBtn, this.harvestBtn, this.upgradeBtn];
-    if (!plot) {
-      for (const btn of btns) btn.disabled = true;
-      this.updateSeedSelect([], "Chưa chọn ô đất");
-      return;
-    }
-    const level = plot.potLevel ?? 0;
-    const hasPot = level > 0;
+  /** First plot not yet bought, or -1 when all are owned. */
+  private nextPlotToBuy(): number {
+    return Array.from(this.room.state.farm.plots).findIndex((p) => !p.owned);
+  }
 
-    this.tillBtn.disabled = !(plot.owned && !plot.tilled && !plot.cropSpecies);
-    this.tillBtn.title = !plot.owned ? "Chưa mua ô này" : plot.tilled ? "Ô này đã sới rồi" : "Sới đất để gieo hạt";
+  /** First owned plot without a pot, or -1. */
+  private nextPlotForPot(): number {
+    return Array.from(this.room.state.farm.plots).findIndex((p) => p.owned && (p.potLevel ?? 0) === 0);
+  }
 
-    // The picker lists every species still in the shared store; the pick stays valid across renders.
-    const available = FARM_CROPS.filter((c) => (farm.seeds.get(c.id) ?? 0) >= 1);
-    if (!available.some((c) => c.id === this.seedPick)) this.seedPick = available[0]?.id ?? "";
-    const pick = getFarmCrop(this.seedPick);
-    this.updateSeedSelect(available, !plot.owned ? "Chưa mua ô này" : "Chọn hạt để gieo (mua thêm ở tab Cửa hàng)");
-
-    this.sowBtn.disabled = !(plot.owned && plot.tilled && !plot.cropSpecies && hasPot && pick);
-    this.sowBtn.textContent = pick ? `🌱 Gieo ${pick.name}` : "🌱 Gieo hạt";
-    this.sowBtn.title = !plot.owned
-      ? "Chưa mua ô này"
-      : !hasPot
-        ? "Ô chưa có chậu (đặt ở tab Cửa hàng)"
-        : !plot.tilled
-          ? "Sới đất trước đã"
-          : plot.cropSpecies
-            ? "Ô này đang có cây"
-            : !pick
-              ? "Chưa có hạt giống (mua ở tab Cửa hàng)"
-              : `Gieo ${pick.name} vào chậu ${ROMAN[Math.min(level, ROMAN.length) - 1]} trên ô này`;
-
-    this.waterBtn.disabled = !(plot.cropSpecies && plot.cropPhase === "sown");
-    this.waterBtn.title = this.waterBtn.disabled ? "Không có cây nào đang chờ tưới" : "Tưới để cây bắt đầu lớn";
-
-    this.catchBtn.disabled = !plot.pest;
-    this.catchBtn.title = this.catchBtn.disabled ? "Không có sâu trên ô này" : "Bắt sâu vào kho chung (nâng chậu được)";
-
-    this.harvestBtn.disabled = !(plot.cropSpecies && plot.cropPhase === "ripe");
-    this.harvestBtn.title = this.harvestBtn.disabled ? "Cây chưa chín" : "Thu 1 cây vào nhà kho";
-
-    // The button, its preview dialog and the confirm re-check share one upgrade plan (T77).
-    const plan = this.upgradePlan(plot, host);
-    this.upgradeBtn.disabled = !plan.can;
-    this.upgradeBtn.title = plan.title;
+  /** First potted plot below the top pot level, or -1. */
+  private nextPlotToUpgrade(): number {
+    return Array.from(this.room.state.farm.plots).findIndex((p) => (p.potLevel ?? 0) > 0 && p.potLevel < FARM_POT_MAX_LEVEL);
   }
 
   /**
-   * The picked plot's next pot upgrade, shared by the button (disabled + title), the preview
+   * A plot's next pot upgrade, shared by the button (disabled + title), the preview
    * dialog and the confirm re-check (T77): same pot / host / max-level / stored-pest maths as
    * the server's upgrade_pot branch.
    */
@@ -568,18 +519,19 @@ export class FarmPanel {
   }
 
   /**
-   * Open the preview for the picked plot (T77). The dialog freezes what it shows — the periodic
+   * Open the preview for the next plot to upgrade (T77). The dialog freezes what it shows — the periodic
    * render never rewrites it — and Xác nhận re-checks everything against live state before sending.
    */
   private openUpgradeDialog() {
     if (this.area !== "farm" || !this.upgradeDialog.hidden) return;
     const me = this.room.state.players.get(this.room.sessionId);
-    const plot = this.room.state.farm.plots[this.selectedPlot];
+    const index = this.nextPlotToUpgrade();
+    const plot = this.room.state.farm.plots[index];
     const plan = this.upgradePlan(plot, !!me?.host);
-    if (!plan.can || !plan.pest) return;
+    if (index < 0 || !plan.can || !plan.pest) return;
     const roman = (level: number) => ROMAN[Math.min(Math.max(level, 1), ROMAN.length) - 1];
-    this.upgradeSnap = { plot: this.selectedPlot, level: plan.level, pestId: plan.pest.id };
-    this.upgradeTargetEl.textContent = `Ô ${this.selectedPlot + 1} · Chậu ${roman(plan.level)}`;
+    this.upgradeSnap = { plot: index, level: plan.level, pestId: plan.pest.id };
+    this.upgradeTargetEl.textContent = `Ô ${index + 1} · Chậu ${roman(plan.level)}`;
     this.upgradeImgFrom.src = farmPotArtUrl(plan.level);
     this.upgradeImgTo.src = farmPotArtUrl(plan.toLevel);
     this.upgradeLevelFrom.textContent = roman(plan.level);
@@ -616,23 +568,6 @@ export class FarmPanel {
     this.room.send(Messages.FarmAction, { action: "upgrade_pot", plot: snap.plot });
   }
 
-  /** Rebuild the picker's options only when the stored seeds change; keep the current pick selected. */
-  private updateSeedSelect(available: FarmCropDef[], title: string) {
-    const farm = this.room.state.farm;
-    const sig = available.map((c) => `${c.id}:${farm.seeds.get(c.id) ?? 0}`).join(",");
-    if (this.seedSelect.dataset.sig !== sig) {
-      this.seedSelect.dataset.sig = sig;
-      const options = available.map((c) =>
-        Object.assign(el("option"), { value: c.id, textContent: `${c.name} · ${farm.seeds.get(c.id) ?? 0} hạt` }),
-      );
-      if (!available.length) options.push(Object.assign(el("option"), { value: "", textContent: "Chưa có hạt giống" }));
-      this.seedSelect.replaceChildren(...options);
-      this.seedSelect.value = this.seedPick;
-    }
-    this.seedSelect.disabled = available.length < 1;
-    this.seedSelect.title = title;
-  }
-
   // ---------------------------------------------------------------- 🛒 Cửa hàng
 
   /** Does the garden still hold a pot carrying this legacy species' marker? Its seeds / sower hinge on it. */
@@ -640,35 +575,46 @@ export class FarmPanel {
     return this.room.state.farm.plots.some((p) => p.potSpecies === species);
   }
 
-  private updateShop(plot: FarmPlot | undefined, host: boolean, money: number) {
+  private updateShop(host: boolean, money: number) {
     const farm = this.room.state.farm;
-    const picked = this.selectedPlot;
-    this.targetEl.textContent = `Ô ${picked + 1}`;
-    const price = FARM_PLOT_PRICES[picked];
 
-    this.buyPlotBtn.disabled = !host || !!plot?.owned;
-    this.buyPlotBtn.textContent = plot?.owned ? `Ô ${picked + 1} đã thuộc về vườn` : `Mua Ô ${picked + 1} · $${price}`;
+    // Mua ô: always the first plot not yet bought.
+    const buyIdx = this.nextPlotToBuy();
+    const price = buyIdx >= 0 ? FARM_PLOT_PRICES[buyIdx] : 0;
+    this.buyPlotBtn.disabled = !host || buyIdx < 0;
+    this.buyPlotBtn.textContent = buyIdx < 0 ? `✓ Đã mua đủ ${FARM_PLOT_COUNT} ô` : `Mua Ô ${buyIdx + 1} · $${price}`;
     this.buyPlotBtn.title = !host
       ? "Chỉ chủ vườn mua đất"
-      : plot?.owned
-        ? "Ô này đã mua rồi"
+      : buyIdx < 0
+        ? "Đã mua hết các ô đất"
         : money < price
           ? `Không đủ tiền (cần $${price})`
-          : "Mua ô đất này";
+          : "Mua ô đất kế tiếp";
 
-    // One shared pot for the picked plot; the sown seed decides the species.
-    const plotHasPot = (plot?.potLevel ?? 0) > 0;
-    this.buyPotBtn.disabled = !host || !plot?.owned || plotHasPot || money < FARM_POT_PRICE;
-    this.buyPotLabel.textContent = `Chậu dùng chung · $${FARM_POT_PRICE}`;
+    // Mua chậu: always the first owned plot without a pot; the sown seed decides the species.
+    const potIdx = this.nextPlotForPot();
+    this.buyPotBtn.disabled = !host || potIdx < 0 || money < FARM_POT_PRICE;
+    this.buyPotLabel.textContent = potIdx < 0 ? `Mua chậu · $${FARM_POT_PRICE}` : `Mua chậu cho Ô ${potIdx + 1} · $${FARM_POT_PRICE}`;
     this.buyPotBtn.title = !host
       ? "Chỉ chủ vườn đặt chậu"
-      : !plot?.owned
-        ? "Mua ô đất trước"
-        : plotHasPot
-          ? "Ô đã có chậu rồi"
-          : money < FARM_POT_PRICE
-            ? "Không đủ tiền"
-            : "Đặt chậu lên ô đang chọn — gieo giống nào cũng được";
+      : potIdx < 0
+        ? farm.plots.some((p) => p.owned)
+          ? "Mọi ô đã có chậu"
+          : "Mua ô đất trước"
+        : money < FARM_POT_PRICE
+          ? "Không đủ tiền"
+          : "Đặt chậu lên ô kế tiếp — gieo giống nào cũng được";
+
+    // Nâng chậu: the first potted plot below the top level; the dialog previews it before anything is spent.
+    const upIdx = this.nextPlotToUpgrade();
+    const plan = this.upgradePlan(farm.plots[upIdx], host);
+    this.upgradeBtn.disabled = upIdx < 0 || !plan.can;
+    this.upgradeBtn.textContent = upIdx < 0 ? "⬆️ Nâng chậu" : `⬆️ Nâng chậu Ô ${upIdx + 1}`;
+    this.upgradeBtn.title = upIdx < 0
+      ? farm.plots.some((p) => (p.potLevel ?? 0) > 0)
+        ? "Chậu đã cấp cao nhất"
+        : "Chưa có chậu để nâng"
+      : plan.title;
 
     for (const crop of FARM_CROPS) {
       // Sync with the constructor: retired species have no row at all, so skip (never touch a node).
@@ -692,12 +638,25 @@ export class FarmPanel {
 
     this.updateWorkerShop(host, money);
 
-    const next = getFarmBird(farm.birdLevel + 1);
-    this.birdBtn.disabled = !host || !next || money < (next?.price ?? 0);
-    this.birdBtn.textContent = next
-      ? `🐦 Mua ${next.name} · $${next.price} (bắt mỗi ${next.catchSeconds}s)`
-      : `🏆 Chim đã cấp cao nhất (${FARM_BIRD_MAX_LEVEL})`;
-    this.birdBtn.title = !host ? "Chỉ chủ vườn mua chim" : next ? "Chim tự bắt sâu vào kho chung" : "Đã có chim cấp cao nhất rồi";
+    this.updateBirdShop(host, money);
+  }
+
+  /** The bird controls: title with the count, the species picker and the one buy button. */
+  private updateBirdShop(host: boolean, money: number) {
+    const count = this.room.state.farm.birds.length;
+    const full = count >= FARM_BIRD_MAX;
+    const def = getFarmBird(this.birdPick) ?? FARM_BIRDS[0];
+    this.birdTitle.textContent = `Chim ${count}/${FARM_BIRD_MAX}`;
+    for (const [level, btn] of this.birdPicks) btn.classList.toggle("selected", level === def.level);
+    this.birdBtn.disabled = !host || full || money < def.price;
+    this.birdBtn.textContent = full ? `✓ Đã đủ ${FARM_BIRD_MAX} chim` : `Mua ${def.name} · $${def.price}`;
+    this.birdBtn.title = !host
+      ? "Chỉ chủ vườn mua chim"
+      : full
+        ? `Đã đủ ${FARM_BIRD_MAX} chim`
+        : money < def.price
+          ? "Không đủ tiền"
+          : "Chim tự bắt sâu vào kho chung, kể cả khi bạn thoát";
   }
 
   /** The hire controls: title with the count, the look picker and the one hire button. */
@@ -756,6 +715,47 @@ export class FarmPanel {
       else text = "🏠 Đang về nhà";
       if (state.textContent !== text) state.textContent = text;
       row.classList.toggle("active", w.plotId >= 0);
+    });
+  }
+
+  // ---------------------------------------------------------------- 🌱 Vườn: bird status
+
+  /** One line per bird, from the synced trip milestones; nodes are rebuilt only when the count changes. */
+  private updateBirds(now: number) {
+    const birds = Array.from(this.room.state.farm.birds);
+    if (this.birdStatusRows.length !== birds.length) {
+      for (const { row } of this.birdStatusRows) row.remove();
+      this.birdStatusRows.length = 0;
+      this.birdEmptyEl?.remove();
+      this.birdEmptyEl = undefined;
+      if (birds.length === 0) {
+        this.birdEmptyEl = el("p", "farm-note", "Chưa có chim nào");
+        this.birdStatusEl.append(this.birdEmptyEl);
+      }
+      birds.forEach((_, i) => {
+        const row = el("div", "farm-bird-row");
+        row.dataset.index = String(i);
+        const state = el("span", "farm-bird-state");
+        const info = el("span", "farm-bird-info");
+        const name = el("strong", "");
+        info.append(name, state);
+        row.append(el("span", "farm-bird-icon", "🐦"), info);
+        this.birdStatusEl.append(row);
+        this.birdStatusRows.push({ row, state });
+      });
+    }
+    birds.forEach((b, i) => {
+      const { row, state } = this.birdStatusRows[i];
+      const name = row.querySelector("strong")!;
+      const title = `${getFarmBird(b.level)?.name ?? "Chim"} ${i + 1}`;
+      if (name.textContent !== title) name.textContent = title;
+      let text: string;
+      if (b.plotId < 0) text = "😴 Đang đậu ở tổ";
+      else if (now < b.workAt) text = `🕊️ Bay tới ô ${b.plotId + 1}`;
+      else if (now < b.workAt + FARM_WORKER_WORK_SECONDS * 1000) text = `🐦 Đang bắt sâu ô ${b.plotId + 1}`;
+      else text = "🏠 Đang về tổ";
+      if (state.textContent !== text) state.textContent = text;
+      row.classList.toggle("active", b.plotId >= 0);
     });
   }
 

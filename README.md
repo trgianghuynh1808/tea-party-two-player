@@ -163,18 +163,20 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - Outside, the street's right end (opposite the fishing gate) has the **🌱 Vườn rau** gate; its doormat leads into
   a garden next to the pond.
 - The garden has six plots bought one by one. Everything is done in the
-  **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** sidebar panel while you are in the garden: pick a plot, then the actions
-  available at its phase (⛏️ sới đất, chọn hạt + 🌱 gieo hạt, 💧 tưới, 🐛 bắt sâu, 🧺 thu hoạch, ⬆️ nâng chậu).
+  **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** sidebar panel while you are in the garden. The **🌱 Vườn** tab only shows
+  the plots, the workers and the birds; the workers do the tending (sới đất, gieo hạt, tưới, thu hoạch, bắt sâu).
+  In the **🛒 Cửa hàng** tab, **Mua Ô** buys the next plot in order, **Mua chậu** puts a pot on the next owned plot
+  without one, and **⬆️ Nâng chậu** upgrades the first potted plot below the top level. You never pick a plot.
 - A little pixel-art **workers' wooden house** (stepped roof, a clear door) stands on the left of the garden,
   facing the open lawn in front of the plots. It is always there and never covers the plots, their labels or the
   exit; its door's foot is where every hired worker starts and ends each trip.
-- A plot needs a pot before sowing. Pots are shared: the shop's one "Chậu dùng chung" button ($20) puts the same
-  pot on the picked plot, the sown seed decides the species, and after a harvest the same pot can grow something
-  else. Seeds are sold per species in the shop's own Hạt giống section — 10 succulents and cacti (nha đam, sen đá
+- A plot needs a pot before sowing. Pots are shared: the shop's one "Mua chậu" button ($20) puts the same pot on
+  the next owned plot without one, the sown seed decides the species, and after a harvest the same pot can grow
+  something else. Seeds are sold per species in the shop's own Hạt giống section — 10 succulents and cacti (nha đam, sen đá
   Echeveria / Haworthia / nhỏ, kim tiền, xương rồng tròn / saguaro / thỏ / Noel, chuỗi ngọc) at $5 a seed and $12
-  a harvested plant. Sowing picks one of the species still in the shared seed store (the picker beside
-  🌱 gieo hạt); a watered crop grows through seed → sprout → mature → ripe (5/5/12s; a higher pot level grows
-  faster); an unwatered plot waits at "đã gieo, chờ tưới".
+  a harvested plant. Workers sow one of the species still in the shared seed store (catalog order); a watered crop
+  grows through seed → sprout → mature → ripe (5/5/20s; a higher pot level grows faster); an unwatered plot waits
+  at "đã gieo, chờ tưới".
 - Every pot and plant is a pixel-art sprite: a new pot starts at level I in terracotta, then turns pink (II) and
   cream (III) as it is upgraded; a growing crop shows its own sprite in that same colour, growing with each phase
   (sprout → seedling → young → grown). The shop's pot button and seed rows show the same pictures as thumbnails.
@@ -188,14 +190,15 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   left; legacy crops keep their emoji art over the shared pot (the sprite pack has no lettuce or carrot).
 - Pests appear while the plant is mature, wiggling on its leaves as one of six pixel-art insects chosen by crop
   species. Crops can share a sprite, but catching a pest still stores it by crop species in the shared warehouse.
-  ⬆️ nâng chậu opens a preview first: the picked plot, the current → next pot picture with their level labels
+  ⬆️ nâng chậu (in the 🛒 Cửa hàng tab) opens a preview first: the target plot (the first potted plot below the top level), the current → next pot picture with their level labels
   (I → II …), the pest
   and how many ("Nguyên liệu: 1 …"), "Tiền cần: $0" and the success rate. Nothing is spent until **Xác nhận**;
   **Hủy** (or Esc, or leaving the garden) just closes it. An upgrade costs no money: it spends one caught pest —
   the planted crop's own kind first, else the first kind in store (65% / 35% for level 2 / 3) and only loses that
   pest on a failed attempt — the pot never drops a level.
-- The garden belongs to the host: the host buys plots / pots / seeds, hires workers, buys the bird and sells the
-  harvest (money goes to the host's wallet). Both players may till, sow, water, harvest and catch pests.
+- The garden belongs to the host: the host buys plots / pots / seeds, hires workers, buys birds and sells the
+  harvest (money goes to the host's wallet). Tending (till, sow, water, harvest, catch pests) is done by the hired
+  workers and birds; the panel has no tending buttons.
 - The shop's **Nhân viên** section has one hire button, **Thuê nhân viên · $150**, and two looks to pick from,
   **Hoa hướng dương** (sunflower) or **Nấm** (mushroom). The look you pick is the one the new worker gets. The garden
   holds up to **6 workers** (the title shows `Nhân viên n/6`); the button is disabled when the garden is full or the
@@ -222,23 +225,25 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - A successful tending action briefly puts the matching tool in the doer's hand — cuốc (sới đất), xẻng (gieo hạt),
   bình tưới (tưới nước), liềm (thu hoạch) — for about 0.8s, following the character as they move or turn; both
   players in the room see it. Catching pests stays bare-handed, and refused actions or panel trades show nothing.
-- The host buys bird levels in order from **Cửa hàng**: I **Chim sẻ** ($200), II **Chim sáo** ($450),
-  III **Chim ưng** ($900), and IV **Chim Băng** ($1200). At levels I–III all flying birds use the fire-bird sprite.
-  At level IV the lead bird is ice-blue and the second bird, when present, is still a fire bird.
-- Birds live in a nest on the right side of the garden, opposite the workers' house (top-right corner). One bird
-  flies if just one plot is infested. If two or more plots are infested, two birds leave the nest together for the
-  first two infested plots, one per plot. They reach their plots in 4s, flap above them
-  for 0.8s, then fly back to the nest in 5s and disappear. Each adds one pest to the shared warehouse on arrival only if
-  its original target still has a pest; it never switches targets mid-flight. Both players see the same trip,
-  even if one enters the garden mid-flight.
-- The bird's check interval is 12/8/5/5s at levels I/II/III/IV. If there are no pests, it waits a full interval before
-  checking again. After a flight it checks once it is home and the interval since takeoff has elapsed, so a
-  trip always takes at least 9.8s. Upgrading mid-flight keeps the same routes and timing; upgrading to level IV
-  changes the lead bird's sprite immediately.
-- Leaving the garden does not stop the workers or birds. The host's shop saves their in-progress trips,
-  including both targets when two birds are flying, along with the plots, pots, crop phases and warehouse.
-  Absolute deadlines let the server catch up when the shop reopens without awarding a catch a second time.
-  Older single-target trips resume with one bird; saves without a bird trip load the birds as idle.
+- Birds are bought one at a time from **Cửa hàng**: pick a species, then **Mua <tên> · $<giá>**. The four species are
+  I **Chim sẻ** ($200), II **Chim sáo** ($450), III **Chim ưng** ($900) and IV **Chim Băng** ($1200); two birds may
+  share a species. The garden holds at most **2 birds** (the title shows `Chim n/2`); the button is disabled when the
+  garden is full or the host has less than the price. The server refuses a third bird.
+- Each bird flies its own trips, on its own schedule. A bird that is due checks the garden and takes the first plot
+  that has both a crop and a pest and that the other bird is not already heading to, so two birds never head for the
+  same plot. A bird with no such plot waits its catch interval and checks again. Each trip: 2s to the plot, 0.8s
+  hovering above it, then 2.5s back to the nest. On arrival the bird catches one pest into the shared warehouse, but
+  only if that plot still has both a crop and a pest; a bird never switches targets mid-flight.
+- Bird sprites: a level IV (Chim Băng) bird is ice-blue; the other species use the fire-bird sprite. Each bird is drawn
+  as its own sprite on both players' screens, from the nest in the top-right corner of the garden.
+- The catch interval is 12/8/5/5s for I/II/III/IV. A bird checks again once it is home and at least one interval has
+  passed since it took off, so a trip never ends sooner than its interval.
+- The **🌱 Vườn** tab lists every bird with what it is doing: resting in the nest, flying to plot N, catching a pest on
+  plot N, or heading home. Both players see the same list.
+- Leaving the garden does not stop the workers or birds. The host's shop saves each bird and its in-progress trip,
+  along with the plots, pots, crop phases and warehouse. Absolute deadlines let the server catch up when the shop
+  reopens without awarding a catch a second time. Older saves with one bird (`birdLevel`) load as one bird of the same
+  species, keeping its trip; the old second target is dropped.
 - The garden is not a shift and has no furniture, so build / decorate modes are off there. Numbers live in
   `shared/src/farm.ts`; rendering is in `client/src/scenes/FarmView.ts` (plant sprites picked by
   `client/src/scenes/farmArt.ts`, worker sprites by `client/src/scenes/farmWorkerArt.ts`) and the panel in
@@ -263,8 +268,8 @@ In build mode one finger either builds or steers: the **🚶 Đi lại / 🔨 X�
 switches between dragging to build and the joystick. Picking a material switches back to building.
 At the pond, the action button casts / pulls the hook back (it does not reel). To reel a biting fish, press and
 hold the control bar with the green safe zone or the **🤜 GIỮ để kéo** button, and keep the pointer inside the zone.
-In the garden the sidebar panel is the only input: tap the **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** tabs, the plot
-cards and the action buttons; the action button does nothing there.
+In the garden the sidebar panel is the only input: tap the **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** tabs and the
+buttons in them; the action button does nothing there.
 
 To test on a phone, open the Vite **Network** URL (e.g. `http://192.168.x.x:5173`) on the same Wi-Fi.
 
@@ -365,7 +370,7 @@ pieces and can delete them, unless a shop still owns one.
   the pointer runs right while held and drifts left when released; the **🤜 GIỮ để kéo** button does the same.
   The action button only casts / retracts. You can also start a session from the yard with the **🎣 Câu cá** card
   in the shift picker.
-- In the garden: click a plot in the **🌱 Vườn** tab, then the action buttons; buy, hire and sell in the
+- In the garden: watch the plots and staff in the **🌱 Vườn** tab; buy plots, pots, upgrades, hire and sell in the
   **🛒 Cửa hàng** / **🏚️ Nhà kho** tabs. The action key does nothing there.
 - Decorate / build modes: **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
   side artworks can turn), **Delete** sells the selected yard piece, **Esc** (or a click on an empty cell) deselects.

@@ -159,6 +159,20 @@ export class FarmWorker extends Schema {
   @type("number") returnAt: number = 0;
 }
 
+/** One bought bird (mirrors FarmBirdSave): species, next deadline and the trip in progress. */
+export class FarmBird extends Schema {
+  /** Species 1..4 (see FARM_BIRDS). */
+  @type("number") level: number = 0;
+  /** Next event deadline (absolute unix ms): an idle check or the trip's next milestone. */
+  @type("number") nextActAt: number = 0;
+  /** Plot the current trip is headed to / working on; -1 = idle at the nest. */
+  @type("number") plotId: number = -1;
+  /** Trip milestones (unix ms); all 0 while idle. */
+  @type("number") departAt: number = 0;
+  @type("number") workAt: number = 0;
+  @type("number") returnAt: number = 0;
+}
+
 /** The host's garden, synced to everyone in the room (mirrors FarmSave in @boba/shared). */
 export class FarmState extends Schema {
   @type([FarmPlot]) plots = new ArraySchema<FarmPlot>();
@@ -169,18 +183,9 @@ export class FarmState extends Schema {
   /** Crop id -> caught pests (spent on pot upgrades). */
   @type({ map: "number" }) pests = new MapSchema<number>();
   @type([FarmWorker]) workers = new ArraySchema<FarmWorker>();
-  /** Bird level 0 (none) .. 3; the bird catches pests into the shared storage. */
-  @type("number") birdLevel: number = 0;
-  /** Next bird catch deadline (absolute unix ms). */
-  @type("number") birdNextAt: number = 0;
-  @type("number") birdPlotId: number = -1;
-  @type("number") birdDepartAt: number = 0;
-  @type("number") birdWorkAt: number = 0;
-  @type("number") birdReturnAt: number = 0;
+  @type([FarmBird]) birds = new ArraySchema<FarmBird>();
   /** The garden's simulated time is processed up to here (unix ms). */
   @type("number") processedAt: number = 0;
-  /** The second bird's target, or -1 when only one or no bird is flying. */
-  @type("number") birdSecondPlotId: number = -1;
 }
 
 export class BobaShopState extends Schema {
