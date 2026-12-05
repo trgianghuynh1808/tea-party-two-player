@@ -521,7 +521,7 @@ test("T1: one pot, two species (buy separately, pick the seed at sow time, re-so
   const potLevelAfter = upgraded.farm.plots[0].potLevel;
 
   // Wait for the ripe phase on the absolute deadline, then harvest exactly one echeveria.
-  await expect.poll(async () => (await snap(page)).farm.plots[0].cropPhase, { timeout: 20_000 }).toBe("ripe");
+  await expect.poll(async () => (await snap(page)).farm.plots[0].cropPhase, { timeout: 35_000 }).toBe("ripe");
   await send(page, "farm_action", { action: "harvest", plot: 0 });
   await expect.poll(async () => countOf((await snap(page)).farm.vegetables, echeveria.id)).toBe(1);
   const harvested = (await snap(page)).farm.plots[0];

@@ -175,7 +175,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   something else. Seeds are sold per species in the shop's own Hạt giống section — 10 succulents and cacti (nha đam, sen đá
   Echeveria / Haworthia / nhỏ, kim tiền, xương rồng tròn / saguaro / thỏ / Noel, chuỗi ngọc) at $5 a seed and $12
   a harvested plant. Workers sow one of the species still in the shared seed store (catalog order); a watered crop
-  grows through seed → sprout → mature → ripe (5/5/12s; a higher pot level grows faster); an unwatered plot waits
+  grows through seed → sprout → mature → ripe (5/5/20s; a higher pot level grows faster); an unwatered plot waits
   at "đã gieo, chờ tưới".
 - Every pot and plant is a pixel-art sprite: a new pot starts at level I in terracotta, then turns pink (II) and
   cream (III) as it is upgraded; a growing crop shows its own sprite in that same colour, growing with each phase

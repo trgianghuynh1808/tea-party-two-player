@@ -76,7 +76,7 @@ export const FARM_POT_PRICE = 20;
 export type FarmCropPhase = "sown" | "seed" | "sprout" | "mature" | "ripe";
 
 /** Seconds of each growth segment after watering: seed → sprout → mature → ripe. */
-export const FARM_GROWTH_SECONDS = { seed: 5, sprout: 5, mature: 12 } as const;
+export const FARM_GROWTH_SECONDS = { seed: 5, sprout: 5, mature: 20 } as const;
 
 /** Player-facing phase names (Vietnamese). */
 export const FARM_PHASE_LABELS: Record<FarmCropPhase, string> = {
