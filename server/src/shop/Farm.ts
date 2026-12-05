@@ -12,9 +12,9 @@ import {
   FARM_POT_MAX_LEVEL,
   FARM_POT_PRICE,
   FARM_WORKER_ACT_SECONDS,
-  FARM_WORKER_EXTRA_APPEARANCES,
   FARM_WORKER_EXTRA_MAX,
   FARM_WORKER_HIRE_PRICE,
+  farmExtraAppearance,
   farmExtraWorkerCount,
   FARM_WORKER_TASKS,
   FARM_WORKER_OUTBOUND_SECONDS,
@@ -184,14 +184,14 @@ export function applyFarmAction(
       // A task with nobody yet gets its main worker; a staffed task gets an extra one (T97), capped for the whole garden.
       const extraCount = farmExtraWorkerCount(save.workers);
       const isExtra = save.workers.some((w) => w.task === action.task);
-      if (isExtra && extraCount >= FARM_WORKER_EXTRA_MAX) return fail("Đã đủ 2 nhân viên thêm");
+      if (isExtra && extraCount >= FARM_WORKER_EXTRA_MAX) return fail(`Đã đủ ${FARM_WORKER_EXTRA_MAX} nhân viên thêm`);
       if (ctx.money < FARM_WORKER_HIRE_PRICE) return fail("Không đủ tiền");
-      // A main worker rolls one of two looks evenly (T84); extras take theirs in order (sunflower, mushroom).
+      // A main worker rolls one of two looks evenly (T84); extras take theirs in order, repeating (sunflower, mushroom, ...).
       save.workers.push({
         task: action.task,
         nextActAt: now + FARM_WORKER_ACT_SECONDS * 1000,
         appearance: isExtra
-          ? FARM_WORKER_EXTRA_APPEARANCES[extraCount]
+          ? farmExtraAppearance(extraCount)
           : rng() < 0.5 ? "sunflower" : "mushroom",
       });
       return ok(ctx.money - FARM_WORKER_HIRE_PRICE);

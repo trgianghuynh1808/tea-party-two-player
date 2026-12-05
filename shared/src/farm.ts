@@ -225,10 +225,14 @@ export type FarmWorkerAppearance = "sunflower" | "mushroom";
 export const FARM_WORKER_APPEARANCES: readonly FarmWorkerAppearance[] = ["sunflower", "mushroom"];
 
 /** Most extra workers (a second or later worker on an already-staffed task) a whole garden can hire. */
-export const FARM_WORKER_EXTRA_MAX = 2;
+export const FARM_WORKER_EXTRA_MAX = 4;
 
-/** The looks the extra workers get, in hire order: the first extra is a sunflower, the second a mushroom. */
+/** The looks the extra workers get, in hire order; with only two looks they repeat: sunflower, mushroom, sunflower, mushroom. */
 export const FARM_WORKER_EXTRA_APPEARANCES: readonly FarmWorkerAppearance[] = ["sunflower", "mushroom"];
+
+/** The look of the extra worker hired as number `extraIndex` (0-based), repeating the looks in order. */
+export const farmExtraAppearance = (extraIndex: number): FarmWorkerAppearance =>
+  FARM_WORKER_EXTRA_APPEARANCES[extraIndex % FARM_WORKER_EXTRA_APPEARANCES.length];
 
 /**
  * The look a worker saved without one gets (saves from before appearances existed): deterministic
