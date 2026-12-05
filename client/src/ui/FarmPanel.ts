@@ -130,8 +130,8 @@ export class FarmPanel {
   private readonly storeCounts = new Map<string, HTMLElement>();
   /** Store rows by "<kind>:<species>", so legacy rows can hide when nothing is left to show. */
   private readonly storeRows = new Map<string, HTMLElement>();
-  private readonly sellBtns = new Map<string, HTMLButtonElement>();
-  private readonly sellAllBtns = new Map<string, HTMLButtonElement>();
+  /** The single warehouse button: sells every stored vegetable of every species. */
+  private readonly sellAllBtn = el("button", "btn small") as HTMLButtonElement;
 
   constructor(
     private readonly root: HTMLElement,
@@ -151,6 +151,8 @@ export class FarmPanel {
     this.workerStatusEl.id = "farm-worker-status";
     this.msgEl.id = "farm-msg";
     this.msgEl.hidden = true;
+    this.sellAllBtn.id = "farm-sell-all";
+    this.sellAllBtn.type = "button";
 
     const send = (payload: object) => this.room.send(Messages.FarmAction, payload);
     /** Click = act now (the server validates everything again). */
@@ -304,23 +306,20 @@ export class FarmPanel {
       row.dataset.kind = "vegetables";
       row.dataset.species = crop.id;
       const count = el("span", "farm-count", "0");
-      const sell = el("button", "btn small farm-sell") as HTMLButtonElement;
-      sell.type = "button";
-      sell.id = `farm-sell-${crop.id}`;
-      sell.dataset.species = crop.id;
-      wire(sell, () => ({ action: "sell", species: crop.id, count: 1 }));
-      const sellAll = el("button", "btn small farm-sell-all") as HTMLButtonElement;
-      sellAll.type = "button";
-      sellAll.id = `farm-sell-all-${crop.id}`;
-      sellAll.dataset.species = crop.id;
-      wire(sellAll, () => ({ action: "sell", species: crop.id, count: this.room.state.farm.vegetables.get(crop.id) ?? 0 }));
       this.storeRows.set(`vegetables:${crop.id}`, row);
       this.storeCounts.set(`vegetables:${crop.id}`, count);
-      this.sellBtns.set(crop.id, sell);
-      this.sellAllBtns.set(crop.id, sellAll);
-      row.append(el("span", "farm-store-name", `${CROP_EMOJI[crop.id] ?? "🥗"} ${crop.name}`), count, sell, sellAll);
+      row.append(el("span", "farm-store-name", `${CROP_EMOJI[crop.id] ?? "🥗"} ${crop.name}`), count);
       veg.append(row);
     }
+    // One click sells the whole vegetable stock, one sell action per species that has any.
+    this.sellAllBtn.addEventListener("click", () => {
+      for (const crop of FARM_CROPS) {
+        const n = this.room.state.farm.vegetables.get(crop.id) ?? 0;
+        if (n > 0) send({ action: "sell", species: crop.id, count: n });
+      }
+      this.sellAllBtn.blur(); // keep Space for the game
+    });
+    veg.append(this.sellAllBtn);
     const stock = el("div", "farm-section");
     stock.append(el("h3", "", "Hạt & sâu"));
     for (const kind of ["seeds", "pests"] as const) {
@@ -768,6 +767,8 @@ export class FarmPanel {
   // ---------------------------------------------------------------- 🏚️ Nhà kho
 
   private updateStore(host: boolean, farm: BobaShopState["farm"]) {
+    let total = 0;
+    let any = false;
     for (const crop of FARM_CROPS) {
       const veg = farm.vegetables.get(crop.id) ?? 0;
       const seeds = farm.seeds.get(crop.id) ?? 0;
@@ -781,17 +782,18 @@ export class FarmPanel {
       if (seedRow) seedRow.hidden = !keep && seeds < 1;
       this.storeRows.get(`pests:${crop.id}`)!.hidden = !keep && pests < 1;
       this.storeCounts.get(`vegetables:${crop.id}`)!.textContent = String(veg);
-      const sell = this.sellBtns.get(crop.id)!;
-      sell.disabled = !host || veg < 1;
-      sell.textContent = `Bán 1 · +$${crop.sellPrice}`;
-      sell.title = !host ? "Chỉ chủ vườn bán cây (tiền vào ví chủ)" : veg < 1 ? `Kho không còn ${crop.name}` : `Bán 1 ${crop.name}, tiền vào ví bạn`;
-      const sellAll = this.sellAllBtns.get(crop.id)!;
-      sellAll.disabled = !host || veg < 1;
-      sellAll.textContent = `Bán hết (${veg})`;
-      sellAll.title = !host ? "Chỉ chủ vườn bán cây" : `Bán ${veg} ${crop.name} khỏi kho`;
+      total += veg * crop.sellPrice;
+      if (veg > 0) any = true;
       if (seedRow) this.storeCounts.get(`seeds:${crop.id}`)!.textContent = String(seeds);
       this.storeCounts.get(`pests:${crop.id}`)!.textContent = String(pests);
     }
+    this.sellAllBtn.disabled = !host || !any;
+    this.sellAllBtn.textContent = `Bán hết · +$${total}`;
+    this.sellAllBtn.title = !host
+      ? "Chỉ chủ vườn bán cây (tiền vào ví chủ)"
+      : !any
+        ? "Kho rau trống"
+        : "Bán hết rau trong kho, tiền vào ví bạn";
   }
 
   // ---------------------------------------------------------------- Messages

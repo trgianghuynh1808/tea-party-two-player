@@ -200,8 +200,9 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   the planted crop's own kind first, else the first kind in store (65% / 35% for level 2 / 3) and only loses that
   pest on a failed attempt — the pot never drops a level.
 - The garden belongs to the host: the host buys plots / pots / seeds, hires workers, buys birds and sells the
-  harvest (money goes to the host's wallet). Tending (till, sow, water, harvest, catch pests) is done by the hired
-  workers and birds; the panel has no tending buttons.
+  harvest (money goes to the host's wallet). The **🏚️ Nhà kho** tab has one **Bán hết · +$X** button that sells every
+  vegetable in the warehouse (legacy lettuce included); there are no per-crop sell buttons. Tending (till, sow, water,
+  harvest, catch pests) is done by the hired workers and birds; the panel has no tending buttons.
 - The shop's **Nhân viên** section has one hire button, **Thuê nhân viên · $150**, and two looks to pick from,
   **Hoa hướng dương** (sunflower) or **Nấm** (mushroom). The look you pick is the one the new worker gets. The garden
   holds up to **6 workers** (the title shows `Nhân viên n/6`); the button is disabled when the garden is full or the
@@ -374,7 +375,7 @@ pieces and can delete them, unless a shop still owns one.
   The action button only casts / retracts. You can also start a session from the yard with the **🎣 Câu cá** card
   in the shift picker.
 - In the garden: watch the plots and staff in the **🌱 Vườn** tab; buy plots, pots, upgrades, hire and sell in the
-  **🛒 Cửa hàng** / **🏚️ Nhà kho** tabs. The action key does nothing there.
+  **🛒 Cửa hàng** tab, and sell the harvest with the single **Bán hết** button in **🏚️ Nhà kho**. The action key does nothing there.
 - Decorate / build modes: **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
   side artworks can turn), **Delete** sells the selected yard piece, **Esc** (or a click on an empty cell) deselects.
 - Touch devices: touch anywhere on the left half for a floating joystick (8 directions); the round button on the right is the action button and shows what it will do. Add `?touch=1` to the URL to force touch controls on desktop.
