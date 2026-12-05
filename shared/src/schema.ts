@@ -145,7 +145,7 @@ export class FarmPlot extends Schema {
 
 /** One hired garden worker, synced to every client (mirrors FarmWorkerSave in @boba/shared). */
 export class FarmWorker extends Schema {
-  /** FarmWorkerTask ("till" | "sow" | "water" | "harvest"). */
+  /** FarmWorkerTask ("till" | "sow" | "water" | "harvest") of the trip in progress; "" while the worker is free at home. */
   @type("string") task: string = "";
   /** Next event deadline (absolute unix ms): a free worker's next check, or the trip's next milestone. */
   @type("number") nextActAt: number = 0;

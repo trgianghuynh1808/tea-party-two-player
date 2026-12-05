@@ -150,10 +150,10 @@ export const getFarmBird = (level: number): FarmBirdDef | undefined => FARM_BIRD
 
 // ---------------------------------------------------------------- Workers
 
-/** What a hired worker does; each worker is assigned exactly one task. */
+/** What a hired worker does on a trip; every worker can do all four tasks. */
 export type FarmWorkerTask = "till" | "sow" | "water" | "harvest";
 
-/** Task order (also the stable tie-break when several workers act at the same time). */
+/** Task order for display. */
 export const FARM_WORKER_TASKS: readonly FarmWorkerTask[] = ["till", "sow", "water", "harvest"];
 
 /** Player-facing task names (Vietnamese). */
@@ -166,6 +166,10 @@ export const FARM_WORKER_TASK_LABELS: Record<FarmWorkerTask, string> = {
 
 /** Hiring one worker (host-only transaction). */
 export const FARM_WORKER_HIRE_PRICE = 150;
+/** Most workers a whole garden can hire. */
+export const FARM_WORKER_MAX = 5;
+/** What a free worker looks for first: the first task in this order that has a plot to work on. */
+export const FARM_WORKER_JOB_ORDER: readonly FarmWorkerTask[] = ["harvest", "water", "sow", "till"];
 /** Delay before a newly hired or idle worker checks for work. */
 export const FARM_WORKER_ACT_SECONDS = 6;
 export const FARM_WORKER_OUTBOUND_SECONDS = 4;
@@ -218,21 +222,17 @@ export interface FarmPlotSave {
   pestCooldownUntil: number;
 }
 
-/** The look a hired worker can have: picked evenly at hire, then stable forever after. */
+/** The look a hired worker can have: chosen by the host at hire, then stable forever after. */
 export type FarmWorkerAppearance = "sunflower" | "mushroom";
 
-/** Every worker look a hire can roll. */
+/** Every worker look a hire can choose. */
 export const FARM_WORKER_APPEARANCES: readonly FarmWorkerAppearance[] = ["sunflower", "mushroom"];
 
-/** Most extra workers (a second or later worker on an already-staffed task) a whole garden can hire. */
-export const FARM_WORKER_EXTRA_MAX = 4;
-
-/** The looks the extra workers get, in hire order; with only two looks they repeat: sunflower, mushroom, sunflower, mushroom. */
-export const FARM_WORKER_EXTRA_APPEARANCES: readonly FarmWorkerAppearance[] = ["sunflower", "mushroom"];
-
-/** The look of the extra worker hired as number `extraIndex` (0-based), repeating the looks in order. */
-export const farmExtraAppearance = (extraIndex: number): FarmWorkerAppearance =>
-  FARM_WORKER_EXTRA_APPEARANCES[extraIndex % FARM_WORKER_EXTRA_APPEARANCES.length];
+/** Player-facing look names (Vietnamese). */
+export const FARM_WORKER_APPEARANCE_LABELS: Record<FarmWorkerAppearance, string> = {
+  sunflower: "Hoa hướng dương",
+  mushroom: "Nấm",
+};
 
 /**
  * The look a worker saved without one gets (saves from before appearances existed): deterministic
@@ -262,9 +262,10 @@ export interface FarmBirdTripSave extends FarmWorkerTripSave {
   secondPlotId?: number;
 }
 
-/** One hired worker: its task, its look, its next event deadline and the trip in progress. */
+/** One hired worker: its look, its next event deadline and the trip in progress (with the task of that trip). */
 export interface FarmWorkerSave {
-  task: FarmWorkerTask;
+  /** The task of the trip in progress; absent while the worker is free at home. */
+  task?: FarmWorkerTask;
   /** Next event deadline (absolute unix ms): a free worker's next check, or the trip's next milestone. */
   nextActAt: number;
   /** The look it was hired with; kept across trips, players and reloads. */
@@ -338,7 +339,7 @@ export type FarmAction =
   | { action: "harvest"; plot: number }
   | { action: "catch_pest"; plot: number }
   | { action: "upgrade_pot"; plot: number }
-  | { action: "hire_worker"; task: FarmWorkerTask }
+  | { action: "hire_worker"; appearance: FarmWorkerAppearance }
   | { action: "buy_bird" }
   | { action: "sell"; species: string; count: number };
 
@@ -369,9 +370,8 @@ export function parseFarmAction(payload: unknown): FarmAction | undefined {
     case "upgrade_pot":
       return validPlot(p.plot) ? { action: p.action, plot: p.plot } : undefined;
     case "hire_worker": {
-      // One hire per task (T70); a legacy client's extra `species` field is simply ignored.
-      const task = FARM_WORKER_TASKS.find((t) => t === p.task);
-      return task ? { action: "hire_worker", task } : undefined;
+      const appearance = FARM_WORKER_APPEARANCES.find((a) => a === p.appearance);
+      return appearance ? { action: "hire_worker", appearance } : undefined;
     }
     case "buy_bird":
       return { action: "buy_bird" };
@@ -383,7 +383,3 @@ export function parseFarmAction(payload: unknown): FarmAction | undefined {
       return undefined;
   }
 }
-
-/** How many workers are extras: those beyond the first one of each task (`workers.length` minus the distinct tasks). */
-export const farmExtraWorkerCount = (workers: readonly { task: string }[]): number =>
-  workers.length - new Set(workers.map((w) => w.task)).size;

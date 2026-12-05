@@ -774,7 +774,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     mirror.workers.clear();
     for (const worker of farm.workers) {
       const row = new FarmWorker();
-      row.task = worker.task;
+      row.task = worker.task ?? "";
       row.nextActAt = worker.nextActAt;
       row.appearance = worker.appearance;
       // The trip is flattened: -1 / 0 while the worker is free at home.

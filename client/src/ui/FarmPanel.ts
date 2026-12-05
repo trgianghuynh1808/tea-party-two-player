@@ -7,15 +7,15 @@ import {
   FARM_POT_MAX_LEVEL,
   FARM_POT_PRICE,
   FARM_BIRD_MAX_LEVEL,
-  FARM_WORKER_ACT_SECONDS,
-  FARM_WORKER_EXTRA_MAX,
+  FARM_WORKER_APPEARANCES,
+  FARM_WORKER_APPEARANCE_LABELS,
   FARM_WORKER_HIRE_PRICE,
-  FARM_WORKER_TASKS,
+  FARM_WORKER_MAX,
   FARM_WORKER_TASK_LABELS,
+  FARM_WORKER_WORK_SECONDS,
   Messages,
   ServerEvents,
   canUseFarmShopCrop,
-  farmExtraWorkerCount,
   farmPhaseSeconds,
   farmPotUpgradeChance,
   farmUpgradePestSpecies,
@@ -25,9 +25,11 @@ import {
   type Area,
   type FarmCropDef,
   type FarmCropPhase,
+  type FarmWorkerAppearance,
   type FarmWorkerTask,
 } from "@boba/shared";
 import { farmArtUrl, farmPotArtUrl } from "../scenes/farmArt";
+import { WORKER_ART_DIR } from "../scenes/farmWorkerArt";
 import type { BobaShopState, FarmPlot } from "@boba/shared/schema";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
@@ -40,14 +42,24 @@ const MSG_MS = 6000;
 
 const ROMAN = ["I", "II", "III"];
 const CROP_EMOJI: Record<string, string> = { lettuce: "🥬", carrot: "🥕" };
+/** Emoji of each worker task, shown in the garden's worker status lines. */
+const TASK_EMOJI: Record<FarmWorkerTask, string> = { till: "⛏️", sow: "🌱", water: "💧", harvest: "🧺" };
+
+/** A small avatar: the first cell (standing, facing front) of a worker look's sheet, cut with CSS. */
+const workerAvatar = (look: string) => {
+  const avatar = el("span", "farm-worker-avatar");
+  avatar.style.backgroundImage = `url(${WORKER_ART_DIR}/${look}.png)`;
+  return avatar;
+};
 
 /**
  * The garden's sidebar panel, shown while the local player is in the garden. Three tabs:
  * - 🌱 Vườn: one card per plot (tap one to pick it) and the actions on the picked plot — sới,
  *   tưới, bắt sâu, thu hoạch (open to everyone in the garden), the seed picker + gieo (any
  *   species still in the shared store grows in the plot's pot) and nâng chậu (host only).
- * - 🛒 Cửa hàng: buy the picked plot, one shared pot for it, seeds, workers (one per task; the
- *   sower picks seeds from the shared store on its own) and the next bird — all host-only.
+ *   Below the actions, #farm-worker-status lists every hired worker with what it is doing now.
+ * - 🛒 Cửa hàng: buy the picked plot, one shared pot for it, seeds, workers (up to FARM_WORKER_MAX,
+ *   each does all four tasks; the host picks the look) and the next bird — all host-only.
  * - 🏚️ Nhà kho: how much of everything is stored; sell vegetables (host only, money to the host).
  * The buttons are built once and only their text / disabled / bar width change per render, so a
  * button the player is focused on is never torn down by a patch. Errors and pot upgrade results
@@ -102,10 +114,14 @@ export class FarmPanel {
   private readonly seedRows = new Map<string, HTMLElement>();
   private readonly seedLabels = new Map<string, HTMLElement>();
   private readonly seedCounts = new Map<string, HTMLElement>();
-  private readonly hireBtns: HTMLButtonElement[] = [];
-  private readonly extraTitle = el("h3", "");
-  private readonly extraSelect = el("select") as HTMLSelectElement;
-  private readonly extraBtn = el("button", "btn small") as HTMLButtonElement;
+  private readonly workerTitle = el("h3", "");
+  private readonly workerPicks = new Map<FarmWorkerAppearance, HTMLButtonElement>();
+  private workerLook: FarmWorkerAppearance = "sunflower";
+  private readonly hireBtn = el("button", "btn small") as HTMLButtonElement;
+  /** Worker status section of the Vườn tab: one row per worker, rebuilt only when the count changes. */
+  private readonly workerStatusEl = el("div", "farm-section");
+  private readonly workerStatusRows: { row: HTMLElement; state: HTMLElement }[] = [];
+  private workerEmptyEl?: HTMLElement;
   private readonly storeCounts = new Map<string, HTMLElement>();
   /** Store rows by "<kind>:<species>", so legacy rows can hide when nothing is left to show. */
   private readonly storeRows = new Map<string, HTMLElement>();
@@ -127,9 +143,10 @@ export class FarmPanel {
     this.buyPotBtn.id = "farm-buy-pot";
     this.seedSelect.id = "farm-seed-select";
     this.birdBtn.id = "farm-buy-bird";
-    this.extraSelect.id = "farm-extra-task";
-    this.extraBtn.id = "farm-hire-extra";
-    this.extraBtn.type = "button";
+    this.workerTitle.id = "farm-worker-title";
+    this.hireBtn.id = "farm-hire-worker";
+    this.hireBtn.type = "button";
+    this.workerStatusEl.id = "farm-worker-status";
     this.msgEl.id = "farm-msg";
     this.msgEl.hidden = true;
 
@@ -207,7 +224,8 @@ export class FarmPanel {
     this.upgradeBtn.addEventListener("click", () => this.openUpgradeDialog());
     // Grid order: sới | tưới, chọn hạt | gieo, bắt sâu | thu hoạch, nâng chậu.
     actions.append(this.tillBtn, this.waterBtn, this.seedSelect, this.sowBtn, this.catchBtn, this.harvestBtn, this.upgradeBtn);
-    garden.append(el("h2", "", "Ô đất & cây"), plotsEl, actions);
+    this.workerStatusEl.append(el("h3", "", "Nhân viên"));
+    garden.append(el("h2", "", "Ô đất & cây"), plotsEl, actions, this.workerStatusEl);
     this.pages.garden = garden;
 
     // 🛒 Cửa hàng: everything host-only, aimed at the picked plot where a plot is needed.
@@ -256,30 +274,24 @@ export class FarmPanel {
       seeds.append(row);
     }
     const workers = el("div", "farm-section");
-    workers.append(el("h3", "", `Nhân viên · $${FARM_WORKER_HIRE_PRICE}/người`));
-    for (const task of FARM_WORKER_TASKS) {
-      // One hire button per task (T70): no species pick, the sower uses the shared seed store.
-      const label = FARM_WORKER_TASK_LABELS[task];
-      const btn = el("button", "btn small farm-hire") as HTMLButtonElement;
+    workers.append(this.workerTitle);
+    // The host picks the look (two choices); every worker does all four tasks.
+    const picks = el("div", "farm-worker-picks");
+    for (const look of FARM_WORKER_APPEARANCES) {
+      const btn = el("button", "farm-worker-pick") as HTMLButtonElement;
       btn.type = "button";
-      btn.dataset.task = task;
-      btn.dataset.label = label;
-      wire(btn, () => ({ action: "hire_worker", task }));
-      this.hireBtns.push(btn);
-      workers.append(btn);
+      btn.dataset.look = look;
+      btn.append(workerAvatar(look), el("span", "", FARM_WORKER_APPEARANCE_LABELS[look]));
+      btn.addEventListener("click", () => {
+        this.workerLook = look;
+        this.render();
+        btn.blur(); // keep Space for the game
+      });
+      this.workerPicks.set(look, btn);
+      picks.append(btn);
     }
-    // Extra workers (T97): up to FARM_WORKER_EXTRA_MAX for the whole garden, on a task chosen by the host.
-    for (const task of FARM_WORKER_TASKS) {
-      const option = el("option", "", FARM_WORKER_TASK_LABELS[task]) as HTMLOptionElement;
-      option.value = task;
-      this.extraSelect.append(option);
-    }
-    this.extraSelect.addEventListener("change", () => {
-      this.extraSelect.blur(); // keep Space for the game
-      this.render();
-    });
-    wire(this.extraBtn, () => ({ action: "hire_worker", task: this.extraSelect.value }));
-    workers.append(this.extraTitle, this.extraSelect, this.extraBtn);
+    wire(this.hireBtn, () => ({ action: "hire_worker", appearance: this.workerLook }));
+    workers.append(picks, this.hireBtn);
     const birds = el("div", "farm-section");
     birds.append(el("h3", "", "Chim bắt sâu"));
     wire(this.birdBtn, () => ({ action: "buy_bird" }));
@@ -440,6 +452,7 @@ export class FarmPanel {
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.updatePlotCard(i, farm.plots[i], now);
     const plot = farm.plots[this.selectedPlot];
     this.updateActions(plot, host);
+    this.updateWorkers(now);
     this.updateShop(plot, host, money);
     this.updateStore(host, farm);
   }
@@ -677,43 +690,7 @@ export class FarmPanel {
       this.seedCounts.get(crop.id)!.textContent = `${have} hạt`;
     }
 
-    for (const btn of this.hireBtns) {
-      const task = btn.dataset.task as FarmWorkerTask;
-      const label = btn.dataset.label ?? FARM_WORKER_TASK_LABELS[task];
-      // Hiring only hinges on the host's right, the price and an empty slot (T70).
-      const hired = farm.workers.some((w) => w.task === task);
-      btn.disabled = !host || hired || money < FARM_WORKER_HIRE_PRICE;
-      btn.textContent = hired ? `✓ ${label}` : `Thuê: ${label} · $${FARM_WORKER_HIRE_PRICE}`;
-      btn.title = !host
-        ? "Chỉ chủ vườn thuê nhân viên"
-        : hired
-          ? "Công đoạn này đã có người làm"
-          : money < FARM_WORKER_HIRE_PRICE
-            ? "Không đủ tiền"
-            : `Nhân viên tự ${label.toLowerCase()} mỗi ${FARM_WORKER_ACT_SECONDS}s, kể cả khi bạn thoát`;
-    }
-
-    // Extra workers: a second or later worker on a task that already has its main one (T97).
-    const extraCount = farmExtraWorkerCount(Array.from(farm.workers));
-    const extraFull = extraCount >= FARM_WORKER_EXTRA_MAX;
-    const extraTask = this.extraSelect.value as FarmWorkerTask;
-    const extraLabel = FARM_WORKER_TASK_LABELS[extraTask] ?? extraTask;
-    const extraHasMain = farm.workers.some((w) => w.task === extraTask);
-    this.extraTitle.textContent = `Nhân viên thêm ${extraCount}/${FARM_WORKER_EXTRA_MAX}`;
-    this.extraSelect.disabled = !host || extraFull;
-    this.extraBtn.disabled = !host || extraFull || !extraHasMain || money < FARM_WORKER_HIRE_PRICE;
-    this.extraBtn.textContent = extraFull
-      ? `✓ Đã đủ ${FARM_WORKER_EXTRA_MAX} người thêm`
-      : `Thuê thêm: ${extraLabel} · $${FARM_WORKER_HIRE_PRICE}`;
-    this.extraBtn.title = !host
-      ? "Chỉ chủ vườn thuê nhân viên"
-      : extraFull
-        ? "Đã thuê đủ nhân viên thêm"
-        : !extraHasMain
-          ? "Việc này chưa có nhân viên chính, hãy thuê bằng nút ở trên"
-          : money < FARM_WORKER_HIRE_PRICE
-            ? "Không đủ tiền"
-            : `Thêm một người cùng làm ${extraLabel.toLowerCase()}`;
+    this.updateWorkerShop(host, money);
 
     const next = getFarmBird(farm.birdLevel + 1);
     this.birdBtn.disabled = !host || !next || money < (next?.price ?? 0);
@@ -721,6 +698,65 @@ export class FarmPanel {
       ? `🐦 Mua ${next.name} · $${next.price} (bắt mỗi ${next.catchSeconds}s)`
       : `🏆 Chim đã cấp cao nhất (${FARM_BIRD_MAX_LEVEL})`;
     this.birdBtn.title = !host ? "Chỉ chủ vườn mua chim" : next ? "Chim tự bắt sâu vào kho chung" : "Đã có chim cấp cao nhất rồi";
+  }
+
+  /** The hire controls: title with the count, the look picker and the one hire button. */
+  private updateWorkerShop(host: boolean, money: number) {
+    const count = this.room.state.farm.workers.length;
+    const full = count >= FARM_WORKER_MAX;
+    this.workerTitle.textContent = `Nhân viên ${count}/${FARM_WORKER_MAX} · $${FARM_WORKER_HIRE_PRICE}/người`;
+    for (const [look, btn] of this.workerPicks) btn.classList.toggle("selected", look === this.workerLook);
+    this.hireBtn.disabled = !host || full || money < FARM_WORKER_HIRE_PRICE;
+    this.hireBtn.textContent = full ? `✓ Đã đủ ${FARM_WORKER_MAX} nhân viên` : `Thuê nhân viên · $${FARM_WORKER_HIRE_PRICE}`;
+    this.hireBtn.title = !host
+      ? "Chỉ chủ vườn thuê nhân viên"
+      : full
+        ? `Đã thuê đủ ${FARM_WORKER_MAX} nhân viên`
+        : money < FARM_WORKER_HIRE_PRICE
+          ? "Không đủ tiền"
+          : "Nhân viên tự làm cả 4 việc, kể cả khi bạn thoát";
+  }
+
+  // ---------------------------------------------------------------- 🌱 Vườn: worker status
+
+  /** One line per worker, from the synced trip milestones; nodes are rebuilt only when the count changes. */
+  private updateWorkers(now: number) {
+    const workers = Array.from(this.room.state.farm.workers);
+    if (this.workerStatusRows.length !== workers.length) {
+      for (const { row } of this.workerStatusRows) row.remove();
+      this.workerStatusRows.length = 0;
+      this.workerEmptyEl?.remove();
+      this.workerEmptyEl = undefined;
+      if (workers.length === 0) {
+        this.workerEmptyEl = el("p", "farm-note", "Chưa thuê nhân viên nào");
+        this.workerStatusEl.append(this.workerEmptyEl);
+      }
+      workers.forEach((w, i) => {
+        const row = el("div", "farm-worker-row");
+        row.dataset.index = String(i);
+        const state = el("span", "farm-worker-state");
+        const info = el("span", "farm-worker-info");
+        info.append(el("strong", "", `Nhân viên ${i + 1}`), state);
+        row.append(workerAvatar(w.appearance), info);
+        this.workerStatusEl.append(row);
+        this.workerStatusRows.push({ row, state });
+      });
+    }
+    workers.forEach((w, i) => {
+      const { row, state } = this.workerStatusRows[i];
+      const avatar = row.firstElementChild as HTMLElement;
+      const url = `url(${WORKER_ART_DIR}/${w.appearance}.png)`;
+      if (avatar.style.backgroundImage !== url) avatar.style.backgroundImage = url;
+      const task = w.task as FarmWorkerTask;
+      const label = (FARM_WORKER_TASK_LABELS[task] ?? "").toLowerCase();
+      let text: string;
+      if (w.plotId < 0) text = "😴 Đang nghỉ ở nhà";
+      else if (now < w.workAt) text = `🚶 Đi tới ô ${w.plotId + 1} để ${label}`;
+      else if (now < w.workAt + FARM_WORKER_WORK_SECONDS * 1000) text = `${TASK_EMOJI[task] ?? "🛠️"} Đang ${label} ô ${w.plotId + 1}`;
+      else text = "🏠 Đang về nhà";
+      if (state.textContent !== text) state.textContent = text;
+      row.classList.toggle("active", w.plotId >= 0);
+    });
   }
 
   // ---------------------------------------------------------------- 🏚️ Nhà kho
