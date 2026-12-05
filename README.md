@@ -216,12 +216,16 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - A successful tending action briefly puts the matching tool in the doer's hand — cuốc (sới đất), xẻng (gieo hạt),
   bình tưới (tưới nước), liềm (thu hoạch) — for about 0.8s, following the character as they move or turn; both
   players in the room see it. Catching pests stays bare-handed, and refused actions or panel trades show nothing.
-- The fire bird flies straight from the workers' house to the first infested plot in 4s, flaps above the plant
+- The host buys bird levels in order from **Cửa hàng**: I **Chim sẻ** ($200), II **Chim sáo** ($450),
+  III **Chim ưng** ($900), and IV **Chim Băng** ($1200). Levels I–III use the fire-bird sprite; level IV
+  uses the ice-blue sprite.
+- The bird flies straight from the workers' house to the first infested plot in 4s, flaps above the plant
   for 0.8s, then flies back in 5s and disappears. It adds one pest to the shared warehouse on arrival only if
   that plot still has a pest. Both players see the same trip, even if one enters the garden mid-flight.
-- The bird's check interval is 12/8/5s at levels I/II/III. If there are no pests, it waits a full interval before
+- The bird's check interval is 12/8/5/5s at levels I/II/III/IV. If there are no pests, it waits a full interval before
   checking again. After a flight it checks once it is home and the interval since takeoff has elapsed, so a
-  trip always takes at least 9.8s. Upgrading a bird mid-flight leaves that flight unchanged.
+  trip always takes at least 9.8s. Upgrading a bird mid-flight keeps the same route and timing; upgrading to
+  level IV changes its sprite immediately.
 - Leaving the garden does not stop the workers or bird. The host's shop saves their in-progress trips along
   with the plots, pots, crop phases and warehouse. Absolute deadlines let the server catch up when the shop
   reopens without awarding a catch a second time. Older saves without a bird trip load the bird as idle.

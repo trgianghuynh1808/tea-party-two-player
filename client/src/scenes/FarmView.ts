@@ -14,7 +14,7 @@ import {
 } from "@boba/shared";
 import type { BobaShopState, FarmPlot, FarmState, FarmWorker } from "@boba/shared/schema";
 import { FARM_SOIL_TILLED_KEY, farmArtKey, farmPestArtKey, farmPotArtKey } from "./farmArt";
-import { FARM_BIRD_TEXTURE_KEY } from "./farmBirdArt";
+import { FARM_BIRD_TEXTURE_KEY, farmBirdTextureKey } from "./farmBirdArt";
 import { WORKER_STEP_MS, workerFrameIndex, workerTextureKey, type WorkerFacing } from "./farmWorkerArt";
 import { FARM_TOOL_LONG_EDGE_PX, farmToolTextureKey } from "./farmToolArt";
 
@@ -223,10 +223,15 @@ export class FarmView {
       : returning ? (birdReturnAt - now) / (birdReturnAt - workEnd) : 1;
     const dx = target.x - FARM_WORKER_HOME.x;
     const frame = BIRD_FLAP_FRAMES[Math.floor((now - birdDepartAt) / BIRD_FRAME_MS) % BIRD_FLAP_FRAMES.length];
+    const textureKey = farmBirdTextureKey(farm.birdLevel);
+    if (this.bird.texture.key !== textureKey) {
+      this.bird.setTexture(textureKey, frame);
+    } else {
+      this.bird.setFrame(frame);
+    }
     this.bird
       .setPosition(FARM_WORKER_HOME.x + dx * progress, BIRD_HOME_Y + (target.y - BIRD_TARGET_LIFT - BIRD_HOME_Y) * progress)
       .setFlipX(returning ? dx > 0 : dx < 0)
-      .setFrame(frame)
       .setVisible(true);
   }
 
