@@ -906,6 +906,11 @@ h1 {
   width: 100%;
 }
 
+/* Stacked buttons directly inside a section (Đất & chậu) get a visible vertical gap. */
+.farm-section > .btn + .btn {
+  margin-top: 8px;
+}
+
 /* Unavailable farm controls are disabled, not loading: show the forbidden cursor
    instead of the shared .btn:disabled wait cursor. */
 .farm-panel .btn:disabled {
