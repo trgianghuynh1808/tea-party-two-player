@@ -173,6 +173,10 @@ export class FarmState extends Schema {
   @type("number") birdLevel: number = 0;
   /** Next bird catch deadline (absolute unix ms). */
   @type("number") birdNextAt: number = 0;
+  @type("number") birdPlotId: number = -1;
+  @type("number") birdDepartAt: number = 0;
+  @type("number") birdWorkAt: number = 0;
+  @type("number") birdReturnAt: number = 0;
   /** The garden's simulated time is processed up to here (unix ms). */
   @type("number") processedAt: number = 0;
 }

@@ -12,8 +12,9 @@ import {
   isFarmToolAction,
   type FarmCropPhase,
 } from "@boba/shared";
-import type { BobaShopState, FarmPlot, FarmWorker } from "@boba/shared/schema";
+import type { BobaShopState, FarmPlot, FarmState, FarmWorker } from "@boba/shared/schema";
 import { FARM_SOIL_TILLED_KEY, farmArtKey, farmPestArtKey, farmPotArtKey } from "./farmArt";
+import { FARM_BIRD_TEXTURE_KEY } from "./farmBirdArt";
 import { WORKER_STEP_MS, workerFrameIndex, workerTextureKey, type WorkerFacing } from "./farmWorkerArt";
 import { FARM_TOOL_LONG_EDGE_PX, farmToolTextureKey } from "./farmToolArt";
 
@@ -50,6 +51,19 @@ const plotSpot = (i: number) => ({
   x: FARM.x + 250 + (i % 3) * 220,
   y: 210 + Math.floor(i / 3) * 170,
 });
+
+const BIRD_FLAP_FRAMES = [0, 1, 2, 3, 2, 1];
+const BIRD_FRAME_MS = 100;
+const BIRD_HOME_Y = FARM_WORKER_HOME.y - 22;
+const BIRD_TARGET_LIFT = 64;
+
+/** The live bird sprite's chest position and frame, in world coordinates. */
+export interface BirdRenderInfo {
+  x: number;
+  y: number;
+  frame: number;
+  textureKey: string;
+}
 
 // ---------------------------------------------------------------- Workers (T85)
 
@@ -162,6 +176,7 @@ export class FarmView {
   private readonly disposables: Phaser.GameObjects.GameObject[] = [];
   /** Worker sprites, keyed by the worker's index in state.farm.workers. */
   private readonly workers = new Map<number, WorkerView>();
+  private readonly bird: Phaser.GameObjects.Sprite;
   private time = 0;
 
   constructor(
@@ -172,6 +187,11 @@ export class FarmView {
     this.drawWorkerHome();
     this.drawExit();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.plots.push(this.createPlotView(i));
+    this.bird = scene.add.sprite(0, 0, FARM_BIRD_TEXTURE_KEY, 0)
+      .setOrigin(0.5, 0.57)
+      .setScale(0.7)
+      .setDepth(HOME_DEPTH + 1)
+      .setVisible(false);
   }
 
   /** Redraw the synced garden state (cheap: fixed objects, only their fields move). */
@@ -181,6 +201,43 @@ export class FarmView {
     const now = Date.now();
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.renderPlot(i, farm.plots[i], now);
     this.renderWorkers(farm.workers, now);
+    this.renderBird(farm, now);
+  }
+
+  private renderBird(farm: FarmState, now: number) {
+    const { birdPlotId, birdDepartAt, birdWorkAt, birdReturnAt } = farm;
+    const valid =
+      Number.isInteger(birdPlotId) && birdPlotId >= 0 && birdPlotId < FARM_PLOT_COUNT &&
+      birdDepartAt > 0 && birdWorkAt > birdDepartAt && birdReturnAt > birdWorkAt;
+    if (!valid || now < birdDepartAt || now >= birdReturnAt) {
+      this.hideBird();
+      return;
+    }
+
+    // Keep the endpoint fixed even if the pest is removed or the crop changes mid-flight.
+    const target = plotSpot(birdPlotId);
+    const workEnd = Math.min(birdWorkAt + FARM_WORKER_WORK_SECONDS * 1000, birdReturnAt);
+    const returning = now >= workEnd;
+    const progress = now < birdWorkAt
+      ? (now - birdDepartAt) / (birdWorkAt - birdDepartAt)
+      : returning ? (birdReturnAt - now) / (birdReturnAt - workEnd) : 1;
+    const dx = target.x - FARM_WORKER_HOME.x;
+    const frame = BIRD_FLAP_FRAMES[Math.floor((now - birdDepartAt) / BIRD_FRAME_MS) % BIRD_FLAP_FRAMES.length];
+    this.bird
+      .setPosition(FARM_WORKER_HOME.x + dx * progress, BIRD_HOME_Y + (target.y - BIRD_TARGET_LIFT - BIRD_HOME_Y) * progress)
+      .setFlipX(returning ? dx > 0 : dx < 0)
+      .setFrame(frame)
+      .setVisible(true);
+  }
+
+  hideBird(): void {
+    this.bird.setVisible(false);
+  }
+
+  birdRenderInfo(): BirdRenderInfo | null {
+    const bird = this.bird;
+    if (!bird.visible) return null;
+    return { x: bird.x, y: bird.y, frame: Number(bird.frame.name), textureKey: bird.texture.key };
   }
 
   // ---------------------------------------------------------------- Workers (T85)
@@ -304,6 +361,7 @@ export class FarmView {
   }
 
   destroy() {
+    this.bird.destroy();
     for (const obj of this.disposables) obj.destroy();
     for (const view of this.workers.values()) {
       view.sprite.destroy();

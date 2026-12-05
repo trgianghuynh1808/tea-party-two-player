@@ -274,8 +274,9 @@ export interface FarmSave {
   workers: FarmWorkerSave[];
   /** Bird level 0 (none) .. FARM_BIRD_MAX_LEVEL. */
   birdLevel: number;
-  /** Next bird catch deadline (absolute unix ms). */
+  /** Next idle check or in-flight milestone (absolute unix ms). */
   birdNextAt: number;
+  birdTrip?: FarmWorkerTripSave;
   /** The garden's simulated time is processed up to here (see advanceFarm). */
   processedAt: number;
 }
