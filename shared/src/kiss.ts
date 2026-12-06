@@ -26,7 +26,7 @@ export const KISS_GAP = 28;
 
 /** potion_boy on the left, bat_girl on the right (when not flipped). Same shape as the hug sheet. */
 export const KISS_SHEET: HugSheet = {
-  sheet: "/assets/characters/kiss.png",
+  sheet: "assets/characters/kiss.png",
   frameWidth: KISS_FRAME_W,
   frameHeight: KISS_FRAME_H,
   frames: KISS_SHEET_FRAMES,

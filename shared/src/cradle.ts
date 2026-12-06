@@ -30,7 +30,7 @@ export const CRADLE_IDLE_FPS = 3;
 export const CRADLE_WALK_FPS = 8;
 
 export const CRADLE_SHEET: CradleSheet = {
-  sheet: "/assets/characters/cradle.png",
+  sheet: "assets/characters/cradle.png",
   frameWidth: CRADLE_FRAME_W,
   frameHeight: CRADLE_FRAME_H,
   frames: CRADLE_INTRO_FRAMES + CRADLE_IDLE_FRAMES + CRADLE_WALK_FRAMES,

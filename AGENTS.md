@@ -70,6 +70,7 @@ npx playwright test  # e2e tests on dedicated ports (server 2568, client 5174); 
 - Only pieces with `rotation: "views"` and artwork for all 4 facings (`front`/`left`/`back`/`right`) can turn (⟳ badge, R, ⟳ Xoay) in both modes; every other piece (one image, rugs, outdoor props, portal custom furniture) is fixed at facing 0 — `rotationCount` / `buildRotationCount` in `shared/`.
 - Never trust the client: validate moves/interactions server-side (`planInteraction`, move budgets in `BobaShopRoom`).
 - Per-username persistent state goes through `SharedShop`; live room state stays in the Colyseus schema (`shared/src/schema.ts`).
+- Asset URLs in `shared/` (sprite `sheet`, images) are relative (`assets/...`, no leading `/`): the client may be served under a sub-path (`BASE_PATH`, GitHub Pages). Build absolute URLs on the client with `import.meta.env.BASE_URL`.
 
 ## Testing Rules
 
