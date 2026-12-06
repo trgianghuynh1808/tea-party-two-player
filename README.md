@@ -57,6 +57,8 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   sáng và 1 buổi tối, theo thứ tự Xuân, Hạ, Thu, Đông rồi lặp lại (chu kỳ 80 phút, tính theo giờ thật của server). Mỗi mùa có màu
   phủ và hạt riêng (cánh hoa, mưa, đom đóm, lá rơi, tuyết) ngoài trời; trong nhà chỉ phủ màu nhẹ. Widget ở giữa phía trên cho biết
   mùa, buổi và thời gian còn lại tới lần đổi kế tiếp. Thời tiết không ảnh hưởng gameplay.
+  Khi trời mưa (Xuân · ban đêm), nhân vật đứng hoặc đi ngoài trời (sân, ao, vườn) cầm dù; trong nhà thì không. Người được cõng hoặc bế
+  cầm dù thay người cõng: dù nằm trên đầu người được cõng.
 - The counters (**Bàn**) in the middle hold one cup each: put a cup down / pick it up with Space to pass it to your teammate.
 - **Nhân viên** (free, always there): during a tea-shop shift a staff NPC makes a whole pending drink (toppings included) at the
   machines, then carries it to the table or the delivery counter of the most urgent order that still waits for it. Her payment is the

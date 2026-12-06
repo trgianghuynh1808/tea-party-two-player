@@ -37,6 +37,7 @@ type StationLabelScene = {
   pondRodInfo(sessionId: string): { visible: boolean; lineColor: number } | null;
   pondRenderInfo(sessionId: string): { hookY: number | null; fish: { id: string; x: number }[]; biteFx: number } | null;
   farmToolInfo(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null;
+  umbrellaInfo(sessionId: string): { visible: boolean; onRider: boolean; textureKey: string } | null;
   farmWorkerRenderInfo(): WorkerRenderSnapshot[];
   staffRenderInfo(): StaffRenderInfo | null;
   weatherRenderInfo(): WeatherRenderInfo | null;
@@ -85,6 +86,9 @@ export type GameTestHook = {
   /** The garden tool a player (any session) is holding right now, from the sprite actually shown;
    *  null while hidden, without a scene or for an unknown sessionId. */
   farmTool(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null;
+  /** The umbrella held by a player (any session) from the sprite actually shown: `visible`, `onRider` (drawn over the
+   *  carried or cradled player's head, read on the carrier's view) and its texture key; null for an unknown sessionId. */
+  umbrella(sessionId: string): { visible: boolean; onRider: boolean; textureKey: string } | null;
   /** Every hired garden worker's sprite as it is drawn right now: task, feet x/y, texture key,
    *  frame index and the task tool's texture key (null while no tool is shown). [] without a scene. */
   farmWorkers(): WorkerRenderSnapshot[];
@@ -131,6 +135,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     pondRod: () => getShopScene()?.pondRodInfo(room.sessionId) ?? null,
     pondRender: () => getShopScene()?.pondRenderInfo(room.sessionId) ?? null,
     farmTool: (sessionId) => getShopScene()?.farmToolInfo(sessionId) ?? null,
+    umbrella: (sessionId) => getShopScene()?.umbrellaInfo(sessionId) ?? null,
     farmWorkers: () => getShopScene()?.farmWorkerRenderInfo() ?? [],
     weatherRender: () => getShopScene()?.weatherRenderInfo() ?? null,
     staffRender: () => getShopScene()?.staffRenderInfo() ?? null,

@@ -56,6 +56,11 @@ export function weatherKey(slot: number): `${Season}_${DayPhase}` {
   return `${season}_${phase}`;
 }
 
+/** Whether it rains in this slot (the look's particle is rain): outdoor characters then hold an umbrella (T142). */
+export function isRaining(slot: number): boolean {
+  return WEATHER_LOOKS[weatherKey(slot)].particle === "rain";
+}
+
 export function weatherLabel(slot: number): string {
   return WEATHER_LOOKS[weatherKey(slot)].label;
 }
