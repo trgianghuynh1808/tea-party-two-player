@@ -18,4 +18,14 @@ export const danceKey = (id: string) => `char-dance-${id}`;
 export const tantrumKey = (id: string) => `char-tantrum-${id}`;
 /** Texture key of a character's sleep sheet (only characters in SLEEP_SHEETS have one). */
 export const sleepKey = (id: string) => `char-sleep-${id}`;
+/** Texture key of a character's carry sheet (only characters in CARRY_SHEETS have one; the sheet draws carrier and rider). */
+export const carryKey = (id: string) => `char-carry-${id}`;
+/** Texture key of the cradle sheet (potion_boy holds bat_girl; one sprite for both). */
+export const cradleKey = () => "char-cradle";
+/** Texture key of the one hug sheet (both people in one sprite, drawn on the hug anchor's view). */
+export const hugKey = () => "char-hug";
+/** Texture key of the one kiss sheet (both people in one sprite, drawn on the kiss anchor's view). */
+export const kissKey = () => "char-kiss";
+/** Texture key of a character's sit sheet (only characters in SIT_SHEETS have one). */
+export const sitKey = (id: string) => `char-sit-${id}`;
 export const characterOf = (id: string) => getCharacter(id) ?? CHARACTERS[0];

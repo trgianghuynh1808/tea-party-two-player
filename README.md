@@ -53,6 +53,10 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   and added to each player's wallet; leftover dollars go one each to the first players, and no wallet goes below $0.
   Leaving mid-shift forfeits your share. Wallets carry over between shifts and rooms.
 - When the shift ends, everyone's hands are emptied in both the tea shop and the restaurant; items already on counters, machines or shelves stay where they are.
+- **Thời tiết** (chung cho mọi phòng, chỉ để xem): cứ 10 phút đổi một lần, xen kẽ ban ngày và ban đêm; mỗi mùa gồm 1 buổi
+  sáng và 1 buổi tối, theo thứ tự Xuân, Hạ, Thu, Đông rồi lặp lại (chu kỳ 80 phút, tính theo giờ thật của server). Mỗi mùa có màu
+  phủ và hạt riêng (cánh hoa, mưa, đom đóm, lá rơi, tuyết) ngoài trời; trong nhà chỉ phủ màu nhẹ. Widget ở giữa phía trên cho biết
+  mùa, buổi và thời gian còn lại tới lần đổi kế tiếp. Thời tiết không ảnh hưởng gameplay.
 - The counters (**Bàn**) in the middle hold one cup each: put a cup down / pick it up with Space to pass it to your teammate.
 - **Nhân viên** (free, always there): during a tea-shop shift a staff NPC makes a whole pending drink (toppings included) at the
   machines, then carries it to the table or the delivery counter of the most urgent order that still waits for it. Her payment is the
@@ -66,8 +70,31 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   interact or fish, to stop. Starting a dance stops the tantrum, and the other way round.
 - **Ngủ** (same two characters): the **😴 Ngủ** button, next to **💃 Múa** and **😭 Ăn vạ**, makes the character sit down, lie
   down and sleep on the floor (a short settling-in animation, then a looping sleep with floating **z**); the other player sees it
-  too. Press it again (**⏹ Thức dậy**), or walk, sit, lie down, use a door, interact or fish, to stop. Sleeping, dancing and crying
-  exclude each other: starting one stops the others.
+  too. Press it again (**⏹ Thức dậy**), or walk, sit, lie down, use a door, interact or fish, to stop. Sleeping, dancing, crying and
+  carrying exclude each other: starting one stops the others.
+- **Cõng** (only the pair **Cô bé dơi** and **Cậu bé pha thuốc**): the **🫂 Cõng** button, in the same bottom-left bar, makes the
+  player who presses it carry the other one on their back (Cô bé dơi carries Cậu bé pha thuốc and the other way round). The other
+  player must be close (within about 110 px, same area) and not busy (not in bed, on a seat, fishing, or already carrying or
+  carried). Both players see the same sprite; the carried player cannot walk, dance, cry, sleep or interact, and follows the
+  carrier through doors. The carrier presses **⬇ Thả xuống** to put them down, or the carried player presses **⬇ Xuống** to get
+  down. Other pairs (two of the same look, or any other look) are refused.
+- **Bế** (same pair): the **🤲 Bế** button, in the same bottom-left bar, makes Cậu bé pha thuốc hold Cô bé dơi in his arms. Either
+  player may press it, but Cậu bé pha thuốc is always the one holding. The same closeness and busy rules as Cõng apply, and Cõng
+  and Bế exclude each other. Both players see the same sprite; the held player follows and cannot walk, dance, cry, sleep or
+  interact. The holder presses **⬇ Thả xuống** to put her down, or the held player presses **⬇ Xuống** to get down. Other pairs
+  are refused.
+- **Ôm** (only the pair **Cô bé dơi** and **Cậu bé pha thuốc**): the **🤗 Ôm** button, in the same bottom-left bar, makes the
+  two players hug. Either player may press it; the other player must be close (within about 110 px, same area) and not busy
+  (not in bed, on a seat, fishing, carrying, carried, or already hugging). The other player is pulled next to the one who
+  pressed, and both see the same hugging sprite. Pressing **✋ Buông ra** (either player) lets go. Walking, using a door,
+  sitting, lying down, fishing or starting a shift also ends the hug. Dancing, crying, sleeping, carrying, kissing and interacting are
+  refused while hugging; starting a hug stops the dance, crying and sleep of both players.
+- **Hôn** (only the pair **Cô bé dơi** and **Cậu bé pha thuốc**): the **😘 Hôn** button, in the same bottom-left bar, makes the
+  two players kiss. Either player may press it; the same closeness and busy rules as Ôm apply. The other player is pulled next to
+  the one who pressed, and both see the same kissing sprite. Pressing **✋ Dừng hôn** (either player) stops it. Walking, using a
+  door, sitting, lying down, fishing or starting a shift also ends the kiss. Dancing, crying, sleeping, carrying, hugging and
+  interacting are refused while kissing; starting a kiss stops the dance, crying and sleep of both players. Hugging and kissing
+  exclude each other: pressing **🤗 Ôm** during a kiss is refused, and pressing **😘 Hôn** during a hug is refused.
 - **Nhân viên nhà hàng** (free, always there): during a restaurant shift this NPC makes the glass drinks (orange juice, black coffee,
   latte) from start to finish at the restaurant's crates and machines, then carries each one to the table or the take-away
   counter that ordered it. Her payment is the same as a player's delivery. Finished drinks she can't deliver to a waiting order are
@@ -91,7 +118,8 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   you up in front of it. One player per bed; starting a shift, selling / erasing or moving the bed gets the sleeper
   up / moves them with it (`BedSpot`, `bedSpots`, `findBedSpot` in `shared/src/index.ts`).
 - Seats (furniture with `role: "seat"` in `shared/src/decor.ts`): stand next to a chair with empty hands and press
-  Space to sit down (the character is drawn on the seat). Works for chairs in the tea shop and the restaurant, and for
+  Space to sit down (the character is drawn on the seat; Cậu bé pha thuốc and Cô bé dơi have their own cross-legged
+  sitting animation that blinks, other characters keep their walking sprite cut off at the seat). Works for chairs in the tea shop and the restaurant, and for
   chairs built in the yard. Space or walking gets you up in front of it. One player per seat; NPC customers never pick
   a seat a player is using; starting a shift, selling / erasing or moving the seat gets the sitter up / moves them with
   it. While a shift is running the indoor chairs (tea shop and restaurant, whichever venue the shift plays at) are
@@ -333,8 +361,9 @@ WebSocket from the same origin. Then either:
 
 - `SHIFT_SECONDS=20 npm run dev` — shorter shifts for testing (server only).
 - `FISH_SECONDS=20 npm run dev` — shorter fishing sessions for testing (server only; default 600).
+- `WEATHER_SLOT_SECONDS=60 npm run dev` — shorter weather slots (default 600 = 10 minutes; server only; the season/day cycle is 8 slots).
 - `FISH_TEST=1 npm run dev` — test fishing mode: every fish is a Cá rô that always bites; the VIPs never appear on their own (summon one with `debug_spawn_mermaid`) (server only).
-- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid` and `debug_order` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add a take-away order `{ drinks: [...] }` during a shift; server only; used by e2e).
+- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid` and `debug_order` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add a take-away order `{ drinks: [...] }` during a shift, or set the weather slot with `debug_weather { slot }`; server only; used by e2e).
 - `VITE_SERVER_URL=http://host:2567` — point the client at another game server.
 - `npx playwright test` — e2e tests run on their own ports (server 2568, client 5174) and never reuse your dev server on 2567/5173.
 - Each build writes a `version.json` (a fresh `BUILD_ID`, or your `BUILD_ID` env). Open pages fetch it at load,
@@ -422,4 +451,8 @@ pieces and can delete them, unless a shop still owns one.
 - Dance: the **💃 Múa** button (bottom-left of the game box) toggles the dance for Cô bé dơi and Cậu bé pha thuốc; it is hidden for other characters, while lying or sitting, and while fishing at the pond.
 - Tantrum: the **😭 Ăn vạ** button, placed next to **💃 Múa** in the same bottom-left bar, toggles the tantrum for the same two characters, with the same hiding rules.
 - Sleep: the **😴 Ngủ** button, in the same bottom-left bar, toggles sleeping for the same two characters (label **⏹ Thức dậy** while asleep); hidden for other characters, while lying or sitting, and while fishing at the pond.
+- Carry: the **🫂 Cõng** button, in the same bottom-left bar, starts or ends carrying the other player (label **⬇ Thả xuống** for the carrier, **⬇ Xuống** for the carried player); hidden for other characters, while lying or sitting, and while fishing at the pond. Only Cô bé dơi and Cậu bé pha thuốc can pair up.
+- Bế: the **🤲 Bế** button, in the same bottom-left bar, starts or ends holding the other player in your arms (label **⬇ Thả xuống** for the holder, **⬇ Xuống** for the held player); the same two characters and the same rules as Cõng. While one of them is running, the other button is hidden.
+- Hug: the **🤗 Ôm** button, in the same bottom-left bar, starts or ends a hug with the other player (label **✋ Buông ra** while hugging); the same two characters and the same hiding rules as Carry, and either player may press it.
+- Kiss: the **😘 Hôn** button, in the same bottom-left bar, starts or ends a kiss with the other player (label **✋ Dừng hôn** while kissing); the same two characters and the same rules as Hug, and it cannot be used while hugging (and the other way round).
 - Touch devices: touch anywhere on the left half for a floating joystick (8 directions); the round button on the right is the action button and shows what it will do. Add `?touch=1` to the URL to force touch controls on desktop.

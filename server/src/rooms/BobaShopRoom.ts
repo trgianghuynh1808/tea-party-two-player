@@ -6,6 +6,16 @@ import {
   canDance,
   canTantrum,
   canSleep,
+  canCarryPair,
+  canCradlePair,
+  CRADLE_CARRIER_ID,
+  CARRY_REACH,
+  canHugPair,
+  canKissPair,
+  HUG_GAP,
+  HUG_REACH,
+  KISS_GAP,
+  KISS_REACH,
   STAFF_HOME,
   CHEF_HOME,
   footprintOf,
@@ -111,6 +121,8 @@ import {
   type DebugReelModeMessage,
   type DebugSpawnMermaidMessage,
   type DebugOrderMessage,
+  type DebugWeatherMessage,
+  WEATHER_SLOT_SECONDS,
   type DebugWarpMessage,
   type FarmSave,
   type FishDef,
@@ -271,6 +283,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
    */
   private shiftClock = 0;
   private fishClock = 0;
+  /** Test-only shift of the weather slot (debug_weather); 0 in normal runs. */
+  private weatherSlotOffset = 0;
   /** sessionId -> username key of the player on that session. */
   private sessionNames = new Map<string, string>();
   /** Dropped sessions waiting to reconnect (rejecting one ends its wait). */
@@ -357,6 +371,18 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     sleep: (client: Client) => {
       this.handleSleep(client);
     },
+    carry: (client: Client) => {
+      this.handleCarry(client);
+    },
+    cradle: (client: Client) => {
+      this.handleCradle(client);
+    },
+    hug: (client: Client) => {
+      this.handleHug(client);
+    },
+    kiss: (client: Client) => {
+      this.handleKiss(client);
+    },
     build_tiles: (client: Client, payload: BuildTilesMessage) => {
       this.handleBuildTiles(client, payload);
     },
@@ -420,6 +446,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
           debug_order: (_client: Client, payload: DebugOrderMessage) => {
             this.handleDebugOrder(payload);
           },
+          debug_weather: (_client: Client, payload: DebugWeatherMessage) => {
+            this.handleDebugWeather(payload);
+          },
         }
       : {}),
   };
@@ -440,6 +469,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.mirrorFarm(hostShop.farm);
     this.unsubscribeShop = hostShop.subscribe((event) => this.onShopEvent(event));
 
+    this.updateWeather();
     this.state.hostName = host;
     this.state.roomName = normalizeRoomTitle(options.roomName, `Phòng của ${host}`);
     this.updateListing();
@@ -563,6 +593,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const player = this.state.players.get(sessionId);
     // Their hook comes in and any fish on it goes free.
     if (player) this.clearHook(sessionId, player);
+    this.releaseCarry(sessionId);
+    this.releaseEmbrace(sessionId);
     const name = player?.name;
     this.state.players.delete(sessionId);
     this.moveBudgets.delete(sessionId);
@@ -588,6 +620,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       if (k !== key) continue;
       const player = this.state.players.get(sessionId);
       if (player) this.clearHook(sessionId, player);
+      this.releaseCarry(sessionId);
+      this.releaseEmbrace(sessionId);
       this.state.players.delete(sessionId);
       this.moveBudgets.delete(sessionId);
       this.sessionNames.delete(sessionId);
@@ -711,6 +745,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const old = this.state.players.get(oldSessionId);
     // The old connection's hook comes in (its fish goes free); the clone starts hookless.
     if (old) this.clearHook(oldSessionId, old);
+    this.releaseCarry(oldSessionId); // carry links hold session ids, which change here
+    this.releaseEmbrace(oldSessionId); // so do hug and kiss links
     const player = old ? old.clone() : this.createPlayer();
     player.teleportSeq++; // the new client starts exactly where the player was
     this.state.players.delete(oldSessionId);
@@ -938,6 +974,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.updateChef(dt);
     this.syncStaffMask();
     this.updateFishing(dt);
+    this.updateWeather();
 
     // The garden runs on absolute deadlines: one sparse tick per second keeps it (and catch-up) moving.
     this.farmTickLeft -= dt;
@@ -1051,6 +1088,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.chef.reset();
     this.syncChef();
 
+    for (const sessionId of [...this.state.players.keys()]) {
+      this.releaseCarry(sessionId);
+      this.releaseEmbrace(sessionId);
+    }
     this.state.players.forEach((player, sessionId) => {
       const spawns = spawnPoints(venue);
       const spawn = spawns[player.colorIndex] ?? spawns[0];
@@ -1693,6 +1734,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (!player) return;
     const fail = (reason: string) => client.send(ServerEvents.InteractFailed, { reason });
     if (this.state.phase === GamePhase.Playing) return fail("Đang trong ca làm, câu cá sau khi hết ca nhé");
+    this.releaseCarry(client.sessionId);
+    this.releaseEmbrace(client.sessionId);
     this.stopEmotes(player);
     // Not at the pond yet: step them in (same as going through the gate) instead of refusing.
     if (areaOf(player) !== "pond") {
@@ -1812,10 +1855,12 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const x = Number(payload?.x);
     const y = Number(payload?.y);
     if (!player || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    this.releaseEmbrace(client.sessionId);
     player.x = x;
     player.y = y;
     player.teleportSeq++;
     this.resetMoveBudget(client.sessionId);
+    this.syncCarried(player, true);
   }
 
   /**
@@ -1840,6 +1885,30 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const species = typeof payload?.species === "string" ? payload.species : "nang_tien_ca";
     if (!getFish(species)?.vip) return;
     this.spawnMermaid(player.x, WATER.top + 10, species);
+  }
+
+  /** Slot length in ms: WEATHER_SLOT_SECONDS, or the WEATHER_SLOT_SECONDS env override (dev/tests). */
+  private weatherSlotMs() {
+    const seconds = Number(process.env.WEATHER_SLOT_SECONDS);
+    return (Number.isFinite(seconds) && seconds > 0 ? seconds : WEATHER_SLOT_SECONDS) * 1000;
+  }
+
+  /** Mirror the global weather clock (wall time, so every room agrees) into the schema; assigns only on change. */
+  private updateWeather() {
+    const slotMs = this.weatherSlotMs();
+    const now = Date.now();
+    const slot = Math.floor(now / slotMs) + this.weatherSlotOffset;
+    const secondsLeft = Math.ceil((slotMs - (now % slotMs)) / 1000);
+    if (this.state.weatherSlot !== slot) this.state.weatherSlot = slot;
+    if (this.state.weatherSecondsLeft !== secondsLeft) this.state.weatherSecondsLeft = secondsLeft;
+  }
+
+  /** Test-only: make the weather clock show the given slot. */
+  private handleDebugWeather(payload: DebugWeatherMessage) {
+    const slot = Number(payload?.slot);
+    if (!Number.isFinite(slot)) return;
+    this.weatherSlotOffset = Math.floor(slot) - Math.floor(Date.now() / this.weatherSlotMs());
+    this.updateWeather();
   }
 
   /** Test-only: add a take-away order for the given menu ids while a shift is running. */
@@ -1877,6 +1946,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     // Lying in bed or sitting on a chair: the player doesn't move until they get up (LeaveBed / LeaveSeat / Interact).
     if (player.bedId || player.seatId) return;
+    // Being carried: the carrier's position is the only one that counts.
+    if (player.carriedBy) return;
 
     const now = Date.now();
     move.budget = Math.min(MOVE_BUDGET_CAP, move.budget + ((now - move.lastAt) / 1000) * PLAYER_SPEED * MOVE_BUDGET_SLACK);
@@ -1897,12 +1968,16 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     }
     // Walls in the yard come from the synced tiles (the same data the clients use to predict movement).
     const resolved = resolveCollisions({ x, y }, this.state.tiles);
-    // Walking stops the dance and the tantrum; only turning on the spot does not.
-    if (Math.hypot(resolved.x - player.x, resolved.y - player.y) > 0.5) this.stopEmotes(player);
+    // Walking stops the dance and the tantrum (and lets go of a hug); only turning on the spot does not.
+    if (Math.hypot(resolved.x - player.x, resolved.y - player.y) > 0.5) {
+      this.stopEmotes(player);
+      this.releaseEmbrace(client.sessionId);
+    }
     player.x = resolved.x;
     player.y = resolved.y;
     if (DIRECTIONS.has(payload.direction)) player.direction = payload.direction;
     if (Math.hypot(resolved.x - x, resolved.y - y) > COLLISION_TOLERANCE) player.teleportSeq++;
+    this.syncCarried(player);
   }
 
   // ---------------------------------------------------------------- Beds
@@ -1910,6 +1985,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   /** Lie down in `bed`: the player stays at its rest point until they get up (clients draw them on the pillow). */
   private lieDown(sessionId: string, player: Player, bed: BedSpot) {
     this.stopEmotes(player);
+    this.releaseEmbrace(sessionId);
     player.bedId = bed.id;
     player.x = bed.rest.x;
     player.y = bed.rest.y;
@@ -1955,6 +2031,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private sitDown(sessionId: string, player: Player, seat: SeatSpot, slot = 0) {
     const at = seat.slots[slot] ?? seat.sit;
     this.stopEmotes(player);
+    this.releaseEmbrace(sessionId);
     player.seatId = seat.id;
     player.seatSlot = slot;
     player.x = at.x;
@@ -2002,6 +2079,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private handleDance(client: Client) {
     const player = this.state.players.get(client.sessionId);
     if (!player || !canDance(player.character)) return;
+    if (player.carrying || player.carriedBy || player.hugWith || player.kissWith) return;
     if (player.bedId || player.seatId || player.hookState) return;
     if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return;
     player.dancing = !player.dancing;
@@ -2015,6 +2093,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private handleTantrum(client: Client) {
     const player = this.state.players.get(client.sessionId);
     if (!player || !canTantrum(player.character)) return;
+    if (player.carrying || player.carriedBy || player.hugWith || player.kissWith) return;
     if (player.bedId || player.seatId || player.hookState) return;
     if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return;
     player.tantrum = !player.tantrum;
@@ -2028,6 +2107,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private handleSleep(client: Client) {
     const player = this.state.players.get(client.sessionId);
     if (!player || !canSleep(player.character)) return;
+    if (player.carrying || player.carriedBy || player.hugWith || player.kissWith) return;
     if (player.bedId || player.seatId || player.hookState) return;
     if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return;
     player.sleeping = !player.sleeping;
@@ -2035,6 +2115,264 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       player.dancing = false;
       player.tantrum = false;
     }
+  }
+
+  /** Toggle carrying. The carrier presses it to pick the other player up (or put them down), the carried one to get down. */
+  private handleCarry(client: Client) {
+    const player = this.state.players.get(client.sessionId);
+    if (!player) return;
+    if (player.carrying || player.carriedBy) return this.releaseCarry(client.sessionId);
+    const fail = (reason: string) => client.send(ServerEvents.InteractFailed, { reason });
+    if (player.hugWith) return fail("Đang ôm nhau, hãy buông ra trước");
+    if (player.kissWith) return fail("Đang hôn nhau, hãy dừng trước");
+    if (player.bedId || player.seatId || player.hookState) return fail("Không cõng được lúc này");
+    if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return fail("Không cõng được lúc này");
+    let target: { id: string; other: Player } | undefined;
+    let wrongPair = false;
+    for (const [id, other] of this.state.players) {
+      if (id === client.sessionId) continue;
+      if (!canCarryPair(player.character, other.character)) {
+        wrongPair = true;
+        continue;
+      }
+      target = { id, other };
+    }
+    if (!target) return fail(wrongPair ? "Chỉ cõng được cặp Cậu bé pha thuốc và Cô bé dơi" : "Không có ai để cõng");
+    const other = target.other;
+    if (!other.online) return fail("Người kia đang offline");
+    if (areaOf(other) !== areaOf(player) || Math.hypot(other.x - player.x, other.y - player.y) > CARRY_REACH) {
+      return fail("Người kia ở xa quá, lại gần rồi cõng nhé");
+    }
+    if (other.bedId || other.seatId || other.hookState || other.carrying || other.carriedBy || other.hugWith || other.kissWith) {
+      return fail("Người kia đang bận");
+    }
+    if (this.state.fishPhase === "fishing" && areaOf(other) === "pond") return fail("Người kia đang bận");
+    this.stopEmotes(player);
+    this.stopEmotes(other);
+    player.carrying = target.id;
+    other.carriedBy = client.sessionId;
+    this.syncCarried(player, true);
+  }
+
+  /**
+   * Toggle holding in the arms (T138). Only potion_boy with bat_girl: either of the two may press it, potion_boy is
+   * always the one who holds. A press while carrying or carried (any kind) puts the other player down.
+   */
+  private handleCradle(client: Client) {
+    const player = this.state.players.get(client.sessionId);
+    if (!player) return;
+    if (player.carrying || player.carriedBy) return this.releaseCarry(client.sessionId);
+    const fail = (reason: string) => client.send(ServerEvents.InteractFailed, { reason });
+    if (player.hugWith) return fail("Đang ôm nhau, hãy buông ra trước");
+    if (player.kissWith) return fail("Đang hôn nhau, hãy dừng trước");
+    if (player.bedId || player.seatId || player.hookState) return fail("Không bế được lúc này");
+    if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return fail("Không bế được lúc này");
+    let target: { id: string; other: Player } | undefined;
+    let wrongPair = false;
+    for (const [id, other] of this.state.players) {
+      if (id === client.sessionId) continue;
+      if (!canCradlePair(player.character, other.character)) {
+        wrongPair = true;
+        continue;
+      }
+      target = { id, other };
+    }
+    if (!target) return fail(wrongPair ? "Chỉ bế được cặp Cậu bé pha thuốc và Cô bé dơi" : "Không có ai để bế");
+    const other = target.other;
+    if (!other.online) return fail("Người kia đang offline");
+    if (areaOf(other) !== areaOf(player) || Math.hypot(other.x - player.x, other.y - player.y) > CARRY_REACH) {
+      return fail("Người kia ở xa quá, lại gần rồi bế nhé");
+    }
+    if (other.bedId || other.seatId || other.hookState || other.carrying || other.carriedBy || other.hugWith || other.kissWith) {
+      return fail("Người kia đang bận");
+    }
+    if (this.state.fishPhase === "fishing" && areaOf(other) === "pond") return fail("Người kia đang bận");
+    const carrierIsSender = player.character === CRADLE_CARRIER_ID;
+    const carrierId = carrierIsSender ? client.sessionId : target.id;
+    const riderId = carrierIsSender ? target.id : client.sessionId;
+    const carrier = carrierIsSender ? player : other;
+    const rider = carrierIsSender ? other : player;
+    this.stopEmotes(carrier);
+    this.stopEmotes(rider);
+    carrier.carrying = riderId;
+    rider.carriedBy = carrierId;
+    carrier.carryArms = true;
+    this.syncCarried(carrier, true);
+  }
+
+  /** Put the carried player down next to their carrier. `sessionId` is either of the two (or a stray link: cleared). */
+  private releaseCarry(sessionId: string) {
+    const player = this.state.players.get(sessionId);
+    if (!player) return;
+    const carrierId = player.carrying ? sessionId : player.carriedBy;
+    const carrier = this.state.players.get(carrierId);
+    const riderId = carrier?.carrying ?? (player.carriedBy ? sessionId : "");
+    const rider = this.state.players.get(riderId);
+    if (carrier) carrier.carrying = "";
+    if (rider) rider.carriedBy = "";
+    player.carrying = "";
+    player.carriedBy = "";
+    player.carryArms = false;
+    if (carrier) carrier.carryArms = false;
+    if (!carrier || !rider) return;
+    let at = resolveCollisions({ x: carrier.x + 28, y: carrier.y }, this.state.tiles);
+    if (areaOf(at) !== areaOf(carrier)) at = { x: carrier.x, y: carrier.y };
+    rider.x = at.x;
+    rider.y = at.y;
+    rider.direction = carrier.direction;
+    rider.teleportSeq++;
+    this.resetMoveBudget(riderId);
+  }
+
+  /** The carried player is wherever their carrier is. `snap` also makes the rider's client jump there. */
+  private syncCarried(carrier: Player, snap = false) {
+    if (!carrier.carrying) return;
+    const rider = this.state.players.get(carrier.carrying);
+    if (!rider) {
+      carrier.carrying = "";
+      carrier.carryArms = false;
+      return;
+    }
+    rider.x = carrier.x;
+    rider.y = carrier.y;
+    rider.direction = carrier.direction;
+    if (snap) rider.teleportSeq++;
+  }
+
+  /**
+   * Toggle hugging (T136). Either of the two presses it: the first press hugs the other player if they are close
+   * and free (they are pulled to HUG_GAP beside the sender), a press while hugging lets go. Moving lets go too.
+   */
+  private handleHug(client: Client) {
+    const player = this.state.players.get(client.sessionId);
+    if (!player) return;
+    if (player.hugWith) return this.releaseHug(client.sessionId);
+    const fail = (reason: string) => client.send(ServerEvents.InteractFailed, { reason });
+    if (player.carrying || player.carriedBy) return fail("Đang cõng nhau, hãy thả xuống trước");
+    if (player.kissWith) return fail("Đang hôn nhau, hãy dừng trước");
+    if (player.bedId || player.seatId || player.hookState) return fail("Không ôm được lúc này");
+    if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return fail("Không ôm được lúc này");
+    let target: { id: string; other: Player } | undefined;
+    let wrongPair = false;
+    for (const [id, other] of this.state.players) {
+      if (id === client.sessionId) continue;
+      if (!canHugPair(player.character, other.character)) {
+        wrongPair = true;
+        continue;
+      }
+      target = { id, other };
+    }
+    if (!target) return fail(wrongPair ? "Chỉ ôm được cặp Cậu bé pha thuốc và Cô bé dơi" : "Không có ai để ôm");
+    const other = target.other;
+    if (!other.online) return fail("Người kia đang offline");
+    if (areaOf(other) !== areaOf(player) || Math.hypot(other.x - player.x, other.y - player.y) > HUG_REACH) {
+      return fail("Người kia ở xa quá, lại gần rồi ôm nhé");
+    }
+    if (other.bedId || other.seatId || other.hookState || other.carrying || other.carriedBy || other.hugWith || other.kissWith) {
+      return fail("Người kia đang bận");
+    }
+    if (this.state.fishPhase === "fishing" && areaOf(other) === "pond") return fail("Người kia đang bận");
+    // Pull the other player beside the sender (on the side they already stand), else try the other side.
+    const side = other.x >= player.x ? 1 : -1;
+    let at: { x: number; y: number } | undefined;
+    for (const s of [side, -side]) {
+      const spot = resolveCollisions({ x: player.x + s * HUG_GAP, y: player.y }, this.state.tiles);
+      if (areaOf(spot) === areaOf(player) && Math.hypot(spot.x - (player.x + s * HUG_GAP), spot.y - player.y) <= COLLISION_TOLERANCE) {
+        at = spot;
+        break;
+      }
+    }
+    if (!at) return fail("Không có chỗ để ôm");
+    this.stopEmotes(player);
+    this.stopEmotes(other);
+    other.x = at.x;
+    other.y = at.y;
+    player.direction = at.x >= player.x ? "right" : "left";
+    other.direction = at.x >= player.x ? "left" : "right";
+    other.teleportSeq++;
+    this.resetMoveBudget(target.id);
+    player.hugWith = target.id;
+    other.hugWith = client.sessionId;
+  }
+
+  /**
+   * Toggle kissing (T137). Either of the two presses it: the first press kisses the other player if they are close
+   * and free (they are pulled to KISS_GAP beside the sender), a press while kissing stops it. Moving stops it too.
+   */
+  private handleKiss(client: Client) {
+    const player = this.state.players.get(client.sessionId);
+    if (!player) return;
+    if (player.kissWith) return this.releaseKiss(client.sessionId);
+    const fail = (reason: string) => client.send(ServerEvents.InteractFailed, { reason });
+    if (player.carrying || player.carriedBy) return fail("Đang cõng nhau, hãy thả xuống trước");
+    if (player.hugWith) return fail("Đang ôm nhau, hãy buông ra trước");
+    if (player.bedId || player.seatId || player.hookState) return fail("Không hôn được lúc này");
+    if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return fail("Không hôn được lúc này");
+    let target: { id: string; other: Player } | undefined;
+    let wrongPair = false;
+    for (const [id, other] of this.state.players) {
+      if (id === client.sessionId) continue;
+      if (!canKissPair(player.character, other.character)) {
+        wrongPair = true;
+        continue;
+      }
+      target = { id, other };
+    }
+    if (!target) return fail(wrongPair ? "Chỉ hôn được cặp Cậu bé pha thuốc và Cô bé dơi" : "Không có ai để hôn");
+    const other = target.other;
+    if (!other.online) return fail("Người kia đang offline");
+    if (areaOf(other) !== areaOf(player) || Math.hypot(other.x - player.x, other.y - player.y) > KISS_REACH) {
+      return fail("Người kia ở xa quá, lại gần rồi hôn nhé");
+    }
+    if (other.bedId || other.seatId || other.hookState || other.carrying || other.carriedBy || other.hugWith || other.kissWith) {
+      return fail("Người kia đang bận");
+    }
+    if (this.state.fishPhase === "fishing" && areaOf(other) === "pond") return fail("Người kia đang bận");
+    // Pull the other player beside the sender (on the side they already stand), else try the other side.
+    const side = other.x >= player.x ? 1 : -1;
+    let at: { x: number; y: number } | undefined;
+    for (const s of [side, -side]) {
+      const spot = resolveCollisions({ x: player.x + s * KISS_GAP, y: player.y }, this.state.tiles);
+      if (areaOf(spot) === areaOf(player) && Math.hypot(spot.x - (player.x + s * KISS_GAP), spot.y - player.y) <= COLLISION_TOLERANCE) {
+        at = spot;
+        break;
+      }
+    }
+    if (!at) return fail("Không có chỗ để hôn");
+    this.stopEmotes(player);
+    this.stopEmotes(other);
+    other.x = at.x;
+    other.y = at.y;
+    player.direction = at.x >= player.x ? "right" : "left";
+    other.direction = at.x >= player.x ? "left" : "right";
+    other.teleportSeq++;
+    this.resetMoveBudget(target.id);
+    player.kissWith = target.id;
+    other.kissWith = client.sessionId;
+  }
+
+  /** Stop a kiss. `sessionId` is either of the two (or a stray link: cleared). Nobody is moved. */
+  private releaseKiss(sessionId: string) {
+    const player = this.state.players.get(sessionId);
+    if (!player) return;
+    const other = this.state.players.get(player.kissWith);
+    if (other && other.kissWith === sessionId) other.kissWith = "";
+    player.kissWith = "";
+  }
+
+  /** Let go of a hug or a kiss (whichever the player is in). */
+  private releaseEmbrace(sessionId: string) {
+    this.releaseHug(sessionId);
+    this.releaseKiss(sessionId);
+  }
+
+  /** Let go of a hug. `sessionId` is either of the two (or a stray link: cleared). Nobody is moved. */
+  private releaseHug(sessionId: string) {
+    const player = this.state.players.get(sessionId);
+    if (!player) return;
+    const other = this.state.players.get(player.hugWith);
+    if (other && other.hugWith === sessionId) other.hugWith = "";
+    player.hugWith = "";
   }
 
   /** Stop the dance, the tantrum and the sleep (walking, lying, sitting, doors, interacting, fishing). */
@@ -2050,7 +2388,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     // A little slack: the client reports positions every 50 ms.
     const at = doorAt(player, 24);
     if (!at) return;
+    if (player.carriedBy) return; // the carrier decides where they go
     this.stopEmotes(player);
+    this.releaseEmbrace(client.sessionId);
     // Leaving the pond takes the hook in; any fish on it goes free (no escape counted).
     if (areaOf(player) === "pond") this.clearHook(client.sessionId, player);
     const outside = at.outside;
@@ -2063,6 +2403,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.direction = outside ? "up" : "down";
     player.teleportSeq++;
     this.resetMoveBudget(client.sessionId);
+    this.syncCarried(player, true);
   }
 
   /** No solid tile on top of someone standing in the yard (shared by build and move_tile). */
@@ -2119,6 +2460,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (!player) return;
 
     const fail = (reason: string) => client.send(ServerEvents.InteractFailed, { reason });
+    if (player.carrying || player.carriedBy) return fail("Đang cõng nhau, hãy thả xuống trước");
+    if (player.hugWith) return fail("Đang ôm nhau, hãy buông ra trước");
+    if (player.kissWith) return fail("Đang hôn nhau, hãy dừng trước");
     this.stopEmotes(player);
     // In bed: the action key gets up.
     if (player.bedId) return this.getUp(client.sessionId, player);

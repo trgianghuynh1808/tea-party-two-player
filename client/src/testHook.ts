@@ -3,6 +3,7 @@ import { Messages, type Area, type FarmToolAction } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import type { BirdRenderInfo, BirdTripRenderInfo } from "./scenes/FarmView";
 import type { StaffRenderInfo } from "./scenes/StaffView";
+import type { WeatherRenderInfo } from "./scenes/WeatherView";
 
 /**
  * Per-map performance counters for the e2e sampler: `textRedraws` is the running count of Phaser Text canvas
@@ -17,7 +18,7 @@ export type MapFrameStats = {
 };
 
 /** How a player's sprite is drawn: feet position, current frame index, whether the walking pose is shown and the
- *  key of the texture in use (`char-<id>` walking, `char-dance-<id>` dancing, `char-tantrum-<id>` in a tantrum, `char-sleep-<id>` asleep). */
+ *  key of the texture in use (`char-<id>` walking, `char-dance-<id>` dancing, `char-tantrum-<id>` in a tantrum, `char-sleep-<id>` asleep, `char-carry-<id>` carrying the other player on the back, `char-cradle` holding the other player in the arms (on the carrier's view), `char-hug` hugging (only on the hug anchor, the smaller sessionId of the pair; the other view keeps `char-<id>` but is hidden), `char-kiss` kissing (same, only on the kiss anchor), `char-sit-<id>` sitting). */
 export type PlayerRenderInfo = { x: number; y: number; frame: number; moving: boolean; textureKey: string };
 
 /** Running count of scene `update` calls, and how many of them had a delta over 25 ms. */
@@ -37,6 +38,7 @@ type StationLabelScene = {
   farmToolInfo(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null;
   farmWorkerRenderInfo(): WorkerRenderSnapshot[];
   staffRenderInfo(): StaffRenderInfo | null;
+  weatherRenderInfo(): WeatherRenderInfo | null;
   chefRenderInfo(): StaffRenderInfo | null;
   farmBirdRenderInfo(): BirdRenderInfo | null;
   farmBirdsRenderInfo(): BirdTripRenderInfo[];
@@ -85,6 +87,8 @@ export type GameTestHook = {
   /** Every hired garden worker's sprite as it is drawn right now: task, feet x/y, texture key,
    *  frame index and the task tool's texture key (null while no tool is shown). [] without a scene. */
   farmWorkers(): WorkerRenderSnapshot[];
+  /** The weather overlay as drawn (season, phase, tint alpha, particle kind and count), or null before the scene exists. */
+  weatherRender(): WeatherRenderInfo | null;
   /** The tea-shop staff NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
   staffRender(): StaffRenderInfo | null;
   /** The restaurant chef NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
@@ -127,6 +131,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     pondRender: () => getShopScene()?.pondRenderInfo(room.sessionId) ?? null,
     farmTool: (sessionId) => getShopScene()?.farmToolInfo(sessionId) ?? null,
     farmWorkers: () => getShopScene()?.farmWorkerRenderInfo() ?? [],
+    weatherRender: () => getShopScene()?.weatherRenderInfo() ?? null,
     staffRender: () => getShopScene()?.staffRenderInfo() ?? null,
     chefRender: () => getShopScene()?.chefRenderInfo() ?? null,
     farmBird: () => getShopScene()?.farmBirdRenderInfo() ?? null,

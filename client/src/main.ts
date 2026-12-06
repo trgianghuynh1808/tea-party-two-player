@@ -53,12 +53,17 @@ import { FishingPanel } from "./ui/FishingPanel";
 import { DanceButton } from "./ui/DanceButton";
 import { TantrumButton } from "./ui/TantrumButton";
 import { SleepButton } from "./ui/SleepButton";
+import { CarryButton } from "./ui/CarryButton";
+import { CradleButton } from "./ui/CradleButton";
+import { HugButton } from "./ui/HugButton";
+import { KissButton } from "./ui/KissButton";
 import { FishGuide } from "./ui/FishGuide";
 import { FarmPanel } from "./ui/FarmPanel";
 import { InvitePanel } from "./ui/InvitePanel";
 import { InvitePopup } from "./ui/InvitePopup";
 import { JoinRequestPopup } from "./ui/JoinRequestPopup";
 import { OtherProfilePopup, ProfilePanel } from "./ui/ProfilePanel";
+import { WeatherHud } from "./ui/WeatherHud";
 
 initUpdateChecker();
 
@@ -96,6 +101,10 @@ const fishingPanelRoot = $<HTMLElement>("fishing-panel");
 const danceBtn = $<HTMLButtonElement>("dance-btn");
 const tantrumBtn = $<HTMLButtonElement>("tantrum-btn");
 const sleepBtn = $<HTMLButtonElement>("sleep-btn");
+const carryBtn = $<HTMLButtonElement>("carry-btn");
+const cradleBtn = $<HTMLButtonElement>("cradle-btn");
+const hugBtn = $<HTMLButtonElement>("hug-btn");
+const kissBtn = $<HTMLButtonElement>("kiss-btn");
 const fishGuideRoot = $<HTMLElement>("fish-guide");
 const farmPanelRoot = $<HTMLElement>("farm-panel");
 const gameWrap = $<HTMLElement>("game-wrap");
@@ -121,6 +130,10 @@ let fishingPanel: FishingPanel | undefined;
 let danceButton: DanceButton | undefined;
 let tantrumButton: TantrumButton | undefined;
 let sleepButton: SleepButton | undefined;
+let carryButton: CarryButton | undefined;
+let cradleButton: CradleButton | undefined;
+let hugButton: HugButton | undefined;
+let kissButton: KissButton | undefined;
 let fishGuide: FishGuide | undefined;
 let farmPanel: FarmPanel | undefined;
 let decorPanel: DecorPanel | undefined;
@@ -133,6 +146,7 @@ let buildTool = "";
 let invitePanel: InvitePanel | undefined;
 /** The local player's profile HUD (corner button + popup), shown while in a room. */
 let profilePanel: ProfilePanel | undefined;
+let weatherHud: WeatherHud | undefined;
 /** Another player's profile popup while its modal is open (T129), with the sessionId it shows. */
 let otherProfile: { popup: OtherProfilePopup; sessionId: string } | undefined;
 
@@ -649,6 +663,14 @@ function startGame(room: Room<BobaShopState>) {
   tantrumButton = new TantrumButton(tantrumBtn, room);
   // The "😴 Ngủ" button next to them for the characters that can sleep.
   sleepButton = new SleepButton(sleepBtn, room);
+  // The "🫂 Cõng" button for potion_boy and bat_girl (they carry each other).
+  carryButton = new CarryButton(carryBtn, room);
+  // The "🤲 Bế" button next to it: potion_boy holds bat_girl in his arms (either of the pair may press it).
+  cradleButton = new CradleButton(cradleBtn, room);
+  // The "🤗 Ôm" button next to it: either of the pair hugs the other (moving lets go).
+  hugButton = new HugButton(hugBtn, room);
+  // The "😘 Hôn" button after it: same rules as the hug (moving stops it; hug and kiss exclude each other).
+  kissButton = new KissButton(kissBtn, room);
   // The pond's fish & rod guide in the sidebar (replaces the orders list there).
   fishGuide = new FishGuide(fishGuideRoot, room);
   // The garden's own panel: plots, shop and warehouse (shown while in the garden).
@@ -660,6 +682,9 @@ function startGame(room: Room<BobaShopState>) {
     openModal("👤 Hồ sơ nhân vật", profilePanel!.popup);
     profilePanel!.button.blur();
   });
+  // Weather widget (T139): season, day/night and a countdown, top centre.
+  weatherHud = new WeatherHud(room);
+  gameWrap.append(weatherHud.node);
   decorPanel = new DecorPanel(
     decorRoot,
     room,
@@ -795,12 +820,22 @@ function stopGame() {
   tantrumButton = undefined;
   sleepButton?.destroy();
   sleepButton = undefined;
+  carryButton?.destroy();
+  carryButton = undefined;
+  cradleButton?.destroy();
+  cradleButton = undefined;
+  hugButton?.destroy();
+  hugButton = undefined;
+  kissButton?.destroy();
+  kissButton = undefined;
   fishGuide?.destroy();
   fishGuide = undefined;
   farmPanel?.destroy();
   farmPanel = undefined;
   profilePanel?.destroy();
   profilePanel = undefined;
+  weatherHud?.destroy();
+  weatherHud = undefined;
   ordersPanel = undefined;
   currentRoom = undefined;
 }

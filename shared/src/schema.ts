@@ -30,6 +30,16 @@ export class Player extends Schema {
   @type("boolean") tantrum: boolean = false;
   /** true while the player sleeps on the floor (only characters with a sleep sheet, see canSleep). */
   @type("boolean") sleeping: boolean = false;
+  /** sessionId of the player this player carries on the back; "" = carrying nobody (see canCarryPair). */
+  @type("string") carrying: string = "";
+  /** True on the carrier while they hold the other player in the arms (cradle, T138) instead of on the back. */
+  @type("boolean") carryArms: boolean = false;
+  /** sessionId of the player who carries this player (they follow it and cannot walk); "" = walking by themselves. */
+  @type("string") carriedBy: string = "";
+  /** sessionId of the player this player hugs (set on BOTH, symmetric); "" = not hugging (see canHugPair). */
+  @type("string") hugWith: string = "";
+  /** sessionId of the player this player kisses (set on BOTH, symmetric); "" = not kissing (see canKissPair). */
+  @type("string") kissWith: string = "";
   /** Bumped when the server moves the player itself (spawn, shift start, rejected move): the client must snap. */
   @type("number") teleportSeq: number = 0;
 
@@ -256,6 +266,11 @@ export class BobaShopState extends Schema {
   /** "idle" (never started / over) | "fishing" | "ended" (summary shown until someone starts again). */
   @type("string") fishPhase: string = "idle";
   @type("number") fishTimeLeft: number = 0;
+
+  // Global weather clock (T139): slot = floor(wall time / slot length), see weatherOfSlot in @boba/shared
+  @type("number") weatherSlot: number = 0;
+  /** Whole seconds until the next weather change. */
+  @type("number") weatherSecondsLeft: number = 0;
   /** Fish swimming in the pond while fishPhase === "fishing". */
   @type({ map: Fish }) fish = new MapSchema<Fish>();
 

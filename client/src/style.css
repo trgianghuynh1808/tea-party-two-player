@@ -2907,3 +2907,64 @@ body.force-landscape .rotate-hint {
   gap: 8px;
   margin-top: 14px;
 }
+
+/* ---------------------------------------------------------------- Weather HUD (T139, top centre) */
+
+.weather-hud {
+  position: absolute;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 8px;
+  border: 2px solid #3d2c29;
+  border-radius: 14px;
+  background: #fdf6eccc;
+  color: #3d2c29;
+  font-size: 13px;
+  line-height: 1.2;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.weather-icon {
+  font-size: 24px;
+}
+
+.weather-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.weather-timer {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: #2a9d8f;
+}
+
+.weather-next {
+  display: block;
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+/* Narrow screens: drop the "next" line so the widget stays small. */
+@media (max-height: 560px), (max-width: 820px) {
+  .weather-hud {
+    top: 44px;
+    padding: 2px 8px 2px 6px;
+    font-size: 12px;
+  }
+
+  .weather-icon {
+    font-size: 18px;
+  }
+
+  .weather-next {
+    display: none;
+  }
+}
