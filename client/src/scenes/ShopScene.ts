@@ -113,6 +113,11 @@ export const BUILD_MODE_EVENT = "build-mode";
 export const BUILD_TOOL_EVENT = "build-tool";
 /** game.events event from the scene: payload = Area the local player is in ("shop" | "restaurant" | "yard"). */
 export const AREA_EVENT = "area-changed";
+/** game.events event from the scene: the local player clicked another player's character; payload = that player's sessionId. */
+export const PLAYER_PROFILE_EVENT = "player-profile";
+/** Clickable box around another player's body (T129): width and extra margin above the head / below the feet. */
+const PROFILE_HIT_WIDTH = 50;
+const PROFILE_HIT_MARGIN = 10;
 /** Don't send UseDoor again while waiting for the server's teleport. */
 const DOOR_RESEND_MS = 700;
 /** Don't send LeaveBed again while waiting for the server to get us up. */
@@ -504,7 +509,7 @@ export class ShopScene extends Phaser.Scene {
     this.chefView = new StaffView(this, room, "chef", CHEF_CHARACTER, staffBubbleIcon);
 
     $.onAdd("players", (player, sessionId) => {
-      const view = this.createPlayerView(player, sessionId === room.sessionId);
+      const view = this.createPlayerView(player, sessionId === room.sessionId, sessionId);
       this.players.set(sessionId, view);
       // The camera follows us around the yard (inside the shop it can't scroll: the bounds equal the view).
       if (view.isLocal) this.cameras.main.startFollow(view.container, true);
@@ -934,6 +939,21 @@ export class ShopScene extends Phaser.Scene {
     return { x: view.container.x, y: view.container.y, frame: Number(view.sprite.frame.name), moving: view.moving };
   }
 
+  /** Client-pixel point at the middle of a player's body (e2e: click the sprite for real); null for an unknown session. */
+  playerScreenPoint(sessionId: string): { x: number; y: number } | null {
+    const view = this.players.get(sessionId);
+    if (!view) return null;
+    const cam = this.cameras.main;
+    const rect = this.game.canvas.getBoundingClientRect();
+    const scale = rect.width / this.scale.width;
+    const worldX = view.container.x;
+    const worldY = view.container.y + FEET_Y - CHARACTER_BODY_PX / 2;
+    return {
+      x: rect.left + ((worldX - cam.scrollX) * cam.zoom + cam.x) * scale,
+      y: rect.top + ((worldY - cam.scrollY) * cam.zoom + cam.y) * scale,
+    };
+  }
+
   /** Number of `update` calls so far and how many of them had a delta over 25 ms (e2e smoothness check). */
   frameStats(): FrameStats {
     return { updates: this.updateCount, slowFrames: this.slowFrameCount };
@@ -1058,7 +1078,7 @@ export class ShopScene extends Phaser.Scene {
       .setAlpha(0);
   }
 
-  private createPlayerView(state: Player, isLocal: boolean): PlayerView {
+  private createPlayerView(state: Player, isLocal: boolean, sessionId: string): PlayerView {
     // Colored ring at the feet tells the two players apart (both may pick the same character).
     const color = PLAYER_COLORS[state.colorIndex % PLAYER_COLORS.length];
     const shadow = this.add
@@ -1116,6 +1136,22 @@ export class ShopScene extends Phaser.Scene {
       farmToolAction: "",
       farmToolUntil: 0,
     };
+    if (!isLocal) {
+      // Clicking another player's character opens their profile (not while decorating or building:
+      // those modes own the pointer). The box runs from above the head to below the feet.
+      const top = HEAD_Y - PROFILE_HIT_MARGIN;
+      const height = FEET_Y - HEAD_Y + PROFILE_HIT_MARGIN * 2;
+      container.setSize(PROFILE_HIT_WIDTH, height);
+      container.setInteractive(
+        new Phaser.Geom.Rectangle(-PROFILE_HIT_WIDTH / 2, top, PROFILE_HIT_WIDTH, height),
+        Phaser.Geom.Rectangle.Contains,
+      );
+      if (container.input) container.input.cursor = "pointer";
+      container.on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, () => {
+        if (this.building || this.decor?.isEnabled) return;
+        this.game.events.emit(PLAYER_PROFILE_EVENT, sessionId);
+      });
+    }
     this.applyFacing(view, state.direction);
     this.applyHeldItem(view, state.heldItem);
     this.applyName(view, state);

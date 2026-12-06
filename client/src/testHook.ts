@@ -41,6 +41,7 @@ type StationLabelScene = {
   farmBirdsRenderInfo(): BirdTripRenderInfo[];
   mapFrameStats(): MapFrameStats | null;
   playerRenderInfo(sessionId: string): PlayerRenderInfo | null;
+  playerScreenPoint(sessionId: string): { x: number; y: number } | null;
   frameStats(): FrameStats;
 };
 
@@ -96,6 +97,8 @@ export type GameTestHook = {
   /** A player's sprite as drawn (any session): feet x/y, frame index and the walking-pose flag
    *  (after the WALK_GRACE_S grace period); null for an unknown sessionId or without a scene. */
   playerRender(sessionId: string): PlayerRenderInfo | null;
+  /** Client-pixel point at the middle of a player's body (click it to open their profile); null for an unknown sessionId. */
+  playerScreenPoint(sessionId: string): { x: number; y: number } | null;
   /** Count of scene `update` calls and of slow ones (delta > 25 ms); null without a scene. */
   frameStats(): FrameStats | null;
 };
@@ -129,6 +132,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     farmBirds: () => getShopScene()?.farmBirdsRenderInfo() ?? [],
     mapFrameStats: () => getShopScene()?.mapFrameStats() ?? null,
     playerRender: (sessionId) => getShopScene()?.playerRenderInfo(sessionId) ?? null,
+    playerScreenPoint: (sessionId) => getShopScene()?.playerScreenPoint(sessionId) ?? null,
     frameStats: () => getShopScene()?.frameStats() ?? null,
   };
 }

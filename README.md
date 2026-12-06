@@ -180,6 +180,9 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   a popup with the EXP inside the level / total EXP, turns per activity (tea-shop shifts, restaurant shifts,
   fishing sessions, garden harvests), your wallet balance and **Tiền đã kiếm (từ khi ra mắt)**. It keeps updating
   while the popup is open.
+- Click another player's character in the room to open their profile in the same popup (name, avatar, level and
+  EXP, turns, wallet, earnings); it keeps updating and closes with ✕, Esc or a click outside. It does not open in
+  decorate or build mode, or when you click your own character.
 - **Tiền đã kiếm** is the total actually received from positive shift splits, fish sold automatically and
   vegetable sales; it does not subtract spending or losses and never counts starting money or refunds.
 

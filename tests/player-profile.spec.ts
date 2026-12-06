@@ -1,0 +1,150 @@
+import { expect, test, type Page } from "@playwright/test";
+import { SHOP_ENTRY_SPAWN } from "@boba/shared";
+import { joinAsHost, writeShopSave } from "./helpers";
+
+/**
+ * Another player's profile popup (task .agents/tasks/2026-12-06-task-129-lam-chuc-nang-khi-nguoi-choi-chon-vao-nh.md):
+ * - T1: a real click on another player's sprite in the canvas opens their profile in the shared modal.
+ * - T2: no profile opens while decorating, and never for the player's own sprite.
+ */
+
+/** Usernames are at most 16 characters (USERNAME_MAX) and the shop save is keyed by the full name. */
+const uniqueUser = (tag: string) => `${tag}${Math.random().toString(36).slice(2, 10)}`;
+
+/**
+ * Join an existing room as a guest. Like joinAsGuest in tests/sit-chair.spec.ts, but it waits for the
+ * game predicate instead of `#lobby-main` alone: with ?room= the lobby can be hidden before the wait starts.
+ */
+async function joinAsGuest(page: Page, roomId: string, username: string): Promise<void> {
+  await page.goto(`/?test=1&room=${encodeURIComponent(roomId)}`);
+  await page.locator("#username-input").fill(username);
+  await page.locator("#name-form button[type=submit]").click();
+  await page.waitForFunction(
+    () =>
+      !!(window as { __GAME__?: unknown }).__GAME__ ||
+      !!document.querySelector("#character-step:not([hidden])") ||
+      !!document.querySelector("#lobby-main:not([hidden])"),
+  );
+  if (await page.locator("#character-step").isVisible()) {
+    await page.locator("#confirm-character-btn").click();
+  }
+  await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+}
+
+const send = (page: Page, type: string, payload?: unknown) =>
+  page.evaluate(([t, p]) => (window as { __GAME__?: { send(type: string, payload?: unknown): void } }).__GAME__?.send(t, p), [type, payload] as const);
+
+const playersSize = (page: Page) =>
+  page.evaluate(() => (window as { __GAME__?: { state: { players: Map<string, unknown> } } }).__GAME__?.state.players.size ?? 0);
+
+const sessionIdOf = (page: Page) =>
+  page.evaluate(() => (window as { __GAME__?: { room: { sessionId: string } } }).__GAME__?.room.sessionId ?? "");
+
+const screenPointOf = (page: Page, sessionId: string) =>
+  page.evaluate(
+    (id) => (window as { __GAME__?: { playerScreenPoint(s: string): { x: number; y: number } | null } }).__GAME__?.playerScreenPoint(id) ?? null,
+    sessionId,
+  );
+
+/** Walk the page's own player to the right for a moment so the two sprites no longer overlap. */
+async function walkRight(page: Page): Promise<void> {
+  await page.keyboard.down("d");
+  await page.waitForTimeout(600);
+  await page.keyboard.up("d");
+  await page.waitForTimeout(300);
+}
+
+test("T1: clicking another player's sprite opens their profile, and closing hides it", async ({ browser }) => {
+  const hostName = uniqueUser("hostp");
+  const guestName = uniqueUser("guestp");
+  await writeShopSave(hostName, { version: 1, money: 200, decorations: [] });
+  await writeShopSave(guestName, { version: 1, money: 40, decorations: [], progress: { xp: 45, shopShifts: 3 } });
+
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    await joinAsHost(host, hostName);
+    const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
+    await joinAsGuest(guest, roomId, guestName);
+    await expect.poll(() => playersSize(host)).toBe(2);
+    await expect.poll(() => playersSize(guest)).toBe(2);
+
+    // Separate the two sprites (they spawn on the same spot), then click the guest on the host's screen.
+    await walkRight(guest);
+    const guestId = await sessionIdOf(guest);
+    await expect.poll(async () => (await screenPointOf(host, guestId)) !== null).toBe(true);
+    const point = await screenPointOf(host, guestId);
+    expect(point).not.toBeNull();
+    await host.mouse.click(point!.x, point!.y);
+
+    const modal = host.locator("#modal");
+    await expect(modal).toBeVisible();
+    await expect(host.locator("#modal-title")).toContainText(guestName);
+    const popup = host.locator(".profile-popup.other");
+    await expect(popup).toBeVisible();
+    await expect(popup.locator(".profile-level")).toHaveText("Cấp 1");
+    await expect(popup.locator(".profile-exp")).toHaveText("45 / 50 EXP · tổng 45 EXP");
+    await expect(popup.locator(".profile-stats b").first()).toHaveText("3");
+    await expect(popup.locator(".profile-money-list b")).toHaveText(["$40", "$0"]);
+    await expect(popup.locator(".profile-name")).toHaveText(guestName);
+
+    await host.locator("#modal-close").click();
+    await expect(modal).toBeHidden();
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});
+
+test("T2: no profile opens while decorating or when clicking one's own sprite", async ({ browser }) => {
+  const hostName = uniqueUser("hostq");
+  const guestName = uniqueUser("guestq");
+  await writeShopSave(hostName, { version: 1, money: 200, decorations: [] });
+  await writeShopSave(guestName, { version: 1, money: 40, decorations: [] });
+
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    await joinAsHost(host, hostName);
+    const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
+    await joinAsGuest(guest, roomId, guestName);
+    await expect.poll(() => playersSize(host)).toBe(2);
+    // Decorating is only open inside the shop: both players walk in, a little apart.
+    await send(host, "debug_warp", SHOP_ENTRY_SPAWN);
+    await send(guest, "debug_warp", { x: SHOP_ENTRY_SPAWN.x - 90, y: SHOP_ENTRY_SPAWN.y });
+    await expect(host.locator("#decorate-btn")).toBeEnabled();
+    const guestId = await sessionIdOf(guest);
+    const hostId = await sessionIdOf(host);
+    await expect.poll(async () => (await screenPointOf(host, guestId)) !== null).toBe(true);
+
+    // Decorate mode on: clicking the guest must not open the profile.
+    await host.locator("#decorate-btn").click();
+    await expect(host.locator("#decorate-btn")).toHaveClass(/active/);
+    const guestPoint = await screenPointOf(host, guestId);
+    await host.mouse.click(guestPoint!.x, guestPoint!.y);
+    await host.waitForTimeout(500);
+    await expect(host.locator("#modal")).toBeHidden();
+
+    // Decorate mode off: the same click opens the profile again, so the block was the mode, not the sprite.
+    await host.locator("#decorate-btn").click();
+    await expect(host.locator("#decorate-btn")).not.toHaveClass(/active/);
+    const guestPointAgain = await screenPointOf(host, guestId);
+    await host.mouse.click(guestPointAgain!.x, guestPointAgain!.y);
+    await expect(host.locator("#modal")).toBeVisible();
+    await host.locator("#modal-close").click();
+    await expect(host.locator("#modal")).toBeHidden();
+
+    // Clicking one's own sprite never opens a profile.
+    const ownPoint = await screenPointOf(host, hostId);
+    await host.mouse.click(ownPoint!.x, ownPoint!.y);
+    await host.waitForTimeout(500);
+    await expect(host.locator("#modal")).toBeHidden();
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});
