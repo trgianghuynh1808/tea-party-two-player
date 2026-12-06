@@ -33,6 +33,8 @@ const port = Number(process.env.PORT) || SERVER_PORT;
 // so the game and the WebSocket share one origin/port (needed for tunnels and free hosts).
 const clientDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../client/dist");
 const serveClient = existsSync(path.join(clientDist, "index.html"));
+/** Static images served from client/dist (see the express.static setHeaders below). */
+const IMAGE_EXT = /\.(png|jpe?g|webp)$/i;
 
 // Admin API + portal, enabled only when ADMIN_TOKEN is set (see src/admin.ts).
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN ?? "";
@@ -110,7 +112,15 @@ const server = defineServer({
     app.get("/portal/favicon.svg", (_req, res) => {
       res.sendFile(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../portal/favicon.svg"));
     });
-    if (serveClient) app.use(express.static(clientDist));
+    // Game artwork keeps its file name (no content hash), so only a short cache: a revisit skips ~500 image downloads.
+    if (serveClient)
+      app.use(
+        express.static(clientDist, {
+          setHeaders: (res, filePath) => {
+            if (IMAGE_EXT.test(filePath)) res.setHeader("Cache-Control", "public, max-age=3600");
+          },
+        }),
+      );
   },
 });
 

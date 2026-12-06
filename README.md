@@ -370,6 +370,7 @@ WebSocket from the same origin. Then either:
 - `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid` and `debug_order` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add a take-away order `{ drinks: [...] }` during a shift, or set the weather slot with `debug_weather { slot }`; server only; used by e2e).
 - `VITE_SERVER_URL=http://host:2567` — point the client at another game server.
 - `npx playwright test` — e2e tests run on their own ports (server 2568, client 5174) and never reuse your dev server on 2567/5173.
+- Loading a room shows a "Đang tải tiệm trà…" progress screen until the shop is drawn. Only the furniture already in the room is loaded up front; the rest of the catalog's artwork loads in the background afterwards (furniture you buy or pick loads on demand), and images are cached by the browser for an hour.
 - Each build writes a `version.json` (a fresh `BUILD_ID`, or your `BUILD_ID` env). Open pages fetch it at load,
   every 60s and when the tab is focused again; after a deploy they show an unavoidable **Có phiên bản mới** popup
   whose only button reloads the page (`client/src/updateChecker.ts`). Dev mode reports `"dev"`, so no popup locally.

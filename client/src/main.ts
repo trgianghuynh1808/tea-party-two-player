@@ -40,7 +40,7 @@ import {
 import type { BobaShopState } from "@boba/shared/schema";
 import { FORCE_TOUCH_PARAM, isTouchDevice } from "./input/TouchControls";
 import { loadCustomCatalog } from "./customCatalog";
-import { AREA_EVENT, BUILD_MODE_EVENT, BUILD_TOOL_EVENT, DECORATE_MODE_EVENT, PLAYER_PROFILE_EVENT, ShopScene, type ShopSceneData } from "./scenes/ShopScene";
+import { AREA_EVENT, BUILD_MODE_EVENT, BUILD_TOOL_EVENT, DECORATE_MODE_EVENT, LOAD_PROGRESS_EVENT, PLAYER_PROFILE_EVENT, SCENE_READY_EVENT, ShopScene, type ShopSceneData } from "./scenes/ShopScene";
 import { BuildPanel, BUILD_ROTATE } from "./ui/BuildPanel";
 import { initForceLandscape, patchPhaserForRotation } from "./forceLandscape";
 import { DECOR_ROTATE, DecorPanel, PALETTE_DRAG_START } from "./ui/DecorPanel";
@@ -108,6 +108,8 @@ const kissBtn = $<HTMLButtonElement>("kiss-btn");
 const fishGuideRoot = $<HTMLElement>("fish-guide");
 const farmPanelRoot = $<HTMLElement>("farm-panel");
 const gameWrap = $<HTMLElement>("game-wrap");
+const gameLoading = $<HTMLElement>("game-loading");
+const gameLoadingBar = $<HTMLElement>("game-loading-bar");
 const modal = $<HTMLElement>("modal");
 const modalTitle = $<HTMLElement>("modal-title");
 const modalBody = $<HTMLElement>("modal-body");
@@ -648,6 +650,16 @@ function startGame(room: Room<BobaShopState>) {
     fps: { target: 60 },
   });
   patchPhaserForRotation(game);
+  // T146: the loading overlay covers the canvas until the scene has built its first frame (reset on every start).
+  gameLoadingBar.style.width = "0%";
+  gameLoading.hidden = false;
+  game.events.on(LOAD_PROGRESS_EVENT, (p: number) => {
+    gameLoadingBar.style.width = `${Math.round(Math.min(1, Math.max(0, p)) * 100)}%`;
+  });
+  game.events.once(SCENE_READY_EVENT, () => {
+    gameLoadingBar.style.width = "100%";
+    gameLoading.hidden = true;
+  });
   game.scene.add("ShopScene", ShopScene, true, data);
   // "?" on an order: how to make that drink / dish.
   ordersPanel = new OrdersPanel(ordersRoot, room, (id) => {
