@@ -20,7 +20,7 @@ export const DANCE_FRAME_H = 96;
 
 export const DANCE_SHEETS: Record<string, DanceSheet> = {
   bat_girl: {
-    sheet: "/assets/characters/bat_girl_dance.png",
+    sheet: "assets/characters/bat_girl_dance.png",
     frameWidth: DANCE_FRAME_W,
     frameHeight: DANCE_FRAME_H,
     frames: 6,
@@ -28,7 +28,7 @@ export const DANCE_SHEETS: Record<string, DanceSheet> = {
     bodyHeight: 60,
   },
   potion_boy: {
-    sheet: "/assets/characters/potion_boy_dance.png",
+    sheet: "assets/characters/potion_boy_dance.png",
     frameWidth: DANCE_FRAME_W,
     frameHeight: DANCE_FRAME_H,
     frames: 6,
