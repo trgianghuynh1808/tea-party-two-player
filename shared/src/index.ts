@@ -30,6 +30,8 @@ export * from "./dance";
 export * from "./tantrum";
 /** Sleep sheets of the characters that can sleep on the floor (T132). */
 export * from "./sleep";
+/** Sit sheets of the characters with their own sitting animation (T133). */
+export * from "./sit";
 
 export * from "./menu";
 /** The tea shop's staff NPC: rules for where it stands and how fast it walks (T117, T123). */

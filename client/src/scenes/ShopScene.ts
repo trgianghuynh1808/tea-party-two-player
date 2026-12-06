@@ -53,6 +53,8 @@ import {
   DANCE_SHEETS,
   SLEEP_SHEETS,
   sleepFrame,
+  SIT_SHEETS,
+  sitColumn,
   TANTRUM_FPS,
   TANTRUM_SHEETS,
   type DeliveredEvent,
@@ -85,7 +87,7 @@ import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
 import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
 import { BuildController } from "./BuildController";
-import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, sleepKey, tantrumKey } from "./characterArt";
+import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, sitKey, sleepKey, tantrumKey } from "./characterArt";
 
 import type { BobaShopState, Player } from "@boba/shared/schema";
 
@@ -168,6 +170,12 @@ interface PlayerView {
   seatSlot: number;
   /** Share of the body currently shown while sitting (see SITTER_VISIBLE_SHARE / sitVisibleShare). */
   sitShare: number;
+  /** Whether the sprite currently shows the sit sheet (only while seated and the character has one). */
+  sitActive: boolean;
+  /** Seconds since the sit sheet started showing (picks the blink frame). */
+  sitClock: number;
+  /** Facing of the sit sheet, fixed when the player sat down ("up" turns to "down": seats face the viewer). */
+  sitDirection: string;
   heldCup: CupView;
   heldLabel: Phaser.GameObjects.Text;
   nameLabel: Phaser.GameObjects.Text;
@@ -405,6 +413,9 @@ export class ShopScene extends Phaser.Scene {
     for (const [id, s] of Object.entries(SLEEP_SHEETS)) {
       this.load.spritesheet(sleepKey(id), s.sheet, { frameWidth: s.frameWidth, frameHeight: s.frameHeight });
     }
+    for (const [id, s] of Object.entries(SIT_SHEETS)) {
+      this.load.spritesheet(sitKey(id), s.sheet, { frameWidth: s.frameWidth, frameHeight: s.frameHeight });
+    }
     for (const [id, d] of Object.entries(DANCE_SHEETS)) {
       this.load.spritesheet(danceKey(id), d.sheet, { frameWidth: d.frameWidth, frameHeight: d.frameHeight });
     }
@@ -455,6 +466,9 @@ export class ShopScene extends Phaser.Scene {
     }
     for (const id of Object.keys(SLEEP_SHEETS)) {
       if (this.textures.exists(sleepKey(id))) this.textures.get(sleepKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    }
+    for (const id of Object.keys(SIT_SHEETS)) {
+      if (this.textures.exists(sitKey(id))) this.textures.get(sitKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
     for (const id of Object.keys(DANCE_SHEETS)) {
       if (this.textures.exists(danceKey(id))) this.textures.get(danceKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
@@ -668,7 +682,7 @@ export class ShopScene extends Phaser.Scene {
       if (view.tantrumActive && (view.bedId || view.seatId)) this.stopTantrum(view);
       if (view.sleepActive && (view.bedId || view.seatId)) this.stopSleep(view);
       if (view.bedId && this.placeSleeper(view)) continue;
-      if (view.seatId && this.placeSitter(view)) continue;
+      if (view.seatId && this.placeSitter(view, dt)) continue;
       // Local player is moved directly in handleInput(); remote players follow the snapshot buffer.
       if (!view.isLocal) this.interpolateRemote(view, renderAt);
       c.setDepth(c.y);
@@ -1170,6 +1184,9 @@ export class ShopScene extends Phaser.Scene {
       seatId: "",
       seatSlot: 0,
       sitShare: SITTER_VISIBLE_SHARE,
+      sitActive: false,
+      sitClock: 0,
+      sitDirection: "down",
       heldCup,
       heldLabel,
       nameLabel: name,
@@ -1274,11 +1291,18 @@ export class ShopScene extends Phaser.Scene {
     view.ring.setVisible(!sitting);
     if (sitting) {
       if (!wasSitting) {
-        view.direction = "down";
+        if (SIT_SHEETS[character.id]) {
+          // The sit sheet keeps the facing from the moment of sitting (up turns to down: seats face the viewer).
+          view.sitDirection = view.direction === "up" ? "down" : view.direction;
+          view.sitClock = 0;
+        } else {
+          view.direction = "down";
+        }
         this.setCharacterFrame(view, character.standColumn);
       }
       this.cropSitter(view, this.sitShareOf(seatId));
     } else {
+      if (view.sitActive) this.stopSit(view);
       sprite.setCrop();
       view.sitShare = SITTER_VISIBLE_SHARE;
     }
@@ -1293,22 +1317,66 @@ export class ShopScene extends Phaser.Scene {
 
   private cropSitter(view: PlayerView, share: number) {
     const { character, sprite } = view;
+    const sit = view.sitActive ? SIT_SHEETS[character.id] : undefined;
+    if (sit) {
+      // The sit sheet is at screen scale: cut the lower part of the figure (frame rows), keeping `share` of its height.
+      sprite.setCrop(0, 0, sit.frameWidth, sit.feetRow + 1 - (1 - share) * sit.bodyHeight);
+      view.sitShare = share;
+      return;
+    }
     const headTop = character.feetRow - character.bodyHeight;
     sprite.setCrop(0, 0, character.frameWidth, headTop + character.bodyHeight * share);
     view.sitShare = share;
   }
 
   /** Draw a sitter on their seat's place, just above the seat. false = the seat isn't there (draw normally). */
-  private placeSitter(view: PlayerView): boolean {
+  private placeSitter(view: PlayerView, dt: number): boolean {
     const decorations = this.room?.state.decorations;
     const seat = decorations && findSeatSpot(view.seatId, decorations, this.tiles, this.tileRotations);
-    if (!seat) return false;
+    if (!seat) {
+      if (view.sitActive) this.stopSit(view);
+      return false;
+    }
     // The seat's artwork may arrive after the sitter (or be swapped): keep the crop in step with it.
     const share = getDecorationDef(seat.kind)?.sitVisibleShare ?? SITTER_VISIBLE_SHARE;
     if (share !== view.sitShare) this.cropSitter(view, share);
     const at = seat.slots[view.seatSlot] ?? seat.sit;
     view.container.setPosition(at.x, at.y).setDepth(seat.depth + 1);
+    this.syncSit(view, dt);
     return true;
+  }
+
+  /**
+   * Draw the sit sheet for a seated character that has one: the facing chosen when sitting down and the blink
+   * sequence (sitColumn). Other characters keep the cropped walk sprite.
+   */
+  private syncSit(view: PlayerView, dt: number) {
+    const sit = SIT_SHEETS[view.character.id];
+    if (!sit || !view.seatId) {
+      if (view.sitActive) this.stopSit(view);
+      return;
+    }
+    if (!view.sitActive) {
+      view.sitActive = true;
+      view.sitClock = 0;
+      view.sprite
+        .setTexture(sitKey(view.character.id), 0)
+        .setOrigin(0.5, sit.feetRow / sit.frameHeight)
+        .setScale(1);
+      view.sprite.y = FEET_Y;
+      this.cropSitter(view, view.sitShare);
+    } else {
+      view.sitClock += dt;
+    }
+    const row = DIRECTION_ROW[view.sitDirection] ?? DIRECTION_ROW.down;
+    view.sprite.setFrame(row * sit.columns + sitColumn(view.sitClock));
+  }
+
+  private stopSit(view: PlayerView) {
+    view.sitActive = false;
+    view.sitClock = 0;
+    view.sprite.setCrop();
+    this.restoreWalkSprite(view);
   }
 
   /** Username over the head; a player who lost connection is faded out until they come back. */
@@ -1325,7 +1393,7 @@ export class ShopScene extends Phaser.Scene {
 
   /** Show `column` of the row for the view's current direction. */
   private setCharacterFrame(view: PlayerView, column: number) {
-    if (view.danceActive || view.tantrumActive || view.sleepActive) return; // those textures have their own frames (see syncDance, syncTantrum, syncSleep)
+    if (view.danceActive || view.tantrumActive || view.sleepActive || view.sitActive) return; // those textures have their own frames (see syncDance, syncTantrum, syncSleep)
     const { columns } = view.character;
     view.sprite.setFrame((DIRECTION_ROW[view.direction] ?? DIRECTION_ROW.down) * columns + column);
   }

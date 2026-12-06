@@ -91,7 +91,8 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   you up in front of it. One player per bed; starting a shift, selling / erasing or moving the bed gets the sleeper
   up / moves them with it (`BedSpot`, `bedSpots`, `findBedSpot` in `shared/src/index.ts`).
 - Seats (furniture with `role: "seat"` in `shared/src/decor.ts`): stand next to a chair with empty hands and press
-  Space to sit down (the character is drawn on the seat). Works for chairs in the tea shop and the restaurant, and for
+  Space to sit down (the character is drawn on the seat; Cậu bé pha thuốc has its own cross-legged sitting animation
+  that blinks, other characters keep their walking sprite cut off at the seat). Works for chairs in the tea shop and the restaurant, and for
   chairs built in the yard. Space or walking gets you up in front of it. One player per seat; NPC customers never pick
   a seat a player is using; starting a shift, selling / erasing or moving the seat gets the sitter up / moves them with
   it. While a shift is running the indoor chairs (tea shop and restaurant, whichever venue the shift plays at) are

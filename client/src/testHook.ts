@@ -17,7 +17,7 @@ export type MapFrameStats = {
 };
 
 /** How a player's sprite is drawn: feet position, current frame index, whether the walking pose is shown and the
- *  key of the texture in use (`char-<id>` walking, `char-dance-<id>` dancing, `char-tantrum-<id>` in a tantrum, `char-sleep-<id>` asleep). */
+ *  key of the texture in use (`char-<id>` walking, `char-dance-<id>` dancing, `char-tantrum-<id>` in a tantrum, `char-sleep-<id>` asleep, `char-sit-<id>` sitting). */
 export type PlayerRenderInfo = { x: number; y: number; frame: number; moving: boolean; textureKey: string };
 
 /** Running count of scene `update` calls, and how many of them had a delta over 25 ms. */
