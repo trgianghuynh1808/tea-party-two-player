@@ -55,6 +55,9 @@ import {
   sleepFrame,
   CARRY_SHEETS,
   carryFrame,
+  HUG_SHEET,
+  HUG_GAP,
+  hugFrame,
   SIT_SHEETS,
   sitColumn,
   TANTRUM_FPS,
@@ -89,7 +92,7 @@ import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
 import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
 import { BuildController } from "./BuildController";
-import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, carryKey, sitKey, sleepKey, tantrumKey } from "./characterArt";
+import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, carryKey, sitKey, sleepKey, tantrumKey, hugKey } from "./characterArt";
 
 import type { BobaShopState, Player } from "@boba/shared/schema";
 
@@ -226,6 +229,16 @@ interface PlayerView {
   carryClock: number;
   /** Seconds spent walking while carrying (picks the walk loop frame). */
   carryWalk: number;
+  /** This view's own sessionId (the hug anchor is the smaller sessionId of the pair). */
+  sessionId: string;
+  /** Player.hugWith as last synced: sessionId of the player hugged ("" = not hugging). */
+  hugWith: string;
+  /** Whether this view is the hug anchor and its sprite currently shows the hug sheet (both people in one sprite). */
+  hugActive: boolean;
+  /** Whether this view is the other half of a hug: its body (sprite and ring) is hidden while the anchor draws both. */
+  hugHidden: boolean;
+  /** Seconds since the hug sprite started showing (picks the intro frames). */
+  hugClock: number;
   /** Garden tool briefly held after a successful tending action (hidden until FarmToolUsed). */
   farmTool: Phaser.GameObjects.Image;
   /** Which tending action the shown tool belongs to; "" while nothing is shown. */
@@ -430,6 +443,7 @@ export class ShopScene extends Phaser.Scene {
     for (const [id, s] of Object.entries(CARRY_SHEETS)) {
       this.load.spritesheet(carryKey(id), s.sheet, { frameWidth: s.frameWidth, frameHeight: s.frameHeight });
     }
+    this.load.spritesheet(hugKey(), HUG_SHEET.sheet, { frameWidth: HUG_SHEET.frameWidth, frameHeight: HUG_SHEET.frameHeight });
     for (const [id, s] of Object.entries(SIT_SHEETS)) {
       this.load.spritesheet(sitKey(id), s.sheet, { frameWidth: s.frameWidth, frameHeight: s.frameHeight });
     }
@@ -487,6 +501,7 @@ export class ShopScene extends Phaser.Scene {
     for (const id of Object.keys(CARRY_SHEETS)) {
       if (this.textures.exists(carryKey(id))) this.textures.get(carryKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
+    if (this.textures.exists(hugKey())) this.textures.get(hugKey()).setFilter(Phaser.Textures.FilterMode.NEAREST);
     for (const id of Object.keys(SIT_SHEETS)) {
       if (this.textures.exists(sitKey(id))) this.textures.get(sitKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
@@ -698,6 +713,7 @@ export class ShopScene extends Phaser.Scene {
     const renderAt = performance.now() - REMOTE_INTERP_DELAY_MS;
     for (const view of this.players.values()) {
       const c = view.container;
+      if ((view.hugActive || view.hugHidden) && (!view.hugWith || view.bedId || view.seatId || !this.players.has(view.hugWith))) this.stopHug(view);
       if (view.danceActive && (view.bedId || view.seatId)) this.stopDance(view);
       if (view.tantrumActive && (view.bedId || view.seatId)) this.stopTantrum(view);
       if (view.sleepActive && (view.bedId || view.seatId)) this.stopSleep(view);
@@ -1246,6 +1262,11 @@ export class ShopScene extends Phaser.Scene {
       carryActive: false,
       carryClock: 0,
       carryWalk: 0,
+      sessionId,
+      hugWith: state.hugWith,
+      hugActive: false,
+      hugHidden: false,
+      hugClock: 0,
       character,
       direction: "down",
       farmTool,
@@ -1432,7 +1453,7 @@ export class ShopScene extends Phaser.Scene {
 
   /** Show `column` of the row for the view's current direction. */
   private setCharacterFrame(view: PlayerView, column: number) {
-    if (view.danceActive || view.tantrumActive || view.sleepActive || view.carryActive || view.sitActive) return; // those textures have their own frames (see syncDance, syncTantrum, syncSleep, syncCarry)
+    if (view.danceActive || view.tantrumActive || view.sleepActive || view.carryActive || view.hugActive || view.sitActive) return; // those textures have their own frames (see syncDance, syncTantrum, syncSleep, syncCarry)
     const { columns } = view.character;
     view.sprite.setFrame((DIRECTION_ROW[view.direction] ?? DIRECTION_ROW.down) * columns + column);
   }
@@ -1454,6 +1475,7 @@ export class ShopScene extends Phaser.Scene {
     view.sleeping = player.sleeping;
     view.carrying = player.carrying;
     view.carriedBy = player.carriedBy;
+    view.hugWith = player.hugWith;
     if (!player.carriedBy) view.container.setVisible(true);
     this.applyBed(view, player.bedId, player.heldItem);
     this.applySeat(view, player.seatId, player.seatSlot);
@@ -1499,6 +1521,7 @@ export class ShopScene extends Phaser.Scene {
     const moving = movedNow || view.idleFor < WALK_GRACE_S;
     view.moving = moving;
     view.walkPhase = moving ? view.walkPhase + dt : 0;
+    if (this.syncHug(view, dt)) return;
     if (this.syncCarry(view, dt, moving)) return;
     if (this.syncDance(view, dt, moving)) return;
     if (this.syncTantrum(view, dt, moving)) return;
@@ -1589,6 +1612,63 @@ export class ShopScene extends Phaser.Scene {
     }
     view.sprite.setFrame(sleepFrame(view.sleepClock));
     return true;
+  }
+
+  /**
+   * Hug (T136): the anchor of the pair (the smaller sessionId) draws the hug sheet, with both people in one sprite,
+   * between the two; the other view hides its body. Nothing is drawn until both views stand close together (the
+   * server pulls the other player beside the one who pressed the button). Returns true when the hug frame was drawn.
+   */
+  private syncHug(view: PlayerView, dt: number): boolean {
+    const other = view.hugWith ? this.players.get(view.hugWith) : undefined;
+    if (!other || other.hugWith !== view.sessionId || view.bedId || view.seatId || other.bedId || other.seatId) return false;
+    if (view.sessionId > other.sessionId) {
+      // The other half: hidden while the anchor draws both.
+      const hide = other.hugActive;
+      if (hide !== view.hugHidden) {
+        view.hugHidden = hide;
+        view.sprite.setVisible(!hide);
+        view.ring.setVisible(!hide);
+      }
+      return false;
+    }
+    const close = Math.hypot(other.container.x - view.container.x, other.container.y - view.container.y) <= HUG_GAP * 2;
+    if (!view.hugActive) {
+      if (!close) return false;
+      view.hugActive = true;
+      view.hugClock = 0;
+      view.sprite
+        .setTexture(hugKey(), 0)
+        .setOrigin(0.5, HUG_SHEET.feetRow / HUG_SHEET.frameHeight)
+        .setScale(CHARACTER_BODY_PX / HUG_SHEET.bodyHeight);
+      view.sprite.y = FEET_Y;
+    } else {
+      view.hugClock += dt;
+    }
+    // The sheet has potion_boy on the left: flip it when he stands on the right.
+    const boy = view.character.id === "potion_boy" ? view : other;
+    const girl = boy === view ? other : view;
+    view.sprite.x = (other.container.x - view.container.x) / 2;
+    view.sprite.setFlipX(boy.container.x > girl.container.x);
+    view.sprite.setFrame(hugFrame(view.hugClock));
+    return true;
+  }
+
+  /** The hug is over (or this view lost its partner): bring this view's own sprite back. */
+  private stopHug(view: PlayerView) {
+    const wasActive = view.hugActive;
+    view.hugActive = false;
+    view.hugClock = 0;
+    if (view.hugHidden) {
+      view.hugHidden = false;
+      view.sprite.setVisible(true);
+      view.ring.setVisible(!view.bedId && !view.seatId);
+    }
+    if (wasActive) {
+      view.sprite.x = 0;
+      view.sprite.setFlipX(false);
+      this.restoreWalkSprite(view);
+    }
   }
 
   /**

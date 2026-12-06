@@ -34,6 +34,8 @@ export class Player extends Schema {
   @type("string") carrying: string = "";
   /** sessionId of the player who carries this player (they follow it and cannot walk); "" = walking by themselves. */
   @type("string") carriedBy: string = "";
+  /** sessionId of the player this player hugs (set on BOTH, symmetric); "" = not hugging (see canHugPair). */
+  @type("string") hugWith: string = "";
   /** Bumped when the server moves the player itself (spawn, shift start, rejected move): the client must snap. */
   @type("number") teleportSeq: number = 0;
 
