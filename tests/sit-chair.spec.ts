@@ -18,6 +18,7 @@ import {
   getDecorationDef,
   planSit,
   propAnchor,
+  seatSitLift,
   seatSpots,
   tileKey,
   type SeatSpot,
@@ -37,6 +38,7 @@ import { TEST_SERVER_URL } from "./ports";
  * - T133 T1: potion_boy sits on a chair with the sit sheet, the other player sees it, standing up restores the walk sprite.
  * - T133 T2: a character without a sit sheet keeps the walking sprite while seated.
  * - T141 T1: on an ordinary chair the sit sheet is drawn uncropped (cropHeight null).
+ * - T143 T1: the sitter is lifted onto the seat top by seatSitLift while seated and returns to the floor on standing up.
  */
 
 type Venue = "shop" | "restaurant";
@@ -612,6 +614,54 @@ test("T141 T1: potion_boy on an ordinary chair draws the whole sit sheet, uncrop
     const later = await cropOf(hostId);
     expect(later?.textureKey).toBe("char-sit-potion_boy");
     expect(later?.cropHeight).toBeNull();
+  } finally {
+    await rm(shopFile(name), { force: true });
+    await rm(userFile(name), { force: true });
+  }
+});
+
+test("T143 T1: the sitter is lifted onto the seat top while seated and drops back to the floor on standing up", async ({
+  page,
+  request,
+}) => {
+  const name = uniqueUser();
+  try {
+    // Host: potion_boy (Cậu bé pha thuốc), creates the room.
+    await page.goto("/?test=1");
+    await page.locator("#username-input").fill(name);
+    await page.locator("#name-form button[type=submit]").click();
+    await selectAndConfirm(page, "male", "Cậu bé pha thuốc");
+    await page.locator("#lobby-main").waitFor();
+    await page.locator("#create-btn").click();
+    await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    const hostId = await sessionIdOf(page);
+
+    await setMoney(request, name, 5000);
+    await send(page, "debug_warp", SHOP_ENTRY_SPAWN);
+    const chair = await placeChair(page);
+    const seat = seatSpots([chair])[0]!;
+    const lift = seatSitLift("chair_pink");
+    expect(lift).toBeGreaterThan(0);
+
+    await warpNextToSeat(page, chair);
+    await send(page, "interact");
+    await expect.poll(async () => (await me(page))?.seatId).toBe(chair.id);
+
+    // Seated: the sit sheet is drawn `lift` px above the seat point.
+    const yOf = (sessionId: string) =>
+      page.evaluate(
+        (id) => (window as { __GAME__?: { playerRender(s: string): { y: number; textureKey: string } | null } }).__GAME__?.playerRender(id) ?? null,
+        sessionId,
+      );
+    await expect.poll(async () => (await yOf(hostId))?.textureKey).toBe("char-sit-potion_boy");
+    const seatedY = (await yOf(hostId))!.y;
+    expect(seatedY).toBe(seat.sit.y - lift);
+
+    // Standing up drops the player back to the floor, below the lifted position.
+    await send(page, "leave_seat");
+    await expect.poll(async () => (await me(page))?.seatId).toBe("");
+    await expect.poll(async () => (await yOf(hostId))?.textureKey).toBe("char-potion_boy");
+    expect((await yOf(hostId))!.y).toBeGreaterThan(seatedY);
   } finally {
     await rm(shopFile(name), { force: true });
     await rm(userFile(name), { force: true });

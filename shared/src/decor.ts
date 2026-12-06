@@ -55,6 +55,11 @@ export interface DecorationDef {
   seatSlots?: { dx: number; dy: number }[];
   /** Seats: share of the sitter's body drawn from the top (default 0.7); the tub shows only head and shoulders. */
   sitVisibleShare?: number;
+  /**
+   * Seats: how many px a sitter with a sit sheet is drawn above the sitting point, so they sit on the seat surface
+   * instead of the floor in front of it. Default `SIT_LIFT_RATIO` of the artwork height (see seatSitLift); the tub uses 0.
+   */
+  sitLift?: number;
   /** Beds: where the sleeper's head goes, as a fraction of the artwork (0..1 from its top-left, as drawn). */
   pillow?: { x: number; y: number };
   /** Beds with per-facing artwork: the pillow point of each view instead of the single `pillow`. */
@@ -386,8 +391,8 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     wallArt("bath_towel_hook", "Khăn treo móc", 35, "bathroom/towel_hook", 38, 34, 0xb7543f),
     wallArt("bath_towel_shelf_wood", "Kệ khăn & chai", 65, "bathroom/towel_shelf_wood", 64, 50, 0xcb6e28),
     wallArt("bath_water_heater", "Bình nước nóng", 110, "bathroom/water_heater", 38, 68, 0xe5e2dd),
-    { ...decor("bath_tub_empty", "Bồn tắm", 120, "bathroom/tub_empty", 94, 30, 48, 0xf2f2f2), role: "seat", playerOnly: true, seatSlots: TUB_SLOTS, sitVisibleShare: 0.45 },
-    { ...decor("bath_tub_water", "Bồn tắm đầy nước", 130, "bathroom/tub_water", 94, 30, 48, 0x4a90e2), role: "seat", playerOnly: true, seatSlots: TUB_SLOTS, sitVisibleShare: 0.45 },
+    { ...decor("bath_tub_empty", "Bồn tắm", 120, "bathroom/tub_empty", 94, 30, 48, 0xf2f2f2), role: "seat", playerOnly: true, seatSlots: TUB_SLOTS, sitVisibleShare: 0.45, sitLift: 0 },
+    { ...decor("bath_tub_water", "Bồn tắm đầy nước", 130, "bathroom/tub_water", 94, 30, 48, 0x4a90e2), role: "seat", playerOnly: true, seatSlots: TUB_SLOTS, sitVisibleShare: 0.45, sitLift: 0 },
     decor("bath_sink_empty", "Bồn rửa mặt", 70, "bathroom/sink_empty", 44, 16, 32, 0xf2f2f2),
     decor("bath_sink_water", "Bồn rửa có nước", 80, "bathroom/sink_water", 44, 16, 32, 0x4a90e2),
     decor("bath_toilet_top", "Bồn cầu (nhìn từ trên)", 75, "bathroom/toilet_top", 28, 24, 66, 0xf2f2f2),
@@ -419,6 +424,16 @@ export const DECORATION_CATALOG: DecorationDef[] = [
 ];
 
 export const getDecorationDef = (kind: string) => DECORATION_CATALOG.find((d) => d.kind === kind);
+
+/** Default share of a seat's artwork height that a sitter (with a sit sheet) is lifted onto the seat surface. */
+export const SIT_LIFT_RATIO = 0.3;
+
+/** Px a sitter with a sit sheet is drawn above the seat's sitting point (0 for an unknown kind). Client drawing only. */
+export const seatSitLift = (kind: string): number => {
+  const def = getDecorationDef(kind);
+  if (!def) return 0;
+  return def.sitLift ?? Math.round((def.imageHeight ?? def.height) * SIT_LIFT_RATIO);
+};
 
 /** Selling furniture refunds this fraction of its price. */
 export const DECORATION_REFUND_RATE = 0.5;
