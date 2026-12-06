@@ -244,7 +244,7 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     // Built by client/assets-src/tools/build_table_view.py (front view only: the table is round, so it doesn't turn).
     table(decor("table", "Bàn khách", 90, "wicker_table", 44, 26, 48, 0x8d6e63)),
     // 4-view furniture from client/assets-src/sheets/views/ (build_furniture_views.py).
-    viewsDecor("sofa_lilac", "Sofa tím oải hương", 160, 88, 36, 44, 0xb9a3d6),
+    { ...viewsDecor("sofa_lilac", "Sofa tím oải hương", 160, 88, 36, 44, 0xb9a3d6), role: "seat" },
     table(viewsDecor("dining_table", "Bàn ăn trái cây", 110, 70, 40, 60)),
     // Cut from the req-5 white sheet (client/assets-src/sheets/seating-sheet-2.jpg) by cut_seating.py.
     { ...decor("chair_pink", "Ghế hồng", 40, "furniture/chair_pink", 22, 20, 46), role: "seat" },

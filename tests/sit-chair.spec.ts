@@ -40,7 +40,8 @@ import { TEST_SERVER_URL } from "./ports";
  * - T141 T1: on an ordinary chair the sit sheet is drawn uncropped (cropHeight null).
   * - T143 T1: the sitter is lifted onto the seat top by seatSitLift while seated and returns to the floor on standing up.
   * - T144 T1: a bath tub sitter is lifted 14 px and shows more of the body (sitVisibleShare 0.75, cut line unchanged).
-  */
+   * - T145 T1: the lilac sofa (sofa_lilac) is a seat: the action key sits the player on it at the seat point, leave_seat stands them up.
+   */
 
 type Venue = "shop" | "restaurant";
 
@@ -810,4 +811,39 @@ test("T126 T2: a bath tub has two slots, a chair has one, and a full tub is refu
 
   expect(planSit({ held: "", occupied: true, soak: true })).toEqual({ ok: false, reason: "Bồn tắm đủ người rồi" });
   expect(planSit({ held: "", occupied: true })).toEqual({ ok: false, reason: "Ghế có người ngồi rồi" });
+});
+
+test("T145 T1: the lilac sofa is a seat: the player sits on it at the seat point and stands up again", async ({
+  page,
+  request,
+}) => {
+  const name = uniqueUser();
+  try {
+    // Host: potion_boy (Cậu bé pha thuốc), creates the room.
+    await page.goto("/?test=1");
+    await page.locator("#username-input").fill(name);
+    await page.locator("#name-form button[type=submit]").click();
+    await selectAndConfirm(page, "male", "Cậu bé pha thuốc");
+    await page.locator("#lobby-main").waitFor();
+    await page.locator("#create-btn").click();
+    await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+
+    await setMoney(request, name, 5000);
+    await send(page, "debug_warp", SHOP_ENTRY_SPAWN);
+    const sofa = await placeChair(page, "shop", "sofa_lilac");
+    expect(getDecorationDef("sofa_lilac")?.role).toBe("seat");
+    const seat = seatSpots([sofa])[0]!;
+
+    await warpNextToSeat(page, sofa);
+    await send(page, "interact");
+    await expect.poll(async () => (await me(page))?.seatId).toBe(sofa.id);
+    expect((await me(page))?.seatSlot).toBe(0);
+    expect((await me(page))?.y).toBe(seat.sit.y);
+
+    await send(page, "leave_seat");
+    await expect.poll(async () => (await me(page))?.seatId).toBe("");
+  } finally {
+    await rm(shopFile(name), { force: true });
+    await rm(userFile(name), { force: true });
+  }
 });
