@@ -58,6 +58,9 @@ import {
   HUG_SHEET,
   HUG_GAP,
   hugFrame,
+  KISS_SHEET,
+  KISS_GAP,
+  kissFrame,
   SIT_SHEETS,
   sitColumn,
   TANTRUM_FPS,
@@ -92,7 +95,7 @@ import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
 import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
 import { BuildController } from "./BuildController";
-import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, carryKey, sitKey, sleepKey, tantrumKey, hugKey } from "./characterArt";
+import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, carryKey, sitKey, sleepKey, tantrumKey, hugKey, kissKey } from "./characterArt";
 
 import type { BobaShopState, Player } from "@boba/shared/schema";
 
@@ -239,6 +242,14 @@ interface PlayerView {
   hugHidden: boolean;
   /** Seconds since the hug sprite started showing (picks the intro frames). */
   hugClock: number;
+  /** Player.kissWith as last synced: sessionId of the player kissged ("" = not kissging). */
+  kissWith: string;
+  /** Whether this view is the kiss anchor and its sprite currently shows the kiss sheet (both people in one sprite). */
+  kissActive: boolean;
+  /** Whether this view is the other half of a kiss: its body (sprite and ring) is hidden while the anchor draws both. */
+  kissHidden: boolean;
+  /** Seconds since the kiss sprite started showing (picks the intro frames). */
+  kissClock: number;
   /** Garden tool briefly held after a successful tending action (hidden until FarmToolUsed). */
   farmTool: Phaser.GameObjects.Image;
   /** Which tending action the shown tool belongs to; "" while nothing is shown. */
@@ -444,6 +455,7 @@ export class ShopScene extends Phaser.Scene {
       this.load.spritesheet(carryKey(id), s.sheet, { frameWidth: s.frameWidth, frameHeight: s.frameHeight });
     }
     this.load.spritesheet(hugKey(), HUG_SHEET.sheet, { frameWidth: HUG_SHEET.frameWidth, frameHeight: HUG_SHEET.frameHeight });
+    this.load.spritesheet(kissKey(), KISS_SHEET.sheet, { frameWidth: KISS_SHEET.frameWidth, frameHeight: KISS_SHEET.frameHeight });
     for (const [id, s] of Object.entries(SIT_SHEETS)) {
       this.load.spritesheet(sitKey(id), s.sheet, { frameWidth: s.frameWidth, frameHeight: s.frameHeight });
     }
@@ -502,6 +514,7 @@ export class ShopScene extends Phaser.Scene {
       if (this.textures.exists(carryKey(id))) this.textures.get(carryKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
     if (this.textures.exists(hugKey())) this.textures.get(hugKey()).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    if (this.textures.exists(kissKey())) this.textures.get(kissKey()).setFilter(Phaser.Textures.FilterMode.NEAREST);
     for (const id of Object.keys(SIT_SHEETS)) {
       if (this.textures.exists(sitKey(id))) this.textures.get(sitKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
@@ -714,6 +727,7 @@ export class ShopScene extends Phaser.Scene {
     for (const view of this.players.values()) {
       const c = view.container;
       if ((view.hugActive || view.hugHidden) && (!view.hugWith || view.bedId || view.seatId || !this.players.has(view.hugWith))) this.stopHug(view);
+      if ((view.kissActive || view.kissHidden) && (!view.kissWith || view.bedId || view.seatId || !this.players.has(view.kissWith))) this.stopKiss(view);
       if (view.danceActive && (view.bedId || view.seatId)) this.stopDance(view);
       if (view.tantrumActive && (view.bedId || view.seatId)) this.stopTantrum(view);
       if (view.sleepActive && (view.bedId || view.seatId)) this.stopSleep(view);
@@ -1267,6 +1281,10 @@ export class ShopScene extends Phaser.Scene {
       hugActive: false,
       hugHidden: false,
       hugClock: 0,
+      kissWith: state.kissWith,
+      kissActive: false,
+      kissHidden: false,
+      kissClock: 0,
       character,
       direction: "down",
       farmTool,
@@ -1453,7 +1471,7 @@ export class ShopScene extends Phaser.Scene {
 
   /** Show `column` of the row for the view's current direction. */
   private setCharacterFrame(view: PlayerView, column: number) {
-    if (view.danceActive || view.tantrumActive || view.sleepActive || view.carryActive || view.hugActive || view.sitActive) return; // those textures have their own frames (see syncDance, syncTantrum, syncSleep, syncCarry)
+    if (view.danceActive || view.tantrumActive || view.sleepActive || view.carryActive || view.hugActive || view.kissActive || view.sitActive) return; // those textures have their own frames (see syncDance, syncTantrum, syncSleep, syncCarry)
     const { columns } = view.character;
     view.sprite.setFrame((DIRECTION_ROW[view.direction] ?? DIRECTION_ROW.down) * columns + column);
   }
@@ -1476,6 +1494,7 @@ export class ShopScene extends Phaser.Scene {
     view.carrying = player.carrying;
     view.carriedBy = player.carriedBy;
     view.hugWith = player.hugWith;
+    view.kissWith = player.kissWith;
     if (!player.carriedBy) view.container.setVisible(true);
     this.applyBed(view, player.bedId, player.heldItem);
     this.applySeat(view, player.seatId, player.seatSlot);
@@ -1522,6 +1541,7 @@ export class ShopScene extends Phaser.Scene {
     view.moving = moving;
     view.walkPhase = moving ? view.walkPhase + dt : 0;
     if (this.syncHug(view, dt)) return;
+    if (this.syncKiss(view, dt)) return;
     if (this.syncCarry(view, dt, moving)) return;
     if (this.syncDance(view, dt, moving)) return;
     if (this.syncTantrum(view, dt, moving)) return;
@@ -1661,6 +1681,63 @@ export class ShopScene extends Phaser.Scene {
     view.hugClock = 0;
     if (view.hugHidden) {
       view.hugHidden = false;
+      view.sprite.setVisible(true);
+      view.ring.setVisible(!view.bedId && !view.seatId);
+    }
+    if (wasActive) {
+      view.sprite.x = 0;
+      view.sprite.setFlipX(false);
+      this.restoreWalkSprite(view);
+    }
+  }
+
+  /**
+   * Kiss (T137): the anchor of the pair (the smaller sessionId) draws the kiss sheet, with both people in one sprite,
+   * between the two; the other view hides its body. Nothing is drawn until both views stand close together (the
+   * server pulls the other player beside the one who pressed the button). Returns true when the kiss frame was drawn.
+   */
+  private syncKiss(view: PlayerView, dt: number): boolean {
+    const other = view.kissWith ? this.players.get(view.kissWith) : undefined;
+    if (!other || other.kissWith !== view.sessionId || view.bedId || view.seatId || other.bedId || other.seatId) return false;
+    if (view.sessionId > other.sessionId) {
+      // The other half: hidden while the anchor draws both.
+      const hide = other.kissActive;
+      if (hide !== view.kissHidden) {
+        view.kissHidden = hide;
+        view.sprite.setVisible(!hide);
+        view.ring.setVisible(!hide);
+      }
+      return false;
+    }
+    const close = Math.hypot(other.container.x - view.container.x, other.container.y - view.container.y) <= KISS_GAP * 2;
+    if (!view.kissActive) {
+      if (!close) return false;
+      view.kissActive = true;
+      view.kissClock = 0;
+      view.sprite
+        .setTexture(kissKey(), 0)
+        .setOrigin(0.5, KISS_SHEET.feetRow / KISS_SHEET.frameHeight)
+        .setScale(CHARACTER_BODY_PX / KISS_SHEET.bodyHeight);
+      view.sprite.y = FEET_Y;
+    } else {
+      view.kissClock += dt;
+    }
+    // The sheet has potion_boy on the left: flip it when he stands on the right.
+    const boy = view.character.id === "potion_boy" ? view : other;
+    const girl = boy === view ? other : view;
+    view.sprite.x = (other.container.x - view.container.x) / 2;
+    view.sprite.setFlipX(boy.container.x > girl.container.x);
+    view.sprite.setFrame(kissFrame(view.kissClock));
+    return true;
+  }
+
+  /** The kiss is over (or this view lost its partner): bring this view's own sprite back. */
+  private stopKiss(view: PlayerView) {
+    const wasActive = view.kissActive;
+    view.kissActive = false;
+    view.kissClock = 0;
+    if (view.kissHidden) {
+      view.kissHidden = false;
       view.sprite.setVisible(true);
       view.ring.setVisible(!view.bedId && !view.seatId);
     }

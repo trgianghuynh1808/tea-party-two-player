@@ -22,6 +22,8 @@ export const sleepKey = (id: string) => `char-sleep-${id}`;
 export const carryKey = (id: string) => `char-carry-${id}`;
 /** Texture key of the one hug sheet (both people in one sprite, drawn on the hug anchor's view). */
 export const hugKey = () => "char-hug";
+/** Texture key of the one kiss sheet (both people in one sprite, drawn on the kiss anchor's view). */
+export const kissKey = () => "char-kiss";
 /** Texture key of a character's sit sheet (only characters in SIT_SHEETS have one). */
 export const sitKey = (id: string) => `char-sit-${id}`;
 export const characterOf = (id: string) => getCharacter(id) ?? CHARACTERS[0];

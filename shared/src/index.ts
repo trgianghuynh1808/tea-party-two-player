@@ -34,6 +34,8 @@ export * from "./sleep";
 export * from "./carry";
 /** Hug sheet of potion_boy and bat_girl hugging in one sprite (T136). */
 export * from "./hug";
+/** Kiss sheet of potion_boy and bat_girl kissing in one sprite (T137). */
+export * from "./kiss";
 /** Sit sheets of the characters with their own sitting animation (T133). */
 export * from "./sit";
 
@@ -97,6 +99,8 @@ export const Messages = {
   Carry: "carry",
   /** Toggle hugging the other player, or let go (only potion_boy with bat_girl; any move of either lets go; T136). */
   Hug: "hug",
+  /** Toggle kissing the other player, or stop (only potion_boy with bat_girl; any move of either stops it; T137). */
+  Kiss: "kiss",
   /** Get out of bed (sent when a player lying down tries to walk). */
   LeaveBed: "leave_bed",
   /** Stand up from a chair (sent when a player sitting down tries to walk). */

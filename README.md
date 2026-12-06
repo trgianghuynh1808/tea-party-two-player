@@ -78,8 +78,14 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   two players hug. Either player may press it; the other player must be close (within about 110 px, same area) and not busy
   (not in bed, on a seat, fishing, carrying, carried, or already hugging). The other player is pulled next to the one who
   pressed, and both see the same hugging sprite. Pressing **✋ Buông ra** (either player) lets go. Walking, using a door,
-  sitting, lying down, fishing or starting a shift also ends the hug. Dancing, crying, sleeping, carrying and interacting are
+  sitting, lying down, fishing or starting a shift also ends the hug. Dancing, crying, sleeping, carrying, kissing and interacting are
   refused while hugging; starting a hug stops the dance, crying and sleep of both players.
+- **Hôn** (only the pair **Cô bé dơi** and **Cậu bé pha thuốc**): the **😘 Hôn** button, in the same bottom-left bar, makes the
+  two players kiss. Either player may press it; the same closeness and busy rules as Ôm apply. The other player is pulled next to
+  the one who pressed, and both see the same kissing sprite. Pressing **✋ Dừng hôn** (either player) stops it. Walking, using a
+  door, sitting, lying down, fishing or starting a shift also ends the kiss. Dancing, crying, sleeping, carrying, hugging and
+  interacting are refused while kissing; starting a kiss stops the dance, crying and sleep of both players. Hugging and kissing
+  exclude each other: pressing **🤗 Ôm** during a kiss is refused, and pressing **😘 Hôn** during a hug is refused.
 - **Nhân viên nhà hàng** (free, always there): during a restaurant shift this NPC makes the glass drinks (orange juice, black coffee,
   latte) from start to finish at the restaurant's crates and machines, then carries each one to the table or the take-away
   counter that ordered it. Her payment is the same as a player's delivery. Finished drinks she can't deliver to a waiting order are
@@ -437,4 +443,5 @@ pieces and can delete them, unless a shop still owns one.
 - Sleep: the **😴 Ngủ** button, in the same bottom-left bar, toggles sleeping for the same two characters (label **⏹ Thức dậy** while asleep); hidden for other characters, while lying or sitting, and while fishing at the pond.
 - Carry: the **🫂 Cõng** button, in the same bottom-left bar, starts or ends carrying the other player (label **⬇ Thả xuống** for the carrier, **⬇ Xuống** for the carried player); hidden for other characters, while lying or sitting, and while fishing at the pond. Only Cô bé dơi and Cậu bé pha thuốc can pair up.
 - Hug: the **🤗 Ôm** button, in the same bottom-left bar, starts or ends a hug with the other player (label **✋ Buông ra** while hugging); the same two characters and the same hiding rules as Carry, and either player may press it.
+- Kiss: the **😘 Hôn** button, in the same bottom-left bar, starts or ends a kiss with the other player (label **✋ Dừng hôn** while kissing); the same two characters and the same rules as Hug, and it cannot be used while hugging (and the other way round).
 - Touch devices: touch anywhere on the left half for a floating joystick (8 directions); the round button on the right is the action button and shows what it will do. Add `?touch=1` to the URL to force touch controls on desktop.

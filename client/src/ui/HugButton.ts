@@ -8,7 +8,7 @@ const UPDATE_MS = 100;
 /**
  * "🤗 Ôm" button in the action bar (#hug-btn), only for the characters on the hug sheet (canHug). Either of the pair
  * can press it (Messages.Hug); while hugging the label becomes "✋ Buông ra" for both. Hidden while lying, sitting,
- * carrying or being carried, and at the pond during a fishing session.
+ * carrying or being carried, while kissing, and at the pond during a fishing session.
  */
 export class HugButton {
   private readonly timer: ReturnType<typeof setInterval>;
@@ -33,6 +33,7 @@ export class HugButton {
       !me.seatId &&
       !me.carrying &&
       !me.carriedBy &&
+      !me.kissWith &&
       !(this.room.state.fishPhase === "fishing" && areaOf(me) === "pond");
     this.button.hidden = !visible;
     if (!me) return;

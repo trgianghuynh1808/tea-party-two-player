@@ -36,6 +36,8 @@ export class Player extends Schema {
   @type("string") carriedBy: string = "";
   /** sessionId of the player this player hugs (set on BOTH, symmetric); "" = not hugging (see canHugPair). */
   @type("string") hugWith: string = "";
+  /** sessionId of the player this player kisses (set on BOTH, symmetric); "" = not kissing (see canKissPair). */
+  @type("string") kissWith: string = "";
   /** Bumped when the server moves the player itself (spawn, shift start, rejected move): the client must snap. */
   @type("number") teleportSeq: number = 0;
 

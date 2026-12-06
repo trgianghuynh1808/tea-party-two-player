@@ -55,6 +55,7 @@ import { TantrumButton } from "./ui/TantrumButton";
 import { SleepButton } from "./ui/SleepButton";
 import { CarryButton } from "./ui/CarryButton";
 import { HugButton } from "./ui/HugButton";
+import { KissButton } from "./ui/KissButton";
 import { FishGuide } from "./ui/FishGuide";
 import { FarmPanel } from "./ui/FarmPanel";
 import { InvitePanel } from "./ui/InvitePanel";
@@ -100,6 +101,7 @@ const tantrumBtn = $<HTMLButtonElement>("tantrum-btn");
 const sleepBtn = $<HTMLButtonElement>("sleep-btn");
 const carryBtn = $<HTMLButtonElement>("carry-btn");
 const hugBtn = $<HTMLButtonElement>("hug-btn");
+const kissBtn = $<HTMLButtonElement>("kiss-btn");
 const fishGuideRoot = $<HTMLElement>("fish-guide");
 const farmPanelRoot = $<HTMLElement>("farm-panel");
 const gameWrap = $<HTMLElement>("game-wrap");
@@ -127,6 +129,7 @@ let tantrumButton: TantrumButton | undefined;
 let sleepButton: SleepButton | undefined;
 let carryButton: CarryButton | undefined;
 let hugButton: HugButton | undefined;
+let kissButton: KissButton | undefined;
 let fishGuide: FishGuide | undefined;
 let farmPanel: FarmPanel | undefined;
 let decorPanel: DecorPanel | undefined;
@@ -659,6 +662,8 @@ function startGame(room: Room<BobaShopState>) {
   carryButton = new CarryButton(carryBtn, room);
   // The "🤗 Ôm" button next to it: either of the pair hugs the other (moving lets go).
   hugButton = new HugButton(hugBtn, room);
+  // The "😘 Hôn" button after it: same rules as the hug (moving stops it; hug and kiss exclude each other).
+  kissButton = new KissButton(kissBtn, room);
   // The pond's fish & rod guide in the sidebar (replaces the orders list there).
   fishGuide = new FishGuide(fishGuideRoot, room);
   // The garden's own panel: plots, shop and warehouse (shown while in the garden).
@@ -809,6 +814,8 @@ function stopGame() {
   carryButton = undefined;
   hugButton?.destroy();
   hugButton = undefined;
+  kissButton?.destroy();
+  kissButton = undefined;
   fishGuide?.destroy();
   fishGuide = undefined;
   farmPanel?.destroy();
