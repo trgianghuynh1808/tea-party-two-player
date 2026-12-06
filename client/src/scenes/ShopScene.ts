@@ -55,6 +55,9 @@ import {
   sleepFrame,
   CARRY_SHEETS,
   carryFrame,
+  CRADLE_SHEET,
+  CRADLE_CARRIER_ID,
+  cradleFrame,
   HUG_SHEET,
   HUG_GAP,
   hugFrame,
@@ -95,7 +98,7 @@ import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
 import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
 import { BuildController } from "./BuildController";
-import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, carryKey, sitKey, sleepKey, tantrumKey, hugKey, kissKey } from "./characterArt";
+import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, carryKey, cradleKey, sitKey, sleepKey, tantrumKey, hugKey, kissKey } from "./characterArt";
 
 import type { BobaShopState, Player } from "@boba/shared/schema";
 
@@ -224,10 +227,14 @@ interface PlayerView {
   sleepClock: number;
   /** Player.carrying as last synced: sessionId of the player on this player's back ("" = none). */
   carrying: string;
+  /** Player.carryArms as last synced: this player holds the other one in the arms (cradle) instead of on the back. */
+  carryArms: boolean;
   /** Player.carriedBy as last synced: sessionId of the carrier ("" = walking). While set, this view is hidden and follows the carrier. */
   carriedBy: string;
   /** Whether the sprite currently shows the carry sheet (both people in one sprite). */
   carryActive: boolean;
+  /** Which sheet the active carry sprite uses: true = cradle (arms), false = piggyback. */
+  carryActiveArms: boolean;
   /** Seconds since the carry started (picks the intro frames). */
   carryClock: number;
   /** Seconds spent walking while carrying (picks the walk loop frame). */
@@ -454,6 +461,7 @@ export class ShopScene extends Phaser.Scene {
     for (const [id, s] of Object.entries(CARRY_SHEETS)) {
       this.load.spritesheet(carryKey(id), s.sheet, { frameWidth: s.frameWidth, frameHeight: s.frameHeight });
     }
+    this.load.spritesheet(cradleKey(), CRADLE_SHEET.sheet, { frameWidth: CRADLE_SHEET.frameWidth, frameHeight: CRADLE_SHEET.frameHeight });
     this.load.spritesheet(hugKey(), HUG_SHEET.sheet, { frameWidth: HUG_SHEET.frameWidth, frameHeight: HUG_SHEET.frameHeight });
     this.load.spritesheet(kissKey(), KISS_SHEET.sheet, { frameWidth: KISS_SHEET.frameWidth, frameHeight: KISS_SHEET.frameHeight });
     for (const [id, s] of Object.entries(SIT_SHEETS)) {
@@ -513,6 +521,7 @@ export class ShopScene extends Phaser.Scene {
     for (const id of Object.keys(CARRY_SHEETS)) {
       if (this.textures.exists(carryKey(id))) this.textures.get(carryKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
+    if (this.textures.exists(cradleKey())) this.textures.get(cradleKey()).setFilter(Phaser.Textures.FilterMode.NEAREST);
     if (this.textures.exists(hugKey())) this.textures.get(hugKey()).setFilter(Phaser.Textures.FilterMode.NEAREST);
     if (this.textures.exists(kissKey())) this.textures.get(kissKey()).setFilter(Phaser.Textures.FilterMode.NEAREST);
     for (const id of Object.keys(SIT_SHEETS)) {
@@ -1272,8 +1281,10 @@ export class ShopScene extends Phaser.Scene {
       sleepActive: false,
       sleepClock: 0,
       carrying: state.carrying,
+      carryArms: state.carryArms,
       carriedBy: state.carriedBy,
       carryActive: false,
+      carryActiveArms: false,
       carryClock: 0,
       carryWalk: 0,
       sessionId,
@@ -1492,6 +1503,7 @@ export class ShopScene extends Phaser.Scene {
     view.tantrum = player.tantrum;
     view.sleeping = player.sleeping;
     view.carrying = player.carrying;
+    view.carryArms = player.carryArms;
     view.carriedBy = player.carriedBy;
     view.hugWith = player.hugWith;
     view.kissWith = player.kissWith;
@@ -1754,18 +1766,19 @@ export class ShopScene extends Phaser.Scene {
    * Returns true when a carry frame was drawn (the walk pose is then skipped).
    */
   private syncCarry(view: PlayerView, dt: number, moving: boolean): boolean {
-    const carry = CARRY_SHEETS[view.character.id];
-    const want = !!carry && view.carrying !== "" && !view.bedId && !view.seatId;
-    if (!want) {
-      if (view.carryActive) this.stopCarry(view);
-      return false;
-    }
+    const arms = view.carryArms;
+    const carry = arms ? CRADLE_SHEET : CARRY_SHEETS[view.character.id];
+    const capable = arms ? view.character.id === CRADLE_CARRIER_ID : !!carry;
+    const want = capable && view.carrying !== "" && !view.bedId && !view.seatId;
+    if (view.carryActive && (!want || view.carryActiveArms !== arms)) this.stopCarry(view);
+    if (!want) return false;
     if (!view.carryActive) {
       view.carryActive = true;
+      view.carryActiveArms = arms;
       view.carryClock = 0;
       view.carryWalk = 0;
       view.sprite
-        .setTexture(carryKey(view.character.id), 0)
+        .setTexture(arms ? cradleKey() : carryKey(view.character.id), 0)
         .setOrigin(0.5, carry.feetRow / carry.frameHeight)
         .setScale(CHARACTER_BODY_PX / carry.bodyHeight);
       view.sprite.y = FEET_Y;
@@ -1775,12 +1788,13 @@ export class ShopScene extends Phaser.Scene {
     }
     if (moving) view.carryWalk += dt;
     view.sprite.setFlipX(view.direction === "right");
-    view.sprite.setFrame(carryFrame(view.carryClock, moving, view.carryWalk));
+    view.sprite.setFrame((arms ? cradleFrame : carryFrame)(view.carryClock, moving, view.carryWalk));
     return true;
   }
 
   private stopCarry(view: PlayerView) {
     view.carryActive = false;
+    view.carryActiveArms = false;
     view.carryClock = 0;
     view.carryWalk = 0;
     view.sprite.setFlipX(false);

@@ -1,9 +1,15 @@
 import type { Room } from "@colyseus/sdk";
 import { Messages, areaOf, canCarry } from "@boba/shared";
-import type { BobaShopState } from "@boba/shared/schema";
+import type { BobaShopState, Player } from "@boba/shared/schema";
 
 /** How often the button re-reads the local player (label, visibility). */
 const UPDATE_MS = 100;
+
+/** Whether the local player is in a cradle (holds the other player in the arms, or is held), not a piggyback carry. */
+export function cradling(players: BobaShopState["players"], me: Player): boolean {
+  if (me.carrying) return me.carryArms;
+  return !!me.carriedBy && !!players.get(me.carriedBy)?.carryArms;
+}
 
 /**
  * "🫂 Cõng" button in the action bar (#carry-btn), only for characters with a carry sheet (canCarry). Whoever
@@ -31,6 +37,7 @@ export class CarryButton {
       canCarry(me.character) &&
       !me.bedId &&
       !me.seatId &&
+      !cradling(this.room.state.players, me) &&
       !(this.room.state.fishPhase === "fishing" && areaOf(me) === "pond");
     this.button.hidden = !visible;
     if (!me) return;

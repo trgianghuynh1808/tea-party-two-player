@@ -7,6 +7,8 @@ import {
   canTantrum,
   canSleep,
   canCarryPair,
+  canCradlePair,
+  CRADLE_CARRIER_ID,
   CARRY_REACH,
   canHugPair,
   canKissPair,
@@ -367,6 +369,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     },
     carry: (client: Client) => {
       this.handleCarry(client);
+    },
+    cradle: (client: Client) => {
+      this.handleCradle(client);
     },
     hug: (client: Client) => {
       this.handleHug(client);
@@ -2116,6 +2121,52 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.syncCarried(player, true);
   }
 
+  /**
+   * Toggle holding in the arms (T138). Only potion_boy with bat_girl: either of the two may press it, potion_boy is
+   * always the one who holds. A press while carrying or carried (any kind) puts the other player down.
+   */
+  private handleCradle(client: Client) {
+    const player = this.state.players.get(client.sessionId);
+    if (!player) return;
+    if (player.carrying || player.carriedBy) return this.releaseCarry(client.sessionId);
+    const fail = (reason: string) => client.send(ServerEvents.InteractFailed, { reason });
+    if (player.hugWith) return fail("Đang ôm nhau, hãy buông ra trước");
+    if (player.kissWith) return fail("Đang hôn nhau, hãy dừng trước");
+    if (player.bedId || player.seatId || player.hookState) return fail("Không bế được lúc này");
+    if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return fail("Không bế được lúc này");
+    let target: { id: string; other: Player } | undefined;
+    let wrongPair = false;
+    for (const [id, other] of this.state.players) {
+      if (id === client.sessionId) continue;
+      if (!canCradlePair(player.character, other.character)) {
+        wrongPair = true;
+        continue;
+      }
+      target = { id, other };
+    }
+    if (!target) return fail(wrongPair ? "Chỉ bế được cặp Cậu bé pha thuốc và Cô bé dơi" : "Không có ai để bế");
+    const other = target.other;
+    if (!other.online) return fail("Người kia đang offline");
+    if (areaOf(other) !== areaOf(player) || Math.hypot(other.x - player.x, other.y - player.y) > CARRY_REACH) {
+      return fail("Người kia ở xa quá, lại gần rồi bế nhé");
+    }
+    if (other.bedId || other.seatId || other.hookState || other.carrying || other.carriedBy || other.hugWith || other.kissWith) {
+      return fail("Người kia đang bận");
+    }
+    if (this.state.fishPhase === "fishing" && areaOf(other) === "pond") return fail("Người kia đang bận");
+    const carrierIsSender = player.character === CRADLE_CARRIER_ID;
+    const carrierId = carrierIsSender ? client.sessionId : target.id;
+    const riderId = carrierIsSender ? target.id : client.sessionId;
+    const carrier = carrierIsSender ? player : other;
+    const rider = carrierIsSender ? other : player;
+    this.stopEmotes(carrier);
+    this.stopEmotes(rider);
+    carrier.carrying = riderId;
+    rider.carriedBy = carrierId;
+    carrier.carryArms = true;
+    this.syncCarried(carrier, true);
+  }
+
   /** Put the carried player down next to their carrier. `sessionId` is either of the two (or a stray link: cleared). */
   private releaseCarry(sessionId: string) {
     const player = this.state.players.get(sessionId);
@@ -2128,6 +2179,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (rider) rider.carriedBy = "";
     player.carrying = "";
     player.carriedBy = "";
+    player.carryArms = false;
+    if (carrier) carrier.carryArms = false;
     if (!carrier || !rider) return;
     let at = resolveCollisions({ x: carrier.x + 28, y: carrier.y }, this.state.tiles);
     if (areaOf(at) !== areaOf(carrier)) at = { x: carrier.x, y: carrier.y };
@@ -2144,6 +2197,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const rider = this.state.players.get(carrier.carrying);
     if (!rider) {
       carrier.carrying = "";
+      carrier.carryArms = false;
       return;
     }
     rider.x = carrier.x;

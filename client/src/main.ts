@@ -54,6 +54,7 @@ import { DanceButton } from "./ui/DanceButton";
 import { TantrumButton } from "./ui/TantrumButton";
 import { SleepButton } from "./ui/SleepButton";
 import { CarryButton } from "./ui/CarryButton";
+import { CradleButton } from "./ui/CradleButton";
 import { HugButton } from "./ui/HugButton";
 import { KissButton } from "./ui/KissButton";
 import { FishGuide } from "./ui/FishGuide";
@@ -100,6 +101,7 @@ const danceBtn = $<HTMLButtonElement>("dance-btn");
 const tantrumBtn = $<HTMLButtonElement>("tantrum-btn");
 const sleepBtn = $<HTMLButtonElement>("sleep-btn");
 const carryBtn = $<HTMLButtonElement>("carry-btn");
+const cradleBtn = $<HTMLButtonElement>("cradle-btn");
 const hugBtn = $<HTMLButtonElement>("hug-btn");
 const kissBtn = $<HTMLButtonElement>("kiss-btn");
 const fishGuideRoot = $<HTMLElement>("fish-guide");
@@ -128,6 +130,7 @@ let danceButton: DanceButton | undefined;
 let tantrumButton: TantrumButton | undefined;
 let sleepButton: SleepButton | undefined;
 let carryButton: CarryButton | undefined;
+let cradleButton: CradleButton | undefined;
 let hugButton: HugButton | undefined;
 let kissButton: KissButton | undefined;
 let fishGuide: FishGuide | undefined;
@@ -660,6 +663,8 @@ function startGame(room: Room<BobaShopState>) {
   sleepButton = new SleepButton(sleepBtn, room);
   // The "🫂 Cõng" button for potion_boy and bat_girl (they carry each other).
   carryButton = new CarryButton(carryBtn, room);
+  // The "🤲 Bế" button next to it: potion_boy holds bat_girl in his arms (either of the pair may press it).
+  cradleButton = new CradleButton(cradleBtn, room);
   // The "🤗 Ôm" button next to it: either of the pair hugs the other (moving lets go).
   hugButton = new HugButton(hugBtn, room);
   // The "😘 Hôn" button after it: same rules as the hug (moving stops it; hug and kiss exclude each other).
@@ -812,6 +817,8 @@ function stopGame() {
   sleepButton = undefined;
   carryButton?.destroy();
   carryButton = undefined;
+  cradleButton?.destroy();
+  cradleButton = undefined;
   hugButton?.destroy();
   hugButton = undefined;
   kissButton?.destroy();

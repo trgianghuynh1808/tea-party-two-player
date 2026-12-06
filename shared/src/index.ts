@@ -32,6 +32,8 @@ export * from "./tantrum";
 export * from "./sleep";
 /** Piggyback sheets of the characters that can carry each other (T135). */
 export * from "./carry";
+/** Cradle sheet: potion_boy holds bat_girl in his arms (T138). */
+export * from "./cradle";
 /** Hug sheet of potion_boy and bat_girl hugging in one sprite (T136). */
 export * from "./hug";
 /** Kiss sheet of potion_boy and bat_girl kissing in one sprite (T137). */
@@ -97,6 +99,8 @@ export const Messages = {
   Sleep: "sleep",
   /** Toggle the sender carrying the other player on the back, or put them down (only potion_boy with bat_girl; T135). */
   Carry: "carry",
+  /** Toggle the sender holding the other player in the arms (potion_boy always holds bat_girl), or put them down (T138). */
+  Cradle: "cradle",
   /** Toggle hugging the other player, or let go (only potion_boy with bat_girl; any move of either lets go; T136). */
   Hug: "hug",
   /** Toggle kissing the other player, or stop (only potion_boy with bat_girl; any move of either stops it; T137). */

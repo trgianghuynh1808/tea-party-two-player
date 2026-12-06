@@ -74,6 +74,11 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   carried). Both players see the same sprite; the carried player cannot walk, dance, cry, sleep or interact, and follows the
   carrier through doors. The carrier presses **⬇ Thả xuống** to put them down, or the carried player presses **⬇ Xuống** to get
   down. Other pairs (two of the same look, or any other look) are refused.
+- **Bế** (same pair): the **🤲 Bế** button, in the same bottom-left bar, makes Cậu bé pha thuốc hold Cô bé dơi in his arms. Either
+  player may press it, but Cậu bé pha thuốc is always the one holding. The same closeness and busy rules as Cõng apply, and Cõng
+  and Bế exclude each other. Both players see the same sprite; the held player follows and cannot walk, dance, cry, sleep or
+  interact. The holder presses **⬇ Thả xuống** to put her down, or the held player presses **⬇ Xuống** to get down. Other pairs
+  are refused.
 - **Ôm** (only the pair **Cô bé dơi** and **Cậu bé pha thuốc**): the **🤗 Ôm** button, in the same bottom-left bar, makes the
   two players hug. Either player may press it; the other player must be close (within about 110 px, same area) and not busy
   (not in bed, on a seat, fishing, carrying, carried, or already hugging). The other player is pulled next to the one who
@@ -442,6 +447,7 @@ pieces and can delete them, unless a shop still owns one.
 - Tantrum: the **😭 Ăn vạ** button, placed next to **💃 Múa** in the same bottom-left bar, toggles the tantrum for the same two characters, with the same hiding rules.
 - Sleep: the **😴 Ngủ** button, in the same bottom-left bar, toggles sleeping for the same two characters (label **⏹ Thức dậy** while asleep); hidden for other characters, while lying or sitting, and while fishing at the pond.
 - Carry: the **🫂 Cõng** button, in the same bottom-left bar, starts or ends carrying the other player (label **⬇ Thả xuống** for the carrier, **⬇ Xuống** for the carried player); hidden for other characters, while lying or sitting, and while fishing at the pond. Only Cô bé dơi and Cậu bé pha thuốc can pair up.
+- Bế: the **🤲 Bế** button, in the same bottom-left bar, starts or ends holding the other player in your arms (label **⬇ Thả xuống** for the holder, **⬇ Xuống** for the held player); the same two characters and the same rules as Cõng. While one of them is running, the other button is hidden.
 - Hug: the **🤗 Ôm** button, in the same bottom-left bar, starts or ends a hug with the other player (label **✋ Buông ra** while hugging); the same two characters and the same hiding rules as Carry, and either player may press it.
 - Kiss: the **😘 Hôn** button, in the same bottom-left bar, starts or ends a kiss with the other player (label **✋ Dừng hôn** while kissing); the same two characters and the same rules as Hug, and it cannot be used while hugging (and the other way round).
 - Touch devices: touch anywhere on the left half for a floating joystick (8 directions); the round button on the right is the action button and shows what it will do. Add `?touch=1` to the URL to force touch controls on desktop.

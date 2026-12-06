@@ -32,6 +32,8 @@ export class Player extends Schema {
   @type("boolean") sleeping: boolean = false;
   /** sessionId of the player this player carries on the back; "" = carrying nobody (see canCarryPair). */
   @type("string") carrying: string = "";
+  /** True on the carrier while they hold the other player in the arms (cradle, T138) instead of on the back. */
+  @type("boolean") carryArms: boolean = false;
   /** sessionId of the player who carries this player (they follow it and cannot walk); "" = walking by themselves. */
   @type("string") carriedBy: string = "";
   /** sessionId of the player this player hugs (set on BOTH, symmetric); "" = not hugging (see canHugPair). */

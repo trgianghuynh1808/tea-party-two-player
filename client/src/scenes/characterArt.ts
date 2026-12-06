@@ -20,6 +20,8 @@ export const tantrumKey = (id: string) => `char-tantrum-${id}`;
 export const sleepKey = (id: string) => `char-sleep-${id}`;
 /** Texture key of a character's carry sheet (only characters in CARRY_SHEETS have one; the sheet draws carrier and rider). */
 export const carryKey = (id: string) => `char-carry-${id}`;
+/** Texture key of the cradle sheet (potion_boy holds bat_girl; one sprite for both). */
+export const cradleKey = () => "char-cradle";
 /** Texture key of the one hug sheet (both people in one sprite, drawn on the hug anchor's view). */
 export const hugKey = () => "char-hug";
 /** Texture key of the one kiss sheet (both people in one sprite, drawn on the kiss anchor's view). */
