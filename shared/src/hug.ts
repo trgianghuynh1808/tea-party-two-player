@@ -31,7 +31,7 @@ export const HUG_GAP = 28;
 
 /** potion_boy on the left, bat_girl on the right (when not flipped). */
 export const HUG_SHEET: HugSheet = {
-  sheet: "/assets/characters/hug.png",
+  sheet: "assets/characters/hug.png",
   frameWidth: HUG_FRAME_W,
   frameHeight: HUG_FRAME_H,
   frames: HUG_INTRO_FRAMES + HUG_LOOP_FRAMES,

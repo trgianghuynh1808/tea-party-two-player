@@ -33,7 +33,7 @@ export const CARRY_REACH = 110;
 /** Key = CharacterDef.id of the carrier. */
 export const CARRY_SHEETS: Record<string, CarrySheet> = {
   potion_boy: {
-    sheet: "/assets/characters/potion_boy_carry.png",
+    sheet: "assets/characters/potion_boy_carry.png",
     frameWidth: CARRY_FRAME_W,
     frameHeight: CARRY_FRAME_H,
     frames: CARRY_INTRO_FRAMES + 1 + CARRY_WALK_FRAMES,
@@ -42,7 +42,7 @@ export const CARRY_SHEETS: Record<string, CarrySheet> = {
     riderId: "bat_girl",
   },
   bat_girl: {
-    sheet: "/assets/characters/bat_girl_carry.png",
+    sheet: "assets/characters/bat_girl_carry.png",
     frameWidth: CARRY_FRAME_W,
     frameHeight: CARRY_FRAME_H,
     frames: CARRY_INTRO_FRAMES + 1 + CARRY_WALK_FRAMES,

@@ -20,7 +20,7 @@ export const TANTRUM_FRAME_H = 64;
 
 export const TANTRUM_SHEETS: Record<string, TantrumSheet> = {
   bat_girl: {
-    sheet: "/assets/characters/bat_girl_tantrum.png",
+    sheet: "assets/characters/bat_girl_tantrum.png",
     frameWidth: TANTRUM_FRAME_W,
     frameHeight: TANTRUM_FRAME_H,
     frames: 4,
@@ -28,7 +28,7 @@ export const TANTRUM_SHEETS: Record<string, TantrumSheet> = {
     bodyHeight: 60,
   },
   potion_boy: {
-    sheet: "/assets/characters/potion_boy_tantrum.png",
+    sheet: "assets/characters/potion_boy_tantrum.png",
     frameWidth: TANTRUM_FRAME_W,
     frameHeight: TANTRUM_FRAME_H,
     frames: 4,

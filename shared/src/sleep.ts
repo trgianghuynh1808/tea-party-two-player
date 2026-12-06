@@ -26,7 +26,7 @@ export const SLEEP_LOOP_FPS = 3;
 
 export const SLEEP_SHEETS: Record<string, SleepSheet> = {
   bat_girl: {
-    sheet: "/assets/characters/bat_girl_sleep.png",
+    sheet: "assets/characters/bat_girl_sleep.png",
     frameWidth: SLEEP_FRAME_W,
     frameHeight: SLEEP_FRAME_H,
     frames: SLEEP_INTRO_FRAMES + SLEEP_LOOP_FRAMES,
@@ -34,7 +34,7 @@ export const SLEEP_SHEETS: Record<string, SleepSheet> = {
     bodyHeight: 60,
   },
   potion_boy: {
-    sheet: "/assets/characters/potion_boy_sleep.png",
+    sheet: "assets/characters/potion_boy_sleep.png",
     frameWidth: SLEEP_FRAME_W,
     frameHeight: SLEEP_FRAME_H,
     frames: SLEEP_INTRO_FRAMES + SLEEP_LOOP_FRAMES,
