@@ -1,8 +1,9 @@
-"""Build the sitting sprite sheet of potion_boy from sit-original.jpg (4 rows x 3 columns, white background,
-pixel art) into a transparent 3 x 4 sheet.
+"""Build the sitting sprite sheet of a character (potion_boy or bat_girl) from its source jpg (4 rows x 3
+columns, white background, pixel art) into a transparent 3 x 4 sheet.
 
-    cd client/assets-src/characters && python3 build_sit_sheet.py   # needs Pillow, NumPy, SciPy
-    # reads sit-original.jpg, writes ../../public/assets/characters/potion_boy_sit.png
+    cd client/assets-src/characters && python3 build_sit_sheet.py [potion_boy|bat_girl]   # needs Pillow, NumPy, SciPy
+    # potion_boy (default): reads sit-original.jpg, writes ../../public/assets/characters/potion_boy_sit.png
+    # bat_girl: reads sit-bat_girl-original.jpg, writes ../../public/assets/characters/bat_girl_sit.png
 
 Source: 4 rows of facings in the order of DIRECTION_ROW (front/down, left, right, back/up), each with 3 columns:
 0 eyes open, 1 eyes closed (blink), 2 eyes open with the hands slightly different. The rows are cut at the 3 widest
@@ -13,6 +14,7 @@ factor for the whole sheet makes the front view, column 0 (row 0) SIT_H px tall 
 every frame is centred horizontally on its own bounding box and the lowest pixel of each ROW sits on FEET_ROW.
 """
 import os
+import sys
 
 import numpy as np
 from PIL import Image
@@ -24,10 +26,19 @@ COLS, ROWS = 3, 4
 FRAME_W, FRAME_H = 52, 52
 FEET_ROW = 50  # row of the lowest pixel of each sheet row
 SIT_H = 46  # height of the front view (row 0, column 0) after scaling
-MIN_BLOB = 30  # drop stray specks smaller than this
+# Per character: source image, output sheet and MIN_BLOB (drop stray specks / faint grey smears smaller than this;
+# the bat_girl source has grey smears of up to ~7500 px at its bottom and right edges, her figures are 21800+ px).
+CHARACTERS = {
+    "potion_boy": {"source": "sit-original.jpg", "out": "potion_boy_sit.png", "min_blob": 30},
+    "bat_girl": {"source": "sit-bat_girl-original.jpg", "out": "bat_girl_sit.png", "min_blob": 15000},
+}
+name = sys.argv[1] if len(sys.argv) > 1 else "potion_boy"
+assert name in CHARACTERS, f"unknown character {name!r}, use one of {sorted(CHARACTERS)}"
+CFG = CHARACTERS[name]
+MIN_BLOB = CFG["min_blob"]
 OUT_DIR = os.path.join(HERE, "../../public/assets/characters")
 
-src = np.asarray(Image.open(os.path.join(HERE, "sit-original.jpg")).convert("RGBA")).copy()
+src = np.asarray(Image.open(os.path.join(HERE, CFG["source"])).convert("RGBA")).copy()
 light = src[..., :3].min(axis=-1) >= WHITE_MIN
 lab, _ = ndi.label(light)
 border = set(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))) - {0}
@@ -102,6 +113,6 @@ for r, cells in enumerate(grid):
         region = out[oy + top:oy + bottom, ox:ox + fw]
         np.copyto(region, fig, where=fig[..., 3:4] > 0)
         print(f"row {r} col {c}: {fw}x{fh}, top {top}, bottom {bottom}")
-path = os.path.join(OUT_DIR, "potion_boy_sit.png")
+path = os.path.join(OUT_DIR, CFG["out"])
 Image.fromarray(out).save(path)
 print(f"saved {path} ({out.shape[1]}x{out.shape[0]}, scale {scale:.3f})")

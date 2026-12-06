@@ -34,6 +34,15 @@ export const SIT_SHEETS: Record<string, SitSheet> = {
     feetRow: 50,
     bodyHeight: 46,
   },
+  bat_girl: {
+    sheet: "/assets/characters/bat_girl_sit.png",
+    frameWidth: SIT_FRAME_W,
+    frameHeight: SIT_FRAME_H,
+    columns: SIT_COLUMNS,
+    rows: SIT_ROWS,
+    feetRow: 50,
+    bodyHeight: 46,
+  },
 };
 
 /** Whether the character (CharacterDef.id) has a sit sheet. */

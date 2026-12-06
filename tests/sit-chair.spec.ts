@@ -576,6 +576,79 @@ test("T133 T2: a character without a sit sheet keeps the walking sprite while se
   }
 });
 
+test("T134 T1: bat_girl sits with the sit sheet, the other player sees it, and standing up restores the walk sprite", async ({
+  browser,
+  request,
+}) => {
+  const hostName = uniqueUser();
+  const guestName = uniqueUser();
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    // Host: bat_girl (Cô bé dơi, female tab), creates the room.
+    await host.goto("/?test=1");
+    await host.locator("#username-input").fill(hostName);
+    await host.locator("#name-form button[type=submit]").click();
+    await selectAndConfirm(host, "female", "Cô bé dơi");
+    await host.locator("#lobby-main").waitFor();
+    await host.locator("#create-btn").click();
+    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    const roomId = await host.evaluate(() => (window as { __GAME__?: GameHook }).__GAME__!.room.roomId);
+    const hostId = await sessionIdOf(host);
+    expect(roomId).toBeTruthy();
+
+    await setMoney(request, hostName, 5000);
+    await send(host, "debug_warp", SHOP_ENTRY_SPAWN);
+    const chair = await placeChair(host);
+
+    // Guest: default character, joins the same room.
+    await joinAsGuest(guest, roomId, guestName);
+    await expect.poll(() => playersSize(guest)).toBe(2);
+
+    // 1. Standing, bat_girl draws the walking sheet.
+    await warpNextToSeat(host, chair);
+    await expect.poll(() => textureOf(host, hostId)).toBe("char-bat_girl");
+
+    // 2. Sit on the chair.
+    await send(host, "interact");
+    await expect.poll(async () => (await me(host))?.seatId).toBe(chair.id);
+
+    // 3. Both pages draw the sit sheet.
+    await expect.poll(() => textureOf(host, hostId)).toBe("char-sit-bat_girl");
+    await expect.poll(() => textureOf(guest, hostId)).toBe("char-sit-bat_girl");
+
+    // 4. The guest samples the frame while the host sits: the sit sheet has rows 0-3 and the first row is "down".
+    const seen = new Set<number>();
+    for (let i = 0; i < 16; i++) {
+      const frame = await frameOf(guest, hostId);
+      if (frame !== null) seen.add(frame);
+      await guest.waitForTimeout(250);
+    }
+    expect(seen.size).toBeGreaterThanOrEqual(2);
+    for (const f of seen) {
+      expect(f).toBeGreaterThanOrEqual(0);
+      expect(f).toBeLessThanOrEqual(2);
+    }
+
+    // 5. Standing up clears the seat.
+    await send(host, "leave_seat");
+    await expect.poll(async () => (await me(host))?.seatId).toBe("");
+
+    // 6. Both pages go back to the walking sprite.
+    await expect.poll(() => textureOf(host, hostId)).toBe("char-bat_girl");
+    await expect.poll(() => textureOf(guest, hostId)).toBe("char-bat_girl");
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+    await rm(shopFile(hostName), { force: true });
+    await rm(userFile(hostName), { force: true });
+    await rm(shopFile(guestName), { force: true });
+    await rm(userFile(guestName), { force: true });
+  }
+});
+
 test("T126 T2: a bath tub has two slots, a chair has one, and a full tub is refused", () => {
   const tub = seatSpots([{ id: "tub1", kind: "bath_tub_water", x: 300, y: 300, rotation: 0 }])[0]!;
   const chair = seatSpots([{ id: "c1", kind: "chair_pink", x: 100, y: 300, rotation: 0 }])[0]!;
