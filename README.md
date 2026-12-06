@@ -121,7 +121,8 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   up / moves them with it (`BedSpot`, `bedSpots`, `findBedSpot` in `shared/src/index.ts`).
 - Seats (furniture with `role: "seat"` in `shared/src/decor.ts`): stand next to a chair with empty hands and press
   Space to sit down (the character is drawn on the seat; Cậu bé pha thuốc and Cô bé dơi have their own cross-legged
-  sitting animation that blinks, other characters keep their walking sprite cut off at the seat). Works for chairs in the tea shop and the restaurant, and for
+  sitting animation that blinks and is lifted onto the seat top (`seatSitLift` in `shared/src/decor.ts`), other
+  characters keep their walking sprite cut off at the seat). Works for chairs in the tea shop and the restaurant, and for
   chairs built in the yard. Space or walking gets you up in front of it. One player per seat; NPC customers never pick
   a seat a player is using; starting a shift, selling / erasing or moving the seat gets the sitter up / moves them with
   it. While a shift is running the indoor chairs (tea shop and restaurant, whichever venue the shift plays at) are
@@ -130,7 +131,8 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   `isPlayerSeatEnabled` in `shared/src/index.ts`).
 - Bath tubs (`bath_tub_empty`, `bath_tub_water`) are seats only players use: press Space next to one to soak ("Ngâm bồn"),
   Space or walking gets you out. A tub holds **2 people**, each in their own place (`seatSlots` in `shared/src/decor.ts`,
-  `Player.seatSlot`); only head and shoulders show above the water. A third player is refused ("Bồn tắm đủ người rồi").
+  `Player.seatSlot`). The soaker is lifted 14 px onto the tub edge (`sitLift`) and most of the upper body shows
+  (`sitVisibleShare` 0.75); the water line stays where it was. A third player is refused ("Bồn tắm đủ người rồi").
   Same shift lock and yard rules as chairs.
 
 Add or change drinks, ingredients and machines in `shared/src/menu.ts`; shift length, pace and star thresholds per venue in `shared/src/venues.ts`.

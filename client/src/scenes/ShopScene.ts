@@ -42,6 +42,7 @@ import {
   findSeatSpot,
   isPlayerSeatEnabled,
   getDecorationDef,
+  seatSitLift,
   GET_UP_LABEL,
   STAND_UP_LABEL,
   tablesWaiting,
@@ -1475,7 +1476,7 @@ export class ShopScene extends Phaser.Scene {
     view.sitShare = share;
   }
 
-  /** Draw a sitter on their seat's place, just above the seat. false = the seat isn't there (draw normally). */
+  /** Draw a sitter on their seat's place, on the seat surface (lifted by seatSitLift when a sit sheet is drawn). false = the seat isn't there (draw normally). */
   private placeSitter(view: PlayerView, dt: number): boolean {
     const decorations = this.room?.state.decorations;
     const seat = decorations && findSeatSpot(view.seatId, decorations, this.tiles, this.tileRotations);
@@ -1487,8 +1488,10 @@ export class ShopScene extends Phaser.Scene {
     const share = getDecorationDef(seat.kind)?.sitVisibleShare ?? SITTER_VISIBLE_SHARE;
     if (share !== view.sitShare) this.cropSitter(view, share);
     const at = seat.slots[view.seatSlot] ?? seat.sit;
-    view.container.setPosition(at.x, at.y).setDepth(seat.depth + 1);
     this.syncSit(view, dt);
+    // A sitter drawn with the sit sheet is lifted onto the seat surface; the server position is unchanged.
+    const lift = view.sitActive ? seatSitLift(seat.kind) : 0;
+    view.container.setPosition(at.x, at.y - lift).setDepth(seat.depth + 1);
     return true;
   }
 
