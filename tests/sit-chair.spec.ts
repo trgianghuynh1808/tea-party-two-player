@@ -38,8 +38,9 @@ import { TEST_SERVER_URL } from "./ports";
  * - T133 T1: potion_boy sits on a chair with the sit sheet, the other player sees it, standing up restores the walk sprite.
  * - T133 T2: a character without a sit sheet keeps the walking sprite while seated.
  * - T141 T1: on an ordinary chair the sit sheet is drawn uncropped (cropHeight null).
- * - T143 T1: the sitter is lifted onto the seat top by seatSitLift while seated and returns to the floor on standing up.
- */
+  * - T143 T1: the sitter is lifted onto the seat top by seatSitLift while seated and returns to the floor on standing up.
+  * - T144 T1: a bath tub sitter is lifted 14 px and shows more of the body (sitVisibleShare 0.75, cut line unchanged).
+  */
 
 type Venue = "shop" | "restaurant";
 
@@ -662,6 +663,55 @@ test("T143 T1: the sitter is lifted onto the seat top while seated and drops bac
     await expect.poll(async () => (await me(page))?.seatId).toBe("");
     await expect.poll(async () => (await yOf(hostId))?.textureKey).toBe("char-potion_boy");
     expect((await yOf(hostId))!.y).toBeGreaterThan(seatedY);
+  } finally {
+    await rm(shopFile(name), { force: true });
+    await rm(userFile(name), { force: true });
+  }
+});
+
+test("T144 T1: a bath tub sitter is lifted 14 px and shows more of the body, the cut line stays put", async ({
+  page,
+  request,
+}) => {
+  const name = uniqueUser();
+  try {
+    // Host: potion_boy (Cậu bé pha thuốc), creates the room.
+    await page.goto("/?test=1");
+    await page.locator("#username-input").fill(name);
+    await page.locator("#name-form button[type=submit]").click();
+    await selectAndConfirm(page, "male", "Cậu bé pha thuốc");
+    await page.locator("#lobby-main").waitFor();
+    await page.locator("#create-btn").click();
+    await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    const hostId = await sessionIdOf(page);
+
+    await setMoney(request, name, 5000);
+    await send(page, "debug_warp", SHOP_ENTRY_SPAWN);
+    const tub = await placeChair(page, "shop", "bath_tub_water");
+    const seat = seatSpots([tub])[0]!;
+    const lift = seatSitLift("bath_tub_water");
+    expect(lift).toBe(14);
+    expect(getDecorationDef("bath_tub_water")!.sitVisibleShare).toBe(0.75);
+
+    await warpNextToSeat(page, tub);
+    await send(page, "interact");
+    await expect.poll(async () => (await me(page))?.seatId).toBe(tub.id);
+
+    // Seated: the sit sheet is drawn `lift` px above the first slot, cropped to 39.5 px (51 - (1 - 0.75) * 46).
+    const renderOf = (sessionId: string) =>
+      page.evaluate(
+        (id) =>
+          (window as { __GAME__?: { playerRender(s: string): { y: number; textureKey: string; cropHeight: number | null } | null } })
+            .__GAME__?.playerRender(id) ?? null,
+        sessionId,
+      );
+    await expect.poll(async () => (await renderOf(hostId))?.textureKey).toBe("char-sit-potion_boy");
+    const render = (await renderOf(hostId))!;
+    expect(render.y).toBe(seat.slots[0]!.y - lift);
+    expect(render.cropHeight).not.toBeNull();
+    expect(Math.abs(render.cropHeight! - 39.5)).toBeLessThanOrEqual(0.01);
+    // The old crop (0.45 share, no lift) showed 51 - 0.55 * 46 = 25.7 px of the sheet; now more is visible.
+    expect(render.cropHeight!).toBeGreaterThan(51 - 0.55 * 46);
   } finally {
     await rm(shopFile(name), { force: true });
     await rm(userFile(name), { force: true });

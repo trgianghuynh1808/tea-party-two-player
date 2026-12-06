@@ -131,7 +131,8 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   `isPlayerSeatEnabled` in `shared/src/index.ts`).
 - Bath tubs (`bath_tub_empty`, `bath_tub_water`) are seats only players use: press Space next to one to soak ("Ngâm bồn"),
   Space or walking gets you out. A tub holds **2 people**, each in their own place (`seatSlots` in `shared/src/decor.ts`,
-  `Player.seatSlot`); only head and shoulders show above the water. A third player is refused ("Bồn tắm đủ người rồi").
+  `Player.seatSlot`). The soaker is lifted 14 px onto the tub edge (`sitLift`) and most of the upper body shows
+  (`sitVisibleShare` 0.75); the water line stays where it was. A third player is refused ("Bồn tắm đủ người rồi").
   Same shift lock and yard rules as chairs.
 
 Add or change drinks, ingredients and machines in `shared/src/menu.ts`; shift length, pace and star thresholds per venue in `shared/src/venues.ts`.
