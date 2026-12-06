@@ -25,6 +25,7 @@ import {
   cellRect,
   connectMask,
   floorAt,
+  getBuildTile,
   getDecorationDef,
   normalizeTileRotation,
   parseTileKey,
@@ -136,7 +137,7 @@ export class YardView {
 
   constructor(
     private readonly scene: Phaser.Scene,
-    room: Room<BobaShopState>,
+    private readonly room: Room<BobaShopState>,
   ) {
     this.tiles = { get: (key: string) => room.state.tiles?.get(key) };
     this.rotations = { get: (key: string) => room.state.tileRotations?.get(key) };
@@ -173,6 +174,15 @@ export class YardView {
       $.onChange("tileRotations", (key) => refreshRotation(key)),
       $.onRemove("tileRotations", (_rot, key) => refreshRotation(key)),
     );
+  }
+
+  /** Redraw the props made from decorate-catalog furniture (their artwork may have loaded after they were first drawn, T146). */
+  refreshProps() {
+    this.room.state.tiles?.forEach((kind, key) => {
+      const def = getBuildTile(kind);
+      const cell = parseTileKey(key);
+      if (def?.shape === "prop" && def.decor && cell) this.redrawCell(cell.cx, cell.cy);
+    });
   }
 
   destroy() {

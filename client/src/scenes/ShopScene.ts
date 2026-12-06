@@ -41,6 +41,7 @@ import {
   seatSpots,
   findSeatSpot,
   isPlayerSeatEnabled,
+  getBuildTile,
   getDecorationDef,
   seatSitLift,
   GET_UP_LABEL,
@@ -86,7 +87,15 @@ import { SCREEN_UI, TouchControls, isTouchDevice } from "../input/TouchControls"
 import { DECOR_ROTATE, PALETTE_DRAG_START, type PaletteDragStart } from "../ui/DecorPanel";
 import { BUILD_ROTATE } from "../ui/BuildPanel";
 import { CupView, foodTextureKey, preloadCupTextures } from "./CupView";
-import { DecorController, bedPillowPoint, preloadDecorTextures } from "./DecorController";
+import {
+  DecorController,
+  allDecorTextureKeys,
+  bedPillowPoint,
+  ensureDecorTextures,
+  loadRemainingDecorTextures,
+  preloadDecorTextures,
+  usedDecorKinds,
+} from "./DecorController";
 import { CustomerController } from "./CustomerController";
 import { YardView, preloadBuildTextures } from "./YardView";
 import { PondView, preloadPondTextures } from "./PondView";
@@ -136,6 +145,10 @@ export const BUILD_MODE_EVENT = "build-mode";
 export const BUILD_TOOL_EVENT = "build-tool";
 /** game.events event from the scene: payload = Area the local player is in ("shop" | "restaurant" | "yard"). */
 export const AREA_EVENT = "area-changed";
+/** game.events event from the scene's loader: payload = progress 0..1 (T146 loading overlay). */
+export const LOAD_PROGRESS_EVENT = "load-progress";
+/** game.events event from the scene: `create()` finished, the first frame is built (T146 hides the loading overlay). */
+export const SCENE_READY_EVENT = "scene-ready";
 /** game.events event from the scene: the local player clicked another player's character; payload = that player's sessionId. */
 export const PLAYER_PROFILE_EVENT = "player-profile";
 /** Clickable box around another player's body (T129): width and extra margin above the head / below the feet. */
@@ -409,6 +422,8 @@ export class ShopScene extends Phaser.Scene {
   private decor?: DecorController;
   private customers?: CustomerController;
   private yard?: YardView;
+  /** True from create() until the background load of the rest of the decor catalog has finished (T146). */
+  private decorLoadPending = false;
   private pond?: PondView;
   private farmView?: FarmView;
   private staffView?: StaffView;
@@ -456,6 +471,7 @@ export class ShopScene extends Phaser.Scene {
   }
 
   preload() {
+    this.load.on(Phaser.Loader.Events.PROGRESS, (p: number) => this.game.events.emit(LOAD_PROGRESS_EVENT, p));
     // Custom furniture art is served by the game server, possibly another origin in dev: allow CORS loads.
     if (DECORATION_CATALOG.some((d) => d.image && new URL(d.image, location.href).origin !== location.origin)) {
       this.load.crossOrigin = "anonymous";
@@ -503,7 +519,8 @@ export class ShopScene extends Phaser.Scene {
     }
     this.load.image(FLOOR_TEXTURE, "assets/floor/wood.jpg");
     preloadCupTextures(this);
-    preloadDecorTextures(this);
+    // Only the furniture the room shows now; the rest of the catalog loads in the background after create() (T146).
+    preloadDecorTextures(this, usedDecorKinds(this.room!.state));
     preloadBuildTextures(this);
     preloadPondTextures(this);
     preloadFarmTextures(this);
@@ -581,6 +598,9 @@ export class ShopScene extends Phaser.Scene {
     };
     const onBuildTool = (tool: string) => {
       this.build?.setTool(tool);
+      // A prop made from catalog furniture may still be loading in the background: fetch it, the ghost shows on the next move.
+      const decorKind = getBuildTile(tool)?.decor;
+      if (decorKind) ensureDecorTextures(this, decorKind, () => this.yard?.refreshProps());
       // Picking a material on a phone means "build now".
       if (this.building && this.buildWalking) {
         this.buildWalking = false;
@@ -721,6 +741,14 @@ export class ShopScene extends Phaser.Scene {
       if (view) this.showFarmTool(view, msg.action);
     });
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => offFarmTool());
+    this.game.events.emit(SCENE_READY_EVENT);
+    // The rest of the catalog's artwork loads now; pieces already shown as placeholders are redrawn as it lands.
+    this.decorLoadPending = true;
+    loadRemainingDecorTextures(this, (finished) => {
+      if (finished) this.decorLoadPending = false;
+      decor.refreshArt();
+      this.yard?.refreshProps();
+    });
   }
 
   /**
@@ -1133,6 +1161,12 @@ export class ShopScene extends Phaser.Scene {
   /** Number of `update` calls so far and how many of them had a delta over 25 ms (e2e smoothness check). */
   frameStats(): FrameStats {
     return { updates: this.updateCount, slowFrames: this.slowFrameCount };
+  }
+
+  /** Decor artwork loaded so far versus the whole catalog, and whether the background load is still running (test hook). */
+  textureStats(): { total: number; loaded: number; pending: boolean } {
+    const keys = allDecorTextureKeys();
+    return { total: keys.length, loaded: keys.filter((k) => this.textures.exists(k)).length, pending: this.decorLoadPending };
   }
 
   /** Current area and map-view call counts for the e2e performance sampler. */

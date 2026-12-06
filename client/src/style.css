@@ -527,6 +527,37 @@ h1 {
   min-height: 0;
 }
 
+/* T146: shown from startGame until the scene's first frame is built. */
+.game-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: #f6efe6;
+  color: #6b4f3a;
+  font-weight: 600;
+}
+
+.game-loading-track {
+  width: min(260px, 70%);
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(107, 79, 58, 0.18);
+  overflow: hidden;
+}
+
+.game-loading-bar {
+  width: 0%;
+  height: 100%;
+  border-radius: 999px;
+  background: #e76f51;
+  transition: width 0.15s ease-out;
+}
+
 /* Phaser (Scale.FIT) sizes and centers the canvas inside this box. */
 #game {
   position: absolute;

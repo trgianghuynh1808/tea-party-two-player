@@ -11,6 +11,7 @@ import {
   canPlaceDecoration,
   DECORATION_CATALOG,
   footprintOf,
+  getBuildTile,
   getDecorationDef,
   normalizeRotation,
   rotationCount,
@@ -37,12 +38,97 @@ const RESYNC_MS = 600;
 
 export const decorTextureKey = (kind: string, view?: string) => (view ? `decor-${kind}-${view}` : `decor-${kind}`);
 
-/** Load the artwork of every catalog item (call from the scene's preload). */
-export function preloadDecorTextures(scene: Phaser.Scene) {
+/** (texture key, url) of one catalog item's artwork: the single image first, then the per-facing views. */
+function decorArt(def: DecorationDef): { image: [string, string][]; views: [string, string][] } {
+  return {
+    image: def.image ? [[decorTextureKey(def.kind), def.image]] : [],
+    views: Object.entries(def.views ?? {}).map(([view, url]): [string, string] => [decorTextureKey(def.kind, view), url]),
+  };
+}
+
+/** Every decor texture key of the catalog (single images and per-facing views). */
+export function allDecorTextureKeys(): string[] {
+  return DECORATION_CATALOG.flatMap((def) => {
+    const art = decorArt(def);
+    return [...art.image, ...art.views].map(([key]) => key);
+  });
+}
+
+/** Every `kind` the room already shows: placed decorations plus the decorate-catalog props built in the yard (T146). */
+export function usedDecorKinds(state: BobaShopState): Set<string> {
+  const kinds = new Set<string>();
+  state.decorations?.forEach((d) => kinds.add(d.kind));
+  state.tiles?.forEach((tileKind) => {
+    const decor = getBuildTile(tileKind)?.decor;
+    if (decor) kinds.add(decor);
+  });
+  return kinds;
+}
+
+/** Load the artwork of the given catalog kinds only (call from the scene's preload); the rest comes later, see loadRemainingDecorTextures. */
+export function preloadDecorTextures(scene: Phaser.Scene, kinds: Set<string>) {
   for (const def of DECORATION_CATALOG) {
-    if (def.image) scene.load.image(decorTextureKey(def.kind), def.image);
-    for (const [view, url] of Object.entries(def.views ?? {})) scene.load.image(decorTextureKey(def.kind, view), url);
+    if (!kinds.has(def.kind)) continue;
+    const art = decorArt(def);
+    for (const [key, url] of [...art.image, ...art.views]) scene.load.image(key, url);
   }
+}
+
+/**
+ * Queue `files` on the scene loader and call `done` once they are loaded (right away if all exist).
+ * Safe while the loader is busy: files added mid-load join it; files that land after it finished start a new run.
+ * A file that fails to load does not retry forever: `done` still runs.
+ */
+function loadDecorFiles(scene: Phaser.Scene, files: [string, string][], done: () => void) {
+  const alive = () => scene.sys.settings.status < Phaser.Scenes.SHUTDOWN;
+  const run = () => {
+    if (!alive()) return;
+    const missing = files.filter(([key]) => !scene.textures.exists(key));
+    if (!missing.length) return done();
+    for (const [key, url] of missing) scene.load.image(key, url);
+    scene.load.once(Phaser.Loader.Events.COMPLETE, () => {
+      if (!alive()) return;
+      // Files added while the loader was finishing stay queued: start another run for them.
+      if (scene.load.list.size > 0 && scene.load.isReady()) run();
+      else done();
+    });
+    if (scene.load.isReady()) scene.load.start();
+  };
+  run();
+}
+
+/**
+ * Background load of every catalog artwork that is not loaded yet (call after `create()`): single images
+ * first, then the per-facing views. `onDone(finished)` runs after each lot so the scene can redraw
+ * (`finished` is true after the last lot).
+ */
+export function loadRemainingDecorTextures(scene: Phaser.Scene, onDone: (finished: boolean) => void) {
+  const images: [string, string][] = [];
+  const views: [string, string][] = [];
+  for (const def of DECORATION_CATALOG) {
+    const art = decorArt(def);
+    images.push(...art.image);
+    views.push(...art.views);
+  }
+  loadDecorFiles(scene, images, () => {
+    onDone(false);
+    loadDecorFiles(scene, views, () => onDone(true));
+  });
+}
+
+/** Load one kind's artwork now (it was not in the first load); `onDone` runs when it is available. */
+export function ensureDecorTextures(scene: Phaser.Scene, kind: string, onDone: () => void) {
+  const def = getDecorationDef(kind);
+  if (!def) return;
+  const art = decorArt(def);
+  loadDecorFiles(scene, [...art.image, ...art.views], onDone);
+}
+
+/** Texture key a piece turned to `rotation` is drawn with, or undefined while its artwork is not loaded. */
+function decorArtKey(scene: Phaser.Scene, def: DecorationDef, rotation: number): string | undefined {
+  const viewKey = def.rotation === "views" ? decorTextureKey(def.kind, VIEW_ORDER[rotation]) : undefined;
+  const key = viewKey && scene.textures.exists(viewKey) ? viewKey : decorTextureKey(def.kind);
+  return scene.textures.exists(key) ? key : undefined;
 }
 
 /**
@@ -91,9 +177,8 @@ function buildDecorVisual(
   alpha = 1,
 ): { objects: Phaser.GameObjects.GameObject[]; width: number; halfHeight: number; hasArt: boolean } {
   const size = footprintOf(def, rotation);
-  const viewKey = def.rotation === "views" ? decorTextureKey(def.kind, VIEW_ORDER[rotation]) : undefined;
-  const key = viewKey && scene.textures.exists(viewKey) ? viewKey : decorTextureKey(def.kind);
-  if (scene.textures.exists(key)) {
+  const key = decorArtKey(scene, def, rotation);
+  if (key) {
     const img = scene.add.image(0, 0, key).setAlpha(alpha);
     if (def.layer === "floor" || def.layer === "wall") {
       // Flat art filling its box: rugs and wall art never turn.
@@ -152,6 +237,10 @@ interface DecorView {
   visual: Phaser.GameObjects.GameObject[];
   /** Rotation currently drawn (may differ from state.rotation while dragging / waiting for the server). */
   rotation: number;
+  /** Texture key of the artwork drawn now (undefined = placeholder shape until the artwork has loaded, T146). */
+  artKey: string | undefined;
+  /** Name under a placeholder shape (removed once the artwork shows). */
+  label?: Phaser.GameObjects.Text;
 }
 
 interface Ghost {
@@ -237,20 +326,38 @@ export class DecorController {
       .setVisible(false);
     const children: Phaser.GameObjects.GameObject[] = [...visual.objects, outline];
     // Plain shapes need a name; artwork speaks for itself.
+    let label: Phaser.GameObjects.Text | undefined;
     if (def.layer === "object" && !visual.hasArt) {
-      children.push(
-        this.scene.add
-          .text(0, def.height / 2 + 8, def.label, { fontFamily: "sans-serif", fontSize: this.fontSize(10), color: "#3d2c29" })
-          .setOrigin(0.5),
-      );
+      label = this.scene.add
+        .text(0, def.height / 2 + 8, def.label, { fontFamily: "sans-serif", fontSize: this.fontSize(10), color: "#3d2c29" })
+        .setOrigin(0.5);
+      children.push(label);
     }
 
     // Hit area: a centred box tall enough to cover artwork that rises above the footprint.
     const container = this.scene.add.container(state.x, state.y, children).setSize(visual.width, visual.halfHeight * 2);
-    const view: DecorView = { state, def, container, outline, visual: visual.objects, rotation };
+    const view: DecorView = { state, def, container, outline, visual: visual.objects, rotation, artKey: decorArtKey(this.scene, def, rotation), label };
     this.views.set(state.id, view);
     this.applyDepth(view);
     this.setDraggable(view, this.enabled);
+    // A kind that was not in the first load (placed by the other player, or bought just now): fetch it, then redraw.
+    if (!view.artKey) ensureDecorTextures(this.scene, def.kind, () => this.refreshArt());
+  }
+
+  /**
+   * Redraw every piece (and the ghost being dragged in) whose artwork changed since it was drawn:
+   * called after textures finished loading in the background (T146).
+   */
+  refreshArt() {
+    for (const view of this.views.values()) {
+      if (decorArtKey(this.scene, view.def, view.rotation) === view.artKey) continue;
+      this.redrawVisual(view, view.rotation);
+    }
+    const g = this.ghost;
+    if (g) {
+      this.setGhostRotation(g.rotation, true);
+      this.updateGhost(g.lastClient.x, g.lastClient.y);
+    }
   }
 
   /** Synced position changed (moved by us or the other player). */
@@ -440,10 +547,19 @@ export class DecorController {
   /** Redraw a placed piece turned to `rotation` (artwork, outline, hit area). */
   private renderRotation(view: DecorView, rotation: number) {
     if (view.rotation === rotation) return;
+    this.redrawVisual(view, rotation);
+  }
+
+  private redrawVisual(view: DecorView, rotation: number) {
     view.rotation = rotation;
     for (const o of view.visual) o.destroy();
     const visual = buildDecorVisual(this.scene, view.def, rotation);
     view.visual = visual.objects;
+    view.artKey = decorArtKey(this.scene, view.def, rotation);
+    if (visual.hasArt && view.label) {
+      view.label.destroy();
+      view.label = undefined;
+    }
     view.container.addAt(visual.objects, 0);
     const size = footprintOf(view.def, rotation);
     view.outline.setSize(size.width + 6, size.height + 6).setOrigin(0.5);
@@ -463,6 +579,8 @@ export class DecorController {
     if (!def || !this.enabled) return;
     this.cancelGhost();
     this.select(null);
+    // Artwork of a kind that is still loading in the background: fetch it now, the ghost redraws when it lands.
+    if (!decorArtKey(this.scene, def, 0)) ensureDecorTextures(this.scene, def.kind, () => this.refreshArt());
 
     const size = footprintOf(def, 0);
     const outline = this.scene.add.rectangle(0, 0, size.width + 6, size.height + 6).setStrokeStyle(3, BAD_COLOR);
@@ -491,9 +609,9 @@ export class DecorController {
     this.updateGhost(event.clientX, event.clientY);
   }
 
-  private setGhostRotation(rotation: number) {
+  private setGhostRotation(rotation: number, force = false) {
     const g = this.ghost;
-    if (!g || g.rotation === rotation) return;
+    if (!g || (g.rotation === rotation && !force)) return;
     g.rotation = rotation;
     for (const o of g.visual) o.destroy();
     g.visual = buildDecorVisual(this.scene, g.def, rotation, 0.8).objects;
