@@ -14,4 +14,6 @@ export const WALK_GRACE_S = 0.15;
 export const characterKey = (id: string) => `char-${id}`;
 /** Texture key of a character's dance sheet (only characters in DANCE_SHEETS have one). */
 export const danceKey = (id: string) => `char-dance-${id}`;
+/** Texture key of a character's tantrum sheet (only characters in TANTRUM_SHEETS have one). */
+export const tantrumKey = (id: string) => `char-tantrum-${id}`;
 export const characterOf = (id: string) => getCharacter(id) ?? CHARACTERS[0];

@@ -4,6 +4,7 @@ import type { MapSchema } from "@colyseus/schema";
 import {
   ALL_STATIONS,
   canDance,
+  canTantrum,
   STAFF_HOME,
   CHEF_HOME,
   footprintOf,
@@ -348,6 +349,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     },
     dance: (client: Client) => {
       this.handleDance(client);
+    },
+    tantrum: (client: Client) => {
+      this.handleTantrum(client);
     },
     build_tiles: (client: Client, payload: BuildTilesMessage) => {
       this.handleBuildTiles(client, payload);
@@ -1685,7 +1689,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (!player) return;
     const fail = (reason: string) => client.send(ServerEvents.InteractFailed, { reason });
     if (this.state.phase === GamePhase.Playing) return fail("Đang trong ca làm, câu cá sau khi hết ca nhé");
-    player.dancing = false;
+    this.stopEmotes(player);
     // Not at the pond yet: step them in (same as going through the gate) instead of refusing.
     if (areaOf(player) !== "pond") {
       player.bedId = "";
@@ -1889,8 +1893,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     }
     // Walls in the yard come from the synced tiles (the same data the clients use to predict movement).
     const resolved = resolveCollisions({ x, y }, this.state.tiles);
-    // Walking stops the dance; only turning on the spot does not.
-    if (Math.hypot(resolved.x - player.x, resolved.y - player.y) > 0.5) player.dancing = false;
+    // Walking stops the dance and the tantrum; only turning on the spot does not.
+    if (Math.hypot(resolved.x - player.x, resolved.y - player.y) > 0.5) this.stopEmotes(player);
     player.x = resolved.x;
     player.y = resolved.y;
     if (DIRECTIONS.has(payload.direction)) player.direction = payload.direction;
@@ -1901,7 +1905,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
   /** Lie down in `bed`: the player stays at its rest point until they get up (clients draw them on the pillow). */
   private lieDown(sessionId: string, player: Player, bed: BedSpot) {
-    player.dancing = false;
+    this.stopEmotes(player);
     player.bedId = bed.id;
     player.x = bed.rest.x;
     player.y = bed.rest.y;
@@ -1946,7 +1950,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
    */
   private sitDown(sessionId: string, player: Player, seat: SeatSpot, slot = 0) {
     const at = seat.slots[slot] ?? seat.sit;
-    player.dancing = false;
+    this.stopEmotes(player);
     player.seatId = seat.id;
     player.seatSlot = slot;
     player.x = at.x;
@@ -1997,6 +2001,23 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (player.bedId || player.seatId || player.hookState) return;
     if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return;
     player.dancing = !player.dancing;
+    if (player.dancing) player.tantrum = false;
+  }
+
+  /** Toggle the tantrum. Same refusals as handleDance, but for characters without a tantrum sheet. */
+  private handleTantrum(client: Client) {
+    const player = this.state.players.get(client.sessionId);
+    if (!player || !canTantrum(player.character)) return;
+    if (player.bedId || player.seatId || player.hookState) return;
+    if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return;
+    player.tantrum = !player.tantrum;
+    if (player.tantrum) player.dancing = false;
+  }
+
+  /** Stop the dance and the tantrum (walking, lying, sitting, doors, interacting, fishing). */
+  private stopEmotes(player: Player) {
+    player.dancing = false;
+    player.tantrum = false;
   }
 
   private handleUseDoor(client: Client) {
@@ -2005,7 +2026,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     // A little slack: the client reports positions every 50 ms.
     const at = doorAt(player, 24);
     if (!at) return;
-    player.dancing = false;
+    this.stopEmotes(player);
     // Leaving the pond takes the hook in; any fish on it goes free (no escape counted).
     if (areaOf(player) === "pond") this.clearHook(client.sessionId, player);
     const outside = at.outside;
@@ -2074,7 +2095,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (!player) return;
 
     const fail = (reason: string) => client.send(ServerEvents.InteractFailed, { reason });
-    player.dancing = false;
+    this.stopEmotes(player);
     // In bed: the action key gets up.
     if (player.bedId) return this.getUp(client.sessionId, player);
     // Sitting on a chair: the action key stands up.

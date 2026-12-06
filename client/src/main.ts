@@ -51,6 +51,7 @@ import { TEST_MODE_PARAM, installTestHook, isTestMode } from "./testHook";
 import { initUpdateChecker } from "./updateChecker";
 import { FishingPanel } from "./ui/FishingPanel";
 import { DanceButton } from "./ui/DanceButton";
+import { TantrumButton } from "./ui/TantrumButton";
 import { FishGuide } from "./ui/FishGuide";
 import { FarmPanel } from "./ui/FarmPanel";
 import { InvitePanel } from "./ui/InvitePanel";
@@ -92,6 +93,7 @@ const buildRoot = $<HTMLElement>("build-panel");
 const shiftOverlayRoot = $<HTMLElement>("shift-overlay");
 const fishingPanelRoot = $<HTMLElement>("fishing-panel");
 const danceBtn = $<HTMLButtonElement>("dance-btn");
+const tantrumBtn = $<HTMLButtonElement>("tantrum-btn");
 const fishGuideRoot = $<HTMLElement>("fish-guide");
 const farmPanelRoot = $<HTMLElement>("farm-panel");
 const gameWrap = $<HTMLElement>("game-wrap");
@@ -115,6 +117,7 @@ let ordersPanel: OrdersPanel | undefined;
 let shiftOverlay: ShiftOverlay | undefined;
 let fishingPanel: FishingPanel | undefined;
 let danceButton: DanceButton | undefined;
+let tantrumButton: TantrumButton | undefined;
 let fishGuide: FishGuide | undefined;
 let farmPanel: FarmPanel | undefined;
 let decorPanel: DecorPanel | undefined;
@@ -639,6 +642,8 @@ function startGame(room: Room<BobaShopState>) {
   fishingPanel = new FishingPanel(fishingPanelRoot, room);
   // The "💃 Múa" button (bottom-left) for the characters that can dance.
   danceButton = new DanceButton(danceBtn, room);
+  // The "😭 Ăn vạ" button next to it for the characters that can throw a tantrum.
+  tantrumButton = new TantrumButton(tantrumBtn, room);
   // The pond's fish & rod guide in the sidebar (replaces the orders list there).
   fishGuide = new FishGuide(fishGuideRoot, room);
   // The garden's own panel: plots, shop and warehouse (shown while in the garden).
@@ -781,6 +786,8 @@ function stopGame() {
   fishingPanel = undefined;
   danceButton?.destroy();
   danceButton = undefined;
+  tantrumButton?.destroy();
+  tantrumButton = undefined;
   fishGuide?.destroy();
   fishGuide = undefined;
   farmPanel?.destroy();

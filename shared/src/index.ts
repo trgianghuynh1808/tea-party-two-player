@@ -26,6 +26,8 @@ export type Direction = "up" | "down" | "left" | "right";
 export * from "./characters";
 /** Dance sheets of the characters that can dance (T130). */
 export * from "./dance";
+/** Tantrum sheets of the characters that can lie on the floor and kick (T131). */
+export * from "./tantrum";
 
 export * from "./menu";
 /** The tea shop's staff NPC: rules for where it stands and how fast it walks (T117, T123). */
@@ -79,6 +81,8 @@ export const Messages = {
   SellTile: "sell_tile",
   /** Toggle the sender's dance (only characters in DANCE_SHEETS; T130). */
   Dance: "dance",
+  /** Toggle the sender's tantrum (only characters in TANTRUM_SHEETS; T131). */
+  Tantrum: "tantrum",
   /** Get out of bed (sent when a player lying down tries to walk). */
   LeaveBed: "leave_bed",
   /** Stand up from a chair (sent when a player sitting down tries to walk). */

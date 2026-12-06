@@ -51,6 +51,8 @@ import {
   DECORATION_CATALOG,
   DANCE_FPS,
   DANCE_SHEETS,
+  TANTRUM_FPS,
+  TANTRUM_SHEETS,
   type DeliveredEvent,
   type FarmToolAction,
   type FarmToolUsedEvent,
@@ -81,7 +83,7 @@ import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
 import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
 import { BuildController } from "./BuildController";
-import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey } from "./characterArt";
+import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, tantrumKey } from "./characterArt";
 
 import type { BobaShopState, Player } from "@boba/shared/schema";
 
@@ -188,6 +190,12 @@ interface PlayerView {
   danceActive: boolean;
   /** Seconds spent in the current dance (picks the frame). */
   danceClock: number;
+  /** Player.tantrum as last synced from the server. */
+  tantrum: boolean;
+  /** Whether the sprite currently shows the tantrum texture (only while in a tantrum, standing still and upright). */
+  tantrumActive: boolean;
+  /** Seconds spent in the current tantrum (picks the frame). */
+  tantrumClock: number;
   /** Garden tool briefly held after a successful tending action (hidden until FarmToolUsed). */
   farmTool: Phaser.GameObjects.Image;
   /** Which tending action the shown tool belongs to; "" while nothing is shown. */
@@ -383,6 +391,9 @@ export class ShopScene extends Phaser.Scene {
     for (const c of CHARACTERS) {
       this.load.spritesheet(characterKey(c.id), c.sheet, { frameWidth: c.frameWidth, frameHeight: c.frameHeight });
     }
+    for (const [id, t] of Object.entries(TANTRUM_SHEETS)) {
+      this.load.spritesheet(tantrumKey(id), t.sheet, { frameWidth: t.frameWidth, frameHeight: t.frameHeight });
+    }
     for (const [id, d] of Object.entries(DANCE_SHEETS)) {
       this.load.spritesheet(danceKey(id), d.sheet, { frameWidth: d.frameWidth, frameHeight: d.frameHeight });
     }
@@ -427,6 +438,9 @@ export class ShopScene extends Phaser.Scene {
     // Pixel-art sprites: nearest-neighbour scaling for these textures only (text stays smooth).
     for (const c of [...CHARACTERS, STAFF_CHARACTER, CHEF_CHARACTER]) {
       if (this.textures.exists(characterKey(c.id))) this.textures.get(characterKey(c.id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    }
+    for (const id of Object.keys(TANTRUM_SHEETS)) {
+      if (this.textures.exists(tantrumKey(id))) this.textures.get(tantrumKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
     for (const id of Object.keys(DANCE_SHEETS)) {
       if (this.textures.exists(danceKey(id))) this.textures.get(danceKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
@@ -637,6 +651,7 @@ export class ShopScene extends Phaser.Scene {
     for (const view of this.players.values()) {
       const c = view.container;
       if (view.danceActive && (view.bedId || view.seatId)) this.stopDance(view);
+      if (view.tantrumActive && (view.bedId || view.seatId)) this.stopTantrum(view);
       if (view.bedId && this.placeSleeper(view)) continue;
       if (view.seatId && this.placeSitter(view)) continue;
       // Local player is moved directly in handleInput(); remote players follow the snapshot buffer.
@@ -1154,6 +1169,9 @@ export class ShopScene extends Phaser.Scene {
       dancing: state.dancing,
       danceActive: false,
       danceClock: 0,
+      tantrum: state.tantrum,
+      tantrumActive: false,
+      tantrumClock: 0,
       character,
       direction: "down",
       farmTool,
@@ -1289,7 +1307,7 @@ export class ShopScene extends Phaser.Scene {
 
   /** Show `column` of the row for the view's current direction. */
   private setCharacterFrame(view: PlayerView, column: number) {
-    if (view.danceActive) return; // the dance texture has its own frames (see syncDance)
+    if (view.danceActive || view.tantrumActive) return; // those textures have their own frames (see syncDance, syncTantrum)
     const { columns } = view.character;
     view.sprite.setFrame((DIRECTION_ROW[view.direction] ?? DIRECTION_ROW.down) * columns + column);
   }
@@ -1307,6 +1325,7 @@ export class ShopScene extends Phaser.Scene {
 
   private onPlayerChanged(view: PlayerView, player: Player) {
     view.dancing = player.dancing;
+    view.tantrum = player.tantrum;
     this.applyBed(view, player.bedId, player.heldItem);
     this.applySeat(view, player.seatId, player.seatSlot);
     const teleported = player.teleportSeq !== view.teleportSeq;
@@ -1352,6 +1371,7 @@ export class ShopScene extends Phaser.Scene {
     view.moving = moving;
     view.walkPhase = moving ? view.walkPhase + dt : 0;
     if (this.syncDance(view, dt, moving)) return;
+    if (this.syncTantrum(view, dt, moving)) return;
     if (view.character.columns > 1) {
       // Real walk cycle from the sheet.
       const column = moving ? WALK_COLUMNS[Math.floor(view.walkPhase * WALK_FPS) % WALK_COLUMNS.length] : view.character.standColumn;
@@ -1388,11 +1408,47 @@ export class ShopScene extends Phaser.Scene {
     return true;
   }
 
-  /** Back to the walk sheet: texture, origin, scale and the standing frame of the current facing. */
+  /**
+   * Draw the tantrum sheet while the player lies kicking standing still (not moving, lying or sitting). Returns true
+   * when the tantrum frame was drawn (the walk pose is then skipped).
+   */
+  private syncTantrum(view: PlayerView, dt: number, moving: boolean): boolean {
+    const tantrum = TANTRUM_SHEETS[view.character.id];
+    const want = !!tantrum && view.tantrum && !moving && !view.bedId && !view.seatId;
+    if (!want) {
+      if (view.tantrumActive) this.stopTantrum(view);
+      return false;
+    }
+    if (!view.tantrumActive) {
+      view.tantrumActive = true;
+      view.tantrumClock = 0;
+      view.sprite
+        .setTexture(tantrumKey(view.character.id), 0)
+        .setOrigin(0.5, tantrum.feetRow / tantrum.frameHeight)
+        .setScale(CHARACTER_BODY_PX / tantrum.bodyHeight);
+      view.sprite.y = FEET_Y;
+    } else {
+      view.tantrumClock += dt;
+    }
+    view.sprite.setFrame(Math.floor(view.tantrumClock * TANTRUM_FPS) % tantrum.frames);
+    return true;
+  }
+
   private stopDance(view: PlayerView) {
-    const { character, sprite } = view;
     view.danceActive = false;
     view.danceClock = 0;
+    this.restoreWalkSprite(view);
+  }
+
+  private stopTantrum(view: PlayerView) {
+    view.tantrumActive = false;
+    view.tantrumClock = 0;
+    this.restoreWalkSprite(view);
+  }
+
+  /** Back to the walk sheet: texture, origin, scale and the standing frame of the current facing. */
+  private restoreWalkSprite(view: PlayerView) {
+    const { character, sprite } = view;
     sprite
       .setTexture(characterKey(character.id), character.standColumn)
       .setOrigin(0.5, character.feetRow / character.frameHeight)

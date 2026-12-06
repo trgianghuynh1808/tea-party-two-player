@@ -55,6 +55,13 @@ const dancingOf = (page: Page, sessionId: string) =>
     sessionId,
   );
 
+const tantrumOf = (page: Page, sessionId: string) =>
+  page.evaluate(
+    (id) =>
+      (window as { __GAME__?: { state: { players: Map<string, { tantrum: boolean }> } } }).__GAME__?.state.players.get(id)?.tantrum ?? null,
+    sessionId,
+  );
+
 const renderOf = (page: Page, sessionId: string) =>
   page.evaluate(
     (id) =>
@@ -164,4 +171,115 @@ test("T2: a character without a dance sheet has no button and the server refuses
   await page.waitForTimeout(500);
   expect(await dancingOf(page, sessionId)).toBe(false);
   await expect(page.locator("#dance-btn")).toBeHidden();
+});
+
+test("tantrum T1: crying is shown to the other player, and dance, walking and the toggle stop it", async ({ browser }) => {
+  const hostName = uniqueUser("th");
+  const guestName = uniqueUser("tg");
+
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    // Host: bat_girl (Cô bé dơi), creates the room.
+    await host.goto("/?test=1");
+    await host.locator("#username-input").fill(hostName);
+    await host.locator("#name-form button[type=submit]").click();
+    await selectAndConfirm(host, "female", "Cô bé dơi");
+    await host.locator("#lobby-main").waitFor();
+    await host.locator("#create-btn").click();
+    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
+    const hostId = await sessionIdOf(host);
+
+    // Guest: potion_boy (Cậu bé pha thuốc), joins the same room.
+    await joinAsGuest(guest, roomId, guestName, "male", "Cậu bé pha thuốc");
+    await expect.poll(() => tantrumOf(guest, hostId)).toBe(false);
+
+    // 1. The button shows for the host's character, with the crying label, and the sprite is the walking sheet.
+    await expect(host.locator("#tantrum-btn")).toBeVisible();
+    await expect(host.locator("#tantrum-btn")).toHaveText("😭 Ăn vạ");
+    expect((await renderOf(host, hostId))?.textureKey).toBe("char-bat_girl");
+
+    // 2. Click to cry.
+    await host.locator("#tantrum-btn").click();
+
+    // 3. The guest sees the host crying.
+    await expect.poll(() => tantrumOf(guest, hostId)).toBe(true);
+
+    // 4. Both pages draw the tantrum sheet, and the frame advances.
+    await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-tantrum-bat_girl");
+    await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-tantrum-bat_girl");
+    const hostFrames = await framesSeen(host, hostId, 1000);
+    expect(hostFrames.size).toBeGreaterThanOrEqual(2);
+    const guestFrames = await framesSeen(guest, hostId, 600);
+    expect(guestFrames.size).toBeGreaterThanOrEqual(2);
+
+    // The guest's own button shows for potion_boy, and the two buttons do not overlap.
+    await expect(guest.locator("#tantrum-btn")).toBeVisible();
+    const danceBox = await host.locator("#dance-btn").boundingBox();
+    const tantrumBox = await host.locator("#tantrum-btn").boundingBox();
+    expect(danceBox).not.toBeNull();
+    expect(tantrumBox).not.toBeNull();
+    const overlaps =
+      danceBox!.x < tantrumBox!.x + tantrumBox!.width &&
+      tantrumBox!.x < danceBox!.x + danceBox!.width &&
+      danceBox!.y < tantrumBox!.y + tantrumBox!.height &&
+      tantrumBox!.y < danceBox!.y + danceBox!.height;
+    expect(overlaps).toBe(false);
+
+    // 5. Dance while crying: the crying stops on both pages and the dance sheet is drawn.
+    await expect(host.locator("#tantrum-btn")).toHaveText("⏹ Dừng ăn vạ");
+    await host.locator("#dance-btn").click();
+    await expect.poll(() => tantrumOf(host, hostId)).toBe(false);
+    await expect.poll(() => tantrumOf(guest, hostId)).toBe(false);
+    await expect.poll(() => dancingOf(host, hostId)).toBe(true);
+    await expect.poll(() => dancingOf(guest, hostId)).toBe(true);
+    await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-dance-bat_girl");
+    await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-dance-bat_girl");
+
+    // 6. Click the crying button while dancing: the dance stops and the crying starts.
+    await host.locator("#tantrum-btn").click();
+    await expect.poll(() => dancingOf(host, hostId)).toBe(false);
+    await expect.poll(() => tantrumOf(host, hostId)).toBe(true);
+
+    // 7. Click again: crying stops and the walking sheet comes back.
+    await host.locator("#tantrum-btn").click();
+    await expect.poll(() => tantrumOf(host, hostId)).toBe(false);
+    await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-bat_girl");
+    await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-bat_girl");
+
+    // 8. Cry again, then walk: the server clears the crying on movement.
+    await host.locator("#tantrum-btn").click();
+    await expect.poll(() => tantrumOf(host, hostId)).toBe(true);
+    await host.keyboard.down("d");
+    await host.waitForTimeout(400);
+    await host.keyboard.up("d");
+    await expect.poll(() => tantrumOf(host, hostId)).toBe(false);
+    await expect.poll(() => tantrumOf(guest, hostId)).toBe(false);
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});
+
+test("tantrum T2: a character without a tantrum sheet has no button and the server refuses the tantrum", async ({ page }) => {
+  const name = uniqueUser("tn");
+  await joinAsHost(page, name);
+  const sessionId = await sessionIdOf(page);
+
+  // The default character must not be one of the crying characters for this test to mean anything.
+  const character = await page.evaluate(
+    (id) => (window as { __GAME__?: { state: { players: Map<string, { character: string }> } } }).__GAME__?.state.players.get(id)?.character ?? "",
+    sessionId,
+  );
+  expect(["bat_girl", "potion_boy"]).not.toContain(character);
+
+  await expect(page.locator("#tantrum-btn")).toBeHidden();
+
+  await send(page, "tantrum");
+  await page.waitForTimeout(500);
+  expect(await tantrumOf(page, sessionId)).toBe(false);
+  await expect(page.locator("#tantrum-btn")).toBeHidden();
 });

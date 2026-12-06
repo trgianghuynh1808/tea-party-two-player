@@ -26,6 +26,8 @@ export class Player extends Schema {
   @type("number") seatSlot: number = 0;
   /** true while the player dances in place (only characters with a dance sheet, see canDance). */
   @type("boolean") dancing: boolean = false;
+  /** true while the player lies on the floor throwing a tantrum (only characters with a tantrum sheet, see canTantrum). */
+  @type("boolean") tantrum: boolean = false;
   /** Bumped when the server moves the player itself (spawn, shift start, rejected move): the client must snap. */
   @type("number") teleportSeq: number = 0;
 

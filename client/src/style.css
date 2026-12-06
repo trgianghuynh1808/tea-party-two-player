@@ -1578,13 +1578,19 @@ h1 {
   background: #e63946;
 }
 
-/* ---------------------------------------------------------------- Dance button (T130, bottom-left of the game) */
+/* ---------------------------------------------------------------- Action bar (T130 dance, T131 tantrum; bottom-left of the game) */
 
-.dance-btn {
+.action-bar {
   position: absolute;
   left: 12px;
   bottom: 12px;
   z-index: 30; /* above the canvas, below the modal (50) */
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.action-btn {
   min-width: 96px;
   min-height: 44px;
   padding: 8px 14px;
@@ -1598,11 +1604,11 @@ h1 {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
 }
 
-.dance-btn:hover {
+.action-btn:hover {
   background: #ffe3a3;
 }
 
-.dance-btn[hidden] {
+.action-btn[hidden] {
   display: none;
 }
 
