@@ -266,6 +266,11 @@ export class BobaShopState extends Schema {
   /** "idle" (never started / over) | "fishing" | "ended" (summary shown until someone starts again). */
   @type("string") fishPhase: string = "idle";
   @type("number") fishTimeLeft: number = 0;
+
+  // Global weather clock (T139): slot = floor(wall time / slot length), see weatherOfSlot in @boba/shared
+  @type("number") weatherSlot: number = 0;
+  /** Whole seconds until the next weather change. */
+  @type("number") weatherSecondsLeft: number = 0;
   /** Fish swimming in the pond while fishPhase === "fishing". */
   @type({ map: Fish }) fish = new MapSchema<Fish>();
 

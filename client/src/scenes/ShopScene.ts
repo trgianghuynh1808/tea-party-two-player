@@ -88,6 +88,7 @@ import { DecorController, bedPillowPoint, preloadDecorTextures } from "./DecorCo
 import { CustomerController } from "./CustomerController";
 import { YardView, preloadBuildTextures } from "./YardView";
 import { PondView, preloadPondTextures } from "./PondView";
+import { WeatherView, type WeatherRenderInfo } from "./WeatherView";
 import { StaffView, type StaffBubbleIcon, type StaffRenderInfo } from "./StaffView";
 import { FarmView, type BirdRenderInfo, type BirdTripRenderInfo, type WorkerRenderInfo } from "./FarmView";
 import { preloadFarmTextures } from "./farmArt";
@@ -402,6 +403,7 @@ export class ShopScene extends Phaser.Scene {
   private pond?: PondView;
   private farmView?: FarmView;
   private staffView?: StaffView;
+  private weatherView?: WeatherView;
   private chefView?: StaffView;
   private build?: BuildController;
   /** Area the camera currently shows (undefined until the local player exists). */
@@ -620,6 +622,8 @@ export class ShopScene extends Phaser.Scene {
     this.farmView = new FarmView(this, room);
     this.staffView = new StaffView(this, room, "tea", STAFF_CHARACTER, staffBubbleIcon);
     this.chefView = new StaffView(this, room, "chef", CHEF_CHARACTER, staffBubbleIcon);
+    // Global weather overlay (T139): colour tint and particles, driven by state.weatherSlot.
+    this.weatherView = new WeatherView(this);
 
     $.onAdd("players", (player, sessionId) => {
       const view = this.createPlayerView(player, sessionId === room.sessionId, sessionId);
@@ -764,6 +768,10 @@ export class ShopScene extends Phaser.Scene {
     this.staffView?.update(dt);
     this.chefView?.update(dt);
     const areaChanged = this.updateArea();
+    if (this.weatherView && this.room) {
+      this.weatherView.setWeather(this.room.state.weatherSlot);
+      this.weatherView.update(dt);
+    }
     if (this.pond && this.area === "pond") {
       if (areaChanged) this.pond.resumeFromState();
       this.pond.update(areaChanged ? 0 : dt);
@@ -865,6 +873,7 @@ export class ShopScene extends Phaser.Scene {
     const area = areaOf(local.container);
     if (area === this.area) return false;
     this.area = area;
+    this.weatherView?.setOutdoor(area !== "shop" && area !== "restaurant");
     if (area !== "farm") this.farmView?.hideBird();
     this.statusText.setVisible(area !== "farm");
     const cam = this.cameras.main;
@@ -1039,6 +1048,11 @@ export class ShopScene extends Phaser.Scene {
       displayWidth: view.farmTool.displayWidth,
       displayHeight: view.farmTool.displayHeight,
     };
+  }
+
+  /** The weather overlay as drawn right now (season, phase, tint, particles). */
+  weatherRenderInfo(): WeatherRenderInfo | null {
+    return this.weatherView?.renderInfo() ?? null;
   }
 
   /** The tea-shop staff NPC as drawn right now (sprite, frame, thought bubble). */

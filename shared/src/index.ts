@@ -38,6 +38,8 @@ export * from "./cradle";
 export * from "./hug";
 /** Kiss sheet of potion_boy and bat_girl kissing in one sprite (T137). */
 export * from "./kiss";
+/** Global weather clock: seasons, day/night, looks (T139). */
+export * from "./weather";
 /** Sit sheets of the characters with their own sitting animation (T133). */
 export * from "./sit";
 
@@ -138,6 +140,8 @@ export const Messages = {
   DebugSpawnMermaid: "debug_spawn_mermaid",
   /** Test-only (DEBUG_WARP=1): add a take-away order for the given dishes during a shift: DebugOrderMessage. */
   DebugOrder: "debug_order",
+  /** Test-only (DEBUG_WARP=1): jump the weather clock to this slot: DebugWeatherMessage. */
+  DebugWeather: "debug_weather",
 } as const;
 
 export interface StartShiftMessage {
@@ -185,6 +189,11 @@ export interface DebugWarpMessage {
 /** Test-only order: a take-away order for these menu item ids (see Messages.DebugOrder). */
 export interface DebugOrderMessage {
   drinks: string[];
+}
+
+/** Test-only weather: make the weather clock show this slot (see Messages.DebugWeather). */
+export interface DebugWeatherMessage {
+  slot: number;
 }
 
 /** Test-only reel mode: true = the real moving safe zone, false = the FISH_TEST easy bar (see Messages.DebugReelMode). */

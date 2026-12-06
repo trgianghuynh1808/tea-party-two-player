@@ -121,6 +121,8 @@ import {
   type DebugReelModeMessage,
   type DebugSpawnMermaidMessage,
   type DebugOrderMessage,
+  type DebugWeatherMessage,
+  WEATHER_SLOT_SECONDS,
   type DebugWarpMessage,
   type FarmSave,
   type FishDef,
@@ -281,6 +283,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
    */
   private shiftClock = 0;
   private fishClock = 0;
+  /** Test-only shift of the weather slot (debug_weather); 0 in normal runs. */
+  private weatherSlotOffset = 0;
   /** sessionId -> username key of the player on that session. */
   private sessionNames = new Map<string, string>();
   /** Dropped sessions waiting to reconnect (rejecting one ends its wait). */
@@ -442,6 +446,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
           debug_order: (_client: Client, payload: DebugOrderMessage) => {
             this.handleDebugOrder(payload);
           },
+          debug_weather: (_client: Client, payload: DebugWeatherMessage) => {
+            this.handleDebugWeather(payload);
+          },
         }
       : {}),
   };
@@ -462,6 +469,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.mirrorFarm(hostShop.farm);
     this.unsubscribeShop = hostShop.subscribe((event) => this.onShopEvent(event));
 
+    this.updateWeather();
     this.state.hostName = host;
     this.state.roomName = normalizeRoomTitle(options.roomName, `Phòng của ${host}`);
     this.updateListing();
@@ -966,6 +974,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.updateChef(dt);
     this.syncStaffMask();
     this.updateFishing(dt);
+    this.updateWeather();
 
     // The garden runs on absolute deadlines: one sparse tick per second keeps it (and catch-up) moving.
     this.farmTickLeft -= dt;
@@ -1876,6 +1885,30 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const species = typeof payload?.species === "string" ? payload.species : "nang_tien_ca";
     if (!getFish(species)?.vip) return;
     this.spawnMermaid(player.x, WATER.top + 10, species);
+  }
+
+  /** Slot length in ms: WEATHER_SLOT_SECONDS, or the WEATHER_SLOT_SECONDS env override (dev/tests). */
+  private weatherSlotMs() {
+    const seconds = Number(process.env.WEATHER_SLOT_SECONDS);
+    return (Number.isFinite(seconds) && seconds > 0 ? seconds : WEATHER_SLOT_SECONDS) * 1000;
+  }
+
+  /** Mirror the global weather clock (wall time, so every room agrees) into the schema; assigns only on change. */
+  private updateWeather() {
+    const slotMs = this.weatherSlotMs();
+    const now = Date.now();
+    const slot = Math.floor(now / slotMs) + this.weatherSlotOffset;
+    const secondsLeft = Math.ceil((slotMs - (now % slotMs)) / 1000);
+    if (this.state.weatherSlot !== slot) this.state.weatherSlot = slot;
+    if (this.state.weatherSecondsLeft !== secondsLeft) this.state.weatherSecondsLeft = secondsLeft;
+  }
+
+  /** Test-only: make the weather clock show the given slot. */
+  private handleDebugWeather(payload: DebugWeatherMessage) {
+    const slot = Number(payload?.slot);
+    if (!Number.isFinite(slot)) return;
+    this.weatherSlotOffset = Math.floor(slot) - Math.floor(Date.now() / this.weatherSlotMs());
+    this.updateWeather();
   }
 
   /** Test-only: add a take-away order for the given menu ids while a shift is running. */

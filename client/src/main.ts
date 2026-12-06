@@ -63,6 +63,7 @@ import { InvitePanel } from "./ui/InvitePanel";
 import { InvitePopup } from "./ui/InvitePopup";
 import { JoinRequestPopup } from "./ui/JoinRequestPopup";
 import { OtherProfilePopup, ProfilePanel } from "./ui/ProfilePanel";
+import { WeatherHud } from "./ui/WeatherHud";
 
 initUpdateChecker();
 
@@ -145,6 +146,7 @@ let buildTool = "";
 let invitePanel: InvitePanel | undefined;
 /** The local player's profile HUD (corner button + popup), shown while in a room. */
 let profilePanel: ProfilePanel | undefined;
+let weatherHud: WeatherHud | undefined;
 /** Another player's profile popup while its modal is open (T129), with the sessionId it shows. */
 let otherProfile: { popup: OtherProfilePopup; sessionId: string } | undefined;
 
@@ -680,6 +682,9 @@ function startGame(room: Room<BobaShopState>) {
     openModal("👤 Hồ sơ nhân vật", profilePanel!.popup);
     profilePanel!.button.blur();
   });
+  // Weather widget (T139): season, day/night and a countdown, top centre.
+  weatherHud = new WeatherHud(room);
+  gameWrap.append(weatherHud.node);
   decorPanel = new DecorPanel(
     decorRoot,
     room,
@@ -829,6 +834,8 @@ function stopGame() {
   farmPanel = undefined;
   profilePanel?.destroy();
   profilePanel = undefined;
+  weatherHud?.destroy();
+  weatherHud = undefined;
   ordersPanel = undefined;
   currentRoom = undefined;
 }

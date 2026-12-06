@@ -53,6 +53,10 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   and added to each player's wallet; leftover dollars go one each to the first players, and no wallet goes below $0.
   Leaving mid-shift forfeits your share. Wallets carry over between shifts and rooms.
 - When the shift ends, everyone's hands are emptied in both the tea shop and the restaurant; items already on counters, machines or shelves stay where they are.
+- **Thời tiết** (chung cho mọi phòng, chỉ để xem): cứ 10 phút đổi một lần, xen kẽ ban ngày và ban đêm; mỗi mùa gồm 1 buổi
+  sáng và 1 buổi tối, theo thứ tự Xuân, Hạ, Thu, Đông rồi lặp lại (chu kỳ 80 phút, tính theo giờ thật của server). Mỗi mùa có màu
+  phủ và hạt riêng (cánh hoa, mưa, đom đóm, lá rơi, tuyết) ngoài trời; trong nhà chỉ phủ màu nhẹ. Widget ở giữa phía trên cho biết
+  mùa, buổi và thời gian còn lại tới lần đổi kế tiếp. Thời tiết không ảnh hưởng gameplay.
 - The counters (**Bàn**) in the middle hold one cup each: put a cup down / pick it up with Space to pass it to your teammate.
 - **Nhân viên** (free, always there): during a tea-shop shift a staff NPC makes a whole pending drink (toppings included) at the
   machines, then carries it to the table or the delivery counter of the most urgent order that still waits for it. Her payment is the
@@ -357,8 +361,9 @@ WebSocket from the same origin. Then either:
 
 - `SHIFT_SECONDS=20 npm run dev` — shorter shifts for testing (server only).
 - `FISH_SECONDS=20 npm run dev` — shorter fishing sessions for testing (server only; default 600).
+- `WEATHER_SLOT_SECONDS=60 npm run dev` — shorter weather slots (default 600 = 10 minutes; server only; the season/day cycle is 8 slots).
 - `FISH_TEST=1 npm run dev` — test fishing mode: every fish is a Cá rô that always bites; the VIPs never appear on their own (summon one with `debug_spawn_mermaid`) (server only).
-- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid` and `debug_order` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add a take-away order `{ drinks: [...] }` during a shift; server only; used by e2e).
+- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid` and `debug_order` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add a take-away order `{ drinks: [...] }` during a shift, or set the weather slot with `debug_weather { slot }`; server only; used by e2e).
 - `VITE_SERVER_URL=http://host:2567` — point the client at another game server.
 - `npx playwright test` — e2e tests run on their own ports (server 2568, client 5174) and never reuse your dev server on 2567/5173.
 - Each build writes a `version.json` (a fresh `BUILD_ID`, or your `BUILD_ID` env). Open pages fetch it at load,
