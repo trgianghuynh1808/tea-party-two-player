@@ -3,6 +3,7 @@ import { Room, ServerError, type Client, type Deferred } from "colyseus";
 import type { MapSchema } from "@colyseus/schema";
 import {
   ALL_STATIONS,
+  canDance,
   STAFF_HOME,
   CHEF_HOME,
   footprintOf,
@@ -344,6 +345,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     },
     use_door: (client: Client) => {
       this.handleUseDoor(client);
+    },
+    dance: (client: Client) => {
+      this.handleDance(client);
     },
     build_tiles: (client: Client, payload: BuildTilesMessage) => {
       this.handleBuildTiles(client, payload);
@@ -1681,6 +1685,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (!player) return;
     const fail = (reason: string) => client.send(ServerEvents.InteractFailed, { reason });
     if (this.state.phase === GamePhase.Playing) return fail("Đang trong ca làm, câu cá sau khi hết ca nhé");
+    player.dancing = false;
     // Not at the pond yet: step them in (same as going through the gate) instead of refusing.
     if (areaOf(player) !== "pond") {
       player.bedId = "";
@@ -1884,6 +1889,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     }
     // Walls in the yard come from the synced tiles (the same data the clients use to predict movement).
     const resolved = resolveCollisions({ x, y }, this.state.tiles);
+    // Walking stops the dance; only turning on the spot does not.
+    if (Math.hypot(resolved.x - player.x, resolved.y - player.y) > 0.5) player.dancing = false;
     player.x = resolved.x;
     player.y = resolved.y;
     if (DIRECTIONS.has(payload.direction)) player.direction = payload.direction;
@@ -1894,6 +1901,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
   /** Lie down in `bed`: the player stays at its rest point until they get up (clients draw them on the pillow). */
   private lieDown(sessionId: string, player: Player, bed: BedSpot) {
+    player.dancing = false;
     player.bedId = bed.id;
     player.x = bed.rest.x;
     player.y = bed.rest.y;
@@ -1938,6 +1946,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
    */
   private sitDown(sessionId: string, player: Player, seat: SeatSpot, slot = 0) {
     const at = seat.slots[slot] ?? seat.sit;
+    player.dancing = false;
     player.seatId = seat.id;
     player.seatSlot = slot;
     player.x = at.x;
@@ -1981,12 +1990,22 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   /** Through a door (tea shop, restaurant, pond, garden): from the doormat outside to inside, or from the exit inside to the yard. */
+  /** Toggle dancing. Refused for characters without a dance sheet and while lying, sitting or fishing. */
+  private handleDance(client: Client) {
+    const player = this.state.players.get(client.sessionId);
+    if (!player || !canDance(player.character)) return;
+    if (player.bedId || player.seatId || player.hookState) return;
+    if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return;
+    player.dancing = !player.dancing;
+  }
+
   private handleUseDoor(client: Client) {
     const player = this.state.players.get(client.sessionId);
     if (!player) return;
     // A little slack: the client reports positions every 50 ms.
     const at = doorAt(player, 24);
     if (!at) return;
+    player.dancing = false;
     // Leaving the pond takes the hook in; any fish on it goes free (no escape counted).
     if (areaOf(player) === "pond") this.clearHook(client.sessionId, player);
     const outside = at.outside;
@@ -2055,6 +2074,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (!player) return;
 
     const fail = (reason: string) => client.send(ServerEvents.InteractFailed, { reason });
+    player.dancing = false;
     // In bed: the action key gets up.
     if (player.bedId) return this.getUp(client.sessionId, player);
     // Sitting on a chair: the action key stands up.

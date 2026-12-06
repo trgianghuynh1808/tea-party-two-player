@@ -24,6 +24,8 @@ export class Player extends Schema {
   @type("string") seatId: string = "";
   /** Which place of the seat (SeatSpot.slots index) the player uses; 0 for plain chairs and when standing. */
   @type("number") seatSlot: number = 0;
+  /** true while the player dances in place (only characters with a dance sheet, see canDance). */
+  @type("boolean") dancing: boolean = false;
   /** Bumped when the server moves the player itself (spawn, shift start, rejected move): the client must snap. */
   @type("number") teleportSeq: number = 0;
 

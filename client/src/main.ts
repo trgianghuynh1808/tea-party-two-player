@@ -50,6 +50,7 @@ import { ShiftOverlay } from "./ui/ShiftOverlay";
 import { TEST_MODE_PARAM, installTestHook, isTestMode } from "./testHook";
 import { initUpdateChecker } from "./updateChecker";
 import { FishingPanel } from "./ui/FishingPanel";
+import { DanceButton } from "./ui/DanceButton";
 import { FishGuide } from "./ui/FishGuide";
 import { FarmPanel } from "./ui/FarmPanel";
 import { InvitePanel } from "./ui/InvitePanel";
@@ -90,6 +91,7 @@ const buildBtn = $<HTMLButtonElement>("build-btn");
 const buildRoot = $<HTMLElement>("build-panel");
 const shiftOverlayRoot = $<HTMLElement>("shift-overlay");
 const fishingPanelRoot = $<HTMLElement>("fishing-panel");
+const danceBtn = $<HTMLButtonElement>("dance-btn");
 const fishGuideRoot = $<HTMLElement>("fish-guide");
 const farmPanelRoot = $<HTMLElement>("farm-panel");
 const gameWrap = $<HTMLElement>("game-wrap");
@@ -112,6 +114,7 @@ let currentRoom: Room<BobaShopState> | undefined;
 let ordersPanel: OrdersPanel | undefined;
 let shiftOverlay: ShiftOverlay | undefined;
 let fishingPanel: FishingPanel | undefined;
+let danceButton: DanceButton | undefined;
 let fishGuide: FishGuide | undefined;
 let farmPanel: FarmPanel | undefined;
 let decorPanel: DecorPanel | undefined;
@@ -634,6 +637,8 @@ function startGame(room: Room<BobaShopState>) {
   shiftOverlay = new ShiftOverlay(shiftOverlayRoot, room);
   // The pond's own overlay: clock, start button, reel bar, summary (shown while at the pond).
   fishingPanel = new FishingPanel(fishingPanelRoot, room);
+  // The "💃 Múa" button (bottom-left) for the characters that can dance.
+  danceButton = new DanceButton(danceBtn, room);
   // The pond's fish & rod guide in the sidebar (replaces the orders list there).
   fishGuide = new FishGuide(fishGuideRoot, room);
   // The garden's own panel: plots, shop and warehouse (shown while in the garden).
@@ -774,6 +779,8 @@ function stopGame() {
   shiftOverlay = undefined;
   fishingPanel?.destroy();
   fishingPanel = undefined;
+  danceButton?.destroy();
+  danceButton = undefined;
   fishGuide?.destroy();
   fishGuide = undefined;
   farmPanel?.destroy();

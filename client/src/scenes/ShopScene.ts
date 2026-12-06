@@ -49,6 +49,8 @@ import {
   pendingOrderDrinkIds,
   comboBonusRate,
   DECORATION_CATALOG,
+  DANCE_FPS,
+  DANCE_SHEETS,
   type DeliveredEvent,
   type FarmToolAction,
   type FarmToolUsedEvent,
@@ -79,7 +81,7 @@ import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
 import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
 import { BuildController } from "./BuildController";
-import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf } from "./characterArt";
+import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey } from "./characterArt";
 
 import type { BobaShopState, Player } from "@boba/shared/schema";
 
@@ -180,6 +182,12 @@ interface PlayerView {
   idleFor: number;
   /** Whether animateWalk drew the walking pose this frame (after the grace period). */
   moving: boolean;
+  /** Player.dancing as last synced from the server. */
+  dancing: boolean;
+  /** Whether the sprite currently shows the dance texture (only while dancing, standing still and upright). */
+  danceActive: boolean;
+  /** Seconds spent in the current dance (picks the frame). */
+  danceClock: number;
   /** Garden tool briefly held after a successful tending action (hidden until FarmToolUsed). */
   farmTool: Phaser.GameObjects.Image;
   /** Which tending action the shown tool belongs to; "" while nothing is shown. */
@@ -375,6 +383,9 @@ export class ShopScene extends Phaser.Scene {
     for (const c of CHARACTERS) {
       this.load.spritesheet(characterKey(c.id), c.sheet, { frameWidth: c.frameWidth, frameHeight: c.frameHeight });
     }
+    for (const [id, d] of Object.entries(DANCE_SHEETS)) {
+      this.load.spritesheet(danceKey(id), d.sheet, { frameWidth: d.frameWidth, frameHeight: d.frameHeight });
+    }
     this.load.spritesheet(characterKey(STAFF_CHARACTER.id), STAFF_CHARACTER.sheet, {
       frameWidth: STAFF_CHARACTER.frameWidth,
       frameHeight: STAFF_CHARACTER.frameHeight,
@@ -416,6 +427,9 @@ export class ShopScene extends Phaser.Scene {
     // Pixel-art sprites: nearest-neighbour scaling for these textures only (text stays smooth).
     for (const c of [...CHARACTERS, STAFF_CHARACTER, CHEF_CHARACTER]) {
       if (this.textures.exists(characterKey(c.id))) this.textures.get(characterKey(c.id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    }
+    for (const id of Object.keys(DANCE_SHEETS)) {
+      if (this.textures.exists(danceKey(id))) this.textures.get(danceKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
     for (const action of FARM_TOOL_ACTIONS) this.textures.get(farmToolTextureKey(action)).setFilter(Phaser.Textures.FilterMode.NEAREST);
 
@@ -622,6 +636,7 @@ export class ShopScene extends Phaser.Scene {
     const renderAt = performance.now() - REMOTE_INTERP_DELAY_MS;
     for (const view of this.players.values()) {
       const c = view.container;
+      if (view.danceActive && (view.bedId || view.seatId)) this.stopDance(view);
       if (view.bedId && this.placeSleeper(view)) continue;
       if (view.seatId && this.placeSitter(view)) continue;
       // Local player is moved directly in handleInput(); remote players follow the snapshot buffer.
@@ -936,7 +951,13 @@ export class ShopScene extends Phaser.Scene {
   playerRenderInfo(sessionId: string): PlayerRenderInfo | null {
     const view = this.players.get(sessionId);
     if (!view) return null;
-    return { x: view.container.x, y: view.container.y, frame: Number(view.sprite.frame.name), moving: view.moving };
+    return {
+      x: view.container.x,
+      y: view.container.y,
+      frame: Number(view.sprite.frame.name),
+      moving: view.moving,
+      textureKey: view.sprite.texture.key,
+    };
   }
 
   /** Client-pixel point at the middle of a player's body (e2e: click the sprite for real); null for an unknown session. */
@@ -1130,6 +1151,9 @@ export class ShopScene extends Phaser.Scene {
       walkPhase: 0,
       idleFor: WALK_GRACE_S,
       moving: false,
+      dancing: state.dancing,
+      danceActive: false,
+      danceClock: 0,
       character,
       direction: "down",
       farmTool,
@@ -1265,6 +1289,7 @@ export class ShopScene extends Phaser.Scene {
 
   /** Show `column` of the row for the view's current direction. */
   private setCharacterFrame(view: PlayerView, column: number) {
+    if (view.danceActive) return; // the dance texture has its own frames (see syncDance)
     const { columns } = view.character;
     view.sprite.setFrame((DIRECTION_ROW[view.direction] ?? DIRECTION_ROW.down) * columns + column);
   }
@@ -1281,6 +1306,7 @@ export class ShopScene extends Phaser.Scene {
   }
 
   private onPlayerChanged(view: PlayerView, player: Player) {
+    view.dancing = player.dancing;
     this.applyBed(view, player.bedId, player.heldItem);
     this.applySeat(view, player.seatId, player.seatSlot);
     const teleported = player.teleportSeq !== view.teleportSeq;
@@ -1325,6 +1351,7 @@ export class ShopScene extends Phaser.Scene {
     const moving = movedNow || view.idleFor < WALK_GRACE_S;
     view.moving = moving;
     view.walkPhase = moving ? view.walkPhase + dt : 0;
+    if (this.syncDance(view, dt, moving)) return;
     if (view.character.columns > 1) {
       // Real walk cycle from the sheet.
       const column = moving ? WALK_COLUMNS[Math.floor(view.walkPhase * WALK_FPS) % WALK_COLUMNS.length] : view.character.standColumn;
@@ -1333,6 +1360,44 @@ export class ShopScene extends Phaser.Scene {
       // One pose per direction: fake the steps with a small hop.
       view.sprite.y = FEET_Y - (moving ? Math.abs(Math.sin(view.walkPhase * 14)) * 4 : 0);
     }
+  }
+
+  /**
+   * Draw the dance sheet while the player dances standing still (not moving, lying or sitting) and the walk sheet
+   * otherwise. Returns true when the dance frame was drawn (the walk pose is then skipped).
+   */
+  private syncDance(view: PlayerView, dt: number, moving: boolean): boolean {
+    const dance = DANCE_SHEETS[view.character.id];
+    const want = !!dance && view.dancing && !moving && !view.bedId && !view.seatId;
+    if (!want) {
+      if (view.danceActive) this.stopDance(view);
+      return false;
+    }
+    if (!view.danceActive) {
+      view.danceActive = true;
+      view.danceClock = 0;
+      view.sprite
+        .setTexture(danceKey(view.character.id), 0)
+        .setOrigin(0.5, dance.feetRow / dance.frameHeight)
+        .setScale(CHARACTER_BODY_PX / dance.bodyHeight);
+      view.sprite.y = FEET_Y;
+    } else {
+      view.danceClock += dt;
+    }
+    view.sprite.setFrame(Math.floor(view.danceClock * DANCE_FPS) % dance.frames);
+    return true;
+  }
+
+  /** Back to the walk sheet: texture, origin, scale and the standing frame of the current facing. */
+  private stopDance(view: PlayerView) {
+    const { character, sprite } = view;
+    view.danceActive = false;
+    view.danceClock = 0;
+    sprite
+      .setTexture(characterKey(character.id), character.standColumn)
+      .setOrigin(0.5, character.feetRow / character.frameHeight)
+      .setScale(CHARACTER_BODY_PX / character.bodyHeight);
+    this.setCharacterFrame(view, character.standColumn);
   }
 
   private applyHeldItem(view: PlayerView, item: string) {

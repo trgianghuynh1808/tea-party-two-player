@@ -58,6 +58,9 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   machines, then carries it to the table or the delivery counter of the most urgent order that still waits for it. Her payment is the
   same as a player's delivery. A thought bubble beside her head shows what she is doing (the next ingredient, or "Giao" while she carries
   a finished drink). She does nothing in the restaurant.
+- **Múa** (only **Cô bé dơi** and **Cậu bé pha thuốc**): the **💃 Múa** button in the bottom-left corner of the game
+  box starts a 6-frame dance in place; the other player sees it too. Press it again (**⏹ Dừng múa**), or walk, sit,
+  lie down, use a door, interact or fish, to stop. Other looks have no button.
 - **Nhân viên nhà hàng** (free, always there): during a restaurant shift this NPC makes the glass drinks (orange juice, black coffee,
   latte) from start to finish at the restaurant's crates and machines, then carries each one to the table or the take-away
   counter that ordered it. Her payment is the same as a player's delivery. Finished drinks she can't deliver to a waiting order are
@@ -409,4 +412,5 @@ pieces and can delete them, unless a shop still owns one.
   **🛒 Cửa hàng** tab, and sell the harvest with the single **Bán hết** button in **🏚️ Nhà kho**. The action key does nothing there.
 - Decorate / build modes: **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
   side artworks can turn), **Delete** sells the selected yard piece, **Esc** (or a click on an empty cell) deselects.
+- Dance: the **💃 Múa** button (bottom-left of the game box) toggles the dance for Cô bé dơi and Cậu bé pha thuốc; it is hidden for other characters, while lying or sitting, and while fishing at the pond.
 - Touch devices: touch anywhere on the left half for a floating joystick (8 directions); the round button on the right is the action button and shows what it will do. Add `?touch=1` to the URL to force touch controls on desktop.

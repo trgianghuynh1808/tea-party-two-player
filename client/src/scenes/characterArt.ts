@@ -12,4 +12,6 @@ export const WALK_FPS = 8;
 /** Seconds a character keeps the walking pose after its position stops changing (hides single dropped frames). */
 export const WALK_GRACE_S = 0.15;
 export const characterKey = (id: string) => `char-${id}`;
+/** Texture key of a character's dance sheet (only characters in DANCE_SHEETS have one). */
+export const danceKey = (id: string) => `char-dance-${id}`;
 export const characterOf = (id: string) => getCharacter(id) ?? CHARACTERS[0];

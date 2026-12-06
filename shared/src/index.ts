@@ -24,6 +24,8 @@ export type Direction = "up" | "down" | "left" | "right";
 
 /** Character chosen in the lobby before entering a room. */
 export * from "./characters";
+/** Dance sheets of the characters that can dance (T130). */
+export * from "./dance";
 
 export * from "./menu";
 /** The tea shop's staff NPC: rules for where it stands and how fast it walks (T117, T123). */
@@ -75,6 +77,8 @@ export const Messages = {
   MoveTile: "move_tile",
   /** Sell a placed prop (partial refund): SellTileMessage. Host only. */
   SellTile: "sell_tile",
+  /** Toggle the sender's dance (only characters in DANCE_SHEETS; T130). */
+  Dance: "dance",
   /** Get out of bed (sent when a player lying down tries to walk). */
   LeaveBed: "leave_bed",
   /** Stand up from a chair (sent when a player sitting down tries to walk). */

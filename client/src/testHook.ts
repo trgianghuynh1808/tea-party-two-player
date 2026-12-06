@@ -16,8 +16,9 @@ export type MapFrameStats = {
   objects: number;
 };
 
-/** How a player's sprite is drawn: feet position, current frame index and whether the walking pose is shown. */
-export type PlayerRenderInfo = { x: number; y: number; frame: number; moving: boolean };
+/** How a player's sprite is drawn: feet position, current frame index, whether the walking pose is shown and the
+ *  key of the texture in use (`char-<id>` walking, `char-dance-<id>` dancing). */
+export type PlayerRenderInfo = { x: number; y: number; frame: number; moving: boolean; textureKey: string };
 
 /** Running count of scene `update` calls, and how many of them had a delta over 25 ms. */
 export type FrameStats = { updates: number; slowFrames: number };
