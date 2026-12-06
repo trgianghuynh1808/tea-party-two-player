@@ -30,6 +30,8 @@ export * from "./dance";
 export * from "./tantrum";
 /** Sleep sheets of the characters that can sleep on the floor (T132). */
 export * from "./sleep";
+/** Piggyback sheets of the characters that can carry each other (T135). */
+export * from "./carry";
 /** Sit sheets of the characters with their own sitting animation (T133). */
 export * from "./sit";
 
@@ -89,6 +91,8 @@ export const Messages = {
   Tantrum: "tantrum",
   /** Toggle the sender's sleep (only characters in SLEEP_SHEETS; T132). */
   Sleep: "sleep",
+  /** Toggle the sender carrying the other player on the back, or put them down (only potion_boy with bat_girl; T135). */
+  Carry: "carry",
   /** Get out of bed (sent when a player lying down tries to walk). */
   LeaveBed: "leave_bed",
   /** Stand up from a chair (sent when a player sitting down tries to walk). */

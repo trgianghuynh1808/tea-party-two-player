@@ -420,3 +420,207 @@ test("sleep T2: a character without a sleep sheet has no button and the server r
   expect(await sleepingOf(page, sessionId)).toBe(false);
   await expect(page.locator("#sleep-btn")).toBeHidden();
 });
+
+const carryOf = (page: Page, sessionId: string) =>
+  page.evaluate(
+    (id) =>
+      (window as { __GAME__?: { state: { players: Map<string, { carrying: string; carriedBy: string }> } } }).__GAME__?.state.players.get(id) ?? null,
+    sessionId,
+  ).then((p) => (p ? { carrying: p.carrying, carriedBy: p.carriedBy } : null));
+
+const positionOf = (page: Page, sessionId: string) =>
+  page.evaluate(
+    (id) =>
+      (window as { __GAME__?: { state: { players: Map<string, { x: number; y: number }> } } }).__GAME__?.state.players.get(id) ?? null,
+    sessionId,
+  );
+
+test("carry T1: bat_girl carries potion_boy, both see the same sprite, the rider follows, and putting down ends it", async ({ browser }) => {
+  const hostName = uniqueUser("ch");
+  const guestName = uniqueUser("cg");
+
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    // Host: bat_girl (Cô bé dơi), creates the room.
+    await host.goto("/?test=1");
+    await host.locator("#username-input").fill(hostName);
+    await host.locator("#name-form button[type=submit]").click();
+    await selectAndConfirm(host, "female", "Cô bé dơi");
+    await host.locator("#lobby-main").waitFor();
+    await host.locator("#create-btn").click();
+    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
+    const hostId = await sessionIdOf(host);
+
+    // Guest: potion_boy (Cậu bé pha thuốc), joins the same room.
+    await joinAsGuest(guest, roomId, guestName, "male", "Cậu bé pha thuốc");
+    const guestId = await sessionIdOf(guest);
+    await expect.poll(() => carryOf(guest, hostId)).toEqual({ carrying: "", carriedBy: "" });
+
+    // 1. Both buttons show with the carry label.
+    await expect(host.locator("#carry-btn")).toBeVisible();
+    await expect(host.locator("#carry-btn")).toHaveText("🫂 Cõng");
+    await expect(guest.locator("#carry-btn")).toBeVisible();
+    await expect(guest.locator("#carry-btn")).toHaveText("🫂 Cõng");
+
+    // 2. The host clicks to carry.
+    await host.locator("#carry-btn").click();
+
+    // 3. Both pages agree on the pair.
+    await expect.poll(async () => (await carryOf(host, hostId))?.carrying).toBe(guestId);
+    await expect.poll(async () => (await carryOf(guest, guestId))?.carriedBy).toBe(hostId);
+    await expect.poll(async () => (await carryOf(guest, hostId))?.carrying).toBe(guestId);
+
+    // 4. Both pages draw the carry sheet on the carrier, standing still after the intro (frame 5).
+    await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-carry-bat_girl");
+    await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-carry-bat_girl");
+    await host.waitForTimeout(1500);
+    await expect.poll(async () => (await renderOf(host, hostId))?.frame).toBe(5);
+    await expect.poll(async () => (await renderOf(guest, hostId))?.frame).toBe(5);
+    await expect(host.locator("#carry-btn")).toHaveText("⬇ Thả xuống");
+    await expect(guest.locator("#carry-btn")).toHaveText("⬇ Xuống");
+
+    // 5. The host walks: the carrier's frames stay in the walking cycle (6..12), and the rider follows.
+    const riderBefore = (await positionOf(guest, guestId))?.x ?? 0;
+    await host.keyboard.down("d");
+    const hostFrames = await framesSeen(host, hostId, 500);
+    await host.keyboard.up("d");
+    expect(hostFrames.size).toBeGreaterThanOrEqual(2);
+    for (const f of hostFrames) {
+      expect(f).toBeGreaterThanOrEqual(6);
+      expect(f).toBeLessThanOrEqual(12);
+    }
+    await expect.poll(async () => (await positionOf(guest, guestId))?.x ?? 0).toBeGreaterThan(riderBefore);
+    await expect
+      .poll(async () => {
+        const h = await positionOf(guest, hostId);
+        const g = await positionOf(guest, guestId);
+        return h && g ? Math.abs(g.x - h.x) : Infinity;
+      })
+      .toBeLessThan(2);
+
+    // 6. The rider cannot dance while carried.
+    await send(guest, "dance");
+    await guest.waitForTimeout(500);
+    expect(await dancingOf(guest, guestId)).toBe(false);
+
+    // 7. The rider clicks to get down.
+    await guest.locator("#carry-btn").click();
+
+    // 8. Both pages clear the pair, and the carrier goes back to the walking sheet.
+    await expect.poll(() => carryOf(host, hostId)).toEqual({ carrying: "", carriedBy: "" });
+    await expect.poll(() => carryOf(guest, guestId)).toEqual({ carrying: "", carriedBy: "" });
+    await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-bat_girl");
+
+    // The rider can walk again.
+    const guestBefore = (await positionOf(guest, guestId))?.x ?? 0;
+    await guest.keyboard.down("d");
+    await guest.waitForTimeout(300);
+    await guest.keyboard.up("d");
+    await expect.poll(async () => (await positionOf(guest, guestId))?.x ?? 0).not.toBe(guestBefore);
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});
+
+test("carry T2: potion_boy carries bat_girl, a far player is refused, and the carrier puts down with the same button", async ({ browser }) => {
+  const hostName = uniqueUser("kh");
+  const guestName = uniqueUser("kg");
+
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    // Host: bat_girl (Cô bé dơi), creates the room.
+    await host.goto("/?test=1");
+    await host.locator("#username-input").fill(hostName);
+    await host.locator("#name-form button[type=submit]").click();
+    await selectAndConfirm(host, "female", "Cô bé dơi");
+    await host.locator("#lobby-main").waitFor();
+    await host.locator("#create-btn").click();
+    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
+    const hostId = await sessionIdOf(host);
+
+    // Guest: potion_boy (Cậu bé pha thuốc), joins the same room.
+    await joinAsGuest(guest, roomId, guestName, "male", "Cậu bé pha thuốc");
+    const guestId = await sessionIdOf(guest);
+
+    // 1. The host moves far away (more than CARRY_REACH = 110 px).
+    const hostPos = await positionOf(host, hostId);
+    const guestPos = await positionOf(guest, guestId);
+    expect(hostPos).not.toBeNull();
+    expect(guestPos).not.toBeNull();
+    await send(host, "debug_warp", { x: (hostPos?.x ?? 0) + 400, y: hostPos?.y ?? 0 });
+    await expect.poll(async () => (await positionOf(guest, hostId))?.x ?? 0).toBeGreaterThan((guestPos?.x ?? 0) + 110);
+
+    // 2. The guest tries to carry from afar: refused.
+    await guest.locator("#carry-btn").click();
+    await guest.waitForTimeout(500);
+    expect(await carryOf(guest, guestId)).toEqual({ carrying: "", carriedBy: "" });
+    expect(await carryOf(host, hostId)).toEqual({ carrying: "", carriedBy: "" });
+
+    // 3. The host walks back next to the guest.
+    const guestNow = (await positionOf(guest, guestId)) ?? { x: 0, y: 0 };
+    await send(host, "debug_warp", { x: guestNow.x + 40, y: guestNow.y });
+    await expect.poll(async () => Math.abs(((await positionOf(guest, hostId))?.x ?? 0) - guestNow.x)).toBeLessThan(110);
+
+    // 4. The guest carries the host (potion_boy carries bat_girl).
+    await guest.locator("#carry-btn").click();
+    await expect.poll(async () => (await carryOf(guest, guestId))?.carrying).toBe(hostId);
+    await expect.poll(async () => (await carryOf(host, hostId))?.carriedBy).toBe(guestId);
+    await expect.poll(async () => (await renderOf(guest, guestId))?.textureKey).toBe("char-carry-potion_boy");
+    await expect(guest.locator("#carry-btn")).toHaveText("⬇ Thả xuống");
+    await expect(host.locator("#carry-btn")).toHaveText("⬇ Xuống");
+
+    // 5. The carrier clicks again: the pair is cleared on both pages.
+    await guest.locator("#carry-btn").click();
+    await expect.poll(() => carryOf(guest, guestId)).toEqual({ carrying: "", carriedBy: "" });
+    await expect.poll(() => carryOf(host, hostId)).toEqual({ carrying: "", carriedBy: "" });
+    await expect.poll(async () => (await renderOf(guest, guestId))?.textureKey).toBe("char-potion_boy");
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});
+
+test("carry T3: two bat_girls cannot carry each other", async ({ browser }) => {
+  const hostName = uniqueUser("nh");
+  const guestName = uniqueUser("ng");
+
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    // Host: bat_girl (Cô bé dơi), creates the room.
+    await host.goto("/?test=1");
+    await host.locator("#username-input").fill(hostName);
+    await host.locator("#name-form button[type=submit]").click();
+    await selectAndConfirm(host, "female", "Cô bé dơi");
+    await host.locator("#lobby-main").waitFor();
+    await host.locator("#create-btn").click();
+    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
+    const hostId = await sessionIdOf(host);
+
+    // Guest: bat_girl too (Cô bé dơi).
+    await joinAsGuest(guest, roomId, guestName, "female", "Cô bé dơi");
+    const guestId = await sessionIdOf(guest);
+
+    // 1. The host clicks carry: refused, nothing is paired.
+    await host.locator("#carry-btn").click();
+    await host.waitForTimeout(500);
+    expect(await carryOf(host, hostId)).toEqual({ carrying: "", carriedBy: "" });
+    expect(await carryOf(guest, guestId)).toEqual({ carrying: "", carriedBy: "" });
+    expect((await renderOf(host, hostId))?.textureKey).toBe("char-bat_girl");
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});

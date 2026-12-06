@@ -66,8 +66,14 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   interact or fish, to stop. Starting a dance stops the tantrum, and the other way round.
 - **Ngủ** (same two characters): the **😴 Ngủ** button, next to **💃 Múa** and **😭 Ăn vạ**, makes the character sit down, lie
   down and sleep on the floor (a short settling-in animation, then a looping sleep with floating **z**); the other player sees it
-  too. Press it again (**⏹ Thức dậy**), or walk, sit, lie down, use a door, interact or fish, to stop. Sleeping, dancing and crying
-  exclude each other: starting one stops the others.
+  too. Press it again (**⏹ Thức dậy**), or walk, sit, lie down, use a door, interact or fish, to stop. Sleeping, dancing, crying and
+  carrying exclude each other: starting one stops the others.
+- **Cõng** (only the pair **Cô bé dơi** and **Cậu bé pha thuốc**): the **🫂 Cõng** button, in the same bottom-left bar, makes the
+  player who presses it carry the other one on their back (Cô bé dơi carries Cậu bé pha thuốc and the other way round). The other
+  player must be close (within about 110 px, same area) and not busy (not in bed, on a seat, fishing, or already carrying or
+  carried). Both players see the same sprite; the carried player cannot walk, dance, cry, sleep or interact, and follows the
+  carrier through doors. The carrier presses **⬇ Thả xuống** to put them down, or the carried player presses **⬇ Xuống** to get
+  down. Other pairs (two of the same look, or any other look) are refused.
 - **Nhân viên nhà hàng** (free, always there): during a restaurant shift this NPC makes the glass drinks (orange juice, black coffee,
   latte) from start to finish at the restaurant's crates and machines, then carries each one to the table or the take-away
   counter that ordered it. Her payment is the same as a player's delivery. Finished drinks she can't deliver to a waiting order are
@@ -423,4 +429,5 @@ pieces and can delete them, unless a shop still owns one.
 - Dance: the **💃 Múa** button (bottom-left of the game box) toggles the dance for Cô bé dơi and Cậu bé pha thuốc; it is hidden for other characters, while lying or sitting, and while fishing at the pond.
 - Tantrum: the **😭 Ăn vạ** button, placed next to **💃 Múa** in the same bottom-left bar, toggles the tantrum for the same two characters, with the same hiding rules.
 - Sleep: the **😴 Ngủ** button, in the same bottom-left bar, toggles sleeping for the same two characters (label **⏹ Thức dậy** while asleep); hidden for other characters, while lying or sitting, and while fishing at the pond.
+- Carry: the **🫂 Cõng** button, in the same bottom-left bar, starts or ends carrying the other player (label **⬇ Thả xuống** for the carrier, **⬇ Xuống** for the carried player); hidden for other characters, while lying or sitting, and while fishing at the pond. Only Cô bé dơi and Cậu bé pha thuốc can pair up.
 - Touch devices: touch anywhere on the left half for a floating joystick (8 directions); the round button on the right is the action button and shows what it will do. Add `?touch=1` to the URL to force touch controls on desktop.

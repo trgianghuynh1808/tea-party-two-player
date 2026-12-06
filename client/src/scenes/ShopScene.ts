@@ -53,6 +53,8 @@ import {
   DANCE_SHEETS,
   SLEEP_SHEETS,
   sleepFrame,
+  CARRY_SHEETS,
+  carryFrame,
   SIT_SHEETS,
   sitColumn,
   TANTRUM_FPS,
@@ -87,7 +89,7 @@ import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
 import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
 import { BuildController } from "./BuildController";
-import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, sitKey, sleepKey, tantrumKey } from "./characterArt";
+import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, carryKey, sitKey, sleepKey, tantrumKey } from "./characterArt";
 
 import type { BobaShopState, Player } from "@boba/shared/schema";
 
@@ -126,6 +128,8 @@ export const PLAYER_PROFILE_EVENT = "player-profile";
 /** Clickable box around another player's body (T129): width and extra margin above the head / below the feet. */
 const PROFILE_HIT_WIDTH = 50;
 const PROFILE_HIT_MARGIN = 10;
+/** The name of a carrier rises by this many px above the usual spot (the rider's head is above theirs). */
+const CARRY_NAME_LIFT = 14;
 /** Don't send UseDoor again while waiting for the server's teleport. */
 const DOOR_RESEND_MS = 700;
 /** Don't send LeaveBed again while waiting for the server to get us up. */
@@ -212,6 +216,16 @@ interface PlayerView {
   sleepActive: boolean;
   /** Seconds since the sleep started (picks the frame: intro once, then the loop). */
   sleepClock: number;
+  /** Player.carrying as last synced: sessionId of the player on this player's back ("" = none). */
+  carrying: string;
+  /** Player.carriedBy as last synced: sessionId of the carrier ("" = walking). While set, this view is hidden and follows the carrier. */
+  carriedBy: string;
+  /** Whether the sprite currently shows the carry sheet (both people in one sprite). */
+  carryActive: boolean;
+  /** Seconds since the carry started (picks the intro frames). */
+  carryClock: number;
+  /** Seconds spent walking while carrying (picks the walk loop frame). */
+  carryWalk: number;
   /** Garden tool briefly held after a successful tending action (hidden until FarmToolUsed). */
   farmTool: Phaser.GameObjects.Image;
   /** Which tending action the shown tool belongs to; "" while nothing is shown. */
@@ -413,6 +427,9 @@ export class ShopScene extends Phaser.Scene {
     for (const [id, s] of Object.entries(SLEEP_SHEETS)) {
       this.load.spritesheet(sleepKey(id), s.sheet, { frameWidth: s.frameWidth, frameHeight: s.frameHeight });
     }
+    for (const [id, s] of Object.entries(CARRY_SHEETS)) {
+      this.load.spritesheet(carryKey(id), s.sheet, { frameWidth: s.frameWidth, frameHeight: s.frameHeight });
+    }
     for (const [id, s] of Object.entries(SIT_SHEETS)) {
       this.load.spritesheet(sitKey(id), s.sheet, { frameWidth: s.frameWidth, frameHeight: s.frameHeight });
     }
@@ -466,6 +483,9 @@ export class ShopScene extends Phaser.Scene {
     }
     for (const id of Object.keys(SLEEP_SHEETS)) {
       if (this.textures.exists(sleepKey(id))) this.textures.get(sleepKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    }
+    for (const id of Object.keys(CARRY_SHEETS)) {
+      if (this.textures.exists(carryKey(id))) this.textures.get(carryKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
     for (const id of Object.keys(SIT_SHEETS)) {
       if (this.textures.exists(sitKey(id))) this.textures.get(sitKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
@@ -681,6 +701,7 @@ export class ShopScene extends Phaser.Scene {
       if (view.danceActive && (view.bedId || view.seatId)) this.stopDance(view);
       if (view.tantrumActive && (view.bedId || view.seatId)) this.stopTantrum(view);
       if (view.sleepActive && (view.bedId || view.seatId)) this.stopSleep(view);
+      if (view.carriedBy) continue; // hidden, follows its carrier below
       if (view.bedId && this.placeSleeper(view)) continue;
       if (view.seatId && this.placeSitter(view, dt)) continue;
       // Local player is moved directly in handleInput(); remote players follow the snapshot buffer.
@@ -688,6 +709,17 @@ export class ShopScene extends Phaser.Scene {
       c.setDepth(c.y);
       this.animateWalk(view, dt);
       this.updateFarmTool(view);
+    }
+    // Carried players: hidden, and wherever their carrier is (the carrier's view draws both).
+    for (const view of this.players.values()) {
+      if (!view.carriedBy) continue;
+      const carrier = this.players.get(view.carriedBy);
+      view.container.setVisible(false);
+      if (!carrier) continue;
+      view.container.setPosition(carrier.container.x, carrier.container.y);
+      view.container.setDepth(carrier.container.y);
+      view.lastX = carrier.container.x;
+      view.lastY = carrier.container.y;
     }
     this.customers?.update(dt);
     this.staffView?.update(dt);
@@ -730,6 +762,8 @@ export class ShopScene extends Phaser.Scene {
           this.room.send(Messages.LeaveSeat);
         }
       }
+    } else if (local && local.carriedBy) {
+      // Carried: the carrier decides where we go (put down with the "⬇ Xuống" button).
     } else if (local) {
       const moving = dx !== 0 || dy !== 0;
       if (moving) {
@@ -1207,6 +1241,11 @@ export class ShopScene extends Phaser.Scene {
       sleeping: state.sleeping,
       sleepActive: false,
       sleepClock: 0,
+      carrying: state.carrying,
+      carriedBy: state.carriedBy,
+      carryActive: false,
+      carryClock: 0,
+      carryWalk: 0,
       character,
       direction: "down",
       farmTool,
@@ -1393,7 +1432,7 @@ export class ShopScene extends Phaser.Scene {
 
   /** Show `column` of the row for the view's current direction. */
   private setCharacterFrame(view: PlayerView, column: number) {
-    if (view.danceActive || view.tantrumActive || view.sleepActive || view.sitActive) return; // those textures have their own frames (see syncDance, syncTantrum, syncSleep)
+    if (view.danceActive || view.tantrumActive || view.sleepActive || view.carryActive || view.sitActive) return; // those textures have their own frames (see syncDance, syncTantrum, syncSleep, syncCarry)
     const { columns } = view.character;
     view.sprite.setFrame((DIRECTION_ROW[view.direction] ?? DIRECTION_ROW.down) * columns + column);
   }
@@ -1413,6 +1452,9 @@ export class ShopScene extends Phaser.Scene {
     view.dancing = player.dancing;
     view.tantrum = player.tantrum;
     view.sleeping = player.sleeping;
+    view.carrying = player.carrying;
+    view.carriedBy = player.carriedBy;
+    if (!player.carriedBy) view.container.setVisible(true);
     this.applyBed(view, player.bedId, player.heldItem);
     this.applySeat(view, player.seatId, player.seatSlot);
     const teleported = player.teleportSeq !== view.teleportSeq;
@@ -1457,6 +1499,7 @@ export class ShopScene extends Phaser.Scene {
     const moving = movedNow || view.idleFor < WALK_GRACE_S;
     view.moving = moving;
     view.walkPhase = moving ? view.walkPhase + dt : 0;
+    if (this.syncCarry(view, dt, moving)) return;
     if (this.syncDance(view, dt, moving)) return;
     if (this.syncTantrum(view, dt, moving)) return;
     if (this.syncSleep(view, dt, moving)) return;
@@ -1546,6 +1589,46 @@ export class ShopScene extends Phaser.Scene {
     }
     view.sprite.setFrame(sleepFrame(view.sleepClock));
     return true;
+  }
+
+  /**
+   * Draw the carry sheet (carrier and rider in one sprite) while this player carries someone, moving or not: the
+   * climb-on frames once, then standing or the walk loop (carryFrame). The sheet faces left, so facing right flips it.
+   * Returns true when a carry frame was drawn (the walk pose is then skipped).
+   */
+  private syncCarry(view: PlayerView, dt: number, moving: boolean): boolean {
+    const carry = CARRY_SHEETS[view.character.id];
+    const want = !!carry && view.carrying !== "" && !view.bedId && !view.seatId;
+    if (!want) {
+      if (view.carryActive) this.stopCarry(view);
+      return false;
+    }
+    if (!view.carryActive) {
+      view.carryActive = true;
+      view.carryClock = 0;
+      view.carryWalk = 0;
+      view.sprite
+        .setTexture(carryKey(view.character.id), 0)
+        .setOrigin(0.5, carry.feetRow / carry.frameHeight)
+        .setScale(CHARACTER_BODY_PX / carry.bodyHeight);
+      view.sprite.y = FEET_Y;
+      view.nameLabel.setY(HEAD_Y - 8 - CARRY_NAME_LIFT);
+    } else {
+      view.carryClock += dt;
+    }
+    if (moving) view.carryWalk += dt;
+    view.sprite.setFlipX(view.direction === "right");
+    view.sprite.setFrame(carryFrame(view.carryClock, moving, view.carryWalk));
+    return true;
+  }
+
+  private stopCarry(view: PlayerView) {
+    view.carryActive = false;
+    view.carryClock = 0;
+    view.carryWalk = 0;
+    view.sprite.setFlipX(false);
+    view.nameLabel.setY(HEAD_Y - 8);
+    this.restoreWalkSprite(view);
   }
 
   private stopDance(view: PlayerView) {

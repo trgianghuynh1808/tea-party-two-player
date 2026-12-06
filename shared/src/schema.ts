@@ -30,6 +30,10 @@ export class Player extends Schema {
   @type("boolean") tantrum: boolean = false;
   /** true while the player sleeps on the floor (only characters with a sleep sheet, see canSleep). */
   @type("boolean") sleeping: boolean = false;
+  /** sessionId of the player this player carries on the back; "" = carrying nobody (see canCarryPair). */
+  @type("string") carrying: string = "";
+  /** sessionId of the player who carries this player (they follow it and cannot walk); "" = walking by themselves. */
+  @type("string") carriedBy: string = "";
   /** Bumped when the server moves the player itself (spawn, shift start, rejected move): the client must snap. */
   @type("number") teleportSeq: number = 0;
 

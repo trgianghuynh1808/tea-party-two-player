@@ -53,6 +53,7 @@ import { FishingPanel } from "./ui/FishingPanel";
 import { DanceButton } from "./ui/DanceButton";
 import { TantrumButton } from "./ui/TantrumButton";
 import { SleepButton } from "./ui/SleepButton";
+import { CarryButton } from "./ui/CarryButton";
 import { FishGuide } from "./ui/FishGuide";
 import { FarmPanel } from "./ui/FarmPanel";
 import { InvitePanel } from "./ui/InvitePanel";
@@ -96,6 +97,7 @@ const fishingPanelRoot = $<HTMLElement>("fishing-panel");
 const danceBtn = $<HTMLButtonElement>("dance-btn");
 const tantrumBtn = $<HTMLButtonElement>("tantrum-btn");
 const sleepBtn = $<HTMLButtonElement>("sleep-btn");
+const carryBtn = $<HTMLButtonElement>("carry-btn");
 const fishGuideRoot = $<HTMLElement>("fish-guide");
 const farmPanelRoot = $<HTMLElement>("farm-panel");
 const gameWrap = $<HTMLElement>("game-wrap");
@@ -121,6 +123,7 @@ let fishingPanel: FishingPanel | undefined;
 let danceButton: DanceButton | undefined;
 let tantrumButton: TantrumButton | undefined;
 let sleepButton: SleepButton | undefined;
+let carryButton: CarryButton | undefined;
 let fishGuide: FishGuide | undefined;
 let farmPanel: FarmPanel | undefined;
 let decorPanel: DecorPanel | undefined;
@@ -649,6 +652,8 @@ function startGame(room: Room<BobaShopState>) {
   tantrumButton = new TantrumButton(tantrumBtn, room);
   // The "😴 Ngủ" button next to them for the characters that can sleep.
   sleepButton = new SleepButton(sleepBtn, room);
+  // The "🫂 Cõng" button for potion_boy and bat_girl (they carry each other).
+  carryButton = new CarryButton(carryBtn, room);
   // The pond's fish & rod guide in the sidebar (replaces the orders list there).
   fishGuide = new FishGuide(fishGuideRoot, room);
   // The garden's own panel: plots, shop and warehouse (shown while in the garden).
@@ -795,6 +800,8 @@ function stopGame() {
   tantrumButton = undefined;
   sleepButton?.destroy();
   sleepButton = undefined;
+  carryButton?.destroy();
+  carryButton = undefined;
   fishGuide?.destroy();
   fishGuide = undefined;
   farmPanel?.destroy();
