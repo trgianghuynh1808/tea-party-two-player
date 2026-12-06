@@ -51,6 +51,8 @@ import {
   DECORATION_CATALOG,
   DANCE_FPS,
   DANCE_SHEETS,
+  SLEEP_SHEETS,
+  sleepFrame,
   TANTRUM_FPS,
   TANTRUM_SHEETS,
   type DeliveredEvent,
@@ -83,7 +85,7 @@ import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
 import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
 import { BuildController } from "./BuildController";
-import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, tantrumKey } from "./characterArt";
+import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, sleepKey, tantrumKey } from "./characterArt";
 
 import type { BobaShopState, Player } from "@boba/shared/schema";
 
@@ -196,6 +198,12 @@ interface PlayerView {
   tantrumActive: boolean;
   /** Seconds spent in the current tantrum (picks the frame). */
   tantrumClock: number;
+  /** Player.sleeping as last synced from the server. */
+  sleeping: boolean;
+  /** Whether the sprite currently shows the sleep texture (only while sleeping, standing still and upright). */
+  sleepActive: boolean;
+  /** Seconds since the sleep started (picks the frame: intro once, then the loop). */
+  sleepClock: number;
   /** Garden tool briefly held after a successful tending action (hidden until FarmToolUsed). */
   farmTool: Phaser.GameObjects.Image;
   /** Which tending action the shown tool belongs to; "" while nothing is shown. */
@@ -394,6 +402,9 @@ export class ShopScene extends Phaser.Scene {
     for (const [id, t] of Object.entries(TANTRUM_SHEETS)) {
       this.load.spritesheet(tantrumKey(id), t.sheet, { frameWidth: t.frameWidth, frameHeight: t.frameHeight });
     }
+    for (const [id, s] of Object.entries(SLEEP_SHEETS)) {
+      this.load.spritesheet(sleepKey(id), s.sheet, { frameWidth: s.frameWidth, frameHeight: s.frameHeight });
+    }
     for (const [id, d] of Object.entries(DANCE_SHEETS)) {
       this.load.spritesheet(danceKey(id), d.sheet, { frameWidth: d.frameWidth, frameHeight: d.frameHeight });
     }
@@ -441,6 +452,9 @@ export class ShopScene extends Phaser.Scene {
     }
     for (const id of Object.keys(TANTRUM_SHEETS)) {
       if (this.textures.exists(tantrumKey(id))) this.textures.get(tantrumKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    }
+    for (const id of Object.keys(SLEEP_SHEETS)) {
+      if (this.textures.exists(sleepKey(id))) this.textures.get(sleepKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
     for (const id of Object.keys(DANCE_SHEETS)) {
       if (this.textures.exists(danceKey(id))) this.textures.get(danceKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
@@ -652,6 +666,7 @@ export class ShopScene extends Phaser.Scene {
       const c = view.container;
       if (view.danceActive && (view.bedId || view.seatId)) this.stopDance(view);
       if (view.tantrumActive && (view.bedId || view.seatId)) this.stopTantrum(view);
+      if (view.sleepActive && (view.bedId || view.seatId)) this.stopSleep(view);
       if (view.bedId && this.placeSleeper(view)) continue;
       if (view.seatId && this.placeSitter(view)) continue;
       // Local player is moved directly in handleInput(); remote players follow the snapshot buffer.
@@ -1172,6 +1187,9 @@ export class ShopScene extends Phaser.Scene {
       tantrum: state.tantrum,
       tantrumActive: false,
       tantrumClock: 0,
+      sleeping: state.sleeping,
+      sleepActive: false,
+      sleepClock: 0,
       character,
       direction: "down",
       farmTool,
@@ -1307,7 +1325,7 @@ export class ShopScene extends Phaser.Scene {
 
   /** Show `column` of the row for the view's current direction. */
   private setCharacterFrame(view: PlayerView, column: number) {
-    if (view.danceActive || view.tantrumActive) return; // those textures have their own frames (see syncDance, syncTantrum)
+    if (view.danceActive || view.tantrumActive || view.sleepActive) return; // those textures have their own frames (see syncDance, syncTantrum, syncSleep)
     const { columns } = view.character;
     view.sprite.setFrame((DIRECTION_ROW[view.direction] ?? DIRECTION_ROW.down) * columns + column);
   }
@@ -1326,6 +1344,7 @@ export class ShopScene extends Phaser.Scene {
   private onPlayerChanged(view: PlayerView, player: Player) {
     view.dancing = player.dancing;
     view.tantrum = player.tantrum;
+    view.sleeping = player.sleeping;
     this.applyBed(view, player.bedId, player.heldItem);
     this.applySeat(view, player.seatId, player.seatSlot);
     const teleported = player.teleportSeq !== view.teleportSeq;
@@ -1372,6 +1391,7 @@ export class ShopScene extends Phaser.Scene {
     view.walkPhase = moving ? view.walkPhase + dt : 0;
     if (this.syncDance(view, dt, moving)) return;
     if (this.syncTantrum(view, dt, moving)) return;
+    if (this.syncSleep(view, dt, moving)) return;
     if (view.character.columns > 1) {
       // Real walk cycle from the sheet.
       const column = moving ? WALK_COLUMNS[Math.floor(view.walkPhase * WALK_FPS) % WALK_COLUMNS.length] : view.character.standColumn;
@@ -1434,6 +1454,32 @@ export class ShopScene extends Phaser.Scene {
     return true;
   }
 
+  /**
+   * Draw the sleep sheet while the player sleeps standing still (not moving, lying or sitting): the intro frames once,
+   * then the loop (sleepFrame). Returns true when the sleep frame was drawn (the walk pose is then skipped).
+   */
+  private syncSleep(view: PlayerView, dt: number, moving: boolean): boolean {
+    const sleep = SLEEP_SHEETS[view.character.id];
+    const want = !!sleep && view.sleeping && !moving && !view.bedId && !view.seatId;
+    if (!want) {
+      if (view.sleepActive) this.stopSleep(view);
+      return false;
+    }
+    if (!view.sleepActive) {
+      view.sleepActive = true;
+      view.sleepClock = 0;
+      view.sprite
+        .setTexture(sleepKey(view.character.id), 0)
+        .setOrigin(0.5, sleep.feetRow / sleep.frameHeight)
+        .setScale(CHARACTER_BODY_PX / sleep.bodyHeight);
+      view.sprite.y = FEET_Y;
+    } else {
+      view.sleepClock += dt;
+    }
+    view.sprite.setFrame(sleepFrame(view.sleepClock));
+    return true;
+  }
+
   private stopDance(view: PlayerView) {
     view.danceActive = false;
     view.danceClock = 0;
@@ -1443,6 +1489,12 @@ export class ShopScene extends Phaser.Scene {
   private stopTantrum(view: PlayerView) {
     view.tantrumActive = false;
     view.tantrumClock = 0;
+    this.restoreWalkSprite(view);
+  }
+
+  private stopSleep(view: PlayerView) {
+    view.sleepActive = false;
+    view.sleepClock = 0;
     this.restoreWalkSprite(view);
   }
 

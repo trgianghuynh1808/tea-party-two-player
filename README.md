@@ -64,6 +64,10 @@ To play from another machine on the same LAN, open the **Network** URL printed b
 - **Ăn vạ** (same two characters): the **😭 Ăn vạ** button, next to **💃 Múa**, makes the character lie on the floor and kick
   in a 4-frame tantrum; the other player sees it too. Press it again (**⏹ Dừng ăn vạ**), or walk, sit, lie down, use a door,
   interact or fish, to stop. Starting a dance stops the tantrum, and the other way round.
+- **Ngủ** (same two characters): the **😴 Ngủ** button, next to **💃 Múa** and **😭 Ăn vạ**, makes the character sit down, lie
+  down and sleep on the floor (a short settling-in animation, then a looping sleep with floating **z**); the other player sees it
+  too. Press it again (**⏹ Thức dậy**), or walk, sit, lie down, use a door, interact or fish, to stop. Sleeping, dancing and crying
+  exclude each other: starting one stops the others.
 - **Nhân viên nhà hàng** (free, always there): during a restaurant shift this NPC makes the glass drinks (orange juice, black coffee,
   latte) from start to finish at the restaurant's crates and machines, then carries each one to the table or the take-away
   counter that ordered it. Her payment is the same as a player's delivery. Finished drinks she can't deliver to a waiting order are
@@ -417,4 +421,5 @@ pieces and can delete them, unless a shop still owns one.
   side artworks can turn), **Delete** sells the selected yard piece, **Esc** (or a click on an empty cell) deselects.
 - Dance: the **💃 Múa** button (bottom-left of the game box) toggles the dance for Cô bé dơi and Cậu bé pha thuốc; it is hidden for other characters, while lying or sitting, and while fishing at the pond.
 - Tantrum: the **😭 Ăn vạ** button, placed next to **💃 Múa** in the same bottom-left bar, toggles the tantrum for the same two characters, with the same hiding rules.
+- Sleep: the **😴 Ngủ** button, in the same bottom-left bar, toggles sleeping for the same two characters (label **⏹ Thức dậy** while asleep); hidden for other characters, while lying or sitting, and while fishing at the pond.
 - Touch devices: touch anywhere on the left half for a floating joystick (8 directions); the round button on the right is the action button and shows what it will do. Add `?touch=1` to the URL to force touch controls on desktop.

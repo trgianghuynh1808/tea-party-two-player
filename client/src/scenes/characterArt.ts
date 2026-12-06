@@ -16,4 +16,6 @@ export const characterKey = (id: string) => `char-${id}`;
 export const danceKey = (id: string) => `char-dance-${id}`;
 /** Texture key of a character's tantrum sheet (only characters in TANTRUM_SHEETS have one). */
 export const tantrumKey = (id: string) => `char-tantrum-${id}`;
+/** Texture key of a character's sleep sheet (only characters in SLEEP_SHEETS have one). */
+export const sleepKey = (id: string) => `char-sleep-${id}`;
 export const characterOf = (id: string) => getCharacter(id) ?? CHARACTERS[0];

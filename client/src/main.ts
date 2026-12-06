@@ -52,6 +52,7 @@ import { initUpdateChecker } from "./updateChecker";
 import { FishingPanel } from "./ui/FishingPanel";
 import { DanceButton } from "./ui/DanceButton";
 import { TantrumButton } from "./ui/TantrumButton";
+import { SleepButton } from "./ui/SleepButton";
 import { FishGuide } from "./ui/FishGuide";
 import { FarmPanel } from "./ui/FarmPanel";
 import { InvitePanel } from "./ui/InvitePanel";
@@ -94,6 +95,7 @@ const shiftOverlayRoot = $<HTMLElement>("shift-overlay");
 const fishingPanelRoot = $<HTMLElement>("fishing-panel");
 const danceBtn = $<HTMLButtonElement>("dance-btn");
 const tantrumBtn = $<HTMLButtonElement>("tantrum-btn");
+const sleepBtn = $<HTMLButtonElement>("sleep-btn");
 const fishGuideRoot = $<HTMLElement>("fish-guide");
 const farmPanelRoot = $<HTMLElement>("farm-panel");
 const gameWrap = $<HTMLElement>("game-wrap");
@@ -118,6 +120,7 @@ let shiftOverlay: ShiftOverlay | undefined;
 let fishingPanel: FishingPanel | undefined;
 let danceButton: DanceButton | undefined;
 let tantrumButton: TantrumButton | undefined;
+let sleepButton: SleepButton | undefined;
 let fishGuide: FishGuide | undefined;
 let farmPanel: FarmPanel | undefined;
 let decorPanel: DecorPanel | undefined;
@@ -644,6 +647,8 @@ function startGame(room: Room<BobaShopState>) {
   danceButton = new DanceButton(danceBtn, room);
   // The "😭 Ăn vạ" button next to it for the characters that can throw a tantrum.
   tantrumButton = new TantrumButton(tantrumBtn, room);
+  // The "😴 Ngủ" button next to them for the characters that can sleep.
+  sleepButton = new SleepButton(sleepBtn, room);
   // The pond's fish & rod guide in the sidebar (replaces the orders list there).
   fishGuide = new FishGuide(fishGuideRoot, room);
   // The garden's own panel: plots, shop and warehouse (shown while in the garden).
@@ -788,6 +793,8 @@ function stopGame() {
   danceButton = undefined;
   tantrumButton?.destroy();
   tantrumButton = undefined;
+  sleepButton?.destroy();
+  sleepButton = undefined;
   fishGuide?.destroy();
   fishGuide = undefined;
   farmPanel?.destroy();

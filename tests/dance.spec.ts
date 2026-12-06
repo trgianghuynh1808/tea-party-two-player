@@ -62,6 +62,13 @@ const tantrumOf = (page: Page, sessionId: string) =>
     sessionId,
   );
 
+const sleepingOf = (page: Page, sessionId: string) =>
+  page.evaluate(
+    (id) =>
+      (window as { __GAME__?: { state: { players: Map<string, { sleeping: boolean }> } } }).__GAME__?.state.players.get(id)?.sleeping ?? null,
+    sessionId,
+  );
+
 const renderOf = (page: Page, sessionId: string) =>
   page.evaluate(
     (id) =>
@@ -282,4 +289,134 @@ test("tantrum T2: a character without a tantrum sheet has no button and the serv
   await page.waitForTimeout(500);
   expect(await tantrumOf(page, sessionId)).toBe(false);
   await expect(page.locator("#tantrum-btn")).toBeHidden();
+});
+
+test("sleep T1: sleep is shown to the other player, and dance, crying, walking and the toggle stop it", async ({ browser }) => {
+  const hostName = uniqueUser("sh");
+  const guestName = uniqueUser("sg");
+
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    // Host: bat_girl (Cô bé dơi), creates the room.
+    await host.goto("/?test=1");
+    await host.locator("#username-input").fill(hostName);
+    await host.locator("#name-form button[type=submit]").click();
+    await selectAndConfirm(host, "female", "Cô bé dơi");
+    await host.locator("#lobby-main").waitFor();
+    await host.locator("#create-btn").click();
+    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
+    const hostId = await sessionIdOf(host);
+
+    // Guest: potion_boy (Cậu bé pha thuốc), joins the same room.
+    await joinAsGuest(guest, roomId, guestName, "male", "Cậu bé pha thuốc");
+    await expect.poll(() => sleepingOf(guest, hostId)).toBe(false);
+
+    // 1. The button shows for the host's character, and the sprite is the walking sheet.
+    await expect(host.locator("#sleep-btn")).toBeVisible();
+    await expect(host.locator("#sleep-btn")).toHaveText("😴 Ngủ");
+    expect((await renderOf(host, hostId))?.textureKey).toBe("char-bat_girl");
+
+    // 2. Click to sleep.
+    await host.locator("#sleep-btn").click();
+
+    // 3. The guest sees the host asleep.
+    await expect.poll(() => sleepingOf(guest, hostId)).toBe(true);
+
+    // 4. Both pages draw the sleep sheet. The intro frames (0-4) come first, then the loop (5-9) keeps going.
+    await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-sleep-bat_girl");
+    await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-sleep-bat_girl");
+    expect((await renderOf(host, hostId))?.frame).toBeLessThan(5);
+    await host.waitForTimeout(2500);
+    const hostFrames = await framesSeen(host, hostId, 1000);
+    expect(hostFrames.size).toBeGreaterThanOrEqual(2);
+    for (const f of hostFrames) {
+      expect(f).toBeGreaterThanOrEqual(5);
+      expect(f).toBeLessThanOrEqual(9);
+    }
+    const guestFrames = await framesSeen(guest, hostId, 600);
+    for (const f of guestFrames) {
+      expect(f).toBeGreaterThanOrEqual(5);
+      expect(f).toBeLessThanOrEqual(9);
+    }
+
+    // The guest's own button shows for potion_boy, and the three buttons in the action bar do not overlap.
+    await expect(guest.locator("#sleep-btn")).toBeVisible();
+    await expect(host.locator("#dance-btn")).toBeVisible();
+    await expect(host.locator("#tantrum-btn")).toBeVisible();
+    const boxes = [
+      await host.locator("#dance-btn").boundingBox(),
+      await host.locator("#tantrum-btn").boundingBox(),
+      await host.locator("#sleep-btn").boundingBox(),
+    ];
+    for (const b of boxes) expect(b).not.toBeNull();
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]!;
+        const c = boxes[j]!;
+        const overlaps = a.x < c.x + c.width && c.x < a.x + a.width && a.y < c.y + c.height && c.y < a.y + a.height;
+        expect(overlaps).toBe(false);
+      }
+    }
+
+    // 5. The label flips while asleep. Dance: sleeping stops on both pages and the dance sheet is drawn.
+    await expect(host.locator("#sleep-btn")).toHaveText("⏹ Thức dậy");
+    await host.locator("#dance-btn").click();
+    await expect.poll(() => sleepingOf(host, hostId)).toBe(false);
+    await expect.poll(() => sleepingOf(guest, hostId)).toBe(false);
+    await expect.poll(() => dancingOf(host, hostId)).toBe(true);
+    await expect.poll(() => dancingOf(guest, hostId)).toBe(true);
+    await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-dance-bat_girl");
+
+    // 6. Sleep while dancing: the dance stops. Then crying: the sleep stops and the crying starts.
+    await host.locator("#sleep-btn").click();
+    await expect.poll(() => dancingOf(host, hostId)).toBe(false);
+    await expect.poll(() => sleepingOf(host, hostId)).toBe(true);
+    await host.locator("#tantrum-btn").click();
+    await expect.poll(() => sleepingOf(host, hostId)).toBe(false);
+    await expect.poll(() => tantrumOf(host, hostId)).toBe(true);
+
+    // 7. Sleep, then click again: sleeping stops and the walking sheet comes back.
+    await host.locator("#sleep-btn").click();
+    await expect.poll(() => sleepingOf(host, hostId)).toBe(true);
+    await host.locator("#sleep-btn").click();
+    await expect.poll(() => sleepingOf(host, hostId)).toBe(false);
+    await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-bat_girl");
+    await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-bat_girl");
+
+    // 8. Sleep again, then walk: the server clears the sleep on movement.
+    await host.locator("#sleep-btn").click();
+    await expect.poll(() => sleepingOf(host, hostId)).toBe(true);
+    await host.keyboard.down("d");
+    await host.waitForTimeout(400);
+    await host.keyboard.up("d");
+    await expect.poll(() => sleepingOf(host, hostId)).toBe(false);
+    await expect.poll(() => sleepingOf(guest, hostId)).toBe(false);
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});
+
+test("sleep T2: a character without a sleep sheet has no button and the server refuses the sleep", async ({ page }) => {
+  const name = uniqueUser("sn");
+  await joinAsHost(page, name);
+  const sessionId = await sessionIdOf(page);
+
+  // The default character must not be one of the sleeping characters for this test to mean anything.
+  const character = await page.evaluate(
+    (id) => (window as { __GAME__?: { state: { players: Map<string, { character: string }> } } }).__GAME__?.state.players.get(id)?.character ?? "",
+    sessionId,
+  );
+  expect(["bat_girl", "potion_boy"]).not.toContain(character);
+
+  await expect(page.locator("#sleep-btn")).toBeHidden();
+
+  await send(page, "sleep");
+  await page.waitForTimeout(500);
+  expect(await sleepingOf(page, sessionId)).toBe(false);
+  await expect(page.locator("#sleep-btn")).toBeHidden();
 });

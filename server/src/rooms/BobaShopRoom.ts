@@ -5,6 +5,7 @@ import {
   ALL_STATIONS,
   canDance,
   canTantrum,
+  canSleep,
   STAFF_HOME,
   CHEF_HOME,
   footprintOf,
@@ -352,6 +353,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     },
     tantrum: (client: Client) => {
       this.handleTantrum(client);
+    },
+    sleep: (client: Client) => {
+      this.handleSleep(client);
     },
     build_tiles: (client: Client, payload: BuildTilesMessage) => {
       this.handleBuildTiles(client, payload);
@@ -2001,7 +2005,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (player.bedId || player.seatId || player.hookState) return;
     if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return;
     player.dancing = !player.dancing;
-    if (player.dancing) player.tantrum = false;
+    if (player.dancing) {
+      player.tantrum = false;
+      player.sleeping = false;
+    }
   }
 
   /** Toggle the tantrum. Same refusals as handleDance, but for characters without a tantrum sheet. */
@@ -2011,13 +2018,30 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (player.bedId || player.seatId || player.hookState) return;
     if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return;
     player.tantrum = !player.tantrum;
-    if (player.tantrum) player.dancing = false;
+    if (player.tantrum) {
+      player.dancing = false;
+      player.sleeping = false;
+    }
   }
 
-  /** Stop the dance and the tantrum (walking, lying, sitting, doors, interacting, fishing). */
+  /** Toggle sleeping. Same refusals as handleTantrum, but for characters without a sleep sheet. */
+  private handleSleep(client: Client) {
+    const player = this.state.players.get(client.sessionId);
+    if (!player || !canSleep(player.character)) return;
+    if (player.bedId || player.seatId || player.hookState) return;
+    if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return;
+    player.sleeping = !player.sleeping;
+    if (player.sleeping) {
+      player.dancing = false;
+      player.tantrum = false;
+    }
+  }
+
+  /** Stop the dance, the tantrum and the sleep (walking, lying, sitting, doors, interacting, fishing). */
   private stopEmotes(player: Player) {
     player.dancing = false;
     player.tantrum = false;
+    player.sleeping = false;
   }
 
   private handleUseDoor(client: Client) {
