@@ -24,6 +24,12 @@ export class Player extends Schema {
   @type("string") seatId: string = "";
   /** Which place of the seat (SeatSpot.slots index) the player uses; 0 for plain chairs and when standing. */
   @type("number") seatSlot: number = 0;
+  /** true while the player dances in place (only characters with a dance sheet, see canDance). */
+  @type("boolean") dancing: boolean = false;
+  /** true while the player lies on the floor throwing a tantrum (only characters with a tantrum sheet, see canTantrum). */
+  @type("boolean") tantrum: boolean = false;
+  /** true while the player sleeps on the floor (only characters with a sleep sheet, see canSleep). */
+  @type("boolean") sleeping: boolean = false;
   /** Bumped when the server moves the player itself (spawn, shift start, rejected move): the client must snap. */
   @type("number") teleportSeq: number = 0;
 
