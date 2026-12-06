@@ -40,7 +40,7 @@ import {
 import type { BobaShopState } from "@boba/shared/schema";
 import { FORCE_TOUCH_PARAM, isTouchDevice } from "./input/TouchControls";
 import { loadCustomCatalog } from "./customCatalog";
-import { AREA_EVENT, BUILD_MODE_EVENT, BUILD_TOOL_EVENT, DECORATE_MODE_EVENT, ShopScene, type ShopSceneData } from "./scenes/ShopScene";
+import { AREA_EVENT, BUILD_MODE_EVENT, BUILD_TOOL_EVENT, DECORATE_MODE_EVENT, PLAYER_PROFILE_EVENT, ShopScene, type ShopSceneData } from "./scenes/ShopScene";
 import { BuildPanel, BUILD_ROTATE } from "./ui/BuildPanel";
 import { initForceLandscape, patchPhaserForRotation } from "./forceLandscape";
 import { DECOR_ROTATE, DecorPanel, PALETTE_DRAG_START } from "./ui/DecorPanel";
@@ -55,7 +55,7 @@ import { FarmPanel } from "./ui/FarmPanel";
 import { InvitePanel } from "./ui/InvitePanel";
 import { InvitePopup } from "./ui/InvitePopup";
 import { JoinRequestPopup } from "./ui/JoinRequestPopup";
-import { ProfilePanel } from "./ui/ProfilePanel";
+import { OtherProfilePopup, ProfilePanel } from "./ui/ProfilePanel";
 
 initUpdateChecker();
 
@@ -124,6 +124,8 @@ let buildTool = "";
 let invitePanel: InvitePanel | undefined;
 /** The local player's profile HUD (corner button + popup), shown while in a room. */
 let profilePanel: ProfilePanel | undefined;
+/** Another player's profile popup while its modal is open (T129), with the sessionId it shows. */
+let otherProfile: { popup: OtherProfilePopup; sessionId: string } | undefined;
 
 // Presence room (who is online + invite push). Kept in step with the username: joined after picking
 // a name (lobby or in-game), rejoined when the name changes or the connection drops.
@@ -719,6 +721,18 @@ function startGame(room: Room<BobaShopState>) {
     // At the pond the fish & rod guide replaces the orders; in the garden the farm panel does.
     ordersRoot.hidden = next === "pond" || next === "farm";
   });
+  // Clicking another player's character opens their profile; it closes if they leave the room.
+  game.events.on(PLAYER_PROFILE_EVENT, (sessionId: string) => {
+    const other = room.state.players.get(sessionId);
+    if (!other || sessionId === room.sessionId) return;
+    closeModal();
+    const popup = new OtherProfilePopup(room, sessionId, applySprite);
+    otherProfile = { popup, sessionId };
+    openModal(`👤 Hồ sơ của ${other.name}`, popup.popup);
+  });
+  $state.onRemove("players", (_player, sessionId) => {
+    if (otherProfile?.sessionId === sessionId) closeModal();
+  });
   $state.listen("phase", updateDecorateBtn);
   $state.listen("hostName", updateDecorateBtn);
   $state.onAdd("players", (player, sessionId) => {
@@ -743,6 +757,8 @@ function startGame(room: Room<BobaShopState>) {
 }
 
 function stopGame() {
+  otherProfile?.popup.destroy();
+  otherProfile = undefined;
   joinRequestPopup.hide(); // a pending join request can't be answered once we leave the room
   game?.destroy(true);
   game = undefined;
@@ -800,6 +816,8 @@ function closeModal() {
   modalBody.replaceChildren();
   invitePanel?.destroy();
   invitePanel = undefined;
+  otherProfile?.popup.destroy();
+  otherProfile = undefined;
 }
 
 modalClose.addEventListener("click", closeModal);
