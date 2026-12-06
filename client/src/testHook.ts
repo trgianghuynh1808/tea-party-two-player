@@ -18,8 +18,9 @@ export type MapFrameStats = {
 };
 
 /** How a player's sprite is drawn: feet position, current frame index, whether the walking pose is shown and the
- *  key of the texture in use (`char-<id>` walking, `char-dance-<id>` dancing, `char-tantrum-<id>` in a tantrum, `char-sleep-<id>` asleep, `char-carry-<id>` carrying the other player on the back, `char-cradle` holding the other player in the arms (on the carrier's view), `char-hug` hugging (only on the hug anchor, the smaller sessionId of the pair; the other view keeps `char-<id>` but is hidden), `char-kiss` kissing (same, only on the kiss anchor), `char-sit-<id>` sitting). */
-export type PlayerRenderInfo = { x: number; y: number; frame: number; moving: boolean; textureKey: string };
+ *  key of the texture in use (`char-<id>` walking, `char-dance-<id>` dancing, `char-tantrum-<id>` in a tantrum, `char-sleep-<id>` asleep, `char-carry-<id>` carrying the other player on the back, `char-cradle` holding the other player in the arms (on the carrier's view), `char-hug` hugging (only on the hug anchor, the smaller sessionId of the pair; the other view keeps `char-<id>` but is hidden), `char-kiss` kissing (same, only on the kiss anchor), `char-sit-<id>` sitting).
+ *  `cropHeight`: height in texture px of the crop a seat applied to the sprite (cropSitter); `null` when a seat sets no crop. */
+export type PlayerRenderInfo = { x: number; y: number; frame: number; moving: boolean; textureKey: string; cropHeight: number | null };
 
 /** Running count of scene `update` calls, and how many of them had a delta over 25 ms. */
 export type FrameStats = { updates: number; slowFrames: number };
@@ -36,6 +37,7 @@ type StationLabelScene = {
   pondRodInfo(sessionId: string): { visible: boolean; lineColor: number } | null;
   pondRenderInfo(sessionId: string): { hookY: number | null; fish: { id: string; x: number }[]; biteFx: number } | null;
   farmToolInfo(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null;
+  umbrellaInfo(sessionId: string): { visible: boolean; onRider: boolean; textureKey: string } | null;
   farmWorkerRenderInfo(): WorkerRenderSnapshot[];
   staffRenderInfo(): StaffRenderInfo | null;
   weatherRenderInfo(): WeatherRenderInfo | null;
@@ -84,6 +86,9 @@ export type GameTestHook = {
   /** The garden tool a player (any session) is holding right now, from the sprite actually shown;
    *  null while hidden, without a scene or for an unknown sessionId. */
   farmTool(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null;
+  /** The umbrella held by a player (any session) from the sprite actually shown: `visible`, `onRider` (drawn over the
+   *  carried or cradled player's head, read on the carrier's view) and its texture key; null for an unknown sessionId. */
+  umbrella(sessionId: string): { visible: boolean; onRider: boolean; textureKey: string } | null;
   /** Every hired garden worker's sprite as it is drawn right now: task, feet x/y, texture key,
    *  frame index and the task tool's texture key (null while no tool is shown). [] without a scene. */
   farmWorkers(): WorkerRenderSnapshot[];
@@ -130,6 +135,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     pondRod: () => getShopScene()?.pondRodInfo(room.sessionId) ?? null,
     pondRender: () => getShopScene()?.pondRenderInfo(room.sessionId) ?? null,
     farmTool: (sessionId) => getShopScene()?.farmToolInfo(sessionId) ?? null,
+    umbrella: (sessionId) => getShopScene()?.umbrellaInfo(sessionId) ?? null,
     farmWorkers: () => getShopScene()?.farmWorkerRenderInfo() ?? [],
     weatherRender: () => getShopScene()?.weatherRenderInfo() ?? null,
     staffRender: () => getShopScene()?.staffRenderInfo() ?? null,

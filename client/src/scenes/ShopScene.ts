@@ -24,6 +24,7 @@ import {
   WORLD_WIDTH,
   directionFromInput,
   areaOf,
+  isRaining,
   doorAt,
   isProcess,
   getVenue,
@@ -94,6 +95,7 @@ import { FarmView, type BirdRenderInfo, type BirdTripRenderInfo, type WorkerRend
 import { preloadFarmTextures } from "./farmArt";
 import { preloadFarmBirdTexture } from "./farmBirdArt";
 import { preloadFarmWorkerTextures } from "./farmWorkerArt";
+import { UMBRELLA_PLACEMENT, UMBRELLA_TEXTURE_KEY, UMBRELLA_WIDTH_PX, preloadUmbrellaTexture, type UmbrellaMode } from "./umbrellaArt";
 import { FARM_TOOL_LONG_EDGE_PX, FARM_TOOL_SECONDS, farmToolTextureKey, preloadFarmToolTextures } from "./farmToolArt";
 import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
@@ -184,6 +186,8 @@ interface PlayerView {
   seatSlot: number;
   /** Share of the body currently shown while sitting (see SITTER_VISIBLE_SHARE / sitVisibleShare). */
   sitShare: number;
+  /** Height (texture px) of the crop cropSitter applied to the sprite; null when a seat sets no crop. */
+  cropHeight: number | null;
   /** Whether the sprite currently shows the sit sheet (only while seated and the character has one). */
   sitActive: boolean;
   /** Seconds since the sit sheet started showing (picks the blink frame). */
@@ -264,6 +268,10 @@ interface PlayerView {
   farmToolAction: FarmToolAction | "";
   /** performance.now() when the shown tool goes back into the shed. */
   farmToolUntil: number;
+  /** Umbrella held while it rains outdoors (T142); on a carrier's view it sits over the carried player's head. */
+  umbrella: Phaser.GameObjects.Image;
+  /** Which placement the visible umbrella uses; "" while hidden. */
+  umbrellaMode: UmbrellaMode | "";
 }
 
 /**
@@ -499,6 +507,7 @@ export class ShopScene extends Phaser.Scene {
     preloadPondTextures(this);
     preloadFarmTextures(this);
     preloadFarmToolTextures(this);
+    preloadUmbrellaTexture(this);
     preloadFarmWorkerTextures(this);
     preloadFarmBirdTexture(this);
   }
@@ -533,6 +542,7 @@ export class ShopScene extends Phaser.Scene {
       if (this.textures.exists(danceKey(id))) this.textures.get(danceKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
     for (const action of FARM_TOOL_ACTIONS) this.textures.get(farmToolTextureKey(action)).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    this.textures.get(UMBRELLA_TEXTURE_KEY).setFilter(Phaser.Textures.FilterMode.NEAREST);
 
     this.drawFloor();
     this.drawWall();
@@ -764,6 +774,7 @@ export class ShopScene extends Phaser.Scene {
       view.lastX = carrier.container.x;
       view.lastY = carrier.container.y;
     }
+    for (const view of this.players.values()) this.syncUmbrella(view);
     this.customers?.update(dt);
     this.staffView?.update(dt);
     this.chefView?.update(dt);
@@ -1050,6 +1061,17 @@ export class ShopScene extends Phaser.Scene {
     };
   }
 
+  /**
+   * The umbrella of the player `sessionId` as drawn right now: `onRider` = held over the carried or cradled
+   * player's head (shown on the carrier's view). null for an unknown sessionId.
+   */
+  umbrellaInfo(sessionId: string): { visible: boolean; onRider: boolean; textureKey: string } | null {
+    const view = this.players.get(sessionId);
+    if (!view) return null;
+    const visible = view.umbrella.visible && view.container.visible;
+    return { visible, onRider: visible && view.umbrellaMode !== "stand", textureKey: view.umbrella.texture.key };
+  }
+
   /** The weather overlay as drawn right now (season, phase, tint, particles). */
   weatherRenderInfo(): WeatherRenderInfo | null {
     return this.weatherView?.renderInfo() ?? null;
@@ -1088,6 +1110,7 @@ export class ShopScene extends Phaser.Scene {
       frame: Number(view.sprite.frame.name),
       moving: view.moving,
       textureKey: view.sprite.texture.key,
+      cropHeight: view.cropHeight,
     };
   }
 
@@ -1261,7 +1284,12 @@ export class ShopScene extends Phaser.Scene {
       .setVisible(false);
     // Garden tool overlay (own sprite: never mixed with heldItem cups or the fishing rod).
     const farmTool = this.add.image(0, 0, farmToolTextureKey("till")).setOrigin(0.5).setVisible(false);
-    const container = this.add.container(state.x, state.y, [shadow, sprite, farmTool, name, heldCup, heldLabel, zzz]);
+    const umbrella = this.add
+      .image(0, UMBRELLA_PLACEMENT.stand.y, UMBRELLA_TEXTURE_KEY)
+      .setOrigin(0.5)
+      .setVisible(false);
+    umbrella.setScale(UMBRELLA_WIDTH_PX / umbrella.width);
+    const container = this.add.container(state.x, state.y, [shadow, umbrella, sprite, farmTool, name, heldCup, heldLabel, zzz]);
     const view: PlayerView = {
       container,
       sprite,
@@ -1271,6 +1299,7 @@ export class ShopScene extends Phaser.Scene {
       seatId: "",
       seatSlot: 0,
       sitShare: SITTER_VISIBLE_SHARE,
+      cropHeight: null,
       sitActive: false,
       sitClock: 0,
       sitDirection: "down",
@@ -1315,6 +1344,8 @@ export class ShopScene extends Phaser.Scene {
       farmTool,
       farmToolAction: "",
       farmToolUntil: 0,
+      umbrella,
+      umbrellaMode: "",
     };
     if (!isLocal) {
       // Clicking another player's character opens their profile (not while decorating or building:
@@ -1364,6 +1395,7 @@ export class ShopScene extends Phaser.Scene {
       this.tweens.add({ targets: view.zzz, y: -26, alpha: 0.2, duration: 1400, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
     } else {
       sprite.setCrop();
+      view.cropHeight = null;
       sprite.y = FEET_Y;
       view.heldCup.setItem(heldItem); // (players lie down empty-handed)
       view.nameLabel.setY(HEAD_Y - 8);
@@ -1407,6 +1439,7 @@ export class ShopScene extends Phaser.Scene {
     } else {
       if (view.sitActive) this.stopSit(view);
       sprite.setCrop();
+      view.cropHeight = null;
       view.sitShare = SITTER_VISIBLE_SHARE;
     }
   }
@@ -1422,13 +1455,23 @@ export class ShopScene extends Phaser.Scene {
     const { character, sprite } = view;
     const sit = view.sitActive ? SIT_SHEETS[character.id] : undefined;
     if (sit) {
-      // The sit sheet is at screen scale: cut the lower part of the figure (frame rows), keeping `share` of its height.
-      sprite.setCrop(0, 0, sit.frameWidth, sit.feetRow + 1 - (1 - share) * sit.bodyHeight);
       view.sitShare = share;
+      if (share === SITTER_VISIBLE_SHARE) {
+        // Ordinary seat: the sit sheet already draws a seated pose at screen scale, so show the whole frame.
+        sprite.setCrop();
+        view.cropHeight = null;
+        return;
+      }
+      // Seat with its own sitVisibleShare (bath tub): cut the lower part of the figure (frame rows), keeping `share` of its height.
+      const cropHeight = sit.feetRow + 1 - (1 - share) * sit.bodyHeight;
+      sprite.setCrop(0, 0, sit.frameWidth, cropHeight);
+      view.cropHeight = cropHeight;
       return;
     }
     const headTop = character.feetRow - character.bodyHeight;
-    sprite.setCrop(0, 0, character.frameWidth, headTop + character.bodyHeight * share);
+    const cropHeight = headTop + character.bodyHeight * share;
+    sprite.setCrop(0, 0, character.frameWidth, cropHeight);
+    view.cropHeight = cropHeight;
     view.sitShare = share;
   }
 
@@ -1479,6 +1522,7 @@ export class ShopScene extends Phaser.Scene {
     view.sitActive = false;
     view.sitClock = 0;
     view.sprite.setCrop();
+    view.cropHeight = null;
     this.restoreWalkSprite(view);
   }
 
@@ -1878,6 +1922,37 @@ export class ShopScene extends Phaser.Scene {
       return;
     }
     this.placeFarmTool(view);
+  }
+
+  /**
+   * Hold the umbrella while it rains and the player is outdoors, standing or walking. A carrier (piggyback or
+   * cradle) draws the pair in one sprite, so the umbrella is on the carrier's view but over the rider's head; the
+   * carried player's own view is hidden and has none. Runs every frame for every view.
+   */
+  private syncUmbrella(view: PlayerView) {
+    const raining = !!this.room && isRaining(this.room.state.weatherSlot);
+    const busy =
+      view.danceActive || view.tantrumActive || view.sleepActive || view.hugActive || view.hugHidden || view.kissActive ||
+      view.kissHidden || view.sitActive || !!view.bedId || !!view.seatId;
+    const carrying = view.carrying !== "";
+    const want =
+      raining && !busy && !view.carriedBy && (!carrying || view.carryActive) && areaOf(view.container) !== "shop" && areaOf(view.container) !== "restaurant";
+    const mode: UmbrellaMode | "" = !want ? "" : view.carryActive ? (view.carryActiveArms ? "cradle" : "carry") : "stand";
+    const baseNameY = HEAD_Y - 8 - (view.carryActive ? CARRY_NAME_LIFT : 0);
+    if (mode === "") {
+      if (view.umbrellaMode !== "") {
+        view.umbrella.setVisible(false);
+        view.umbrellaMode = "";
+        view.nameLabel.setY(baseNameY);
+      }
+      return;
+    }
+    const place = UMBRELLA_PLACEMENT[mode];
+    // The carry and cradle sheets face left (rider on the right) and are flipped when facing right.
+    const side = view.direction === "right" ? -1 : 1;
+    view.umbrella.setPosition(place.dx * side, place.y).setVisible(true);
+    view.umbrellaMode = mode;
+    view.nameLabel.setY(baseNameY - place.nameLift);
   }
 
   private updateShiftText(state: BobaShopState) {
