@@ -184,6 +184,8 @@ interface PlayerView {
   seatSlot: number;
   /** Share of the body currently shown while sitting (see SITTER_VISIBLE_SHARE / sitVisibleShare). */
   sitShare: number;
+  /** Height (texture px) of the crop cropSitter applied to the sprite; null when a seat sets no crop. */
+  cropHeight: number | null;
   /** Whether the sprite currently shows the sit sheet (only while seated and the character has one). */
   sitActive: boolean;
   /** Seconds since the sit sheet started showing (picks the blink frame). */
@@ -1088,6 +1090,7 @@ export class ShopScene extends Phaser.Scene {
       frame: Number(view.sprite.frame.name),
       moving: view.moving,
       textureKey: view.sprite.texture.key,
+      cropHeight: view.cropHeight,
     };
   }
 
@@ -1271,6 +1274,7 @@ export class ShopScene extends Phaser.Scene {
       seatId: "",
       seatSlot: 0,
       sitShare: SITTER_VISIBLE_SHARE,
+      cropHeight: null,
       sitActive: false,
       sitClock: 0,
       sitDirection: "down",
@@ -1364,6 +1368,7 @@ export class ShopScene extends Phaser.Scene {
       this.tweens.add({ targets: view.zzz, y: -26, alpha: 0.2, duration: 1400, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
     } else {
       sprite.setCrop();
+      view.cropHeight = null;
       sprite.y = FEET_Y;
       view.heldCup.setItem(heldItem); // (players lie down empty-handed)
       view.nameLabel.setY(HEAD_Y - 8);
@@ -1407,6 +1412,7 @@ export class ShopScene extends Phaser.Scene {
     } else {
       if (view.sitActive) this.stopSit(view);
       sprite.setCrop();
+      view.cropHeight = null;
       view.sitShare = SITTER_VISIBLE_SHARE;
     }
   }
@@ -1422,13 +1428,23 @@ export class ShopScene extends Phaser.Scene {
     const { character, sprite } = view;
     const sit = view.sitActive ? SIT_SHEETS[character.id] : undefined;
     if (sit) {
-      // The sit sheet is at screen scale: cut the lower part of the figure (frame rows), keeping `share` of its height.
-      sprite.setCrop(0, 0, sit.frameWidth, sit.feetRow + 1 - (1 - share) * sit.bodyHeight);
       view.sitShare = share;
+      if (share === SITTER_VISIBLE_SHARE) {
+        // Ordinary seat: the sit sheet already draws a seated pose at screen scale, so show the whole frame.
+        sprite.setCrop();
+        view.cropHeight = null;
+        return;
+      }
+      // Seat with its own sitVisibleShare (bath tub): cut the lower part of the figure (frame rows), keeping `share` of its height.
+      const cropHeight = sit.feetRow + 1 - (1 - share) * sit.bodyHeight;
+      sprite.setCrop(0, 0, sit.frameWidth, cropHeight);
+      view.cropHeight = cropHeight;
       return;
     }
     const headTop = character.feetRow - character.bodyHeight;
-    sprite.setCrop(0, 0, character.frameWidth, headTop + character.bodyHeight * share);
+    const cropHeight = headTop + character.bodyHeight * share;
+    sprite.setCrop(0, 0, character.frameWidth, cropHeight);
+    view.cropHeight = cropHeight;
     view.sitShare = share;
   }
 
@@ -1479,6 +1495,7 @@ export class ShopScene extends Phaser.Scene {
     view.sitActive = false;
     view.sitClock = 0;
     view.sprite.setCrop();
+    view.cropHeight = null;
     this.restoreWalkSprite(view);
   }
 

@@ -36,6 +36,7 @@ import { TEST_SERVER_URL } from "./ports";
  * - T126 T2: seat capacity rules (tub has 2 slots, chair has 1) and the "full" wording for tubs.
  * - T133 T1: potion_boy sits on a chair with the sit sheet, the other player sees it, standing up restores the walk sprite.
  * - T133 T2: a character without a sit sheet keeps the walking sprite while seated.
+ * - T141 T1: on an ordinary chair the sit sheet is drawn uncropped (cropHeight null).
  */
 
 type Venue = "shop" | "restaurant";
@@ -570,6 +571,47 @@ test("T133 T2: a character without a sit sheet keeps the walking sprite while se
     expect(texture).not.toBeNull();
     expect(texture!.startsWith("char-")).toBe(true);
     expect(texture!.includes("char-sit-")).toBe(false);
+  } finally {
+    await rm(shopFile(name), { force: true });
+    await rm(userFile(name), { force: true });
+  }
+});
+
+test("T141 T1: potion_boy on an ordinary chair draws the whole sit sheet, uncropped", async ({ page, request }) => {
+  const name = uniqueUser();
+  try {
+    // Host: potion_boy (Cậu bé pha thuốc), creates the room.
+    await page.goto("/?test=1");
+    await page.locator("#username-input").fill(name);
+    await page.locator("#name-form button[type=submit]").click();
+    await selectAndConfirm(page, "male", "Cậu bé pha thuốc");
+    await page.locator("#lobby-main").waitFor();
+    await page.locator("#create-btn").click();
+    await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    const hostId = await sessionIdOf(page);
+
+    await setMoney(request, name, 5000);
+    await send(page, "debug_warp", SHOP_ENTRY_SPAWN);
+    const chair = await placeChair(page);
+
+    await warpNextToSeat(page, chair);
+    await send(page, "interact");
+    await expect.poll(async () => (await me(page))?.seatId).toBe(chair.id);
+
+    // The ordinary chair shows the sit sheet with no crop (cropHeight null), now and after a moment.
+    const cropOf = (sessionId: string) =>
+      page.evaluate(
+        (id) =>
+          (window as { __GAME__?: { playerRender(s: string): { textureKey: string; cropHeight: number | null } | null } })
+            .__GAME__?.playerRender(id) ?? null,
+        sessionId,
+      );
+    await expect.poll(async () => (await cropOf(hostId))?.textureKey).toBe("char-sit-potion_boy");
+    expect((await cropOf(hostId))?.cropHeight).toBeNull();
+    await page.waitForTimeout(1000);
+    const later = await cropOf(hostId);
+    expect(later?.textureKey).toBe("char-sit-potion_boy");
+    expect(later?.cropHeight).toBeNull();
   } finally {
     await rm(shopFile(name), { force: true });
     await rm(userFile(name), { force: true });

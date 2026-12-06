@@ -18,8 +18,9 @@ export type MapFrameStats = {
 };
 
 /** How a player's sprite is drawn: feet position, current frame index, whether the walking pose is shown and the
- *  key of the texture in use (`char-<id>` walking, `char-dance-<id>` dancing, `char-tantrum-<id>` in a tantrum, `char-sleep-<id>` asleep, `char-carry-<id>` carrying the other player on the back, `char-cradle` holding the other player in the arms (on the carrier's view), `char-hug` hugging (only on the hug anchor, the smaller sessionId of the pair; the other view keeps `char-<id>` but is hidden), `char-kiss` kissing (same, only on the kiss anchor), `char-sit-<id>` sitting). */
-export type PlayerRenderInfo = { x: number; y: number; frame: number; moving: boolean; textureKey: string };
+ *  key of the texture in use (`char-<id>` walking, `char-dance-<id>` dancing, `char-tantrum-<id>` in a tantrum, `char-sleep-<id>` asleep, `char-carry-<id>` carrying the other player on the back, `char-cradle` holding the other player in the arms (on the carrier's view), `char-hug` hugging (only on the hug anchor, the smaller sessionId of the pair; the other view keeps `char-<id>` but is hidden), `char-kiss` kissing (same, only on the kiss anchor), `char-sit-<id>` sitting).
+ *  `cropHeight`: height in texture px of the crop a seat applied to the sprite (cropSitter); `null` when a seat sets no crop. */
+export type PlayerRenderInfo = { x: number; y: number; frame: number; moving: boolean; textureKey: string; cropHeight: number | null };
 
 /** Running count of scene `update` calls, and how many of them had a delta over 25 ms. */
 export type FrameStats = { updates: number; slowFrames: number };
