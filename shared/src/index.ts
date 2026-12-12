@@ -317,6 +317,8 @@ export interface FarmToolUsedEvent {
 }
 
 export * from "./decor";
+/** Pet roaming rules (T1). */
+export * from "./pets";
 /** Night glow of lamp decorations. */
 export * from "./lights";
 /** Where furniture can go (tea shop / restaurant). */

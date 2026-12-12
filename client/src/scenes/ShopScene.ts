@@ -106,6 +106,8 @@ import { FarmView, type BirdRenderInfo, type BirdTripRenderInfo, type WorkerRend
 import { preloadFarmTextures } from "./farmArt";
 import { preloadFarmBirdTexture } from "./farmBirdArt";
 import { preloadFarmWorkerTextures } from "./farmWorkerArt";
+import { preloadPetTextures } from "./petArt";
+import type { PetRenderInfo } from "./DecorController";
 import { UMBRELLA_PLACEMENT, UMBRELLA_TEXTURE_KEY, UMBRELLA_WIDTH_PX, preloadUmbrellaTexture, type UmbrellaMode } from "./umbrellaArt";
 import { FARM_TOOL_LONG_EDGE_PX, FARM_TOOL_SECONDS, farmToolTextureKey, preloadFarmToolTextures } from "./farmToolArt";
 import { RestaurantView, ensureTileTexture } from "./RestaurantView";
@@ -528,6 +530,7 @@ export class ShopScene extends Phaser.Scene {
     preloadFarmTextures(this);
     preloadFarmToolTextures(this);
     preloadUmbrellaTexture(this);
+    preloadPetTextures(this);
     preloadFarmWorkerTextures(this);
     preloadFarmBirdTexture(this);
   }
@@ -810,6 +813,7 @@ export class ShopScene extends Phaser.Scene {
       view.lastY = carrier.container.y;
     }
     for (const view of this.players.values()) this.syncUmbrella(view);
+    this.decor?.update(Date.now());
     this.customers?.update(dt);
     this.staffView?.update(dt);
     this.chefView?.update(dt);
@@ -1106,6 +1110,11 @@ export class ShopScene extends Phaser.Scene {
     if (!view) return null;
     const visible = view.umbrella.visible && view.container.visible;
     return { visible, onRider: visible && view.umbrellaMode !== "stand", textureKey: view.umbrella.texture.key };
+  }
+
+  /** Every pet as drawn right now (position, walking, facing). */
+  petRenderInfo(): PetRenderInfo[] {
+    return this.decor?.petInfos() ?? [];
   }
 
   /** Every lamp glow as drawn right now (alpha 0 by day). */
