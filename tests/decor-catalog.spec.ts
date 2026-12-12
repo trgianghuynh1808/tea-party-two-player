@@ -13,8 +13,11 @@ import {
   getDecorationDef,
   normalizeRotation,
   parseCustomDecoration,
+  petPose,
+  petSeedOf,
   rotationCount,
   seatTableMap,
+  SHOP_ENTRY_SPAWN,
   type PlacedDecoration,
 } from "@boba/shared";
 import { joinAsHost, shopFile, userFile } from "./helpers";
@@ -725,4 +728,65 @@ test("only-4-views T3: only 4-view pieces show the ⟳ badge in the decorate and
   )) as Record<string, boolean>;
   expect(buildBadges["Thông nhỏ"]).toBe(false);
   expect(buildBadges["Sofa tím oải hương"]).toBe(true);
+});
+
+type PetInfo = { id: string; kind: string; homeX: number; homeY: number; x: number; y: number; t: number };
+const petsOf = (page: Page) =>
+  page.evaluate(() => (window as { __GAME__?: { pets(): PetInfo[] } }).__GAME__?.pets() ?? []);
+
+test("PET T1: a pet cat roams by petPose, stands still while decorating, and the cage is placed too", async ({ page, request }) => {
+  const name = uniqueUser();
+  try {
+    await joinAsHost(page, name);
+    const patch = await request.patch(`${SERVER}/admin/users/${encodeURIComponent(name)}/money`, {
+      headers: AUTH,
+      data: { set: 5000 },
+    });
+    expect(patch.status()).toBe(200);
+    await page.evaluate(
+      (spawn) => (window as { __GAME__?: GameHook }).__GAME__?.send("debug_warp", spawn),
+      SHOP_ENTRY_SPAWN,
+    );
+
+    const placedKinds: PlacedState[] = [];
+    for (const kind of ["pet_cat_pochi", "pet_cage"]) {
+      const spot = decorSpot(kind, placedKinds);
+      await buyDecoration(page, spot.x, spot.y, kind, 0);
+      await expect.poll(async () => (await decorationsOf(page)).length).toBe(placedKinds.length + 1);
+      placedKinds.splice(0, placedKinds.length, ...(await decorationsOf(page)));
+    }
+    expect(placedKinds.map((d) => d.kind).sort()).toStrictEqual(["pet_cage", "pet_cat_pochi"]);
+
+    // Step 1: decorating -> the cat stands on its spot.
+    await page.locator("#decorate-btn").click();
+    await expect.poll(async () => (await petsOf(page)).length).toBe(1);
+    await expect
+      .poll(async () => {
+        const [p] = await petsOf(page);
+        return p.x === p.homeX && p.y === p.homeY;
+      })
+      .toBe(true);
+
+    // Step 2: leave decorating -> the cat follows petPose within the roam radius.
+    await page.locator("#decorate-btn").click();
+    const def = getDecorationDef("pet_cat_pochi")!;
+    const pet = def.pet!;
+    let checked = 0;
+    for (let i = 0; i < 6; i++) {
+      await page.waitForTimeout(500);
+      const [p] = await petsOf(page);
+      expect(p.kind).toBe("pet_cat_pochi");
+      expect(Math.abs(p.x - p.homeX)).toBeLessThanOrEqual(pet.roamRadius + 1);
+      expect(Math.abs(p.y - p.homeY)).toBeLessThanOrEqual(pet.roamRadius + 1);
+      const pose = petPose(petSeedOf(p.id), p.t, pet);
+      const wantX = p.homeX + pose.dx;
+      const wantY = p.homeY + pose.dy;
+      // The client clamps the feet to the floor; only compare when the pose lies inside the clamp.
+      if (Math.abs(p.x - wantX) <= 3 && Math.abs(p.y - wantY) <= 3) checked++;
+    }
+    expect(checked).toBeGreaterThan(0);
+  } finally {
+    await rm(shopFile(name), { force: true });
+    await rm(userFile(name), { force: true });
+  }
 });

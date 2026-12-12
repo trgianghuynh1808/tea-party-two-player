@@ -396,6 +396,12 @@ WebSocket from the same origin. Then either:
 - The **⟳** badge on a catalog card means the piece has artwork for all four sides and can be turned: press **R**
   (or the **⟳ Xoay** button) to rotate the piece you're placing or have selected. Pieces with a single image (rugs,
   most beds/chairs/cabinets, outdoor props, custom furniture from the portal) can't be turned and carry no badge.
+- **🐱 Thú cưng** (tab in the catalog): **Mèo Pochi** ($3000) roams around the spot it was placed on: it walks to a
+  point within 80 px, rests, walks back to exactly that spot and rests again. The walk is computed from the clock
+  (`shared/src/pets.ts`), so both players see the same pose with no sync. While decorating, the cat stays still on
+  its spot so you can select and drag it. Pets never block placing furniture or players. **Chuồng thú cưng** ($500)
+  is an ordinary piece with no cat. Art: Cat Pack - Pochi by ToffeeCraft (cut by `client/assets-src/tools/cut_pet.py`;
+  check the pack's licence before redistributing the art).
 - **🔨 Xây** (build mode, in the yard) uses the same gestures as decorating for the one-cell pieces (trees,
   outdoor props, furniture): with no material picked, click a placed piece to select it, drag it to move it
   (green cell = fits, red = can't), drop it on **🗑** or press **Delete** to sell it back for 50%, **R** /

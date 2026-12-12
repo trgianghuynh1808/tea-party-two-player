@@ -18,10 +18,14 @@ import {
   snapToGrid,
   type DecorationDef,
   decorLight,
+  decorRoomAt,
+  petPose,
+  petSeedOf,
 } from "@boba/shared";
 import type { BobaShopState, Decoration } from "@boba/shared/schema";
 import type { LightSource } from "./LightView";
 import type { PaletteDragStart } from "../ui/DecorPanel";
+import { ensurePetAnim, makePetSprite, petRunAnimKey } from "./petArt";
 import { layoutRect, toLayout } from "../forceLandscape";
 
 const OK_COLOR = 0x2a9d8f;
@@ -243,6 +247,30 @@ interface DecorView {
   artKey: string | undefined;
   /** Name under a placeholder shape (removed once the artwork shows). */
   label?: Phaser.GameObjects.Text;
+  /** Pets: the roaming run sprite (also listed in `visual`); the main image only shows while decorating. */
+  pet?: Phaser.GameObjects.Sprite;
+  /** Pets: last pose drawn, for the test hook. */
+  petInfo?: { x: number; y: number; t: number; moving: boolean; facing: "left" | "right" };
+}
+
+/** One pet as drawn right now (test hook `pets()`). */
+export interface PetRenderInfo {
+  id: string;
+  kind: string;
+  homeX: number;
+  homeY: number;
+  x: number;
+  y: number;
+  t: number;
+  moving: boolean;
+  facing: "left" | "right";
+}
+
+/** Add the roaming sprite of a pet piece to `visual` (no-op for other pieces or while its strip is loading). */
+function withPet(scene: Phaser.Scene, def: DecorationDef, visual: Phaser.GameObjects.GameObject[]): Phaser.GameObjects.Sprite | undefined {
+  const pet = makePetSprite(scene, def);
+  if (pet) visual.push(pet);
+  return pet;
 }
 
 interface Ghost {
@@ -331,12 +359,60 @@ export class DecorController {
     return out;
   }
 
+  /** Move every pet along its walk (called each frame with the wall clock, T3). */
+  update(nowMs: number) {
+    for (const view of this.views.values()) if (view.pet) this.updatePet(view, nowMs);
+  }
+
+  /** Pets as drawn right now. */
+  petInfos(): PetRenderInfo[] {
+    const out: PetRenderInfo[] = [];
+    for (const [id, view] of this.views) {
+      if (!view.def.pet) continue;
+      const info = view.petInfo ?? { x: view.container.x, y: view.container.y, t: 0, moving: false, facing: "right" as const };
+      out.push({ id, kind: view.def.kind, homeX: view.state.x, homeY: view.state.y, ...info });
+    }
+    return out;
+  }
+
+  private updatePet(view: DecorView, nowMs: number) {
+    const sprite = view.pet;
+    const pet = view.def.pet;
+    if (!sprite || !pet) return;
+    const main = view.visual[0] as Phaser.GameObjects.Image | undefined;
+    // Decorating: the still picture on the spot (what the player selects and drags); otherwise the roaming sprite only.
+    const roaming = !this.enabled;
+    sprite.setVisible(roaming);
+    main?.setVisible(!roaming);
+    const c = view.container;
+    const pose = roaming ? petPose(petSeedOf(view.state.id), nowMs, pet) : { dx: 0, dy: 0, moving: false, facing: "right" as const };
+    let dx = pose.dx;
+    let dy = pose.dy;
+    const room = decorRoomAt({ x: c.x, y: c.y });
+    if (room) {
+      // Keep the feet on the room floor.
+      const feetY = c.y + view.def.height / 2;
+      dx = Phaser.Math.Clamp(c.x + dx, room.floor.minX, room.floor.maxX) - c.x;
+      dy = Phaser.Math.Clamp(feetY + dy, room.floor.minY, room.floor.maxY) - feetY;
+    }
+    sprite.setPosition(dx, view.def.height / 2 + dy).setFlipX(pose.facing === "left");
+    if (pose.moving) {
+      ensurePetAnim(this.scene, view.def.kind, pet);
+      sprite.play(petRunAnimKey(view.def.kind), true);
+    } else {
+      sprite.stop();
+      sprite.setFrame(pet.idleFrame);
+    }
+    view.petInfo = { x: c.x + dx, y: c.y + dy, t: nowMs, moving: pose.moving, facing: pose.facing };
+  }
+
   /** Called when a decoration is added to the synced state. */
   add(state: Decoration) {
     const def = getDecorationDef(state.kind);
     if (!def) return;
     const rotation = normalizeRotation(def, state.rotation);
     const visual = buildDecorVisual(this.scene, def, rotation);
+    const pet = withPet(this.scene, def, visual.objects);
     const size = footprintOf(def, rotation);
 
     const outline = this.scene.add
@@ -355,10 +431,11 @@ export class DecorController {
 
     // Hit area: a centred box tall enough to cover artwork that rises above the footprint.
     const container = this.scene.add.container(state.x, state.y, children).setSize(visual.width, visual.halfHeight * 2);
-    const view: DecorView = { state, def, container, outline, visual: visual.objects, rotation, artKey: decorArtKey(this.scene, def, rotation), label };
+    const view: DecorView = { state, def, container, outline, visual: visual.objects, rotation, artKey: decorArtKey(this.scene, def, rotation), label, pet };
     this.views.set(state.id, view);
     this.applyDepth(view);
     this.setDraggable(view, this.enabled);
+    this.updatePet(view, Date.now());
     // A kind that was not in the first load (placed by the other player, or bought just now): fetch it, then redraw.
     if (!view.artKey) ensureDecorTextures(this.scene, def.kind, () => this.refreshArt());
   }
@@ -573,6 +650,7 @@ export class DecorController {
     view.rotation = rotation;
     for (const o of view.visual) o.destroy();
     const visual = buildDecorVisual(this.scene, view.def, rotation);
+    view.pet = withPet(this.scene, view.def, visual.objects);
     view.visual = visual.objects;
     view.artKey = decorArtKey(this.scene, view.def, rotation);
     if (visual.hasArt && view.label) {

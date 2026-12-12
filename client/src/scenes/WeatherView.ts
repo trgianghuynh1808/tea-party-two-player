@@ -87,6 +87,7 @@ export class WeatherView {
 
   /** Show the weather of a slot; the first call snaps, later changes blend over FADE_SECONDS. */
   setWeather(slot: number): void {
+    if (!Number.isFinite(slot)) return;
     if (slot === this.slot) return;
     const first = this.slot === null;
     const next = WEATHER_LOOKS[weatherKey(slot)];

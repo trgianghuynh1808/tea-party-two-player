@@ -96,6 +96,8 @@ export const FARM_ART_KEYS: readonly string[] = [
 export function farmArtKey(species: string, phase: FarmCropPhase | "", level: number): string | undefined {
   const color = LEVEL_COLOR[Math.min(Math.max(level, 1), LEVEL_COLOR.length - 1)];
   const model = MODEL_OF_SPECIES[species] ?? species;
+  // Legacy species (lettuce, carrot) have no sprites: no key, so callers fall back to the emoji.
+  if (!SPECIES_MODELS.includes(model)) return undefined;
   if (!phase || phase === "sown") return `${model}-pot-${color}`;
   if (phase === "seed") return SPROUT_FAMILY[species] ? `${SPROUT_FAMILY[species]}-sprout-${color}` : undefined;
   const stage = PHASE_STAGE[phase];

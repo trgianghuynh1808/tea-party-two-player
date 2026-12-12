@@ -3,6 +3,7 @@ import { Messages, type Area, type FarmToolAction } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import type { BirdRenderInfo, BirdTripRenderInfo } from "./scenes/FarmView";
 import type { StaffRenderInfo } from "./scenes/StaffView";
+import type { PetRenderInfo } from "./scenes/DecorController";
 import type { LightRenderInfo } from "./scenes/LightView";
 import type { WeatherRenderInfo } from "./scenes/WeatherView";
 
@@ -43,6 +44,7 @@ type StationLabelScene = {
   staffRenderInfo(): StaffRenderInfo | null;
   weatherRenderInfo(): WeatherRenderInfo | null;
   lightRenderInfo(): LightRenderInfo[];
+  petRenderInfo(): PetRenderInfo[];
   chefRenderInfo(): StaffRenderInfo | null;
   farmBirdRenderInfo(): BirdRenderInfo | null;
   farmBirdsRenderInfo(): BirdTripRenderInfo[];
@@ -99,6 +101,8 @@ export type GameTestHook = {
   weatherRender(): WeatherRenderInfo | null;
   /** Every lamp glow as drawn (kind, head x/y, alpha, radius, colour), alpha 0 by day; [] without a scene. */
   lights(): LightRenderInfo[];
+  /** Every pet as drawn (id, kind, home and current x/y, t = clock used, moving, facing); [] without a scene. */
+  pets(): PetRenderInfo[];
   /** The tea-shop staff NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
   staffRender(): StaffRenderInfo | null;
   /** The restaurant chef NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
@@ -147,6 +151,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     farmWorkers: () => getShopScene()?.farmWorkerRenderInfo() ?? [],
     weatherRender: () => getShopScene()?.weatherRenderInfo() ?? null,
     lights: () => getShopScene()?.lightRenderInfo() ?? [],
+    pets: () => getShopScene()?.petRenderInfo() ?? [],
     staffRender: () => getShopScene()?.staffRenderInfo() ?? null,
     chefRender: () => getShopScene()?.chefRenderInfo() ?? null,
     farmBird: () => getShopScene()?.farmBirdRenderInfo() ?? null,
