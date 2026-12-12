@@ -31,6 +31,7 @@ const TEXTURE_SIZE = 128;
 interface Glow {
   kind: string;
   image: Phaser.GameObjects.Image;
+  core: Phaser.GameObjects.Image;
   strength: number;
   radius: number;
   color: number;
@@ -53,21 +54,16 @@ export class LightView {
     private readonly sources: () => LightSource[],
   ) {
     if (!scene.textures.exists(TEXTURE_KEY)) {
-      const tex = scene.textures.createCanvas(TEXTURE_KEY, TEXTURE_SIZE, TEXTURE_SIZE);
-      const ctx = tex?.getContext();
-      if (tex && ctx) {
-        const r = TEXTURE_SIZE / 2;
-        const grad = ctx.createRadialGradient(r, r, 0, r, r, r);
-        // Bright bulb core (plateau to 10%), then a falloff that stays visible and reaches 0 at the rim.
-        grad.addColorStop(0, "rgba(255,255,255,1)");
-        grad.addColorStop(0.1, "rgba(255,255,255,1)");
-        grad.addColorStop(0.4, "rgba(255,255,255,0.55)");
-        grad.addColorStop(0.75, "rgba(255,255,255,0.22)");
-        grad.addColorStop(1, "rgba(255,255,255,0)");
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, TEXTURE_SIZE, TEXTURE_SIZE);
-        tex.refresh();
-      }
+      // Concentric translucent discs (alpha accumulates towards the centre): needs no canvas gradient support.
+      const g = scene.make.graphics({ x: 0, y: 0 }, false);
+      const r = TEXTURE_SIZE / 2;
+      const rings = 40;
+      g.fillStyle(0xffffff, 0.035);
+      for (let i = 0; i < rings; i++) g.fillCircle(r, r, r * (1 - i / rings));
+      g.fillStyle(0xffffff, 1);
+      g.fillCircle(r, r, r * 0.12);
+      g.generateTexture(TEXTURE_KEY, TEXTURE_SIZE, TEXTURE_SIZE);
+      g.destroy();
     }
   }
 
@@ -87,6 +83,7 @@ export class LightView {
       const flicker = 1 + FLICKER * Math.sin(this.clock * 5 + g.phase) * Math.sin(this.clock * 2.3 + g.phase * 1.7);
       g.alpha = this.night > 0 ? g.strength * this.night * flicker : 0;
       g.image.setAlpha(g.alpha).setVisible(g.alpha > 0);
+      g.core.setAlpha(g.alpha * 0.6).setVisible(g.alpha > 0);
     }
   }
 
@@ -103,7 +100,10 @@ export class LightView {
   }
 
   destroy() {
-    for (const g of this.glows.values()) g.image.destroy();
+    for (const g of this.glows.values()) {
+      g.image.destroy();
+      g.core.destroy();
+    }
     this.glows.clear();
   }
 
@@ -115,6 +115,7 @@ export class LightView {
       let g = this.glows.get(s.id);
       if (g && g.kind !== s.kind) {
         g.image.destroy();
+        g.core.destroy();
         this.glows.delete(s.id);
         g = undefined;
       }
@@ -125,18 +126,29 @@ export class LightView {
           .setDepth(LIGHT_DEPTH)
           .setAlpha(0)
           .setVisible(false);
-        g = { kind: s.kind, image, strength: 0, radius: 0, color: 0, phase: Math.random() * 6.28, alpha: 0 };
+        const core = this.scene.add
+          .image(s.x, s.y, TEXTURE_KEY)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(LIGHT_DEPTH)
+          .setAlpha(0)
+          .setVisible(false);
+        g = { kind: s.kind, image, core, strength: 0, radius: 0, color: 0, phase: Math.random() * 6.28, alpha: 0 };
         this.glows.set(s.id, g);
       }
       g.strength = s.light.strength;
       g.radius = s.light.radius;
       g.color = s.light.color;
       g.image.setTint(s.light.color).setScale((s.light.radius * 2) / TEXTURE_SIZE);
-      if (g.image.x !== s.x || g.image.y !== s.y) g.image.setPosition(s.x, s.y);
+      g.core.setTint(s.light.color).setScale((s.light.radius * 0.5) / TEXTURE_SIZE);
+      if (g.image.x !== s.x || g.image.y !== s.y) {
+        g.image.setPosition(s.x, s.y);
+        g.core.setPosition(s.x, s.y);
+      }
     }
     for (const [id, g] of this.glows) {
       if (seen.has(id)) continue;
       g.image.destroy();
+      g.core.destroy();
       this.glows.delete(id);
     }
   }
