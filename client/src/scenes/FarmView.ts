@@ -50,6 +50,9 @@ const LABEL_ROW1_Y = FARM_LAND_H / 2 + 9;
 /** The thin progress bar under each pot (centre-relative) and the water drop above it. */
 const CELL_BAR_W = 40;
 const CELL_BAR_Y = PLANT_BASE_Y + 6;
+/** Water drop offset from the cell centre (x) and from the pot base row (y): just above the pot rim, to the right. */
+const DROP_OFFSET_X = 16;
+const DROP_OFFSET_Y = -24;
 
 const BIRD_FLAP_FRAMES = [0, 1, 2, 3, 2, 1];
 const BIRD_FRAME_MS = 100;
@@ -638,7 +641,7 @@ export class FarmView {
     );
     const plant = add(this.scene.add.text(at.x, at.y + PLANT_EMOJI_Y, "", { fontSize: "24px" }).setOrigin(0.5).setDepth(PLANT_DEPTH));
     const pest = add(this.scene.add.image(at.x, at.y + PLANT_BASE_Y, "__DEFAULT").setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
-    const drop = add(this.scene.add.text(at.x + FARM_CELL_DX / 2 - 8, at.y - FARM_CELL_DY / 2 + 8, "💧", { fontSize: "9px" }).setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
+    const drop = add(this.scene.add.text(at.x + DROP_OFFSET_X, at.y + PLANT_BASE_Y + DROP_OFFSET_Y, "💧", { fontSize: "9px" }).setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
     const barX = at.x - CELL_BAR_W / 2;
     const barBg = add(this.scene.add.rectangle(barX, at.y + CELL_BAR_Y, CELL_BAR_W, 4, 0xf1e6d6).setOrigin(0, 0.5).setDepth(TAG_DEPTH).setVisible(false));
     const bar = add(this.scene.add.rectangle(barX, at.y + CELL_BAR_Y, 0, 4, 0x2a9d8f).setOrigin(0, 0.5).setDepth(TAG_DEPTH).setVisible(false));
