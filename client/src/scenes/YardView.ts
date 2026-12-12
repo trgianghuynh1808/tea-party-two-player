@@ -23,6 +23,7 @@ import {
   VIEW_ORDER,
   WALL_THICKNESS,
   cellRect,
+  decorLight,
   connectMask,
   floorAt,
   getBuildTile,
@@ -37,6 +38,7 @@ import {
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { decorTextureKey } from "./DecorController";
+import type { LightSource } from "./LightView";
 
 const GROUND_DEPTH = -1000;
 const FLOOR_DEPTH = -900;
@@ -117,6 +119,8 @@ const darken = (color: number, k: number) => {
 interface CellView {
   floor?: Phaser.GameObjects.Image;
   structure?: Phaser.GameObjects.Image;
+  /** Set for a prop that is a lamp from the decorate catalog (read by lightSources). */
+  lightKind?: string;
 }
 
 /** Read access to the synced prop-facings map (tileRotations). */
@@ -190,6 +194,20 @@ export class YardView {
     this.cells.clear();
   }
 
+  /** Lamp props placed with Build mode (`decor_<kind>` tiles), with the world position of the lamp head. */
+  lightSources(): LightSource[] {
+    const out: LightSource[] = [];
+    for (const [id, view] of this.cells) {
+      const img = view.structure;
+      if (!view.lightKind || !img || !img.scene) continue;
+      const light = decorLight(view.lightKind);
+      if (!light) continue;
+      // Origin is (0.5, 1): img.y is the bottom of the art.
+      out.push({ id: `tile:s:${id}`, kind: view.lightKind, x: img.x, y: img.y - img.displayHeight * light.headY, light });
+    }
+    return out;
+  }
+
   // ---------------------------------------------------------------- Tiles
 
   private redrawCell(cx: number, cy: number) {
@@ -228,6 +246,7 @@ export class YardView {
       if (tex) {
         const at = propAnchor(cx, cy);
         view.structure = this.scene.add.image(at.x, at.y + PROP_ART_DROP, tex.key).setOrigin(0.5, 1).setScale(tex.scale).setDepth(at.y);
+        if (structure.decor && decorLight(structure.decor)) view.lightKind = structure.decor;
       }
     } else if (structure) {
       const key = pieceKey(pieceName(this.tiles, structure, cx, cy));
