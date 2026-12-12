@@ -1,4 +1,5 @@
 import { scaled } from "./pricing";
+import { farmCellIndex, farmLandOf } from "./farm";
 import { DECORATION_CATALOG, getDecorationDef, rotationCount, type DecorationCategory, type DecorationDef } from "./decor";
 
 // The world outside the tea shop: a big yard with the shop building in its top-left corner.
@@ -140,6 +141,36 @@ export const FARM_WORKER_HOME = { x: FARM.x + 76, y: FARM.y + 138 } as const;
 /** The bird nest on the garden's top-right corner, facing the worker house across the plots (world px).
  *  Its centre is the nest's mouth: the point where the garden birds take off and land. */
 export const FARM_BIRD_NEST = { x: FARM.x + FARM.width - 76, y: FARM.y + 116 } as const;
+
+// Garden geometry shared by the client drawing and the tests (pure constants and functions).
+/** Pot grid step inside a land: columns every 96 px, rows every 75 px. */
+export const FARM_CELL_DX = 96;
+export const FARM_CELL_DY = 75;
+/** Padding between the 3x2 pot grid and the land frame, on every side. */
+export const FARM_LAND_PAD = 4;
+export const FARM_LAND_W = 3 * FARM_CELL_DX + 2 * FARM_LAND_PAD;
+export const FARM_LAND_H = 2 * FARM_CELL_DY + 2 * FARM_LAND_PAD;
+/** Centre of a land (0..FARM_LAND_COUNT-1): 2 columns x 2 rows. */
+export const farmLandSpot = (land: number) => ({
+  x: FARM.x + 315 + (land % 2) * 330,
+  y: 235 + Math.floor(land / 2) * 225,
+});
+/** Centre of the grid cell of one pot (plot id): cell % 3 = column, floor(cell / 3) = row inside its land. */
+export const farmCellSpot = (plotId: number) => {
+  const land = farmLandSpot(farmLandOf(plotId));
+  const cell = farmCellIndex(plotId);
+  return { x: land.x + ((cell % 3) - 1) * FARM_CELL_DX, y: land.y + (Math.floor(cell / 3) - 0.5) * FARM_CELL_DY };
+};
+/** The pot's foot sits this many px below the cell centre (pot centred in its cell). */
+export const FARM_POT_BASE_Y = 12;
+/** A worker stands this far right of the pot, feet on the pot's ground line. */
+export const FARM_WORKER_STAND_DX = 44;
+export const farmWorkerStand = (plotId: number) => {
+  const at = farmCellSpot(plotId);
+  return { x: at.x + FARM_WORKER_STAND_DX, y: at.y + FARM_POT_BASE_Y };
+};
+/** Walking lane of a land's workers: top lands use the house's row, bottom lands the gap between the rows. */
+export const farmWorkerLaneY = (land: number) => (land < 2 ? FARM_WORKER_HOME.y : 372);
 
 /** Where a position is: inside the tea shop, inside the restaurant, at the pond, in the garden, or outdoors. */
 export type Area = "shop" | "restaurant" | "yard" | "pond" | "farm";

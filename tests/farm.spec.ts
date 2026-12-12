@@ -3,6 +3,12 @@ import { readFile } from "node:fs/promises";
 import {
   FARM,
   FARM_BIRD_NEST,
+  FARM_LAND_H,
+  FARM_LAND_W,
+  farmCellSpot,
+  farmLandSpot,
+  farmWorkerLaneY,
+  farmWorkerStand,
   FARM_CROPS,
   FARM_ENTER_ZONE,
   FARM_EXIT_ZONE,
@@ -42,7 +48,7 @@ import { joinAsHost, shopFile, submitPlayerName, writeShopSave } from "./helpers
   * - T76 T2 catches the garden up offline (4 workers + a level-1 bird) on a legacy lettuce garden with
  *   a pre-sown plant: the plant is harvested once, the sower gets no retired seed, and reopening the
  *   garden neither repeats the harvest nor brings the seeds back.
- * - T89 T1 samples a full trip to the far lower plot: lane legs stay on y 372, the worker walks onto the land, the work beat lands
+ * - T89 T1 samples a full trip to the far lower plot: lane legs stay on the lower lane (farmWorkerLaneY), the worker walks onto the land, the work beat lands
  *   beside the plot and the worker returns on the new absolute milestones.
  * - T103 T1-T3: birds are bought one by one (max 3, look picked), the fourth is refused, and a
  *   pre-T103 one-bird save loads as one bird of the same species.
@@ -1865,21 +1871,12 @@ const workerSprites = (page: Page): Promise<WorkerSprite[]> =>
 const spriteOf = (sprites: WorkerSprite[], task: string) => sprites.find((sprite) => sprite.task === task);
 
 /**
- * Where a worker stands to work plot i (a pot, 6 per land). Mirrors client/src/scenes/FarmView.ts
- * (plotSpot, workerStand): the land centre is (FARM.x + 315 + (land % 2) * 330, 235 + floor(land / 2) * 225),
- * the pot centre is landCentre + ((cell % 3) - 1) * 96, (floor(cell / 3) - 0.5) * 75, and the worker stands
- * 44 px right of the pot with its feet on the pot's ground line (+22).
+ * Where a worker stands to work plot i (a pot, 6 per land). The geometry comes from @boba/shared
+ * (farmCellSpot, farmWorkerStand), the same functions FarmView.ts draws with.
  */
-const potCenter = (i: number) => {
-  const land = Math.floor(i / 6);
-  const cell = i % 6;
-  return {
-    x: FARM.x + 315 + (land % 2) * 330 + ((cell % 3) - 1) * 96,
-    y: 235 + Math.floor(land / 2) * 225 + (Math.floor(cell / 3) - 0.5) * 75,
-  };
-};
-const workerStandX = (i: number) => potCenter(i).x + 44;
-const workerStandY = (i: number) => potCenter(i).y + 22;
+const potCenter = (i: number) => farmCellSpot(i);
+const workerStandX = (i: number) => farmWorkerStand(i).x;
+const workerStandY = (i: number) => farmWorkerStand(i).y;
 
 test("T85 T1: host sees the whole trip, a guest entering mid-walk lands on the right leg, the hoe shows at the plot", async ({
   browser,
@@ -2152,7 +2149,7 @@ test("T89 T1: far lower land uses both slow lane legs, then walks onto the land 
   ) as WorkerTripSample[];
 
   expect(samples.length).toBeGreaterThan(0);
-  const laneY = 372;
+  const laneY = farmWorkerLaneY(3);
   const outboundLane = samples.filter(
     (sample) => sample.at < trip!.workAt && Math.abs(sample.y - laneY) <= 1,
   );
@@ -2164,11 +2161,11 @@ test("T89 T1: far lower land uses both slow lane legs, then walks onto the land 
   expect(inboundLane.length).toBeGreaterThan(1);
   expect(inboundLane.at(-1)!.x).toBeLessThan(inboundLane[0].x);
 
-  // The worker now walks onto the land: some samples lie inside land 3 (centre FARM.x + 645, 460), the
-  // standing sample is beside plot 18 (first cell of that land), and the lane legs stay on y 372 above it.
-  const land3 = { x: FARM.x + 315 + 330, y: 235 + 225 };
+  // The worker now walks onto the land: some samples lie inside land 3 (farmLandSpot(3)), the
+  // standing sample is beside plot 18 (first cell of that land), and the lane legs stay on the lane above it.
+  const land3 = farmLandSpot(3);
   const onLand = samples.filter(
-    (sample) => sample.x >= land3.x - 145 && sample.x <= land3.x + 145 && sample.y >= land3.y - 75 && sample.y <= land3.y + 75,
+    (sample) => sample.x >= land3.x - FARM_LAND_W / 2 && sample.x <= land3.x + FARM_LAND_W / 2 && sample.y >= land3.y - FARM_LAND_H / 2 && sample.y <= land3.y + FARM_LAND_H / 2,
   );
   expect(onLand.length).toBeGreaterThan(0);
 
@@ -3299,8 +3296,7 @@ test("CELLS T3: a worker tends two different pots of land 0 in turn and stands o
   await joinAsHost(page, user);
   await enterFarm(page);
 
-  const landX = FARM.x + 315;
-  const landY = 235;
+  const { x: landX, y: landY } = farmLandSpot(0);
   const seen: number[] = [];
   let inLand = false;
   let standOk = false;
@@ -3312,7 +3308,7 @@ test("CELLS T3: a worker tends two different pots of land 0 in turn and stands o
         if (plotId >= 0 && seen[seen.length - 1] !== plotId) seen.push(plotId);
         const sprite = spriteOf(await workerSprites(page), "till");
         if (sprite) {
-          if (Math.abs(sprite.x - landX) <= 145 && Math.abs(sprite.y - landY) <= 75) inLand = true;
+          if (Math.abs(sprite.x - landX) <= FARM_LAND_W / 2 && Math.abs(sprite.y - landY) <= FARM_LAND_H / 2) inLand = true;
           if (sprite.tool && plotId >= 0 && Math.abs(sprite.x - workerStandX(plotId)) <= 3 && Math.abs(sprite.y - workerStandY(plotId)) <= 3) standOk = true;
         }
         return seen.length;

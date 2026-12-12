@@ -4,6 +4,15 @@ import {
   FARM,
   FARM_EXIT_ZONE,
   FARM_WORKER_HOME,
+  FARM_CELL_DX,
+  FARM_CELL_DY,
+  FARM_LAND_W,
+  FARM_LAND_H,
+  FARM_POT_BASE_Y,
+  farmCellSpot,
+  farmLandSpot,
+  farmWorkerStand,
+  farmWorkerLaneY,
   FARM_BIRD_NEST,
   FARM_PLOT_COUNT,
   FARM_LAND_COUNT,
@@ -30,37 +39,17 @@ const TAG_DEPTH = -940;
 /** Pot / plant art sits just under the tags (and above the soil) so a tall crop never hides the state label. */
 const PLANT_DEPTH = TAG_DEPTH - 0.5;
 
-/** One land's soil patch (ô đất): 290x150 holding 6 pots in a 3 columns x 2 rows grid. */
-const PLOT_W = 290;
-const PLOT_H = 150;
-/** Pot centre spacing inside a land: columns every 96 px, rows every 75 px. */
-const CELL_DX = 96;
-const CELL_DY = 75;
-/** Soil patch drawn under each owned pot, relative to the pot centre. */
-const CELL_SOIL_W = 86;
-const CELL_SOIL_H = 66;
-/** The pot / plant sprite stands on this row: the pot's foot is 22 px below its centre. */
-const PLANT_BASE_Y = 22;
+/** The pot / plant sprite stands on this row: the pot's foot is FARM_POT_BASE_Y px below its cell centre. */
+const PLANT_BASE_Y = FARM_POT_BASE_Y;
 /** Uniform zoom of the pot / plant art (and the legacy emoji) on the map, anchored at the pot base. */
 const PLANT_SCALE = 0.9;
 /** Legacy emoji centre, scaled from the pot base like the sprite. */
 const PLANT_EMOJI_Y = PLANT_BASE_Y - (PLANT_BASE_Y + 2) * PLANT_SCALE;
 /** Land labels live in the gap just under each land's bottom border: "Ô N" left, state / price right. */
-const LABEL_ROW1_Y = PLOT_H / 2 + 9;
+const LABEL_ROW1_Y = FARM_LAND_H / 2 + 9;
 /** The thin progress bar under each pot (centre-relative) and the water drop above it. */
 const CELL_BAR_W = 40;
 const CELL_BAR_Y = PLANT_BASE_Y + 6;
-/** Centre of a land (0..FARM_LAND_COUNT-1): 2 columns x 2 rows. */
-const landSpot = (land: number) => ({
-  x: FARM.x + 315 + (land % 2) * 330,
-  y: 235 + Math.floor(land / 2) * 225,
-});
-/** Centre of one pot (plot id 0..23): cell % 3 = column, floor(cell / 3) = row inside its land. */
-const plotSpot = (i: number) => {
-  const land = landSpot(farmLandOf(i));
-  const cell = farmCellIndex(i);
-  return { x: land.x + ((cell % 3) - 1) * CELL_DX, y: land.y + (Math.floor(cell / 3) - 0.5) * CELL_DY };
-};
 
 const BIRD_FLAP_FRAMES = [0, 1, 2, 3, 2, 1];
 const BIRD_FRAME_MS = 100;
@@ -89,11 +78,6 @@ const isBirdTarget = (plotId: number) => Number.isInteger(plotId) && plotId >= 0
 
 /** On-screen height of a hired worker (world px); the sheet frame is WORKER_FRAME_HEIGHT px tall. */
 const WORKER_SCALE = 0.85;
-/** Where a worker stands to work a pot: 44 px right of it (in the aisle), feet on the pot's ground line. */
-const workerStand = (i: number) => {
-  const at = plotSpot(i);
-  return { x: at.x + 44, y: at.y + PLANT_BASE_Y };
-};
 /** The task tool's offset from the worker's feet (source px) and flip, for the side-facing-left work pose. */
 const WORKER_TOOL = { x: -12, y: -26, flip: true };
 
@@ -192,8 +176,8 @@ function buildWorkerRoute(points: WorkerPoint[]) {
 // The plot layout is static: cache both directions once, including cumulative lengths and facings.
 const WORKER_ROUTES = Array.from({ length: FARM_PLOT_COUNT }, (_, plotId) => {
   const home = FARM_WORKER_HOME;
-  const stand = workerStand(plotId);
-  const laneY = farmLandOf(plotId) < 2 ? home.y : 372;
+  const stand = farmWorkerStand(plotId);
+  const laneY = farmWorkerLaneY(farmLandOf(plotId));
   const points = [home, { x: home.x, y: laneY }, { x: stand.x, y: laneY }, stand];
   return { stand, outbound: buildWorkerRoute(points), inbound: buildWorkerRoute(points.reverse()) };
 });
@@ -284,7 +268,7 @@ export class FarmView {
   private renderBirdSprite(view: BirdView, plotId: number, textureKey: string, frame: number, progress: number, returning: boolean) {
     // Keep each endpoint fixed even if the pest is removed or the crop changes mid-flight.
     view.plotId = plotId;
-    const target = plotSpot(plotId);
+    const target = farmCellSpot(plotId);
     const dx = target.x - FARM_BIRD_NEST.x;
     const { sprite } = view;
     if (sprite.texture.key !== textureKey) {
@@ -578,16 +562,16 @@ export class FarmView {
   // ---------------------------------------------------------------- Plots (fixed objects, updated per frame)
 
   private createLandView(land: number): LandView {
-    const at = landSpot(land);
+    const at = farmLandSpot(land);
     const add = <T extends Phaser.GameObjects.GameObject>(obj: T): T => {
       this.disposables.push(obj);
       return obj;
     };
-    const frame = add(this.scene.add.rectangle(at.x, at.y, PLOT_W, PLOT_H).setStrokeStyle(3, 0x3d2c29).setDepth(SOIL_DEPTH));
-    const soil = add(this.scene.add.rectangle(at.x, at.y, PLOT_W - 6, PLOT_H - 6, 0x9c7457).setDepth(SOIL_DEPTH));
+    const frame = add(this.scene.add.rectangle(at.x, at.y, FARM_LAND_W, FARM_LAND_H).setStrokeStyle(3, 0x3d2c29).setDepth(SOIL_DEPTH));
+    const soil = add(this.scene.add.rectangle(at.x, at.y, FARM_LAND_W - 6, FARM_LAND_H - 6, 0x9c7457).setDepth(SOIL_DEPTH));
     const tag = add(
       this.scene.add
-        .text(at.x - PLOT_W / 2 + 2, at.y + LABEL_ROW1_Y, `Ô ${land + 1}`, {
+        .text(at.x - FARM_LAND_W / 2 + 2, at.y + LABEL_ROW1_Y, `Ô ${land + 1}`, {
           fontFamily: "sans-serif",
           fontSize: "11px",
           fontStyle: "bold",
@@ -600,7 +584,7 @@ export class FarmView {
     );
     const state = add(
       this.scene.add
-        .text(at.x + PLOT_W / 2 - 2, at.y + LABEL_ROW1_Y, "", {
+        .text(at.x + FARM_LAND_W / 2 - 2, at.y + LABEL_ROW1_Y, "", {
           fontFamily: "sans-serif",
           fontSize: "10px",
           color: "#3d2c29",
@@ -624,13 +608,12 @@ export class FarmView {
   }
 
   private createPlotView(i: number): PlotView {
-    const at = plotSpot(i);
+    const at = farmCellSpot(i);
     const add = <T extends Phaser.GameObjects.GameObject>(obj: T): T => {
       this.disposables.push(obj);
       return obj;
     };
-    const soilY = at.y + PLANT_BASE_Y - CELL_SOIL_H / 2 + 4;
-    const soil = add(this.scene.add.rectangle(at.x, soilY, CELL_SOIL_W, CELL_SOIL_H, 0x9c7457).setDepth(SOIL_DEPTH + 0.1).setVisible(false));
+    const soil = add(this.scene.add.rectangle(at.x, at.y, FARM_CELL_DX, FARM_CELL_DY, 0x9c7457).setDepth(SOIL_DEPTH + 0.1).setVisible(false));
     // The tilled-soil tile, repeated over the cell with one uniform scale on both axes so the
     // furrows stay crisp. The flat soil colour above stays as the fallback / other states.
     let soilTile: Phaser.GameObjects.TileSprite | undefined;
@@ -638,7 +621,7 @@ export class FarmView {
       this.scene.textures.get(FARM_SOIL_TILLED_KEY).setFilter(Phaser.Textures.FilterMode.NEAREST);
       soilTile = add(
         this.scene.add
-          .tileSprite(at.x, soilY, CELL_SOIL_W - 4, CELL_SOIL_H - 4, FARM_SOIL_TILLED_KEY)
+          .tileSprite(at.x, at.y, FARM_CELL_DX, FARM_CELL_DY, FARM_SOIL_TILLED_KEY)
           .setTileScale(1, 1)
           .setVisible(false)
           .setDepth(SOIL_DEPTH + 0.2),
@@ -655,7 +638,7 @@ export class FarmView {
     );
     const plant = add(this.scene.add.text(at.x, at.y + PLANT_EMOJI_Y, "", { fontSize: "24px" }).setOrigin(0.5).setDepth(PLANT_DEPTH));
     const pest = add(this.scene.add.image(at.x, at.y + PLANT_BASE_Y, "__DEFAULT").setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
-    const drop = add(this.scene.add.text(at.x, at.y + PLANT_BASE_Y - 22, "💧", { fontSize: "14px" }).setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
+    const drop = add(this.scene.add.text(at.x + FARM_CELL_DX / 2 - 8, at.y - FARM_CELL_DY / 2 + 8, "💧", { fontSize: "9px" }).setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
     const barX = at.x - CELL_BAR_W / 2;
     const barBg = add(this.scene.add.rectangle(barX, at.y + CELL_BAR_Y, CELL_BAR_W, 4, 0xf1e6d6).setOrigin(0, 0.5).setDepth(TAG_DEPTH).setVisible(false));
     const bar = add(this.scene.add.rectangle(barX, at.y + CELL_BAR_Y, 0, 4, 0x2a9d8f).setOrigin(0, 0.5).setDepth(TAG_DEPTH).setVisible(false));
@@ -701,7 +684,7 @@ export class FarmView {
     }
 
     // The pest: a wiggling bug on the plant's leaves, only while a crop is drawn.
-    const at = plotSpot(i);
+    const at = farmCellSpot(i);
     const pestKey = plot.pest && growing ? farmPestArtKey(plot.cropSpecies) : undefined;
     if (pestKey && this.scene.textures.exists(pestKey)) {
       if (v.pest.texture.key !== pestKey) {
