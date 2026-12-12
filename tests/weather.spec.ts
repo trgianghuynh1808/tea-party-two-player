@@ -1,15 +1,24 @@
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import {
+  ARRIVAL_SPAWN_POINTS,
   DECOR_GRID,
   DECOR_LIGHTS,
   DECOR_ROOMS,
   LIGHT_MAX_RADIUS,
+  PLAYER_RADIUS,
   SEASONS,
   SHOP_ENTRY_SPAWN,
   WEATHER_SLOT_SECONDS,
+  YARD,
+  YARD_COLS,
+  YARD_ROWS,
+  YARD_SPAWN,
+  areaOf,
+  canBuildCell,
   canPlaceDecoration,
   getDecorationDef,
+  propAnchor,
   weatherOfSlot,
 } from "@boba/shared";
 import { joinAsHost } from "./helpers";
@@ -164,14 +173,14 @@ function freeSpot(kind: string, others: { id: string; kind: string; x: number; y
 }
 
 /** Mean brightness (0-255) of the screen area around a world point, read from a real screenshot. */
-async function glowBrightness(page: Page, wx: number, wy: number, r: number): Promise<number> {
+async function glowBrightness(page: Page, wx: number, wy: number, r: number, cam = { dx: 0, dy: 0 }): Promise<number> {
   const clip = await page.evaluate(
-    ([x, y, rad]) => {
+    ([x, y, rad, dx, dy]) => {
       const c = document.querySelector("canvas")!.getBoundingClientRect();
       const k = c.width / 960;
-      return { x: Math.max(0, c.left + (x - rad) * k), y: Math.max(0, c.top + (y - rad) * k), width: 2 * rad * k, height: 2 * rad * k };
+      return { x: Math.max(0, c.left + (x + dx - rad) * k), y: Math.max(0, c.top + (y + dy - rad) * k), width: 2 * rad * k, height: 2 * rad * k };
     },
-    [wx, wy, r] as const,
+    [wx, wy, r, cam.dx, cam.dy] as const,
   );
   const b64 = (await page.screenshot({ clip })).toString("base64");
   return page.evaluate(async (data) => {
@@ -238,5 +247,94 @@ test("LIGHT T1: lamps glow only at night and a sold lamp loses its glow", async 
   // Step 3: selling the lamp removes its glow.
   const lamp = pieces.find((p) => p.kind === "lamp")!;
   await send(page, "sell_decoration", { id: lamp.id });
+  await expect.poll(async () => (await lightsOf(page)).length).toBe(1);
+});
+
+test("LIGHT T2: lamps placed with Build also glow at night", async ({ page, request }) => {
+  const name = `p1-${Date.now()}`;
+  await joinAsHost(page, name);
+  const patch = await request.patch(`${TEST_SERVER_URL}/admin/users/${encodeURIComponent(name)}/money`, {
+    headers: { Authorization: "Bearer test-admin-token" },
+    data: { set: 5000 },
+  });
+  expect(patch.status()).toBe(200);
+
+  // Two free yard cells away from the spawn points, three cells apart.
+  const spawns = [YARD_SPAWN, ...ARRIVAL_SPAWN_POINTS];
+  const cells: { cx: number; cy: number }[] = [];
+  for (let cy = 0; cy < YARD_ROWS && cells.length < 2; cy++)
+    for (let cx = 0; cx < YARD_COLS && cells.length < 2; cx++) {
+      if (!canBuildCell(cx, cy)) continue;
+      const at = propAnchor(cx, cy);
+      const below = { x: at.x, y: at.y + 24 };
+      if (areaOf(below) !== "yard" || below.y > YARD.y + YARD.height) continue;
+      if (spawns.some((s) => Math.hypot(below.x - s.x, below.y - s.y) < 200)) continue;
+      cells.push({ cx, cy });
+      cx += 2;
+    }
+  expect(cells).toHaveLength(2);
+  const [a, b] = cells;
+  await send(page, "build_tiles", { tool: "decor_lamp", x0: a.cx, y0: a.cy, x1: a.cx, y1: a.cy, rotation: 0 });
+  await send(page, "build_tiles", { tool: "decor_floor_lamp_blue", x0: b.cx, y0: b.cy, x1: b.cx, y1: b.cy, rotation: 0 });
+
+  // Stand just below the lamps so the camera shows them.
+  const pa = propAnchor(a.cx, a.cy);
+  const pb = propAnchor(b.cx, b.cy);
+  await send(page, "debug_warp", { x: (pa.x + pb.x) / 2, y: Math.max(pa.y, pb.y) + 60 });
+
+  // Offset that turns a world point into the 960x600 screen space (camera follows the local player).
+  const camOffset = async () =>
+    page.evaluate((radius) => {
+      const g = (window as unknown as {
+        __GAME__: {
+          room: { sessionId: string };
+          state: { players: Map<string, { x: number; y: number }> };
+          playerScreenPoint(id: string): { x: number; y: number } | null;
+        };
+      }).__GAME__;
+      const me = g.state.players.get(g.room.sessionId)!;
+      const ps = g.playerScreenPoint(g.room.sessionId)!;
+      const c = document.querySelector("canvas")!.getBoundingClientRect();
+      const k = c.width / 960;
+      const bodyY = me.y + (radius - 2) - 30; // FEET_Y - CHARACTER_BODY_PX / 2
+      return { dx: (ps.x - c.left) / k - me.x, dy: (ps.y - c.top) / k - bodyY };
+    }, PLAYER_RADIUS);
+
+  // Hide the shift picker and let the camera settle on the warped player.
+  await page.getByText("Ẩn bảng để đi dạo").click({ timeout: 3000 }).catch(() => undefined);
+  let last = await camOffset();
+  await expect
+    .poll(async () => {
+      const now = await camOffset();
+      const still = Math.abs(now.dx - last.dx) < 0.5 && Math.abs(now.dy - last.dy) < 0.5;
+      last = now;
+      return still;
+    })
+    .toBe(true);
+
+  // Day: two glows, invisible.
+  await setSlot(page, 2);
+  await expect.poll(async () => (await lightsOf(page)).length).toBe(2);
+  expect((await lightsOf(page)).every((l) => l.alpha === 0)).toBe(true);
+  const lamp = (await lightsOf(page)).find((l) => l.kind === "lamp")!;
+  const cam = await camOffset();
+  const dayBrightness = await glowBrightness(page, lamp.x, lamp.y, 14, cam);
+
+  // Night: glows fade in with the radius and colour of DECOR_LIGHTS.
+  await setSlot(page, 3);
+  await expect.poll(async () => (await lightsOf(page)).every((l) => l.alpha > 0.7), { timeout: 8000 }).toBe(true);
+  const night = await lightsOf(page);
+  expect(night).toHaveLength(2);
+  for (const l of night) {
+    expect(l.radius).toBe(DECOR_LIGHTS[l.kind].radius);
+    expect(l.color).toBe(DECOR_LIGHTS[l.kind].color);
+  }
+  expect(night.find((l) => l.kind === "lamp")!.radius).toBe(100);
+  expect(night.find((l) => l.kind === "floor_lamp_blue")!.radius).toBe(125);
+  const nightBrightness = await glowBrightness(page, lamp.x, lamp.y, 14, await camOffset());
+  expect(nightBrightness).toBeGreaterThan(dayBrightness + 25);
+
+  // Selling the lamp tile removes its glow.
+  await send(page, "sell_tile", { cx: a.cx, cy: a.cy });
   await expect.poll(async () => (await lightsOf(page)).length).toBe(1);
 });

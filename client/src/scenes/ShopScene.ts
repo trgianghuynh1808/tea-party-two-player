@@ -662,8 +662,8 @@ export class ShopScene extends Phaser.Scene {
     this.chefView = new StaffView(this, room, "chef", CHEF_CHARACTER, staffBubbleIcon);
     // Global weather overlay (T139): colour tint and particles, driven by state.weatherSlot.
     this.weatherView = new WeatherView(this);
-    // Night glow of lamp decorations (visual only), built from DecorController.lightSources().
-    this.lightView = new LightView(this, () => this.decor?.lightSources() ?? []);
+    // Night glow of lamps (visual only): Decorate pieces (DecorController) plus Build lamp props (YardView).
+    this.lightView = new LightView(this, () => [...(this.decor?.lightSources() ?? []), ...(this.yard?.lightSources() ?? [])]);
 
     $.onAdd("players", (player, sessionId) => {
       const view = this.createPlayerView(player, sessionId === room.sessionId, sessionId);
