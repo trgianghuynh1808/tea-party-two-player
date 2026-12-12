@@ -41,7 +41,8 @@ export const PHASE_LABELS: Record<DayPhase, string> = {
 
 /** Season and phase of a slot: 2 slots per season, even = day, odd = night, 8 slots per cycle (negative slots wrap). */
 export function weatherOfSlot(slot: number): { season: Season; phase: DayPhase } {
-  const s = Math.floor(slot);
+  // An unset or broken slot (undefined, NaN, Infinity) counts as slot 0.
+  const s = Number.isFinite(slot) ? Math.floor(slot) : 0;
   const idx = ((s % 8) + 8) % 8;
   return { season: SEASONS[Math.floor(idx / 2)], phase: idx % 2 === 0 ? "day" : "night" };
 }

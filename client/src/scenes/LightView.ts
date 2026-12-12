@@ -72,6 +72,7 @@ export class LightView {
   }
 
   update(dt: number, weatherSlot: number) {
+    if (!Number.isFinite(weatherSlot)) return;
     this.clock += dt;
     const target = weatherOfSlot(weatherSlot).phase === "night" ? 1 : 0;
     if (!this.nightInit) {
