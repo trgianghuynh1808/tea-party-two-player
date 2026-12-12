@@ -233,7 +233,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - Outside, the street's right end (opposite the fishing gate) has the **🌱 Vườn rau** gate; its doormat leads into
   a garden next to the pond.
 - The garden has four lands (ô đất), each with six plots (a 3×2 grid of pots): 24 plots in all. Lands are bought
-  one by one, in order, at $40, $60, $90 and $130; buying a land opens its six plots. Everything is done in the
+  one by one, in order, at $400, $600, $900 and $1300; buying a land opens its six plots. Everything is done in the
   **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** sidebar panel while you are in the garden. The **🌱 Vườn** tab shows the
   four land cards with their plots, the workers and the birds; the workers do the tending (sới đất, gieo hạt, tưới,
   thu hoạch, bắt sâu). In the **🛒 Cửa hàng** tab, **Mua Ô** buys the next land in order, **Mua chậu** puts a pot on
@@ -242,7 +242,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - A little pixel-art **workers' wooden house** (stepped roof, a clear door) stands on the left of the garden,
   facing the open lawn in front of the plots. It is always there and never covers the plots, their labels or the
   exit; its door's foot is where every hired worker starts and ends each trip.
-- A plot needs a pot before sowing. Pots are shared: the shop's one "Mua chậu" button ($20) puts the same pot on
+- A plot needs a pot before sowing. Pots are shared: the shop's one "Mua chậu" button ($200) puts the same pot on
   the first owned plot without one, the sown seed decides the species, and after a harvest the same pot can grow
   something else. Seeds are sold per species in the shop's own Hạt giống section — 10 succulents and cacti (nha đam, sen đá
   Echeveria / Haworthia / nhỏ, kim tiền, xương rồng tròn / saguaro / thỏ / Noel, chuỗi ngọc). Each species has its
@@ -276,10 +276,10 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   harvest (money goes to the host's wallet). The **🏚️ Nhà kho** tab has one **Bán hết · +$X** button that sells every
   vegetable in the warehouse (legacy lettuce included); there are no per-crop sell buttons. Tending (till, sow, water,
   harvest, catch pests) is done by the hired workers and birds; the panel has no tending buttons.
-- The shop's **Nhân viên** section has one hire button, **Thuê nhân viên · $150**, and two looks to pick from,
+- The shop's **Nhân viên** section has one hire button, **Thuê nhân viên · $1500**, and two looks to pick from,
   **Hoa hướng dương** (sunflower) or **Nấm** (mushroom). The look you pick is the one the new worker gets. The garden
   holds up to **8 workers** (the title shows `Nhân viên n/8`); the button is disabled when the garden is full or the
-  host has less than $150.
+  host has less than $1500.
 - Every worker does all four tasks itself. A free worker takes the first job in the order **thu hoạch → tưới nước →
   gieo hạt → sới đất** that has a plot it can work on, and skips a plot another worker is already walking to, so two
   workers never head for the same plot. A worker first checks for work 6s after being hired and checks again every
@@ -303,7 +303,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   bình tưới (tưới nước), liềm (thu hoạch) — for about 0.8s, following the character as they move or turn; both
   players in the room see it. Catching pests stays bare-handed, and refused actions or panel trades show nothing.
 - Birds are bought one at a time from **Cửa hàng**: pick a look (small bird picture + name, like the worker looks),
-  then **Mua <tên> · $900**. The two looks are **Chim lửa** and **Chim Băng**, with the same price and catch speed;
+  then **Mua <tên> · $9000**. The two looks are **Chim lửa** and **Chim Băng**, with the same price and catch speed;
   The garden holds at most **3 birds** (the title shows `Chim n/3`); the button is
   disabled when the garden is full or the host has less than the price. The server refuses a fourth bird.
 - The bird flies its trips on its own schedule. A bird that is due checks the garden and takes the first plot
@@ -323,8 +323,8 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   from old level IV and Chim lửa otherwise. The bird keeps its trip; the old second target is dropped. Older garden saves move to the
   4-land layout: old plot i becomes plot i × 6 (the first plot of land i), and the other five plots of that land are
   owned with it. An old save from the six-plot garden may still own plots 4 and 5: they are removed when the shop
-  opens and refunded to the host's wallet ($180 / $250, plus $20 if they had a pot). A save that holds more workers
-  or birds than the limits is trimmed the same way ($150 per worker, $900 per bird). Crops on a removed plot are
+  opens and refunded to the host's wallet ($180 / $250, plus $200 if they had a pot). A save that holds more workers
+  or birds than the limits is trimmed the same way ($1500 per worker, $9000 per bird). Crops on a removed plot are
   lost; the warehouse is kept.
 - The garden is not a shift and has no furniture, so build / decorate modes are off there. Numbers live in
   `shared/src/farm.ts`; rendering is in `client/src/scenes/FarmView.ts` (plant sprites picked by
@@ -374,6 +374,7 @@ WebSocket from the same origin. Then either:
 - `WEATHER_SLOT_SECONDS=60 npm run dev` — shorter weather slots (default 600 = 10 minutes; server only; the season/day cycle is 8 slots).
 - `FISH_TEST=1 npm run dev` — test fishing mode: every fish is a Cá rô that always bites; the VIPs never appear on their own (summon one with `debug_spawn_mermaid`) (server only).
 - `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid` and `debug_order` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add a take-away order `{ drinks: [...] }` during a shift, or set the weather slot with `debug_weather { slot }`; server only; used by e2e).
+- `PRICE_SCALE=<n>` (server) / `VITE_PRICE_SCALE=<n>` (client) — multiplier for everything the player buys (furniture, build tiles, rods, garden land/pots, workers, birds); default 10, so `$40` shows as `$400`. Earnings (drinks, tips, fish, crop sales) are not scaled. Playwright sets both to 1.
 - `VITE_SERVER_URL=http://host:2567` — point the client at another game server.
 - `npm run test:unit` — pure unit tests in `unit-tests/` (no browser, no server).
 - `npx playwright test` — e2e tests run on their own ports (server 2568, client 5174) and never reuse your dev server on 2567/5173.

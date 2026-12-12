@@ -31,14 +31,14 @@ test("buy_land opens the 6 plots of the land and refuses a wrong order", () => {
 
 test("buy_pot only takes the lowest-id owned plot without a pot", () => {
   const farm = farmWithLands(1);
-  assert.equal(applyFarmAction(farm, { action: "buy_pot", plot: 3 }, NOW, host(100)).ok, false);
-  assert.equal(applyFarmAction(farm, { action: "buy_pot", plot: 6 }, NOW, host(100)).ok, false);
+  assert.equal(applyFarmAction(farm, { action: "buy_pot", plot: 3 }, NOW, host(1000)).ok, false);
+  assert.equal(applyFarmAction(farm, { action: "buy_pot", plot: 6 }, NOW, host(1000)).ok, false);
   assert.ok(farm.plots.every((p) => !p.pot));
 
-  assert.deepEqual(applyFarmAction(farm, { action: "buy_pot", plot: 0 }, NOW, host(100)), { ok: true, money: 100 - FARM_POT_PRICE });
-  assert.equal(applyFarmAction(farm, { action: "buy_pot", plot: 0 }, NOW, host(100)).ok, false);
-  assert.equal(applyFarmAction(farm, { action: "buy_pot", plot: 2 }, NOW, host(100)).ok, false);
-  assert.equal(applyFarmAction(farm, { action: "buy_pot", plot: 1 }, NOW, host(100)).ok, true);
+  assert.deepEqual(applyFarmAction(farm, { action: "buy_pot", plot: 0 }, NOW, host(1000)), { ok: true, money: 1000 - FARM_POT_PRICE });
+  assert.equal(applyFarmAction(farm, { action: "buy_pot", plot: 0 }, NOW, host(1000)).ok, false);
+  assert.equal(applyFarmAction(farm, { action: "buy_pot", plot: 2 }, NOW, host(1000)).ok, false);
+  assert.equal(applyFarmAction(farm, { action: "buy_pot", plot: 1 }, NOW, host(1000)).ok, true);
 });
 
 test("upgrade_pot goes in turn: lowest level first, lowest id within a level", () => {

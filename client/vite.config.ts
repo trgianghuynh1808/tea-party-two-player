@@ -29,6 +29,8 @@ export default defineConfig(({ command }) => ({
   base: process.env.BASE_PATH || "/",
   define: {
     __BUILD_ID__: JSON.stringify(command === "build" ? buildId : "dev"),
+    // Read by shared/src/pricing.ts (the shared code cannot use import.meta: Playwright loads it as CJS).
+    __PRICE_SCALE__: JSON.stringify(process.env.VITE_PRICE_SCALE ?? process.env.PRICE_SCALE ?? ""),
   },
   plugins: [versionPlugin(command === "build")],
   server: {

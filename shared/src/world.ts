@@ -1,3 +1,4 @@
+import { scaled } from "./pricing";
 import { DECORATION_CATALOG, getDecorationDef, rotationCount, type DecorationCategory, type DecorationDef } from "./decor";
 
 // The world outside the tea shop: a big yard with the shop building in its top-left corner.
@@ -246,16 +247,16 @@ export function decorProp(d: DecorationDef): BuildTileDef {
 
 // Kinds are saved in shop files: keep existing ones when changing the catalog.
 export const BUILD_TILES: BuildTileDef[] = [
-  { kind: "floor_wood", label: "Sàn gỗ", price: 2, shape: "floor", color: 0xc8956a, accent: 0xa87650 },
-  { kind: "floor_stone", label: "Sàn đá", price: 3, shape: "floor", color: 0xc4c1b9, accent: 0x9a978f },
-  { kind: "floor_tile", label: "Sàn gạch hoa", price: 3, shape: "floor", color: 0xf1e6d6, accent: 0xd4a373 },
-  { kind: "floor_pink", label: "Sàn hồng", price: 3, shape: "floor", color: 0xf4c6c6, accent: 0xe8a5a5 },
-  { kind: "path_dirt", label: "Đường đất", price: 1, shape: "floor", color: 0xc9a074, accent: 0xa98157 },
-  { kind: "wall_wood", label: "Tường gỗ", price: 6, shape: "wall", color: 0x9c7457, accent: 0xc29a78 },
-  { kind: "wall_brick", label: "Tường gạch", price: 8, shape: "wall", color: 0xb5543c, accent: 0xe8d5c4 },
-  { kind: "wall_white", label: "Tường trắng", price: 8, shape: "wall", color: 0xf3ece2, accent: 0xd8cbb9 },
-  { kind: "fence", label: "Hàng rào", price: 4, shape: "fence", color: 0xe3c49a, accent: 0x9c7457 },
-  { kind: "door", label: "Cửa", price: 15, shape: "door", color: 0x8d5a3b, accent: 0xc29a78 },
+  { kind: "floor_wood", label: "Sàn gỗ", price: scaled(2), shape: "floor", color: 0xc8956a, accent: 0xa87650 },
+  { kind: "floor_stone", label: "Sàn đá", price: scaled(3), shape: "floor", color: 0xc4c1b9, accent: 0x9a978f },
+  { kind: "floor_tile", label: "Sàn gạch hoa", price: scaled(3), shape: "floor", color: 0xf1e6d6, accent: 0xd4a373 },
+  { kind: "floor_pink", label: "Sàn hồng", price: scaled(3), shape: "floor", color: 0xf4c6c6, accent: 0xe8a5a5 },
+  { kind: "path_dirt", label: "Đường đất", price: scaled(1), shape: "floor", color: 0xc9a074, accent: 0xa98157 },
+  { kind: "wall_wood", label: "Tường gỗ", price: scaled(6), shape: "wall", color: 0x9c7457, accent: 0xc29a78 },
+  { kind: "wall_brick", label: "Tường gạch", price: scaled(8), shape: "wall", color: 0xb5543c, accent: 0xe8d5c4 },
+  { kind: "wall_white", label: "Tường trắng", price: scaled(8), shape: "wall", color: 0xf3ece2, accent: 0xd8cbb9 },
+  { kind: "fence", label: "Hàng rào", price: scaled(4), shape: "fence", color: 0xe3c49a, accent: 0x9c7457 },
+  { kind: "door", label: "Cửa", price: scaled(15), shape: "door", color: 0x8d5a3b, accent: 0xc29a78 },
   // Outdoor props (one per cell; the art is bigger than the cell and stands on its bottom edge).
   ...(
     [
@@ -286,7 +287,7 @@ export const BUILD_TILES: BuildTileDef[] = [
     ([kind, label, price, group, block]): BuildTileDef => ({
       kind,
       label,
-      price,
+      price: scaled(price),
       shape: "prop",
       color: group === "tree" ? 0x4a9156 : 0x9c7457,
       accent: 0x3d2c29,

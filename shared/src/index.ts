@@ -28,6 +28,8 @@ export * from "./characters";
 export * from "./dance";
 /** Tantrum sheets of the characters that can lie on the floor and kick (T131). */
 export * from "./tantrum";
+/** Price scale for purchases (T1). */
+export * from "./pricing";
 /** Sleep sheets of the characters that can sleep on the floor (T132). */
 export * from "./sleep";
 /** Piggyback sheets of the characters that can carry each other (T135). */
