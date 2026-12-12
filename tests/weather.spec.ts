@@ -163,6 +163,31 @@ function freeSpot(kind: string, others: { id: string; kind: string; x: number; y
   throw new Error(`no free spot for ${kind}`);
 }
 
+/** Mean brightness (0-255) of the screen area around a world point, read from a real screenshot. */
+async function glowBrightness(page: Page, wx: number, wy: number, r: number): Promise<number> {
+  const clip = await page.evaluate(
+    ([x, y, rad]) => {
+      const c = document.querySelector("canvas")!.getBoundingClientRect();
+      const k = c.width / 960;
+      return { x: Math.max(0, c.left + (x - rad) * k), y: Math.max(0, c.top + (y - rad) * k), width: 2 * rad * k, height: 2 * rad * k };
+    },
+    [wx, wy, r] as const,
+  );
+  const b64 = (await page.screenshot({ clip })).toString("base64");
+  return page.evaluate(async (data) => {
+    const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+    const cv = document.createElement("canvas");
+    cv.width = bmp.width;
+    cv.height = bmp.height;
+    const ctx = cv.getContext("2d")!;
+    ctx.drawImage(bmp, 0, 0);
+    const px = ctx.getImageData(0, 0, cv.width, cv.height).data;
+    let sum = 0;
+    for (let i = 0; i < px.length; i += 4) sum += (px[i] + px[i + 1] + px[i + 2]) / 3;
+    return sum / (px.length / 4);
+  }, b64);
+}
+
 test("LIGHT T1: lamps glow only at night and a sold lamp loses its glow", async ({ page, request }) => {
   const name = `p1-${Date.now()}`;
   await joinAsHost(page, name);
@@ -192,6 +217,8 @@ test("LIGHT T1: lamps glow only at night and a sold lamp loses its glow", async 
   await setSlot(page, 2);
   await expect.poll(async () => (await lightsOf(page)).length).toBe(2);
   expect((await lightsOf(page)).every((l) => l.alpha === 0)).toBe(true);
+  const lampLight = (await lightsOf(page)).find((l) => l.kind === "lamp")!;
+  const dayBrightness = await glowBrightness(page, lampLight.x, lampLight.y, 40);
 
   // Step 2: night (odd slot) -> the glows fade in.
   await setSlot(page, 3);
@@ -202,6 +229,11 @@ test("LIGHT T1: lamps glow only at night and a sold lamp loses its glow", async 
     expect(l.radius).toBe(DECOR_LIGHTS[l.kind].radius);
     expect(l.radius).toBeLessThanOrEqual(LIGHT_MAX_RADIUS);
   }
+
+  // Real pixels: the glow must be visible on screen, not just present in the hook data.
+  await expect.poll(async () => (await lightsOf(page)).every((l) => l.alpha > 0.7), { timeout: 5000 }).toBe(true);
+  const nightBrightness = await glowBrightness(page, lampLight.x, lampLight.y, 40);
+  expect(nightBrightness).toBeGreaterThan(dayBrightness + 25);
 
   // Step 3: selling the lamp removes its glow.
   const lamp = pieces.find((p) => p.kind === "lamp")!;
