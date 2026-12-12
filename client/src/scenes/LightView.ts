@@ -58,11 +58,11 @@ export class LightView {
       if (tex && ctx) {
         const r = TEXTURE_SIZE / 2;
         const grad = ctx.createRadialGradient(r, r, 0, r, r, r);
-        // Bright bulb core (plateau to 6%), then a falloff that stays visible and reaches 0 at the rim.
+        // Bright bulb core (plateau to 10%), then a falloff that stays visible and reaches 0 at the rim.
         grad.addColorStop(0, "rgba(255,255,255,1)");
-        grad.addColorStop(0.06, "rgba(255,255,255,1)");
-        grad.addColorStop(0.35, "rgba(255,255,255,0.6)");
-        grad.addColorStop(0.7, "rgba(255,255,255,0.25)");
+        grad.addColorStop(0.1, "rgba(255,255,255,1)");
+        grad.addColorStop(0.4, "rgba(255,255,255,0.55)");
+        grad.addColorStop(0.75, "rgba(255,255,255,0.22)");
         grad.addColorStop(1, "rgba(255,255,255,0)");
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, TEXTURE_SIZE, TEXTURE_SIZE);
