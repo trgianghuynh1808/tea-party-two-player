@@ -17,8 +17,10 @@ import {
   rotationCount,
   snapToGrid,
   type DecorationDef,
+  decorLight,
 } from "@boba/shared";
 import type { BobaShopState, Decoration } from "@boba/shared/schema";
+import type { LightSource } from "./LightView";
 import type { PaletteDragStart } from "../ui/DecorPanel";
 import { layoutRect, toLayout } from "../forceLandscape";
 
@@ -310,6 +312,23 @@ export class DecorController {
 
   get isEnabled() {
     return this.enabled;
+  }
+
+  /** Lamp pieces currently placed, with the world position of the lamp head (for LightView, T2). */
+  lightSources(): LightSource[] {
+    const out: LightSource[] = [];
+    for (const [id, view] of this.views) {
+      const light = decorLight(view.def.kind);
+      if (!light) continue;
+      const { def } = view;
+      const c = view.container;
+      const imageHeight = def.imageHeight ?? def.height;
+      // Floor/wall art is centred in its box; objects stand with their feet at the box bottom.
+      const y =
+        def.layer === "object" ? c.y + def.height / 2 - imageHeight * light.headY : c.y + (0.5 - light.headY) * def.height;
+      out.push({ id, kind: def.kind, x: c.x, y, light });
+    }
+    return out;
   }
 
   /** Called when a decoration is added to the synced state. */
