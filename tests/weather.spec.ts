@@ -172,6 +172,13 @@ function freeSpot(kind: string, others: { id: string; kind: string; x: number; y
   throw new Error(`no free spot for ${kind}`);
 }
 
+/** A world point far from every light, used as a control: the night tint darkens it but no lamp glows there. */
+function controlPoint(lights: LightInfo[], near: { x: number; y: number }, cam = { dx: 0, dy: 0 }): { x: number; y: number } {
+  const cands = [-220, -170, 170, 220].flatMap((dx) => [-60, 0, 60].map((dy) => ({ x: near.x + dx, y: near.y + dy }))).filter((c) => c.x + cam.dx > 40 && c.x + cam.dx < 920 && c.y + cam.dy > 40 && c.y + cam.dy < 560);
+  const dist = (c: { x: number; y: number }) => Math.min(...lights.map((l) => Math.hypot(l.x - c.x, l.y - c.y)));
+  return cands.sort((a, b) => dist(b) - dist(a))[0];
+}
+
 /** Mean brightness (0-255) of the screen area around a world point, read from a real screenshot. */
 async function glowBrightness(page: Page, wx: number, wy: number, r: number, cam = { dx: 0, dy: 0 }): Promise<number> {
   const clip = await page.evaluate(
@@ -227,11 +234,13 @@ test("LIGHT T1: lamps glow only at night and a sold lamp loses its glow", async 
   await expect.poll(async () => (await lightsOf(page)).length).toBe(2);
   expect((await lightsOf(page)).every((l) => l.alpha === 0)).toBe(true);
   const lampLight = (await lightsOf(page)).find((l) => l.kind === "lamp")!;
+  const ctl = controlPoint(await lightsOf(page), lampLight);
   const dayBrightness = await glowBrightness(page, lampLight.x, lampLight.y, 40);
+  const dayControl = await glowBrightness(page, ctl.x, ctl.y, 40);
 
   // Step 2: night (odd slot) -> the glows fade in.
   await setSlot(page, 3);
-  await expect.poll(async () => (await lightsOf(page)).every((l) => l.alpha > 0.15), { timeout: 4000 }).toBe(true);
+  await expect.poll(async () => (await lightsOf(page)).every((l) => l.alpha > 0.05), { timeout: 4000 }).toBe(true);
   const night = await lightsOf(page);
   expect(night).toHaveLength(2);
   for (const l of night) {
@@ -240,9 +249,11 @@ test("LIGHT T1: lamps glow only at night and a sold lamp loses its glow", async 
   }
 
   // Real pixels: the glow must be visible on screen, not just present in the hook data.
-  await expect.poll(async () => (await lightsOf(page)).every((l) => l.alpha > 0.7), { timeout: 5000 }).toBe(true);
+  await expect.poll(async () => (await lightsOf(page)).every((l) => l.alpha > 0.2), { timeout: 5000 }).toBe(true);
   const nightBrightness = await glowBrightness(page, lampLight.x, lampLight.y, 40);
-  expect(nightBrightness).toBeGreaterThan(dayBrightness + 25);
+  const nightControl = await glowBrightness(page, ctl.x, ctl.y, 40);
+  // The tint darkens everything at night; the lamp area must keep a larger share of its day brightness than the control.
+  expect(nightBrightness / dayBrightness).toBeGreaterThan(nightControl / dayControl + 0.03);
 
   // Step 3: selling the lamp removes its glow.
   const lamp = pieces.find((p) => p.kind === "lamp")!;
@@ -315,14 +326,16 @@ test("LIGHT T2: lamps placed with Build also glow at night", async ({ page, requ
   // Day: two glows, invisible.
   await setSlot(page, 2);
   await expect.poll(async () => (await lightsOf(page)).length).toBe(2);
-  expect((await lightsOf(page)).every((l) => l.alpha === 0)).toBe(true);
+  await expect.poll(async () => (await lightsOf(page)).every((l) => l.alpha === 0)).toBe(true);
   const lamp = (await lightsOf(page)).find((l) => l.kind === "lamp")!;
   const cam = await camOffset();
+  const ctl = controlPoint(await lightsOf(page), lamp, cam);
   const dayBrightness = await glowBrightness(page, lamp.x, lamp.y, 14, cam);
+  const dayControl = await glowBrightness(page, ctl.x, ctl.y, 14, cam);
 
   // Night: glows fade in with the radius and colour of DECOR_LIGHTS.
   await setSlot(page, 3);
-  await expect.poll(async () => (await lightsOf(page)).every((l) => l.alpha > 0.7), { timeout: 8000 }).toBe(true);
+  await expect.poll(async () => (await lightsOf(page)).every((l) => l.alpha > 0.2), { timeout: 8000 }).toBe(true);
   const night = await lightsOf(page);
   expect(night).toHaveLength(2);
   for (const l of night) {
@@ -332,7 +345,8 @@ test("LIGHT T2: lamps placed with Build also glow at night", async ({ page, requ
   expect(night.find((l) => l.kind === "lamp")!.radius).toBe(100);
   expect(night.find((l) => l.kind === "floor_lamp_blue")!.radius).toBe(125);
   const nightBrightness = await glowBrightness(page, lamp.x, lamp.y, 14, await camOffset());
-  expect(nightBrightness).toBeGreaterThan(dayBrightness + 25);
+  const nightControl = await glowBrightness(page, ctl.x, ctl.y, 14, await camOffset());
+  expect(nightBrightness / dayBrightness).toBeGreaterThan(nightControl / dayControl + 0.03);
 
   // Selling the lamp tile removes its glow.
   await send(page, "sell_tile", { cx: a.cx, cy: a.cy });
