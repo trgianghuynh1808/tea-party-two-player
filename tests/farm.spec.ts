@@ -6,8 +6,9 @@ import {
   FARM_CROPS,
   FARM_ENTER_ZONE,
   FARM_EXIT_ZONE,
+  FARM_LAND_COUNT,
   FARM_PLOT_COUNT,
-  FARM_PLOT_PRICES,
+  FARM_LAND_PRICES,
   FARM_POT_MAX_LEVEL,
   FARM_POT_PRICE,
   FARM_WORKER_APPEARANCES,
@@ -41,9 +42,9 @@ import { joinAsHost, shopFile, submitPlayerName, writeShopSave } from "./helpers
   * - T76 T2 catches the garden up offline (4 workers + a level-1 bird) on a legacy lettuce garden with
  *   a pre-sown plant: the plant is harvested once, the sower gets no retired seed, and reopening the
  *   garden neither repeats the harvest nor brings the seeds back.
- * - T89 T1 samples a full trip to the far lower plot: both legs stay on grass, the work beat lands
+ * - T89 T1 samples a full trip to the far lower plot: lane legs stay on y 372, the worker walks onto the land, the work beat lands
  *   beside the plot and the worker returns on the new absolute milestones.
- * - T103 T1-T3: birds are bought one by one (max 1, species picked), the second is refused, and a
+ * - T103 T1-T3: birds are bought one by one (max 3, look picked), the fourth is refused, and a
  *   pre-T103 one-bird save loads as one bird of the same species.
  * Timing comes from the shared catalog; the spec waits on state patches / deadlines with expect.poll
  * instead of sleeping for the growth phases.
@@ -419,13 +420,13 @@ test("T1: one pot, two species (buy separately, pick the seed at sow time, re-so
   }
 
   await page.locator("#farm-buy-plot").click();
-  await expect.poll(async () => (await snap(page)).me.money).toBe(200 - FARM_PLOT_PRICES[0]);
+  await expect.poll(async () => (await snap(page)).me.money).toBe(200 - FARM_LAND_PRICES[0]);
   await expect.poll(async () => (await snap(page)).farm.plots[0].owned).toBe(true);
 
   await page.locator("#farm-buy-pot").click();
   await expect
     .poll(async () => (await snap(page)).me.money)
-    .toBe(200 - FARM_PLOT_PRICES[0] - FARM_POT_PRICE);
+    .toBe(200 - FARM_LAND_PRICES[0] - FARM_POT_PRICE);
   const potBought = (await snap(page)).farm.plots[0];
   expect(potBought.potLevel).toBe(1);
   // A fresh pot carries no species marker: the seed picked at sow time decides the crop.
@@ -433,7 +434,7 @@ test("T1: one pot, two species (buy separately, pick the seed at sow time, re-so
 
   await page.locator(`.farm-buy-seeds[data-species="${aloe.id}"]`).click();
   await page.locator(`.farm-buy-seeds[data-species="${echeveria.id}"]`).click();
-  const afterBuys = 200 - FARM_PLOT_PRICES[0] - FARM_POT_PRICE - aloe.seedPrice - echeveria.seedPrice;
+  const afterBuys = 200 - FARM_LAND_PRICES[0] - FARM_POT_PRICE - aloe.seedPrice - echeveria.seedPrice;
   await expect.poll(async () => (await snap(page)).me.money).toBe(afterBuys);
   await expect.poll(async () => countOf((await snap(page)).farm.seeds, aloe.id)).toBe(1);
   await expect.poll(async () => countOf((await snap(page)).farm.seeds, echeveria.id)).toBe(1);
@@ -604,7 +605,7 @@ test("T2: guest sows into the shared pot — rights, seed pick and a shared view
     await guest.locator('.farm-tab[data-tab="shop"]').click();
     await expect(guest.locator("#farm-buy-plot")).toBeDisabled();
     await expect(guest.locator("#farm-buy-pot")).toBeDisabled();
-    await send(guest, "farm_action", { action: "buy_plot", plot: 0 });
+    await send(guest, "farm_action", { action: "buy_land", land: 0 });
     await expect(guest.locator("#farm-msg")).toContainText("chủ vườn");
     await send(guest, "farm_action", { action: "sell", species: aloe.id, count: 1 });
     await expect(guest.locator("#farm-msg")).toContainText("chủ vườn");
@@ -622,7 +623,7 @@ test("T2: guest sows into the shared pot — rights, seed pick and a shared view
     await expect.poll(async () => (await snap(guest)).farm.plots[0].potLevel).toBe(1);
     await host.locator(`.farm-buy-seeds[data-species="${haworthia.id}"]`).click();
     await expect.poll(async () => countOf((await snap(host)).farm.seeds, haworthia.id)).toBe(1);
-    const afterBuys = 200 - FARM_PLOT_PRICES[0] - FARM_POT_PRICE - haworthia.seedPrice;
+    const afterBuys = 200 - FARM_LAND_PRICES[0] - FARM_POT_PRICE - haworthia.seedPrice;
     await expect.poll(async () => (await snap(host)).me.money).toBe(afterBuys);
 
     // Tending is open to the guest: till, pick haworthia from the shared store and sow.
@@ -696,7 +697,7 @@ test("T109 T1: the warehouse sells every vegetable with one 'Bán hết' button,
   await expect(sellAll).toBeDisabled();
 });
 
-test("T95 T1: the host's buy button takes the next plot in order, while guest and insufficient-funds purchases are refused", async ({
+test("T95 T1: the host's buy button takes the next land in order, while guest and insufficient-funds purchases are refused", async ({
   browser,
 }) => {
   const hostUser = uniqueUser();
@@ -717,7 +718,7 @@ test("T95 T1: the host's buy button takes the next plot in order, while guest an
 
     await guest.locator('.farm-tab[data-tab="shop"]').click();
     await expect(guest.locator("#farm-buy-plot")).toBeDisabled();
-    await send(guest, "farm_action", { action: "buy_plot", plot: 0 });
+    await send(guest, "farm_action", { action: "buy_land", land: 0 });
     await expect(guest.locator("#farm-msg")).toContainText("chủ vườn");
     expect((await snap(host)).me.money).toBe(60);
     expect((await snap(guest)).me.money).toBe(200);
@@ -725,20 +726,20 @@ test("T95 T1: the host's buy button takes the next plot in order, while guest an
 
     // No plot picking: the button buys plot 0 ($40) by itself, then the next click targets plot 1 ($60).
     await host.locator('.farm-tab[data-tab="shop"]').click();
-    await expect(host.locator("#farm-buy-plot")).toContainText(`Mua Ô 1 · $${FARM_PLOT_PRICES[0]}`);
+    await expect(host.locator("#farm-buy-plot")).toContainText(`Mua Ô 1 · $${FARM_LAND_PRICES[0]}`);
     await host.locator("#farm-buy-plot").click();
     for (const page of [host, guest]) {
       await expect.poll(async () => (await snap(page)).farm.plots[0].owned).toBe(true);
-      await expect.poll(async () => (await snap(page)).farm.plots[1].owned).toBe(false);
+      await expect.poll(async () => (await snap(page)).farm.plots[6].owned).toBe(false);
     }
-    await expect.poll(async () => (await snap(host)).me.money).toBe(60 - FARM_PLOT_PRICES[0]);
+    await expect.poll(async () => (await snap(host)).me.money).toBe(60 - FARM_LAND_PRICES[0]);
     await expect.poll(async () => (await snap(guest)).me.money).toBe(200);
-    await expect(host.locator("#farm-buy-plot")).toContainText(`Mua Ô 2 · $${FARM_PLOT_PRICES[1]}`);
+    await expect(host.locator("#farm-buy-plot")).toContainText(`Mua Ô 2 · $${FARM_LAND_PRICES[1]}`);
 
     await host.locator("#farm-buy-plot").click();
     await expect(host.locator("#farm-msg")).toContainText("Không đủ tiền");
-    expect((await snap(host)).me.money).toBe(60 - FARM_PLOT_PRICES[0]);
-    expect((await snap(host)).farm.plots[1].owned).toBe(false);
+    expect((await snap(host)).me.money).toBe(60 - FARM_LAND_PRICES[0]);
+    expect((await snap(host)).farm.plots[6].owned).toBe(false);
   } finally {
     await hostCtx.close();
     await guestCtx.close();
@@ -1378,12 +1379,12 @@ test("T84 T3: an expired trip is caught up once without replaying, and reopening
 
 // --------------------------------------------------------- T101: shared workers, look pick, status
 
-test("T101 T1: thuê tối đa 4 nhân viên, chọn nhân vật trước khi thuê, người thứ 5 bị từ chối", async ({ page }) => {
+test("T101 T1: thuê tối đa 8 nhân viên, chọn nhân vật trước khi thuê, người thứ 9 bị từ chối", async ({ page }) => {
   test.setTimeout(90_000);
   const user = uniqueUser();
   const base = Date.now();
   // Nothing bought yet, so the hired workers have no job and the counts stay exact.
-  await writeShopSave(user, { version: 1, money: 1000, decorations: [], farm: emptyFarmSave(base) });
+  await writeShopSave(user, { version: 1, money: 2000, decorations: [], farm: emptyFarmSave(base) });
 
   await joinAsHost(page, user);
   await enterFarm(page);
@@ -1401,7 +1402,7 @@ test("T101 T1: thuê tối đa 4 nhân viên, chọn nhân vật trước khi th
   await expect.poll(async () => (await snap(page)).farm.workers.length).toBe(1);
   let state = await snap(page);
   expect(state.farm.workers[0]).toMatchObject({ appearance: "mushroom", task: "", plotId: -1 });
-  expect(state.me.money).toBe(1000 - FARM_WORKER_HIRE_PRICE);
+  expect(state.me.money).toBe(2000 - FARM_WORKER_HIRE_PRICE);
   await expect(page.locator("#farm-worker-title")).toHaveText(`Nhân viên 1/${FARM_WORKER_MAX} · $${FARM_WORKER_HIRE_PRICE}/người`);
 
   // Pick the sunflower look and hire the second one.
@@ -1410,25 +1411,25 @@ test("T101 T1: thuê tối đa 4 nhân viên, chọn nhân vật trước khi th
   await expect.poll(async () => (await snap(page)).farm.workers.length).toBe(2);
   state = await snap(page);
   expect(state.farm.workers[1].appearance).toBe("sunflower");
-  expect(state.me.money).toBe(1000 - 2 * FARM_WORKER_HIRE_PRICE);
+  expect(state.me.money).toBe(2000 - 2 * FARM_WORKER_HIRE_PRICE);
 
-  // Two more hires through the message (the total reaches the cap of 4).
+  // More hires through the message (the total reaches the cap of 8).
   for (let i = 0; i < FARM_WORKER_MAX - 2; i++) {
     await send(page, "farm_action", { action: "hire_worker", appearance: "sunflower" });
   }
   await expect.poll(async () => (await snap(page)).farm.workers.length).toBe(FARM_WORKER_MAX);
   state = await snap(page);
-  expect(state.me.money).toBe(1000 - FARM_WORKER_MAX * FARM_WORKER_HIRE_PRICE);
+  expect(state.me.money).toBe(2000 - FARM_WORKER_MAX * FARM_WORKER_HIRE_PRICE);
   await expect(hireBtn).toBeDisabled();
   await expect(hireBtn).toContainText(`✓ Đã đủ ${FARM_WORKER_MAX} nhân viên`);
 
-  // The fifth hire is refused by the server, and the old task payload is refused too: no charge, no new worker.
+  // The ninth hire is refused by the server, and the old task payload is refused too: no charge, no new worker.
   await send(page, "farm_action", { action: "hire_worker", appearance: "mushroom" });
   await expect(page.locator("#farm-msg")).toContainText(`Đã đủ ${FARM_WORKER_MAX} nhân viên`);
   await send(page, "farm_action", { action: "hire_worker", task: "till" });
   state = await snap(page);
   expect(state.farm.workers).toHaveLength(FARM_WORKER_MAX);
-  expect(state.me.money).toBe(1000 - FARM_WORKER_MAX * FARM_WORKER_HIRE_PRICE);
+  expect(state.me.money).toBe(2000 - FARM_WORKER_MAX * FARM_WORKER_HIRE_PRICE);
 
   // The per-task hire buttons and the extra-worker block are gone.
   await expect(page.locator(".farm-hire")).toHaveCount(0);
@@ -1864,12 +1865,21 @@ const workerSprites = (page: Page): Promise<WorkerSprite[]> =>
 const spriteOf = (sprites: WorkerSprite[], task: string) => sprites.find((sprite) => sprite.task === task);
 
 /**
- * Where a worker stands to work plot i. Mirrors client/src/scenes/FarmView.ts (workerStand): plotSpot
- * is client-only, so its offsets (315/330/235/225) and the stand offset (PLOT_W/2 + 10 = 155, feet on
- * PLANT_BASE_Y = 44) are re-declared here.
+ * Where a worker stands to work plot i (a pot, 6 per land). Mirrors client/src/scenes/FarmView.ts
+ * (plotSpot, workerStand): the land centre is (FARM.x + 315 + (land % 2) * 330, 235 + floor(land / 2) * 225),
+ * the pot centre is landCentre + ((cell % 3) - 1) * 96, (floor(cell / 3) - 0.5) * 75, and the worker stands
+ * 44 px right of the pot with its feet on the pot's ground line (+22).
  */
-const workerStandX = (i: number) => FARM.x + 315 + (i % 2) * 330 + 155;
-const workerStandY = (i: number) => 235 + Math.floor(i / 2) * 225 + 44;
+const potCenter = (i: number) => {
+  const land = Math.floor(i / 6);
+  const cell = i % 6;
+  return {
+    x: FARM.x + 315 + (land % 2) * 330 + ((cell % 3) - 1) * 96,
+    y: 235 + Math.floor(land / 2) * 225 + (Math.floor(cell / 3) - 0.5) * 75,
+  };
+};
+const workerStandX = (i: number) => potCenter(i).x + 44;
+const workerStandY = (i: number) => potCenter(i).y + 22;
 
 test("T85 T1: host sees the whole trip, a guest entering mid-walk lands on the right leg, the hoe shows at the plot", async ({
   browser,
@@ -1907,7 +1917,7 @@ test("T85 T1: host sees the whole trip, a guest entering mid-walk lands on the r
     expect(await workerSprites(host)).toEqual([]);
 
     // Buying plot 0 gives it work; both schemas see the same trip to plot 0 before it acts.
-    await send(host, "farm_action", { action: "buy_plot", plot: 0 });
+    await send(host, "farm_action", { action: "buy_land", land: 0 });
     await expectTripBeforeWork(pages, 0);
 
     // The host sees a sunflower leave the door and advance toward the plot.
@@ -2061,7 +2071,7 @@ test("T85 T2: two same-look workers act in parallel with their own tools at two 
 
   // The two standing feet are two different spots (beside plots 0 and 1).
   const atWork = await workerSprites(page);
-  expect(Math.abs(spriteOf(atWork, "till")!.x - spriteOf(atWork, "sow")!.x)).toBeGreaterThan(100);
+  expect(Math.abs(spriteOf(atWork, "till")!.x - spriteOf(atWork, "sow")!.x)).toBeGreaterThan(50);
 
   // Both walk home and disappear when their trips end — no shared sprite is overwritten, no tool left.
   await expect
@@ -2079,14 +2089,14 @@ type WorkerTripSample = WorkerSprite & {
   tilled: boolean;
 };
 
-test("T89 T1: far lower plot uses both slow grass-lane legs and returns on the synced milestones", async ({
+test("T89 T1: far lower land uses both slow lane legs, then walks onto the land and returns on the synced milestones", async ({
   page,
 }) => {
   test.setTimeout(120_000);
   const user = uniqueUser();
   const base = Date.now();
   const farm = emptyFarmSave(base);
-  farm.plots[3].owned = true;
+  farm.plots[18].owned = true;
   (farm as unknown as { workers: unknown }).workers = [
     { appearance: "sunflower", nextActAt: base + 15_000 },
   ];
@@ -2099,7 +2109,7 @@ test("T89 T1: far lower plot uses both slow grass-lane legs and returns on the s
   await expect
     .poll(async () => {
       const worker = (await snap(page)).farm.workers[0];
-      if (worker?.plotId === 3 && Date.now() < worker.workAt) trip = worker;
+      if (worker?.plotId === 18 && Date.now() < worker.workAt) trip = worker;
       return !!trip;
     }, { timeout: 20_000, intervals: [25, 50] })
     .toBe(true);
@@ -2127,7 +2137,7 @@ test("T89 T1: far lower plot uses both slow grass-lane legs and returns on the s
         const sample = () => {
           const at = Date.now();
           const sprite = game.farmWorkers().find((row) => row.task === "till");
-          if (sprite) out.push({ ...sprite, at, tilled: game.state.farm.plots[3].tilled });
+          if (sprite) out.push({ ...sprite, at, tilled: game.state.farm.plots[18].tilled });
           if (at >= returnAt + 250 && !sprite) {
             resolve();
             return;
@@ -2154,25 +2164,18 @@ test("T89 T1: far lower plot uses both slow grass-lane legs and returns on the s
   expect(inboundLane.length).toBeGreaterThan(1);
   expect(inboundLane.at(-1)!.x).toBeLessThan(inboundLane[0].x);
 
-  const plotCenters = Array.from({ length: 4 }, (_, i) => ({
-    x: FARM.x + 315 + (i % 2) * 330,
-    y: 235 + Math.floor(i / 2) * 225,
-  }));
-  const feetOnSoil = samples.filter((sample) =>
-    plotCenters.some(
-      (plot) =>
-        sample.x >= plot.x - 145 &&
-        sample.x <= plot.x + 145 &&
-        sample.y >= plot.y - 75 &&
-        sample.y <= plot.y + 75,
-    ),
+  // The worker now walks onto the land: some samples lie inside land 3 (centre FARM.x + 645, 460), the
+  // standing sample is beside plot 18 (first cell of that land), and the lane legs stay on y 372 above it.
+  const land3 = { x: FARM.x + 315 + 330, y: 235 + 225 };
+  const onLand = samples.filter(
+    (sample) => sample.x >= land3.x - 145 && sample.x <= land3.x + 145 && sample.y >= land3.y - 75 && sample.y <= land3.y + 75,
   );
-  expect(feetOnSoil).toEqual([]);
+  expect(onLand.length).toBeGreaterThan(0);
 
   const workSample = samples.find((sample) => sample.tool === TOOL_TEXTURE.till);
   expect(workSample).toBeDefined();
-  expect(Math.abs(workSample!.x - workerStandX(3))).toBeLessThanOrEqual(3);
-  expect(Math.abs(workSample!.y - workerStandY(3))).toBeLessThanOrEqual(3);
+  expect(Math.abs(workSample!.x - workerStandX(18))).toBeLessThanOrEqual(3);
+  expect(Math.abs(workSample!.y - workerStandY(18))).toBeLessThanOrEqual(3);
   expect(samples.some((sample) => sample.at < trip!.returnAt && sample.tilled)).toBe(true);
 
   const lateReturn = samples.find(
@@ -2202,32 +2205,32 @@ type BirdTripSample = {
   stored: number;
 };
 
-const sampleBirdTrip = (page: Page, returnAt: number, waitForHidden = false) => page.evaluate(
-  async ({ species, returnAt, waitForHidden }) => {
+const sampleBirdTrip = (page: Page, returnAt: number, waitForHidden = false, plotId = 3) => page.evaluate(
+  async ({ species, returnAt, waitForHidden, plotId }) => {
     const game = window.__GAME__!;
     const farm = game.state.farm as { plots: ArrayLike<{ pest: boolean }>; pests: Map<string, number> };
     const samples: BirdTripSample[] = [];
     for (;;) {
       const at = Date.now();
       const bird = game.farmBird();
-      samples.push({ at, bird, pest: farm.plots[3].pest, stored: farm.pests.get(species) ?? 0 });
+      samples.push({ at, bird, pest: farm.plots[plotId].pest, stored: farm.pests.get(species) ?? 0 });
       if (at >= returnAt + 250 && (!waitForHidden || bird === null)) return samples;
       await new Promise(requestAnimationFrame);
     }
-  }, { species: aloe.id, returnAt, waitForHidden },
+  }, { species: aloe.id, returnAt, waitForHidden, plotId },
 );
 
-test("T93 T1: both players see the fire bird fly to plot 3, catch once and return home", async ({ browser }) => {
+test("T93 T1: both players see the fire bird fly to plot 18 (land 3), catch once and return home", async ({ browser }) => {
   test.setTimeout(120_000);
   const hostUser = uniqueUser();
   const guestUser = uniqueUser();
   const base = Date.now();
   const farm = emptyFarmSave(base);
-  farm.plots[3].owned = true;
-  farm.plots[3].tilled = true;
-  farm.plots[3].pot = { level: 1 };
-  farm.plots[3].crop = { species: aloe.id, phase: "mature", phaseEndsAt: base + 60_000 };
-  farm.plots[3].pest = true;
+  farm.plots[18].owned = true;
+  farm.plots[18].tilled = true;
+  farm.plots[18].pot = { level: 1 };
+  farm.plots[18].crop = { species: aloe.id, phase: "mature", phaseEndsAt: base + 60_000 };
+  farm.plots[18].pest = true;
   farm.birds = [{ level: 1, nextActAt: base + 8_000 }];
   await writeShopSave(hostUser, { version: 1, money: 200, decorations: [], farm });
   await writeShopSave(guestUser, { version: 1, money: 200, decorations: [] });
@@ -2253,7 +2256,7 @@ test("T93 T1: both players see the fire bird fly to plot 3, catch once and retur
           states.every(
             ({ farm: state }) =>
               state.birds.length === 1 &&
-              state.birds[0].plotId === 3 &&
+              state.birds[0].plotId === 18 &&
               state.birds[0].departAt === first.departAt &&
               state.birds[0].workAt === first.workAt &&
               state.birds[0].returnAt === first.returnAt,
@@ -2274,16 +2277,17 @@ test("T93 T1: both players see the fire bird fly to plot 3, catch once and retur
     expect(trip!.returnAt - trip!.workAt).toBe(3_300);
     for (const page of pages) {
       const before = await snap(page);
-      expect(before.farm.plots[3].pest).toBe(true);
+      expect(before.farm.plots[18].pest).toBe(true);
       expect(countOf(before.farm.pests, aloe.id)).toBe(0);
     }
 
     const samples = await Promise.all(
-      pages.map((page) => sampleBirdTrip(page, trip!.returnAt, true)),
+      pages.map((page) => sampleBirdTrip(page, trip!.returnAt, true, 18)),
     );
 
     const home = { x: FARM_BIRD_NEST.x, y: FARM_BIRD_NEST.y };
-    const target = { x: FARM.x + 315 + 330, y: 235 + 225 - 90 };
+    // Over the pot: its centre minus BIRD_TARGET_LIFT (60).
+    const target = { x: potCenter(18).x, y: potCenter(18).y - 60 };
     for (const pageSamples of samples) {
       const visible = pageSamples.filter((sample) => sample.bird !== null);
       expect(visible.length).toBeGreaterThan(0);
@@ -2378,7 +2382,7 @@ test("T94 T1: host buys the ice bird and it catches one pest on its round trip",
   expect(new Set(visible.map(s => s.bird!.textureKey))).toEqual(new Set(["farm-bird-ice"]));
   expect(new Set(visible.map(s => s.bird!.frame)).size).toBeGreaterThanOrEqual(2);
   const home = { x: FARM_BIRD_NEST.x, y: FARM_BIRD_NEST.y };
-  const target = { x: FARM.x + 315 + 330, y: 235 + 225 - 90 };
+  const target = { x: potCenter(3).x, y: potCenter(3).y - 60 };
   const hover = visible.filter(s => s.at > work + 100 && s.at < work + 700);
   expect(hover.length).toBeGreaterThan(0);
   for (const { at, bird: sprite } of visible) {
@@ -2486,7 +2490,7 @@ test("T93 T2: an already-caught bird trip clears offline and reopening does not 
   expect(reopenedSave.farm?.storage.pests[aloe.id]).toBe(1);
 });
 
-test("T103 T1: birds are bought one by one as staff: two looks, one price, the second bird is refused", async ({ page }) => {
+test("T103 T1: birds are bought one by one as staff: two looks, one price, the fourth bird is refused", async ({ page }) => {
   test.setTimeout(90_000);
   const user = uniqueUser();
   const base = Date.now();
@@ -2494,7 +2498,7 @@ test("T103 T1: birds are bought one by one as staff: two looks, one price, the s
   await joinAsHost(page, user);
   await enterFarm(page);
   await page.locator('.farm-tab[data-tab="shop"]').click();
-  await expect(page.locator("#farm-bird-title")).toHaveText("Chim 0/1");
+  await expect(page.locator("#farm-bird-title")).toHaveText("Chim 0/3");
 
   // Two looks as staff pickers: no price or catch speed in the picker.
   const picks = page.locator(".farm-bird-pick");
@@ -2522,20 +2526,34 @@ test("T103 T1: birds are bought one by one as staff: two looks, one price, the s
   expect(afterFirst.farm.birds[0].level).toBe(1);
   expect(afterFirst.me.money).toBe(2100);
 
-  // The garden is full (FARM_BIRD_MAX = 1): the button locks and a second bird sent directly is refused.
-  await expect(buy).toHaveText("✓ Đã đủ 1 chim");
+  // Birds 2 and 3 (Chim Băng, then Chim lửa), same price each: three birds are the cap (FARM_BIRD_MAX = 3).
+  await expect(buy).toBeEnabled();
+  await page.locator('.farm-bird-pick[data-level="2"]').click();
+  await expect(buy).toHaveText(/Chim Băng.*\$900/);
+  await buy.click();
+  await expect.poll(async () => (await snap(page)).farm.birds.length, { timeout: 10_000, intervals: [50] }).toBe(2);
+  await page.locator('.farm-bird-pick[data-level="1"]').click();
+  await buy.click();
+  await expect.poll(async () => (await snap(page)).farm.birds.length, { timeout: 10_000, intervals: [50] }).toBe(3);
+  const afterThird = await snap(page);
+  expect(afterThird.farm.birds.map((b) => b.level)).toEqual([1, 2, 1]);
+  expect(afterThird.me.money).toBe(300);
+
+  // The garden is full: the button locks and a fourth bird sent directly is refused.
+  await expect(buy).toHaveText("✓ Đã đủ 3 chim");
   await expect(buy).toBeDisabled();
   await send(page, "farm_action", { action: "buy_bird", level: 2 });
-  await expect(page.locator("#farm-msg")).toContainText("Đã đủ 1 chim");
-  const afterSecond = await snap(page);
-  expect(afterSecond.farm.birds).toHaveLength(1);
-  expect(afterSecond.me.money).toBe(2100);
+  await expect(page.locator("#farm-msg")).toContainText("Đã đủ 3 chim");
+  const afterFourth = await snap(page);
+  expect(afterFourth.farm.birds).toHaveLength(3);
+  expect(afterFourth.me.money).toBe(300);
 
-  // The garden tab lists the bird, named by their look.
+  // The garden tab lists the birds, named by their look.
   await page.locator('.farm-tab[data-tab="garden"]').click();
   const rows = page.locator("#farm-bird-status .farm-bird-row");
-  await expect(rows).toHaveCount(1);
+  await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText("Chim lửa 1");
+  await expect(rows.nth(1)).toContainText("Chim Băng 2");
 });
 
 test("T103 T3: an old one-bird save loads as one bird of the same look, keeps its trip, and never pays a trip twice", async ({ page, browser }) => {
@@ -2630,7 +2648,7 @@ test("T103 T3: an old one-bird save loads as one bird of the same look, keeps it
   expect(reopened.farm.plots[3].pest).toBe(false);
   expect(countOf(reopened.farm.pests, aloe.id)).toBe(2);
 
-  // Save A (new user): two birds stored with the pre-T110 looks 4 and 3 load capped to one bird, look 2,
+  // Save A (new user): two birds stored with the pre-T110 looks 4 and 3 load as two birds (the cap is 3): look 2 and look 1,
   // both in the snapshot and in the file once the room saves it.
   const userA = uniqueUser();
   const nextA = Date.now() + 600_000;
@@ -2645,8 +2663,8 @@ test("T103 T3: an old one-bird save loads as one bird of the same look, keeps it
   try {
     await joinAsHost(pageA, userA);
     await enterFarm(pageA);
-    expect((await snap(pageA)).farm.birds.map((bird) => bird.level)).toEqual([2]);
-    // The file is only rewritten after a change: buy the first plot ($40) so the room saves the shop.
+    expect((await snap(pageA)).farm.birds.map((bird) => bird.level)).toEqual([2, 1]);
+    // The file is only rewritten after a change: buy the first land ($40) so the room saves the shop.
     await pageA.locator('.farm-tab[data-tab="shop"]').click();
     await pageA.locator("#farm-buy-plot").click();
     await expect.poll(async () => (await snap(pageA)).farm.plots[0].owned, { timeout: 10_000 }).toBe(true);
@@ -2661,7 +2679,7 @@ test("T103 T3: an old one-bird save loads as one bird of the same look, keeps it
           return null;
         }
       }, { timeout: 15_000 })
-      .toEqual([2]);
+      .toEqual([2, 1]);
   } finally {
     await ctxA.close();
   }
@@ -2823,9 +2841,10 @@ test("T88 T1: only the visible pond or farm animates while map changes stay resp
 
 // --------------------------------------------------------- T104: slimmer garden panel
 
-test("T104 T1: the shop's buy buttons take the next plot and pot in order, with no plot picking; a guest gets disabled buttons", async ({
+test("T104 T1: the shop's buy buttons take the next land and pot in order, with no plot picking; a guest gets disabled buttons", async ({
   browser,
 }) => {
+  test.setTimeout(120_000);
   const hostUser = uniqueUser();
   const guestUser = uniqueUser();
   await writeShopSave(hostUser, { version: 1, money: 200, decorations: [] });
@@ -2842,15 +2861,17 @@ test("T104 T1: the shop's buy buttons take the next plot and pot in order, with 
     await enterFarm(guest);
 
     await host.locator('.farm-tab[data-tab="shop"]').click();
-    // Each click on the one plot button buys the next plot in order; no "Ô đang chọn" line is shown.
+    // Each click on the one land button buys the next land in order; no "Ô đang chọn" line is shown.
     await host.locator("#farm-buy-plot").click();
     await expect.poll(async () => (await snap(host)).farm.plots[0].owned).toBe(true);
     await host.locator("#farm-buy-plot").click();
-    await expect.poll(async () => (await snap(host)).farm.plots[1].owned).toBe(true);
-    const afterPlots = 200 - FARM_PLOT_PRICES[0] - FARM_PLOT_PRICES[1];
+    await expect.poll(async () => (await snap(host)).farm.plots[6].owned).toBe(true);
+    const afterPlots = 200 - FARM_LAND_PRICES[0] - FARM_LAND_PRICES[1];
     await expect.poll(async () => (await snap(host)).me.money).toBe(afterPlots);
-    expect((await snap(host)).farm.plots[2].owned).toBe(false);
-    await expect(host.locator("#farm-buy-plot")).toContainText(`Mua Ô 3 · $${FARM_PLOT_PRICES[2]}`);
+    // Each land opens its six plots; the third land (plots 12..17) is still locked.
+    expect((await snap(host)).farm.plots.slice(0, 12).every((plot) => plot.owned)).toBe(true);
+    expect((await snap(host)).farm.plots[12].owned).toBe(false);
+    await expect(host.locator("#farm-buy-plot")).toContainText(`Mua Ô 3 · $${FARM_LAND_PRICES[2]}`);
     await expect(host.locator(".farm-target")).toHaveCount(0);
 
     // The pot button goes to the first owned plot without a pot: plot 0, then plot 1.
@@ -2897,12 +2918,13 @@ test("T104 T2: the garden tab has no tending buttons or plot picking, and the sh
   await expect(
     page.locator("#farm-till, #farm-sow, #farm-water, #farm-catch, #farm-harvest, #farm-seed-select, .farm-actions"),
   ).toHaveCount(0);
-  await expect(page.locator(".farm-plot[data-plot]")).toHaveCount(FARM_PLOT_COUNT);
+  await expect(page.locator(".farm-land[data-land]")).toHaveCount(FARM_LAND_COUNT);
+  await expect(page.locator(".farm-cell[data-plot]")).toHaveCount(FARM_PLOT_COUNT);
   await expect(page.locator("#farm-worker-status")).toBeVisible();
   await expect(page.locator("#farm-bird-status")).toBeVisible();
 
   // Clicking a plot card selects nothing.
-  await page.locator('.farm-plot[data-plot="1"]').click();
+  await page.locator('.farm-cell[data-plot="1"]').click();
   await expect(page.locator(".farm-plot.selected")).toHaveCount(0);
 
   // The upgrade button sits in the shop tab and opens on Ô 2, the first potted plot below the top level.
@@ -2910,7 +2932,7 @@ test("T104 T2: the garden tab has no tending buttons or plot picking, and the sh
   await page.locator("#farm-upgrade").click();
   const popup = page.locator("#farm-upgrade-popup");
   await expect(popup).toBeVisible();
-  await expect(popup).toContainText("Ô 2 · Chậu I");
+  await expect(popup).toContainText("Chậu #2 · cấp I");
   await page.locator("#farm-upgrade-cancel").click();
   await expect(popup).toBeHidden();
 
@@ -3172,7 +3194,7 @@ test("T111 T1: nhân viên thu hoạch cộng EXP cho chủ vườn — EXP và 
   expect((await readProgress(page)).harvests).toBe(1);
 });
 
-test("FARM4 T1: buying all 4 plots exhausts the garden and the server refuses a fifth", async ({ page }) => {
+test("FARM4 T1: buying all 4 lands (24 plots) exhausts the garden and the server refuses a fifth", async ({ page }) => {
   test.setTimeout(90_000);
   const user = uniqueUser();
   await writeShopSave(user, { version: 1, money: 1000, decorations: [] });
@@ -3183,24 +3205,24 @@ test("FARM4 T1: buying all 4 plots exhausts the garden and the server refuses a 
   const buy = page.locator("#farm-buy-plot");
   for (let id = 0; id < 4; id++) {
     await buy.click();
-    await expect.poll(async () => (await snap(page)).farm.plots[id].owned, { timeout: 10_000 }).toBe(true);
+    await expect.poll(async () => (await snap(page)).farm.plots[id * 6].owned, { timeout: 10_000 }).toBe(true);
   }
   const state = await snap(page);
-  expect(state.farm.plots).toHaveLength(4);
+  expect(state.farm.plots).toHaveLength(24);
   expect(state.farm.plots.every((plot) => plot.owned)).toBe(true);
-  expect(state.me.money).toBe(1000 - FARM_PLOT_PRICES.slice(0, 4).reduce((a, b) => a + b, 0));
+  expect(state.me.money).toBe(1000 - FARM_LAND_PRICES.slice(0, 4).reduce((a, b) => a + b, 0));
   expect(state.me.money).toBe(680);
   await expect(buy).toBeDisabled();
   await expect(buy).toContainText("✓ Đã mua đủ 4 ô");
 
-  await send(page, "farm_action", { action: "buy_plot", plot: 4 });
+  await send(page, "farm_action", { action: "buy_land", land: 4 });
   await page.waitForTimeout(500);
   const after = await snap(page);
   expect(after.me.money).toBe(680);
-  expect(after.farm.plots).toHaveLength(4);
+  expect(after.farm.plots).toHaveLength(24);
 });
 
-test("FARM4 T2: a 6-plot / 6-worker / 2-bird save is cut to 4 / 4 / 1 and refunded exactly once", async ({ page }) => {
+test("FARM4 T2: a 6-plot save is cut to 4 lands (24 plots) and refunded exactly once; 6 workers / 2 birds fit the new caps", async ({ page }) => {
   test.setTimeout(90_000);
   const user = uniqueUser();
   const now = Date.now();
@@ -3223,16 +3245,19 @@ test("FARM4 T2: a 6-plot / 6-worker / 2-bird save is cut to 4 / 4 / 1 and refund
     processedAt: now,
   };
   await writeShopSave(user, { version: 1, money: 100, decorations: [], farm } as never);
-  // 100 + plots 4/5 (180 + 250) + their pots (2 * 20) + 2 workers (2 * 150) + 1 bird (900).
-  const expected = 100 + 180 + 250 + 2 * 20 + 2 * 150 + 900;
+  // 100 + plots 4/5 (180 + 250) + their pots (2 * 20); 6 workers (max 8) and 2 birds (max 3) are kept.
+  const expected = 100 + 180 + 250 + 2 * 20;
 
   await joinAsHost(page, user);
   await enterFarm(page);
   const state = await snap(page);
-  expect(state.farm.plots).toHaveLength(4);
-  expect(state.farm.workers).toHaveLength(4);
-  expect(state.farm.birds).toHaveLength(1);
+  expect(state.farm.plots).toHaveLength(24);
+  expect(state.farm.workers).toHaveLength(6);
+  expect(state.farm.birds).toHaveLength(2);
   expect(state.me.money).toBe(expected);
+  // Old plot i is now plot i * 6 and its land's other cells are owned but empty.
+  expect(state.farm.plots[6].owned).toBe(true);
+  expect(state.farm.plots[7].owned).toBe(true);
 
   // The room only rewrites the file after a change: buy a pot on plot 0 ($20) so the cut garden is saved.
   await send(page, "farm_action", { action: "buy_pot", plot: 0 });
@@ -3244,19 +3269,59 @@ test("FARM4 T2: a 6-plot / 6-worker / 2-bird save is cut to 4 / 4 / 1 and refund
     .poll(async () => {
       try {
         const saved = JSON.parse(await readFile(shopFile(user), "utf8")) as Saved;
-        return saved.farm.plots.length === 4
+        return saved.farm.plots.length === 24
           ? { money: saved.money, plots: saved.farm.plots.length, workers: saved.farm.workers.length, birds: saved.farm.birds.length }
           : null;
       } catch {
         return null;
       }
     }, { timeout: 15_000 })
-    .toEqual({ money: expected - FARM_POT_PRICE, plots: 4, workers: 4, birds: 1 });
+    .toEqual({ money: expected - FARM_POT_PRICE, plots: 24, workers: 6, birds: 2 });
 
   await page.locator("#create-btn").click();
   await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
   await enterFarm(page);
   const reopened = await snap(page);
   expect(reopened.me.money).toBe(expected - FARM_POT_PRICE);
-  expect(reopened.farm.plots).toHaveLength(4);
+  expect(reopened.farm.plots).toHaveLength(24);
+});
+
+test("CELLS T3: a worker tends two different pots of land 0 in turn and stands on the land", async ({ page }) => {
+  test.setTimeout(120_000);
+  const user = uniqueUser();
+  const base = Date.now();
+  const farm = emptyFarmSave(base);
+  for (let i = 0; i < 6; i++) farm.plots[i].owned = true;
+  farm.plots[0].pot = { level: 1 };
+  farm.plots[1].pot = { level: 1 };
+  (farm as unknown as { workers: unknown }).workers = [{ appearance: "sunflower", nextActAt: base + 8_000 }];
+  await writeShopSave(user, { version: 1, money: 200, decorations: [], farm });
+  await joinAsHost(page, user);
+  await enterFarm(page);
+
+  const landX = FARM.x + 315;
+  const landY = 235;
+  const seen: number[] = [];
+  let inLand = false;
+  let standOk = false;
+  await expect
+    .poll(
+      async () => {
+        const s = await snap(page);
+        const plotId = s.farm.workers[0]?.plotId ?? -1;
+        if (plotId >= 0 && seen[seen.length - 1] !== plotId) seen.push(plotId);
+        const sprite = spriteOf(await workerSprites(page), "till");
+        if (sprite) {
+          if (Math.abs(sprite.x - landX) <= 145 && Math.abs(sprite.y - landY) <= 75) inLand = true;
+          if (sprite.tool && plotId >= 0 && Math.abs(sprite.x - workerStandX(plotId)) <= 3 && Math.abs(sprite.y - workerStandY(plotId)) <= 3) standOk = true;
+        }
+        return seen.length;
+      },
+      { timeout: 90_000, intervals: [50, 80] },
+    )
+    .toBeGreaterThanOrEqual(2);
+  expect(seen.slice(0, 2).every((id) => id === 0 || id === 1)).toBe(true);
+  expect(seen[0]).not.toBe(seen[1]);
+  expect(inLand).toBe(true);
+  expect(standOk).toBe(true);
 });

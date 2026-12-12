@@ -905,6 +905,16 @@ h1 {
   font-size: 13px;
 }
 
+.farm-land.locked {
+  opacity: 0.6;
+}
+
+.farm-land .farm-cell {
+  font-size: 11px;
+  line-height: 1.3;
+  color: #6b5b57;
+}
+
 .farm-plot .farm-plot-state {
   font-size: 12px;
   line-height: 1.4;

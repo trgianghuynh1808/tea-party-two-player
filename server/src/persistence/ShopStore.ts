@@ -3,7 +3,7 @@ import { getCharacter } from "@boba/shared";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_PLOT_COUNT, FARM_POT_MAX_LEVEL, FARM_POT_PRICE, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type ShopSave } from "@boba/shared";
+import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_CELLS_PER_LAND, FARM_PLOT_COUNT, FARM_POT_MAX_LEVEL, FARM_POT_PRICE, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type ShopSave } from "@boba/shared";
 
 /**
  * The game's database: three collections.
@@ -352,9 +352,11 @@ function isFarmPlotId(id: unknown): id is number {
  * or returnAt) are kept. A trip already past its deadline by wall-clock time is still kept: catch-up
  * replays it from its milestones. Anything else is dropped (the worker reads as free at home).
  */
-function parseWorkerTrip(data: unknown, nextActAt: number): FarmWorkerTripSave | undefined {
+function parseWorkerTrip(data: unknown, nextActAt: number, legacy = false): FarmWorkerTripSave | undefined {
   if (!isRecord(data)) return undefined;
-  const plotId = data.plotId;
+  let plotId = data.plotId;
+  // Old saves had 4 plots (ids 0..3): plot i is now plot i * 6 (the first cell of land i).
+  if (legacy) plotId = typeof plotId === "number" && Number.isInteger(plotId) && plotId >= 0 && plotId < LEGACY_LAND_COUNT ? plotId * FARM_CELLS_PER_LAND : undefined;
   const departAt = validTime(data.departAt);
   const workAt = validTime(data.workAt);
   const returnAt = validTime(data.returnAt);
@@ -377,16 +379,20 @@ function birdLookFromSaved(level: number, inBirdsArray: boolean): number {
 
 /**
  * Prices plots 4 and 5 had when the garden had six plots. Used only to refund those plots when an old
- * save is read (the garden now has FARM_PLOT_COUNT = 4 plots); never a price in the shop.
+ * save is read (the garden now has 4 lands of 6 plots each); never a price in the shop.
  */
 const LEGACY_PLOT_PRICES: Readonly<Record<number, number>> = { 4: 180, 5: 250 };
+/** Old saves (one pot per plot) had at most 6 plots, ids 0..5; the first 4 became lands 0..3. */
+const LEGACY_MAX_PLOTS = 6;
+const LEGACY_LAND_COUNT = 4;
 
 /**
  * The garden from a save: unknown ids and unreadable counts / levels / deadlines are dropped, and the
  * plots are rebuilt 0..FARM_PLOT_COUNT-1 so the garden is always whole. A missing or unreadable garden
  * (saves from before the farm existed) comes back empty.
  *
- * Old saves can exceed the current limits (6 plots, 6 workers, 2 birds). The excess is dropped and
+ * Old saves can exceed the current limits (the legacy plots 4 and 5, workers past FARM_WORKER_MAX, birds
+ * past FARM_BIRD_MAX). The excess is dropped and
  * `refund` is what it cost: each owned legacy plot (LEGACY_PLOT_PRICES, plus FARM_POT_PRICE if it has
  * a pot; pot levels, crops and seeds are not refunded), each readable worker past FARM_WORKER_MAX
  * (FARM_WORKER_HIRE_PRICE) and each readable bird in `birds` past FARM_BIRD_MAX (FARM_BIRD_PRICE). The
@@ -398,15 +404,25 @@ function parseFarmSave(data: unknown): { farm: FarmSave; refund: number } {
   let refund = 0;
   if (!isRecord(data)) return { farm, refund };
   const refundedPlots = new Set<number>();
-  for (const entry of Array.isArray(data.plots) ? data.plots : []) {
+  const savedPlots: unknown[] = Array.isArray(data.plots) ? data.plots : [];
+  // An old save (one big pot per plot) never has an id past LEGACY_MAX_PLOTS - 1; a current one holds 24 plots.
+  const legacy = savedPlots.every((e) => !isRecord(e) || typeof e.id !== "number" || e.id < LEGACY_MAX_PLOTS) && savedPlots.length <= LEGACY_MAX_PLOTS;
+  for (const entry of savedPlots) {
     if (!isRecord(entry) || typeof entry.id !== "number" || !Number.isInteger(entry.id)) continue;
-    const legacyPrice = LEGACY_PLOT_PRICES[entry.id];
-    if (legacyPrice !== undefined && entry.id >= FARM_PLOT_COUNT && entry.owned === true && !refundedPlots.has(entry.id)) {
-      refundedPlots.add(entry.id);
-      refund += legacyPrice + (isRecord(entry.pot) ? FARM_POT_PRICE : 0);
+    let id = entry.id;
+    if (legacy) {
+      const legacyPrice = LEGACY_PLOT_PRICES[id];
+      if (legacyPrice !== undefined && entry.owned === true && !refundedPlots.has(id)) {
+        refundedPlots.add(id);
+        refund += legacyPrice + (isRecord(entry.pot) ? FARM_POT_PRICE : 0);
+      }
+      if (id < 0 || id >= LEGACY_LAND_COUNT) continue;
+      // Plot i becomes the first cell of land i; the land's other 5 cells are empty but owned with it.
+      for (let c = 1; c < FARM_CELLS_PER_LAND; c++) farm.plots[id * FARM_CELLS_PER_LAND + c].owned = entry.owned === true;
+      id *= FARM_CELLS_PER_LAND;
     }
-    if (entry.id < 0 || entry.id >= FARM_PLOT_COUNT) continue;
-    const plot = farm.plots[entry.id];
+    if (id < 0 || id >= FARM_PLOT_COUNT) continue;
+    const plot = farm.plots[id];
     plot.owned = entry.owned === true;
     plot.tilled = entry.tilled === true;
     if (isRecord(entry.pot)) {
@@ -450,7 +466,7 @@ function parseFarmSave(data: unknown): { farm: FarmSave; refund: number } {
       }
       // Workers do every task now: an old save's per-task worker becomes a general one, and `species` is ignored.
       const nextActAt = validTime(entry.nextActAt);
-      const trip = parseWorkerTrip(entry.trip, nextActAt);
+      const trip = parseWorkerTrip(entry.trip, nextActAt, legacy);
       // `task` is the task of the trip in progress: kept only with a valid trip, dropped for a free worker.
       const task = trip ? FARM_WORKER_TASKS.find((t) => t === entry.task) : undefined;
       // A worker saved without a look gets one from its old task if it had one, else the sunflower.
@@ -471,7 +487,7 @@ function parseFarmSave(data: unknown): { farm: FarmSave; refund: number } {
       }
       const level = birdLookFromSaved(clampInt(entry.level, 1, 4, 1), true);
       const nextActAt = validTime(entry.nextActAt);
-      const trip = parseWorkerTrip(entry.trip, nextActAt);
+      const trip = parseWorkerTrip(entry.trip, nextActAt, legacy);
       farm.birds.push({ level, nextActAt, ...(trip ? { trip } : {}) });
     }
   } else {
@@ -481,7 +497,7 @@ function parseFarmSave(data: unknown): { farm: FarmSave; refund: number } {
     if (saved > 0) {
       const level = birdLookFromSaved(saved, false);
       const nextActAt = validTime(data.birdNextAt);
-      const trip = parseWorkerTrip(data.birdTrip, nextActAt);
+      const trip = parseWorkerTrip(data.birdTrip, nextActAt, legacy);
       farm.birds.push({ level, nextActAt, ...(trip ? { trip } : {}) });
     }
   }
