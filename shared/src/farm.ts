@@ -71,10 +71,21 @@ export const canUseFarmShopCrop = (crop: FarmCropDef, hasLegacyPot: boolean): bo
 
 // ---------------------------------------------------------------- Plots, pots, growth
 
-/** The garden has this many plots, bought one by one from the farm shop. */
-export const FARM_PLOT_COUNT = 4;
-/** Price of each plot by id (must all be > 0). */
-export const FARM_PLOT_PRICES: readonly number[] = [40, 60, 90, 130];
+/** The garden has this many lands (ô đất), bought one by one in order from the farm shop. */
+export const FARM_LAND_COUNT = 4;
+/** Each land holds this many plots (cells, one small pot each; a 3x2 grid). */
+export const FARM_CELLS_PER_LAND = 6;
+/** The garden has this many plots (cells): FARM_CELLS_PER_LAND per land. A plot id is land * 6 + cell. */
+export const FARM_PLOT_COUNT = FARM_LAND_COUNT * FARM_CELLS_PER_LAND;
+/** Price of each land by index (must all be > 0). Buying a land unlocks its 6 plots. */
+export const FARM_LAND_PRICES: readonly number[] = [40, 60, 90, 130];
+/** The land (0..FARM_LAND_COUNT-1) a plot belongs to. */
+export const farmLandOf = (plotId: number): number => Math.floor(plotId / FARM_CELLS_PER_LAND);
+/** Position of a plot inside its land (0..5): column = cell % 3, row = floor(cell / 3). */
+export const farmCellIndex = (plotId: number): number => plotId % FARM_CELLS_PER_LAND;
+/** The plot ids of one land, in order. */
+export const farmLandPlots = (land: number): number[] =>
+  Array.from({ length: FARM_CELLS_PER_LAND }, (_, i) => land * FARM_CELLS_PER_LAND + i);
 /** Price of one pot at the farm shop (must be > 0): pots are shared, any crop grows in any of them. */
 export const FARM_POT_PRICE = 20;
 
@@ -172,7 +183,7 @@ export const FARM_BIRD_CATCH_SECONDS = 5;
 /** Number of bird looks (valid `level` values are 1..this). */
 export const FARM_BIRD_MAX_LEVEL = FARM_BIRDS.length;
 /** Most birds a whole garden can own. */
-export const FARM_BIRD_MAX = 1;
+export const FARM_BIRD_MAX = 3;
 
 export const getFarmBird = (level: number): FarmBirdDef | undefined => FARM_BIRDS.find((b) => b.level === level);
 
@@ -195,7 +206,7 @@ export const FARM_WORKER_TASK_LABELS: Record<FarmWorkerTask, string> = {
 /** Hiring one worker (host-only transaction). */
 export const FARM_WORKER_HIRE_PRICE = 150;
 /** Most workers a whole garden can hire. */
-export const FARM_WORKER_MAX = 4;
+export const FARM_WORKER_MAX = 8;
 /** What a free worker looks for first: the first task in this order that has a plot to work on. */
 export const FARM_WORKER_JOB_ORDER: readonly FarmWorkerTask[] = ["harvest", "water", "sow", "till"];
 /** Delay before a newly hired or idle worker checks for work. */
@@ -331,7 +342,7 @@ export interface FarmSave {
   processedAt: number;
 }
 
-/** A fresh garden: every plot unbought, empty storage, no workers, no birds. */
+/** A fresh garden: every plot (all lands) unbought, empty storage, no workers, no birds. */
 export function emptyFarmSave(now = 0): FarmSave {
   return {
     plots: Array.from({ length: FARM_PLOT_COUNT }, (_, id) => ({
@@ -362,7 +373,7 @@ export const farmPlotAt = (save: FarmSave, id: number): FarmPlotSave | undefined
  * Sowing picks the crop: one seed of that species leaves the shared store and grows in the plot's pot.
  */
 export type FarmAction =
-  | { action: "buy_plot"; plot: number }
+  | { action: "buy_land"; land: number }
   | { action: "buy_pot"; plot: number }
   | { action: "buy_seed"; species: string; count: number }
   | { action: "till"; plot: number }
@@ -383,8 +394,10 @@ export function parseFarmAction(payload: unknown): FarmAction | undefined {
   const validCrop = (v: unknown): v is string => typeof v === "string" && !!getFarmCrop(v);
   const validBuyCount = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= FARM_SEED_BUY_MAX;
   switch (p.action) {
-    case "buy_plot":
-      return validPlot(p.plot) ? { action: "buy_plot", plot: p.plot } : undefined;
+    case "buy_land":
+      return typeof p.land === "number" && Number.isInteger(p.land) && p.land >= 0 && p.land < FARM_LAND_COUNT
+        ? { action: "buy_land", land: p.land }
+        : undefined;
     case "buy_pot":
       return validPlot(p.plot) ? { action: "buy_pot", plot: p.plot } : undefined;
     case "buy_seed":

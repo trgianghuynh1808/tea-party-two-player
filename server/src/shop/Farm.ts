@@ -9,7 +9,8 @@ import {
   FARM_CROPS,
   FARM_MAX_EVENTS_PER_TICK,
   FARM_PEST_RESPAWN_SECONDS,
-  FARM_PLOT_PRICES,
+  FARM_LAND_COUNT,
+  FARM_LAND_PRICES,
   FARM_POT_MAX_LEVEL,
   FARM_POT_PRICE,
   FARM_WORKER_ACT_SECONDS,
@@ -24,6 +25,7 @@ import {
   FARM_BIRD_RETURN_SECONDS,
   canUseFarmShopCrop,
   farmGrowthSeconds,
+  farmLandPlots,
   farmPlotAt,
   farmPotFactor,
   farmPotUpgradeChance,
@@ -53,7 +55,7 @@ export type FarmActionResult =
 
 /** Transactions only the host may perform (tending is open to every player in the garden). */
 const HOST_ONLY = new Set<FarmAction["action"]>([
-  "buy_plot",
+  "buy_land",
   "buy_pot",
   "buy_seed",
   "hire_worker",
@@ -83,13 +85,18 @@ export function applyFarmAction(
 ): FarmActionResult {
   if (HOST_ONLY.has(action.action) && !ctx.isHost) return fail("Chỉ chủ vườn mới được làm việc này");
   switch (action.action) {
-    case "buy_plot": {
-      const plot = farmPlotAt(save, action.plot);
-      const price = FARM_PLOT_PRICES[action.plot];
-      if (!plot || !(price > 0)) return fail("Không tìm thấy ô đất này");
-      if (plot.owned) return fail("Ô đất này đã được mua rồi");
+    case "buy_land": {
+      const price = FARM_LAND_PRICES[action.land];
+      if (action.land < 0 || action.land >= FARM_LAND_COUNT || !(price > 0)) return fail("Không tìm thấy ô đất này");
+      const cells = farmLandPlots(action.land).map((id) => farmPlotAt(save, id));
+      if (cells.some((c) => !c)) return fail("Không tìm thấy ô đất này");
+      if (cells.every((c) => c!.owned)) return fail("Ô đất này đã được mua rồi");
+      // Lands are bought in order: every earlier land must already be owned.
+      for (let l = 0; l < action.land; l++) {
+        if (!farmLandPlots(l).every((id) => farmPlotAt(save, id)?.owned)) return fail("Hãy mua các ô đất trước đó trước");
+      }
       if (ctx.money < price) return fail("Không đủ tiền");
-      plot.owned = true;
+      for (const c of cells) c!.owned = true;
       return ok(ctx.money - price);
     }
     case "buy_pot": {
@@ -97,6 +104,9 @@ export function applyFarmAction(
       if (!plot) return fail("Không tìm thấy ô đất này");
       if (!plot.owned) return fail("Phải mua ô đất trước");
       if (plot.pot) return fail("Ô này đã có chậu rồi");
+      // Pots go into the first owned empty plot (lowest id) only.
+      const first = save.plots.find((p) => p.owned && !p.pot);
+      if (first && first.id !== plot.id) return fail("Hãy đặt chậu vào ô trống đầu tiên trước");
       if (ctx.money < FARM_POT_PRICE) return fail("Không đủ tiền");
       // One shared pot: any crop grows in it, the sown seed decides the species.
       plot.pot = { level: 1 };
@@ -169,6 +179,11 @@ export function applyFarmAction(
       if (!plot) return fail("Không tìm thấy ô đất này");
       if (!plot.pot) return fail("Ô này chưa có chậu");
       if (plot.pot.level >= FARM_POT_MAX_LEVEL) return fail("Chậu đã cấp cao nhất");
+      // Upgrades go in turn: the lowest level among upgradable pots first, the lowest id within that level.
+      const upgradable = save.plots.filter((p) => p.pot && p.pot.level < FARM_POT_MAX_LEVEL);
+      const lowest = Math.min(...upgradable.map((p) => p.pot!.level));
+      const next = upgradable.find((p) => p.pot!.level === lowest);
+      if (!next || next.id !== plot.id) return fail("Hãy nâng các chậu cấp thấp hơn trước");
       const chance = farmPotUpgradeChance(plot.pot.level + 1);
       if (chance === undefined) return fail("Không nâng được chậu này");
       const cost = farmPotUpgradeCost(plot.pot.level + 1);

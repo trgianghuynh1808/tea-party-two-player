@@ -2,8 +2,9 @@ import type { Room } from "@colyseus/sdk";
 import {
   FARM_CROPS,
   FARM_PHASE_LABELS,
-  FARM_PLOT_COUNT,
-  FARM_PLOT_PRICES,
+  FARM_LAND_COUNT,
+  FARM_LAND_PRICES,
+  farmLandPlots,
   FARM_POT_MAX_LEVEL,
   FARM_POT_PRICE,
   FARM_BIRD_MAX,
@@ -20,7 +21,6 @@ import {
   ServerEvents,
   canUseFarmShopCrop,
   farmCropGrowSeconds,
-  farmPhaseSeconds,
   farmPotUpgradeChance,
   farmPotUpgradeCost,
   getFarmBird,
@@ -94,9 +94,10 @@ export class FarmPanel {
   private readonly msgEl = el("p", "farm-msg");
   private readonly tabs: HTMLButtonElement[] = [];
   private readonly pages: Partial<Record<"garden" | "shop" | "store", HTMLElement>> = {};
-  private readonly plotCards: HTMLElement[] = [];
+  private readonly landCards: HTMLElement[] = [];
+  private readonly landTitles: HTMLElement[] = [];
+  /** One compact row per plot (index = plot id) inside its land card. */
   private readonly plotStates: HTMLElement[] = [];
-  private readonly plotBars: HTMLElement[] = [];
   private readonly upgradeBtn = el("button", "btn small") as HTMLButtonElement;
   // Pot upgrade preview (T77): the dialog #farm-upgrade opens instead of sending right away.
   /** Facts frozen when the dialog opened; Xác nhận re-checks them against live state. */
@@ -194,17 +195,19 @@ export class FarmPanel {
     const garden = el("section", "farm-page");
     garden.dataset.page = "garden";
     const plotsEl = el("div", "farm-plots");
-    for (let i = 0; i < FARM_PLOT_COUNT; i++) {
-      const card = el("div", "farm-plot");
-      card.dataset.plot = String(i);
-      const stateEl = el("span", "farm-plot-state", "Chưa mở");
-      const barWrap = el("span", "farm-bar");
-      const bar = el("i");
-      barWrap.append(bar);
-      card.append(el("strong", "", `Ô ${i + 1}`), stateEl, barWrap);
-      this.plotCards.push(card);
-      this.plotStates.push(stateEl);
-      this.plotBars.push(bar);
+    for (let land = 0; land < FARM_LAND_COUNT; land++) {
+      const card = el("div", "farm-plot farm-land");
+      card.dataset.land = String(land);
+      const title = el("strong", "", `Ô ${land + 1}`);
+      card.append(title);
+      for (const id of farmLandPlots(land)) {
+        const row = el("span", "farm-cell", "");
+        row.dataset.plot = String(id);
+        this.plotStates[id] = row;
+        card.append(row);
+      }
+      this.landCards.push(card);
+      this.landTitles.push(title);
       plotsEl.append(card);
     }
     this.workerStatusEl.append(el("h3", "", "Nhân viên"));
@@ -219,7 +222,7 @@ export class FarmPanel {
     const land = el("div", "farm-section");
     land.append(el("h3", "", "Đất & chậu"));
     this.buyPlotBtn.type = "button";
-    wire(this.buyPlotBtn, () => ({ action: "buy_plot", plot: this.nextPlotToBuy() }));
+    wire(this.buyPlotBtn, () => ({ action: "buy_land", land: this.nextLandToBuy() }));
     land.append(this.buyPlotBtn);
     // One shared pot: whatever seed is sown decides the species; the shared pot art is its thumbnail.
     this.buyPotBtn.type = "button";
@@ -449,7 +452,7 @@ export class FarmPanel {
     for (const [page, node] of Object.entries(this.pages)) node!.hidden = page !== this.page;
 
     const now = Date.now();
-    for (let i = 0; i < FARM_PLOT_COUNT; i++) this.updatePlotCard(i, farm.plots[i], now);
+    for (let land = 0; land < FARM_LAND_COUNT; land++) this.updateLandCard(land, now);
     this.updateWorkers(now);
     this.updateBirds(now);
     this.updateShop(host, money);
@@ -458,39 +461,41 @@ export class FarmPanel {
 
   // ---------------------------------------------------------------- 🌱 Vườn
 
-  private updatePlotCard(i: number, plot: FarmPlot | undefined, now: number) {
-    const card = this.plotCards[i];
-    let text = "Chưa mở";
-    let pct = 0;
-    if (plot) {
-      const level = plot.potLevel ?? 0;
-      // The pot's level and the crop's name are two separate facts now (the sown seed picks the species).
-      const pot = level > 0 ? ` · Chậu ${ROMAN[Math.min(level, ROMAN.length) - 1]}` : "";
-      const cropName = plot.cropSpecies ? getFarmCrop(plot.cropSpecies)?.name ?? plot.cropSpecies : "";
-      if (!plot.owned) text = `Chưa mua · $${FARM_PLOT_PRICES[i] ?? "?"}`;
-      else if (plot.cropSpecies && plot.cropPhase) {
-        const phase = (plot.cropPhase || "") as FarmCropPhase;
-        if (phase === "sown") text = `${cropName}${pot} — cần tưới`;
-        else if (phase === "ripe") {
-          text = `${cropName}${pot} — thu được!`;
-          pct = 1;
-        } else {
-          const dur = farmPhaseSeconds(phase, level, plot.cropSpecies) * 1000;
-          const left = Math.max(0, plot.phaseEndsAt - now);
-          pct = dur > 0 ? Math.min(1, 1 - left / dur) : 0;
-          text = `${FARM_PHASE_LABELS[phase] ?? phase} · ${cropName}${pot} · còn ${Math.ceil(left / 1000)}s`;
-        }
-        if (plot.pest) text += " · 🐛";
-      } else if (plot.tilled) text = level > 0 ? `Đã sới${pot} · chờ gieo` : "Đã sới, chờ gieo";
-      else text = level > 0 ? `Đất trống${pot}` : "Đất trống";
-    }
-    this.plotStates[i].textContent = text;
-    this.plotBars[i].style.width = `${Math.round(pct * 100)}%`;
+  private updateLandCard(land: number, now: number) {
+    const plots = this.room.state.farm.plots;
+    const ids = farmLandPlots(land);
+    const owned = !!plots[ids[0]]?.owned;
+    this.landCards[land].classList.toggle("locked", !owned);
+    this.landTitles[land].textContent = owned ? `Ô ${land + 1}` : `Ô ${land + 1} · Chưa mua · $${FARM_LAND_PRICES[land] ?? "?"}`;
+    for (const id of ids) this.plotStates[id].textContent = owned ? this.plotText(id, plots[id], now) : "";
   }
 
-  /** First plot not yet bought, or -1 when all are owned. */
-  private nextPlotToBuy(): number {
-    return Array.from(this.room.state.farm.plots).findIndex((p) => !p.owned);
+  /** One compact line for a plot: number, pot level, state or phase, countdown, pest. */
+  private plotText(id: number, plot: FarmPlot | undefined, now: number): string {
+    const head = `#${id + 1}`;
+    if (!plot) return `${head} · —`;
+    const level = plot.potLevel ?? 0;
+    const pot = level > 0 ? `Chậu ${ROMAN[Math.min(level, ROMAN.length) - 1]}` : "Chưa có chậu";
+    let state: string;
+    if (plot.cropSpecies && plot.cropPhase) {
+      const phase = (plot.cropPhase || "") as FarmCropPhase;
+      const cropName = getFarmCrop(plot.cropSpecies)?.name ?? plot.cropSpecies;
+      if (phase === "sown") state = `${cropName} — cần tưới`;
+      else if (phase === "ripe") state = `${cropName} — thu được!`;
+      else {
+        const left = Math.max(0, plot.phaseEndsAt - now);
+        state = `${FARM_PHASE_LABELS[phase] ?? phase} · ${cropName} · còn ${Math.ceil(left / 1000)}s`;
+      }
+      if (plot.pest) state += " 🐛";
+    } else state = plot.tilled ? "Đã sới, chờ gieo" : "Đất trống";
+    return `${head} · ${pot} · ${state}`;
+  }
+
+  /** First land not yet bought (lands are bought in order), or -1 when all are owned. */
+  private nextLandToBuy(): number {
+    const plots = this.room.state.farm.plots;
+    for (let land = 0; land < FARM_LAND_COUNT; land++) if (!plots[farmLandPlots(land)[0]]?.owned) return land;
+    return -1;
   }
 
   /** First owned plot without a pot, or -1. */
@@ -498,9 +503,13 @@ export class FarmPanel {
     return Array.from(this.room.state.farm.plots).findIndex((p) => p.owned && (p.potLevel ?? 0) === 0);
   }
 
-  /** First potted plot below the top pot level, or -1. */
+  /** Lowest-level potted plot below the top level (lowest id on ties), or -1. */
   private nextPlotToUpgrade(): number {
-    return Array.from(this.room.state.farm.plots).findIndex((p) => (p.potLevel ?? 0) > 0 && p.potLevel < FARM_POT_MAX_LEVEL);
+    const plots = Array.from(this.room.state.farm.plots);
+    const up = plots.filter((p) => p.owned && (p.potLevel ?? 0) > 0 && p.potLevel < FARM_POT_MAX_LEVEL);
+    if (up.length === 0) return -1;
+    const lowest = Math.min(...up.map((p) => p.potLevel));
+    return plots.findIndex((p) => p.owned && (p.potLevel ?? 0) === lowest);
   }
 
   /**
@@ -547,7 +556,7 @@ export class FarmPanel {
     if (index < 0 || !plan.can) return;
     const roman = (level: number) => ROMAN[Math.min(Math.max(level, 1), ROMAN.length) - 1];
     this.upgradeSnap = { plot: index, level: plan.level };
-    this.upgradeTargetEl.textContent = `Ô ${index + 1} · Chậu ${roman(plan.level)}`;
+    this.upgradeTargetEl.textContent = `Chậu #${index + 1} · cấp ${roman(plan.level)}`;
     this.upgradeImgFrom.src = farmPotArtUrl(plan.level);
     this.upgradeImgTo.src = farmPotArtUrl(plan.toLevel);
     this.upgradeLevelFrom.textContent = roman(plan.level);
@@ -609,10 +618,10 @@ export class FarmPanel {
     const farm = this.room.state.farm;
 
     // Mua ô: always the first plot not yet bought.
-    const buyIdx = this.nextPlotToBuy();
-    const price = buyIdx >= 0 ? FARM_PLOT_PRICES[buyIdx] : 0;
+    const buyIdx = this.nextLandToBuy();
+    const price = buyIdx >= 0 ? FARM_LAND_PRICES[buyIdx] : 0;
     this.buyPlotBtn.disabled = !host || buyIdx < 0;
-    this.buyPlotBtn.textContent = buyIdx < 0 ? `✓ Đã mua đủ ${FARM_PLOT_COUNT} ô` : `Mua Ô ${buyIdx + 1} · $${price}`;
+    this.buyPlotBtn.textContent = buyIdx < 0 ? `✓ Đã mua đủ ${FARM_LAND_COUNT} ô` : `Mua Ô ${buyIdx + 1} · $${price}`;
     this.buyPlotBtn.title = !host
       ? "Chỉ chủ vườn mua đất"
       : buyIdx < 0
@@ -624,7 +633,7 @@ export class FarmPanel {
     // Mua chậu: always the first owned plot without a pot; the sown seed decides the species.
     const potIdx = this.nextPlotForPot();
     this.buyPotBtn.disabled = !host || potIdx < 0 || money < FARM_POT_PRICE;
-    this.buyPotLabel.textContent = potIdx < 0 ? `Mua chậu · $${FARM_POT_PRICE}` : `Mua chậu cho Ô ${potIdx + 1} · $${FARM_POT_PRICE}`;
+    this.buyPotLabel.textContent = potIdx < 0 ? `Mua chậu · $${FARM_POT_PRICE}` : `Mua chậu #${potIdx + 1} · $${FARM_POT_PRICE}`;
     this.buyPotBtn.title = !host
       ? "Chỉ chủ vườn đặt chậu"
       : potIdx < 0
@@ -639,7 +648,7 @@ export class FarmPanel {
     const upIdx = this.nextPlotToUpgrade();
     const plan = this.upgradePlan(farm.plots[upIdx], host);
     this.upgradeBtn.disabled = upIdx < 0 || !plan.can;
-    this.upgradeBtn.textContent = upIdx < 0 ? "⬆️ Nâng chậu" : `⬆️ Nâng chậu Ô ${upIdx + 1}`;
+    this.upgradeBtn.textContent = upIdx < 0 ? "⬆️ Nâng chậu" : `⬆️ Nâng chậu #${upIdx + 1}`;
     this.upgradeBtn.title = upIdx < 0
       ? farm.plots.some((p) => (p.potLevel ?? 0) > 0)
         ? "Chậu đã cấp cao nhất"

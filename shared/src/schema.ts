@@ -149,7 +149,7 @@ export class Fish extends Schema {
 
 /** One garden plot, synced to every client (mirrors FarmPlotSave in @boba/shared). */
 export class FarmPlot extends Schema {
-  /** Plot index 0..FARM_PLOT_COUNT-1. */
+  /** Plot (cell) index 0..FARM_PLOT_COUNT-1; land = floor(id / 6). */
   @type("number") id: number = 0;
   /** false until the host buys the plot at the farm shop. */
   @type("boolean") owned: boolean = false;
