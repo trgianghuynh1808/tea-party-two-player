@@ -99,6 +99,7 @@ import {
 import { CustomerController } from "./CustomerController";
 import { YardView, preloadBuildTextures } from "./YardView";
 import { PondView, preloadPondTextures } from "./PondView";
+import { LightView, type LightRenderInfo } from "./LightView";
 import { WeatherView, type WeatherRenderInfo } from "./WeatherView";
 import { StaffView, type StaffBubbleIcon, type StaffRenderInfo } from "./StaffView";
 import { FarmView, type BirdRenderInfo, type BirdTripRenderInfo, type WorkerRenderInfo } from "./FarmView";
@@ -428,6 +429,7 @@ export class ShopScene extends Phaser.Scene {
   private farmView?: FarmView;
   private staffView?: StaffView;
   private weatherView?: WeatherView;
+  private lightView?: LightView;
   private chefView?: StaffView;
   private build?: BuildController;
   /** Area the camera currently shows (undefined until the local player exists). */
@@ -621,6 +623,8 @@ export class ShopScene extends Phaser.Scene {
       this.game.events.off(BUILD_MODE_EVENT, onBuildMode);
       this.game.events.off(BUILD_TOOL_EVENT, onBuildTool);
       this.decor?.destroy();
+      this.lightView?.destroy();
+      this.lightView = undefined;
       this.customers?.destroy();
       this.yard?.destroy();
       this.pond?.destroy();
@@ -655,6 +659,8 @@ export class ShopScene extends Phaser.Scene {
     this.chefView = new StaffView(this, room, "chef", CHEF_CHARACTER, staffBubbleIcon);
     // Global weather overlay (T139): colour tint and particles, driven by state.weatherSlot.
     this.weatherView = new WeatherView(this);
+    // Night glow of lamp decorations (visual only), built from DecorController.lightSources().
+    this.lightView = new LightView(this, () => this.decor?.lightSources() ?? []);
 
     $.onAdd("players", (player, sessionId) => {
       const view = this.createPlayerView(player, sessionId === room.sessionId, sessionId);
@@ -811,6 +817,7 @@ export class ShopScene extends Phaser.Scene {
     if (this.weatherView && this.room) {
       this.weatherView.setWeather(this.room.state.weatherSlot);
       this.weatherView.update(dt);
+      this.lightView?.update(dt, this.room.state.weatherSlot);
     }
     if (this.pond && this.area === "pond") {
       if (areaChanged) this.pond.resumeFromState();
@@ -1099,6 +1106,11 @@ export class ShopScene extends Phaser.Scene {
     if (!view) return null;
     const visible = view.umbrella.visible && view.container.visible;
     return { visible, onRider: visible && view.umbrellaMode !== "stand", textureKey: view.umbrella.texture.key };
+  }
+
+  /** Every lamp glow as drawn right now (alpha 0 by day). */
+  lightRenderInfo(): LightRenderInfo[] {
+    return this.lightView?.renderInfo() ?? [];
   }
 
   /** The weather overlay as drawn right now (season, phase, tint, particles). */

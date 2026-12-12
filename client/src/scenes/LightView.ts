@@ -1,0 +1,142 @@
+import Phaser from "phaser";
+import { decorLight, weatherOfSlot, type DecorLight } from "@boba/shared";
+
+/** One lamp piece as DecorController reports it (world position of the lamp head). */
+export interface LightSource {
+  id: string;
+  kind: string;
+  x: number;
+  y: number;
+  light: DecorLight;
+}
+
+/** What the e2e hook reads for each glow. */
+export interface LightRenderInfo {
+  kind: string;
+  x: number;
+  y: number;
+  alpha: number;
+  radius: number;
+  color: number;
+}
+
+/** Above the weather layer (9500), below the HUD texts (10000). */
+const LIGHT_DEPTH = 9501;
+/** Seconds the glow takes to fade in/out, same as the weather blend. */
+const FADE_SECONDS = 3;
+const FLICKER = 0.03;
+const TEXTURE_KEY = "light-glow";
+const TEXTURE_SIZE = 128;
+
+interface Glow {
+  kind: string;
+  image: Phaser.GameObjects.Image;
+  strength: number;
+  radius: number;
+  color: number;
+  phase: number;
+  alpha: number;
+}
+
+/**
+ * Soft warm glow around lamp decorations at night (visual only). One shared radial-gradient texture, one
+ * additive Image per lamp piece; images are created/updated only when the set of lamps changes.
+ */
+export class LightView {
+  private readonly glows = new Map<string, Glow>();
+  private night = 0;
+  private nightInit = false;
+  private clock = 0;
+
+  constructor(
+    private readonly scene: Phaser.Scene,
+    private readonly sources: () => LightSource[],
+  ) {
+    if (!scene.textures.exists(TEXTURE_KEY)) {
+      const tex = scene.textures.createCanvas(TEXTURE_KEY, TEXTURE_SIZE, TEXTURE_SIZE);
+      const ctx = tex?.getContext();
+      if (tex && ctx) {
+        const r = TEXTURE_SIZE / 2;
+        const grad = ctx.createRadialGradient(r, r, 0, r, r, r);
+        // Bright bulb core (plateau to 6%), then a falloff that stays visible and reaches 0 at the rim.
+        grad.addColorStop(0, "rgba(255,255,255,1)");
+        grad.addColorStop(0.06, "rgba(255,255,255,1)");
+        grad.addColorStop(0.35, "rgba(255,255,255,0.6)");
+        grad.addColorStop(0.7, "rgba(255,255,255,0.25)");
+        grad.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, TEXTURE_SIZE, TEXTURE_SIZE);
+        tex.refresh();
+      }
+    }
+  }
+
+  update(dt: number, weatherSlot: number) {
+    this.clock += dt;
+    const target = weatherOfSlot(weatherSlot).phase === "night" ? 1 : 0;
+    if (!this.nightInit) {
+      this.night = target;
+      this.nightInit = true;
+    } else if (this.night !== target) {
+      const step = dt / FADE_SECONDS;
+      this.night = target > this.night ? Math.min(target, this.night + step) : Math.max(target, this.night - step);
+    }
+    this.sync();
+    for (const g of this.glows.values()) {
+      const flicker = 1 + FLICKER * Math.sin(this.clock * 5 + g.phase) * Math.sin(this.clock * 2.3 + g.phase * 1.7);
+      g.alpha = this.night > 0 ? g.strength * this.night * flicker : 0;
+      g.image.setAlpha(g.alpha).setVisible(g.alpha > 0);
+    }
+  }
+
+  /** Every glow currently held, including those at alpha 0 (daytime). */
+  renderInfo(): LightRenderInfo[] {
+    return [...this.glows.values()].map((g) => ({
+      kind: g.kind,
+      x: g.image.x,
+      y: g.image.y,
+      alpha: g.alpha,
+      radius: g.radius,
+      color: g.color,
+    }));
+  }
+
+  destroy() {
+    for (const g of this.glows.values()) g.image.destroy();
+    this.glows.clear();
+  }
+
+  /** Create, move or drop images so they match the current lamp pieces. */
+  private sync() {
+    const seen = new Set<string>();
+    for (const s of this.sources()) {
+      seen.add(s.id);
+      let g = this.glows.get(s.id);
+      if (g && g.kind !== s.kind) {
+        g.image.destroy();
+        this.glows.delete(s.id);
+        g = undefined;
+      }
+      if (!g) {
+        const image = this.scene.add
+          .image(s.x, s.y, TEXTURE_KEY)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(LIGHT_DEPTH)
+          .setAlpha(0)
+          .setVisible(false);
+        g = { kind: s.kind, image, strength: 0, radius: 0, color: 0, phase: Math.random() * 6.28, alpha: 0 };
+        this.glows.set(s.id, g);
+      }
+      g.strength = s.light.strength;
+      g.radius = s.light.radius;
+      g.color = s.light.color;
+      g.image.setTint(s.light.color).setScale((s.light.radius * 2) / TEXTURE_SIZE);
+      if (g.image.x !== s.x || g.image.y !== s.y) g.image.setPosition(s.x, s.y);
+    }
+    for (const [id, g] of this.glows) {
+      if (seen.has(id)) continue;
+      g.image.destroy();
+      this.glows.delete(id);
+    }
+  }
+}

@@ -1,7 +1,19 @@
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { SEASONS, WEATHER_SLOT_SECONDS, weatherOfSlot } from "@boba/shared";
+import {
+  DECOR_GRID,
+  DECOR_LIGHTS,
+  DECOR_ROOMS,
+  LIGHT_MAX_RADIUS,
+  SEASONS,
+  SHOP_ENTRY_SPAWN,
+  WEATHER_SLOT_SECONDS,
+  canPlaceDecoration,
+  getDecorationDef,
+  weatherOfSlot,
+} from "@boba/shared";
 import { joinAsHost } from "./helpers";
+import { TEST_SERVER_URL } from "./ports";
 
 /**
  * Global weather clock (task .agents/tasks/2026-12-06-task-139-toi-muon-lam-thoi-tiet-cho-game-cu-10-th.md):
@@ -136,4 +148,63 @@ test.describe("T139 weather clock", () => {
     await mkdir(".agents/screenshots", { recursive: true });
     await page.screenshot({ path: ".agents/screenshots/task-139-weather-hud.png" });
   });
+});
+
+type LightInfo = { kind: string; x: number; y: number; alpha: number; radius: number; color: number };
+const lightsOf = (page: Page) =>
+  page.evaluate(() => (window as { __GAME__?: { lights(): LightInfo[] } }).__GAME__?.lights() ?? []);
+
+/** A free grid-aligned floor spot in the tea shop for `kind`, avoiding the given pieces. */
+function freeSpot(kind: string, others: { id: string; kind: string; x: number; y: number; rotation: number }[]) {
+  const floor = DECOR_ROOMS[0].floor;
+  for (let y = Math.ceil(floor.minY / DECOR_GRID) * DECOR_GRID; y <= floor.maxY; y += DECOR_GRID)
+    for (let x = Math.ceil(floor.minX / DECOR_GRID) * DECOR_GRID; x <= floor.maxX; x += DECOR_GRID)
+      if (canPlaceDecoration(kind, x, y, others, undefined, 0)) return { x, y };
+  throw new Error(`no free spot for ${kind}`);
+}
+
+test("LIGHT T1: lamps glow only at night and a sold lamp loses its glow", async ({ page, request }) => {
+  const name = `p1-${Date.now()}`;
+  await joinAsHost(page, name);
+  const patch = await request.patch(`${TEST_SERVER_URL}/admin/users/${encodeURIComponent(name)}/money`, {
+    headers: { Authorization: "Bearer test-admin-token" },
+    data: { set: 5000 },
+  });
+  expect(patch.status()).toBe(200);
+  await send(page, "debug_warp", SHOP_ENTRY_SPAWN);
+
+  type Placed = { id: string; kind: string; x: number; y: number; rotation: number };
+  const placed = () =>
+    page.evaluate(() => {
+      const g = (window as { __GAME__?: { state: { decorations: Iterable<Placed> } } }).__GAME__;
+      return g ? Array.from(g.state.decorations, (d) => ({ id: d.id, kind: d.kind, x: d.x, y: d.y, rotation: d.rotation })) : [];
+    });
+  const pieces: Placed[] = [];
+  for (const kind of ["lamp", "floor_lamp_blue"]) {
+    expect(getDecorationDef(kind)).toBeDefined();
+    const spot = freeSpot(kind, pieces);
+    await send(page, "buy_decoration", { kind, x: spot.x, y: spot.y });
+    await expect.poll(async () => (await placed()).length).toBe(pieces.length + 1);
+    pieces.splice(0, pieces.length, ...(await placed()));
+  }
+
+  // Step 1: day (even slot) -> two glows, all invisible.
+  await setSlot(page, 2);
+  await expect.poll(async () => (await lightsOf(page)).length).toBe(2);
+  expect((await lightsOf(page)).every((l) => l.alpha === 0)).toBe(true);
+
+  // Step 2: night (odd slot) -> the glows fade in.
+  await setSlot(page, 3);
+  await expect.poll(async () => (await lightsOf(page)).every((l) => l.alpha > 0.15), { timeout: 4000 }).toBe(true);
+  const night = await lightsOf(page);
+  expect(night).toHaveLength(2);
+  for (const l of night) {
+    expect(l.radius).toBe(DECOR_LIGHTS[l.kind].radius);
+    expect(l.radius).toBeLessThanOrEqual(LIGHT_MAX_RADIUS);
+  }
+
+  // Step 3: selling the lamp removes its glow.
+  const lamp = pieces.find((p) => p.kind === "lamp")!;
+  await send(page, "sell_decoration", { id: lamp.id });
+  await expect.poll(async () => (await lightsOf(page)).length).toBe(1);
 });

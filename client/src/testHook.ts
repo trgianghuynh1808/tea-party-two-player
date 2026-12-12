@@ -3,6 +3,7 @@ import { Messages, type Area, type FarmToolAction } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import type { BirdRenderInfo, BirdTripRenderInfo } from "./scenes/FarmView";
 import type { StaffRenderInfo } from "./scenes/StaffView";
+import type { LightRenderInfo } from "./scenes/LightView";
 import type { WeatherRenderInfo } from "./scenes/WeatherView";
 
 /**
@@ -41,6 +42,7 @@ type StationLabelScene = {
   farmWorkerRenderInfo(): WorkerRenderSnapshot[];
   staffRenderInfo(): StaffRenderInfo | null;
   weatherRenderInfo(): WeatherRenderInfo | null;
+  lightRenderInfo(): LightRenderInfo[];
   chefRenderInfo(): StaffRenderInfo | null;
   farmBirdRenderInfo(): BirdRenderInfo | null;
   farmBirdsRenderInfo(): BirdTripRenderInfo[];
@@ -95,6 +97,8 @@ export type GameTestHook = {
   farmWorkers(): WorkerRenderSnapshot[];
   /** The weather overlay as drawn (season, phase, tint alpha, particle kind and count), or null before the scene exists. */
   weatherRender(): WeatherRenderInfo | null;
+  /** Every lamp glow as drawn (kind, head x/y, alpha, radius, colour), alpha 0 by day; [] without a scene. */
+  lights(): LightRenderInfo[];
   /** The tea-shop staff NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
   staffRender(): StaffRenderInfo | null;
   /** The restaurant chef NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
@@ -142,6 +146,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     umbrella: (sessionId) => getShopScene()?.umbrellaInfo(sessionId) ?? null,
     farmWorkers: () => getShopScene()?.farmWorkerRenderInfo() ?? [],
     weatherRender: () => getShopScene()?.weatherRenderInfo() ?? null,
+    lights: () => getShopScene()?.lightRenderInfo() ?? [],
     staffRender: () => getShopScene()?.staffRenderInfo() ?? null,
     chefRender: () => getShopScene()?.chefRenderInfo() ?? null,
     farmBird: () => getShopScene()?.farmBirdRenderInfo() ?? null,
