@@ -1865,11 +1865,11 @@ const spriteOf = (sprites: WorkerSprite[], task: string) => sprites.find((sprite
 
 /**
  * Where a worker stands to work plot i. Mirrors client/src/scenes/FarmView.ts (workerStand): plotSpot
- * is client-only, so its offsets (250/220/210/170) and the stand offset (PLOT_W/2 + 10 = 90, feet on
- * PLANT_BASE_Y = 32) are re-declared here.
+ * is client-only, so its offsets (315/330/235/225) and the stand offset (PLOT_W/2 + 10 = 155, feet on
+ * PLANT_BASE_Y = 44) are re-declared here.
  */
-const workerStandX = (i: number) => FARM.x + 360 + (i % 2) * 220 + 90;
-const workerStandY = (i: number) => 210 + Math.floor(i / 2) * 170 + 32;
+const workerStandX = (i: number) => FARM.x + 315 + (i % 2) * 330 + 155;
+const workerStandY = (i: number) => 235 + Math.floor(i / 2) * 225 + 44;
 
 test("T85 T1: host sees the whole trip, a guest entering mid-walk lands on the right leg, the hoe shows at the plot", async ({
   browser,
@@ -2142,7 +2142,7 @@ test("T89 T1: far lower plot uses both slow grass-lane legs and returns on the s
   ) as WorkerTripSample[];
 
   expect(samples.length).toBeGreaterThan(0);
-  const laneY = 315;
+  const laneY = 372;
   const outboundLane = samples.filter(
     (sample) => sample.at < trip!.workAt && Math.abs(sample.y - laneY) <= 1,
   );
@@ -2155,16 +2155,16 @@ test("T89 T1: far lower plot uses both slow grass-lane legs and returns on the s
   expect(inboundLane.at(-1)!.x).toBeLessThan(inboundLane[0].x);
 
   const plotCenters = Array.from({ length: 4 }, (_, i) => ({
-    x: FARM.x + 360 + (i % 2) * 220,
-    y: 210 + Math.floor(i / 2) * 170,
+    x: FARM.x + 315 + (i % 2) * 330,
+    y: 235 + Math.floor(i / 2) * 225,
   }));
   const feetOnSoil = samples.filter((sample) =>
     plotCenters.some(
       (plot) =>
-        sample.x >= plot.x - 80 &&
-        sample.x <= plot.x + 80 &&
-        sample.y >= plot.y - 55 &&
-        sample.y <= plot.y + 55,
+        sample.x >= plot.x - 145 &&
+        sample.x <= plot.x + 145 &&
+        sample.y >= plot.y - 75 &&
+        sample.y <= plot.y + 75,
     ),
   );
   expect(feetOnSoil).toEqual([]);
@@ -2283,7 +2283,7 @@ test("T93 T1: both players see the fire bird fly to plot 3, catch once and retur
     );
 
     const home = { x: FARM_BIRD_NEST.x, y: FARM_BIRD_NEST.y };
-    const target = { x: FARM.x + 360 + 220, y: 210 + 170 - 64 };
+    const target = { x: FARM.x + 315 + 330, y: 235 + 225 - 90 };
     for (const pageSamples of samples) {
       const visible = pageSamples.filter((sample) => sample.bird !== null);
       expect(visible.length).toBeGreaterThan(0);
@@ -2378,7 +2378,7 @@ test("T94 T1: host buys the ice bird and it catches one pest on its round trip",
   expect(new Set(visible.map(s => s.bird!.textureKey))).toEqual(new Set(["farm-bird-ice"]));
   expect(new Set(visible.map(s => s.bird!.frame)).size).toBeGreaterThanOrEqual(2);
   const home = { x: FARM_BIRD_NEST.x, y: FARM_BIRD_NEST.y };
-  const target = { x: FARM.x + 360 + 220, y: 210 + 170 - 64 };
+  const target = { x: FARM.x + 315 + 330, y: 235 + 225 - 90 };
   const hover = visible.filter(s => s.at > work + 100 && s.at < work + 700);
   expect(hover.length).toBeGreaterThan(0);
   for (const { at, bird: sprite } of visible) {

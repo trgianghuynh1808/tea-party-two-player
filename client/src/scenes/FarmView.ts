@@ -28,17 +28,17 @@ const TAG_DEPTH = -940;
 /** Pot / plant art sits just under the tags (and above the soil) so a tall crop never hides the state label. */
 const PLANT_DEPTH = TAG_DEPTH - 0.5;
 
-/** One plot's soil patch: 3 columns × 2 rows, with room to walk between them. */
-const PLOT_W = 160;
-const PLOT_H = 110;
+/** One plot's soil patch: 2 columns × 2 rows, with room to walk between them. */
+const PLOT_W = 290;
+const PLOT_H = 150;
 /** The pot / plant sprite stands on this row, a little low in the plot so the canopy keeps its headroom. */
-const PLANT_BASE_Y = 32;
+const PLANT_BASE_Y = 44;
 /** Uniform zoom of the pot / plant art (and the legacy emoji) on the map, anchored at the pot base. */
-const PLANT_SCALE = 1.65;
+const PLANT_SCALE = 2.4;
 /** Legacy emoji centre, scaled from the pot base like the sprite. */
 const PLANT_EMOJI_Y = PLANT_BASE_Y - (PLANT_BASE_Y + 2) * PLANT_SCALE;
 /**
- * Plot labels live in the gap just under each plot's bottom border (inside the 60 px row gap):
+ * Plot labels live in the gap just under each plot's bottom border (inside the gap between the rows):
  * row 1 = "Ô N" + state/price, row 2 = pot name + pest mark, row 3 = phase bar + countdown.
  */
 const LABEL_ROW1_Y = PLOT_H / 2 + 9;
@@ -49,13 +49,13 @@ const BAR_W = PLOT_W - 64;
 /** Bar's left edge, relative to the plot centre. */
 const BAR_X = -PLOT_W / 2 + 4;
 const plotSpot = (i: number) => ({
-  x: FARM.x + 360 + (i % 2) * 220,
-  y: 210 + Math.floor(i / 2) * 170,
+  x: FARM.x + 315 + (i % 2) * 330,
+  y: 235 + Math.floor(i / 2) * 225,
 });
 
 const BIRD_FLAP_FRAMES = [0, 1, 2, 3, 2, 1];
 const BIRD_FRAME_MS = 100;
-const BIRD_TARGET_LIFT = 64;
+const BIRD_TARGET_LIFT = 90;
 
 /** The live bird sprite's chest position and frame, in world coordinates. */
 export interface BirdRenderInfo {
@@ -180,7 +180,7 @@ function buildWorkerRoute(points: WorkerPoint[]) {
 const WORKER_ROUTES = Array.from({ length: FARM_PLOT_COUNT }, (_, plotId) => {
   const home = FARM_WORKER_HOME;
   const stand = workerStand(plotId);
-  const laneY = plotId < 2 ? home.y : 315;
+  const laneY = plotId < 2 ? home.y : 372;
   const points = [home, { x: home.x, y: laneY }, { x: stand.x, y: laneY }, stand];
   return { stand, outbound: buildWorkerRoute(points), inbound: buildWorkerRoute(points.reverse()) };
 });
