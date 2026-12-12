@@ -232,7 +232,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 
 - Outside, the street's right end (opposite the fishing gate) has the **🌱 Vườn rau** gate; its doormat leads into
   a garden next to the pond.
-- The garden has six plots bought one by one. Everything is done in the
+- The garden has four plots (a 2×2 grid) bought one by one, at $40, $60, $90 and $130. Everything is done in the
   **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** sidebar panel while you are in the garden. The **🌱 Vườn** tab only shows
   the plots, the workers and the birds; the workers do the tending (sới đất, gieo hạt, tưới, thu hoạch, bắt sâu).
   In the **🛒 Cửa hàng** tab, **Mua Ô** buys the next plot in order, **Mua chậu** puts a pot on the next owned plot
@@ -276,7 +276,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   harvest, catch pests) is done by the hired workers and birds; the panel has no tending buttons.
 - The shop's **Nhân viên** section has one hire button, **Thuê nhân viên · $150**, and two looks to pick from,
   **Hoa hướng dương** (sunflower) or **Nấm** (mushroom). The look you pick is the one the new worker gets. The garden
-  holds up to **6 workers** (the title shows `Nhân viên n/6`); the button is disabled when the garden is full or the
+  holds up to **4 workers** (the title shows `Nhân viên n/4`); the button is disabled when the garden is full or the
   host has less than $150.
 - Every worker does all four tasks itself. A free worker takes the first job in the order **thu hoạch → tưới nước →
   gieo hạt → sới đất** that has a plot it can work on, and skips a plot another worker is already walking to, so two
@@ -289,7 +289,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - The **🌱 Vườn** tab lists every worker as **Nhân viên 1…n** with what it is doing: resting at home, walking to a
   plot, working on it, or heading home. A worker on a trip is highlighted. Both players see the same list.
 - Looks are kept across trips and reloads and shared by both players. Older saves: each old per-task worker becomes
-  one general worker, keeping at most 6 (the first ones in the save). An in-progress trip keeps its original schedule
+  one general worker, keeping at most 4 (the first ones in the save). An in-progress trip keeps its original schedule
   and task; free workers are saved without a task.
 - Both players see the same trip: the worker takes the grass lane above the upper row or between the rows,
   turns to stand beside its plot without crossing soil, then retraces the route home and disappears. Its position
@@ -302,14 +302,13 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   players in the room see it. Catching pests stays bare-handed, and refused actions or panel trades show nothing.
 - Birds are bought one at a time from **Cửa hàng**: pick a look (small bird picture + name, like the worker looks),
   then **Mua <tên> · $900**. The two looks are **Chim lửa** and **Chim Băng**, with the same price and catch speed;
-  two birds may share a look. The garden holds at most **2 birds** (the title shows `Chim n/2`); the button is
-  disabled when the garden is full or the host has less than the price. The server refuses a third bird.
-- Each bird flies its own trips, on its own schedule. A bird that is due checks the garden and takes the first plot
-  that has both a crop and a pest and that the other bird is not already heading to, so two birds never head for the
-  same plot. A bird with no such plot waits its catch interval and checks again. Each trip: 2s to the plot, 0.8s
+  The garden holds at most **1 bird** (the title shows `Chim n/1`); the button is
+  disabled when the garden is full or the host has less than the price. The server refuses a second bird.
+- The bird flies its trips on its own schedule. A bird that is due checks the garden and takes the first plot
+  that has both a crop and a pest. A bird with no such plot waits its catch interval and checks again. Each trip: 2s to the plot, 0.8s
   hovering above it, then 2.5s back to the nest. On arrival the bird catches one pest into the shared warehouse, but
   only if that plot still has both a crop and a pest; a bird never switches targets mid-flight.
-- Bird sprites: Chim Băng is ice-blue; Chim lửa uses the fire-bird sprite. Each bird is drawn as its own sprite on
+- Bird sprites: Chim Băng is ice-blue; Chim lửa uses the fire-bird sprite. The bird is drawn as a sprite on
   both players' screens, from the nest in the top-right corner of the garden.
 - The catch interval is 5s for both looks. A bird checks again once it is home and at least one interval has
   passed since it took off, so a trip never ends sooner than its interval.
@@ -319,7 +318,10 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   along with the plots, pots, crop phases and warehouse. Absolute deadlines let the server catch up when the shop
   reopens without awarding a catch a second time. Older saves load into the two looks: in a bird list, old levels
   II and IV become Chim Băng and I and III become Chim lửa; a save with one bird (`birdLevel`) becomes Chim Băng only
-  from old level IV and Chim lửa otherwise. The bird keeps its trip; the old second target is dropped.
+  from old level IV and Chim lửa otherwise. The bird keeps its trip; the old second target is dropped. A save from before the 4-plot, 4-worker and 1-bird limits
+  may hold more: the extra plots (ids 4 and 5, with their pots), workers and birds are removed when the shop opens, and
+  their price is refunded to the host's wallet ($180 / $250 for a bought plot 4 / 5, plus $20 if it had a pot; $150 per
+  worker; $900 per bird). Crops on a removed plot are lost; the warehouse is kept.
 - The garden is not a shift and has no furniture, so build / decorate modes are off there. Numbers live in
   `shared/src/farm.ts`; rendering is in `client/src/scenes/FarmView.ts` (plant sprites picked by
   `client/src/scenes/farmArt.ts`, worker sprites by `client/src/scenes/farmWorkerArt.ts`) and the panel in

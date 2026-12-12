@@ -49,8 +49,8 @@ const BAR_W = PLOT_W - 64;
 /** Bar's left edge, relative to the plot centre. */
 const BAR_X = -PLOT_W / 2 + 4;
 const plotSpot = (i: number) => ({
-  x: FARM.x + 250 + (i % 3) * 220,
-  y: 210 + Math.floor(i / 3) * 170,
+  x: FARM.x + 360 + (i % 2) * 220,
+  y: 210 + Math.floor(i / 2) * 170,
 });
 
 const BIRD_FLAP_FRAMES = [0, 1, 2, 3, 2, 1];
@@ -180,13 +180,13 @@ function buildWorkerRoute(points: WorkerPoint[]) {
 const WORKER_ROUTES = Array.from({ length: FARM_PLOT_COUNT }, (_, plotId) => {
   const home = FARM_WORKER_HOME;
   const stand = workerStand(plotId);
-  const laneY = plotId < 3 ? home.y : 315;
+  const laneY = plotId < 2 ? home.y : 315;
   const points = [home, { x: home.x, y: laneY }, { x: stand.x, y: laneY }, stand];
   return { stand, outbound: buildWorkerRoute(points), inbound: buildWorkerRoute(points.reverse()) };
 });
 
 /**
- * The garden's interior, a fixed 960×600 view next to the others: fenced grass with six soil plots
+ * The garden's interior, a fixed 960×600 view next to the others: fenced grass with four soil plots
  * (pot, crop by phase, pest mark and a phase progress bar each) and the exit mat. Everything is
  * drawn from state.farm every frame — labelled placeholder art (task file: khối màu có nhãn).
  */
