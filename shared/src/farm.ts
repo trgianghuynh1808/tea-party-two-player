@@ -72,9 +72,9 @@ export const canUseFarmShopCrop = (crop: FarmCropDef, hasLegacyPot: boolean): bo
 // ---------------------------------------------------------------- Plots, pots, growth
 
 /** The garden has this many plots, bought one by one from the farm shop. */
-export const FARM_PLOT_COUNT = 6;
+export const FARM_PLOT_COUNT = 4;
 /** Price of each plot by id (must all be > 0). */
-export const FARM_PLOT_PRICES: readonly number[] = [40, 60, 90, 130, 180, 250];
+export const FARM_PLOT_PRICES: readonly number[] = [40, 60, 90, 130];
 /** Price of one pot at the farm shop (must be > 0): pots are shared, any crop grows in any of them. */
 export const FARM_POT_PRICE = 20;
 
@@ -172,7 +172,7 @@ export const FARM_BIRD_CATCH_SECONDS = 5;
 /** Number of bird looks (valid `level` values are 1..this). */
 export const FARM_BIRD_MAX_LEVEL = FARM_BIRDS.length;
 /** Most birds a whole garden can own. */
-export const FARM_BIRD_MAX = 2;
+export const FARM_BIRD_MAX = 1;
 
 export const getFarmBird = (level: number): FarmBirdDef | undefined => FARM_BIRDS.find((b) => b.level === level);
 
@@ -195,7 +195,7 @@ export const FARM_WORKER_TASK_LABELS: Record<FarmWorkerTask, string> = {
 /** Hiring one worker (host-only transaction). */
 export const FARM_WORKER_HIRE_PRICE = 150;
 /** Most workers a whole garden can hire. */
-export const FARM_WORKER_MAX = 6;
+export const FARM_WORKER_MAX = 4;
 /** What a free worker looks for first: the first task in this order that has a plot to work on. */
 export const FARM_WORKER_JOB_ORDER: readonly FarmWorkerTask[] = ["harvest", "water", "sow", "till"];
 /** Delay before a newly hired or idle worker checks for work. */

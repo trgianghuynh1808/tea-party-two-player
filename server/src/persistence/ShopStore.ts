@@ -3,7 +3,7 @@ import { getCharacter } from "@boba/shared";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_PHASE_LABELS, FARM_PLOT_COUNT, FARM_POT_MAX_LEVEL, FARM_WORKER_APPEARANCES, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type ShopSave } from "@boba/shared";
+import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_PLOT_COUNT, FARM_POT_MAX_LEVEL, FARM_POT_PRICE, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type ShopSave } from "@boba/shared";
 
 /**
  * The game's database: three collections.
@@ -295,9 +295,12 @@ const checkId = (shopId: string) => {
 /** Validate a save (from storage or an uploaded backup). Invalid entries are dropped. */
 export function parseShopSave(data: unknown): ShopSave {
   const save = (data && typeof data === "object" ? data : {}) as Partial<ShopSave>;
+  // Garden parts over the current limits are dropped and refunded into this save's wallet.
+  const { farm, refund } = parseFarmSave(save.farm);
+  const money = Number.isFinite(save.money) ? Math.max(0, Math.floor(save.money!)) : 0;
   return {
     version: 1,
-    money: Number.isFinite(save.money) ? Math.max(0, Math.floor(save.money!)) : 0,
+    money: Math.max(0, Math.floor(money + refund)),
     // Old saves have no rod: the starting rod (level 1). Clamped to the levels that exist.
     rodLevel: Number.isFinite(save.rodLevel) ? Math.min(5, Math.max(1, Math.floor(save.rodLevel!))) : 1,
     decorations: (Array.isArray(save.decorations) ? save.decorations : [])
@@ -308,7 +311,7 @@ export function parseShopSave(data: unknown): ShopSave {
     // Old saves have no caught log: starts empty. Only species in FISH with integer counts >= 1 are kept.
     caught: parseCaughtLog(save.caught),
     // Old saves have no garden: starts empty. Ids, counts, levels and deadlines are re-filtered.
-    farm: parseFarmSave(save.farm),
+    farm,
     // Old saves have no progression: starts at level 1 with zero stats.
     progress: parseProgressSave(save.progress),
   };
@@ -362,11 +365,6 @@ function parseWorkerTrip(data: unknown, nextActAt: number): FarmWorkerTripSave |
 }
 
 /**
- * The garden from a save: unknown ids and unreadable counts / levels / deadlines are dropped, and the
- * plots are rebuilt 0..FARM_PLOT_COUNT-1 so the garden is always whole. A missing or unreadable garden
- * (saves from before the farm existed) comes back empty.
- */
-/**
  * Old saves had four bird species (1 sẻ, 2 sáo, 3 ưng, 4 Băng); now there are two looks
  * (1 = Chim lửa, 2 = Chim Băng). Species 4 becomes the ice look and the fire-drawn ones the fire look.
  * `inBirdsArray` saves may already hold new codes, so 2 must stay 2 there (re-reading a migrated save
@@ -377,11 +375,36 @@ function birdLookFromSaved(level: number, inBirdsArray: boolean): number {
   return inBirdsArray && level === 2 ? 2 : 1;
 }
 
-function parseFarmSave(data: unknown): FarmSave {
+/**
+ * Prices plots 4 and 5 had when the garden had six plots. Used only to refund those plots when an old
+ * save is read (the garden now has FARM_PLOT_COUNT = 4 plots); never a price in the shop.
+ */
+const LEGACY_PLOT_PRICES: Readonly<Record<number, number>> = { 4: 180, 5: 250 };
+
+/**
+ * The garden from a save: unknown ids and unreadable counts / levels / deadlines are dropped, and the
+ * plots are rebuilt 0..FARM_PLOT_COUNT-1 so the garden is always whole. A missing or unreadable garden
+ * (saves from before the farm existed) comes back empty.
+ *
+ * Old saves can exceed the current limits (6 plots, 6 workers, 2 birds). The excess is dropped and
+ * `refund` is what it cost: each owned legacy plot (LEGACY_PLOT_PRICES, plus FARM_POT_PRICE if it has
+ * a pot; pot levels, crops and seeds are not refunded), each readable worker past FARM_WORKER_MAX
+ * (FARM_WORKER_HIRE_PRICE) and each readable bird in `birds` past FARM_BIRD_MAX (FARM_BIRD_PRICE). The
+ * single-bird `birdLevel` format is never over the limit. The refund comes from the save's own data,
+ * so a save already within the limits refunds 0 and re-reading a migrated save never pays twice.
+ */
+function parseFarmSave(data: unknown): { farm: FarmSave; refund: number } {
   const farm = emptyFarmSave();
-  if (!isRecord(data)) return farm;
+  let refund = 0;
+  if (!isRecord(data)) return { farm, refund };
+  const refundedPlots = new Set<number>();
   for (const entry of Array.isArray(data.plots) ? data.plots : []) {
     if (!isRecord(entry) || typeof entry.id !== "number" || !Number.isInteger(entry.id)) continue;
+    const legacyPrice = LEGACY_PLOT_PRICES[entry.id];
+    if (legacyPrice !== undefined && entry.id >= FARM_PLOT_COUNT && entry.owned === true && !refundedPlots.has(entry.id)) {
+      refundedPlots.add(entry.id);
+      refund += legacyPrice + (isRecord(entry.pot) ? FARM_POT_PRICE : 0);
+    }
     if (entry.id < 0 || entry.id >= FARM_PLOT_COUNT) continue;
     const plot = farm.plots[entry.id];
     plot.owned = entry.owned === true;
@@ -421,7 +444,10 @@ function parseFarmSave(data: unknown): FarmSave {
   if (Array.isArray(data.workers)) {
     for (const entry of data.workers) {
       if (!isRecord(entry)) continue;
-      if (farm.workers.length >= FARM_WORKER_MAX) break;
+      if (farm.workers.length >= FARM_WORKER_MAX) {
+        refund += FARM_WORKER_HIRE_PRICE;
+        continue;
+      }
       // Workers do every task now: an old save's per-task worker becomes a general one, and `species` is ignored.
       const nextActAt = validTime(entry.nextActAt);
       const trip = parseWorkerTrip(entry.trip, nextActAt);
@@ -439,7 +465,10 @@ function parseFarmSave(data: unknown): FarmSave {
   if (Array.isArray(data.birds)) {
     for (const entry of data.birds) {
       if (!isRecord(entry)) continue;
-      if (farm.birds.length >= FARM_BIRD_MAX) break;
+      if (farm.birds.length >= FARM_BIRD_MAX) {
+        refund += FARM_BIRD_PRICE;
+        continue;
+      }
       const level = birdLookFromSaved(clampInt(entry.level, 1, 4, 1), true);
       const nextActAt = validTime(entry.nextActAt);
       const trip = parseWorkerTrip(entry.trip, nextActAt);
@@ -457,7 +486,7 @@ function parseFarmSave(data: unknown): FarmSave {
     }
   }
   farm.processedAt = validTime(data.processedAt);
-  return farm;
+  return { farm, refund };
 }
 
 /** Caught-species log ("sổ cá") from a save: unknown ids and non-integer / < 1 counts are dropped. */
