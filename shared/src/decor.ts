@@ -2,6 +2,7 @@
 
 import type { FarmSave } from "./farm";
 import type { ProgressSave } from "./progression";
+import { scaled } from "./pricing";
 
 
 export type DecorationLayer =
@@ -114,7 +115,7 @@ const decor = (
 ): DecorationDef => ({
   kind,
   label,
-  price,
+  price: scaled(price),
   color,
   shape: "rect",
   width,
@@ -129,7 +130,7 @@ const decor = (
 const rug = (kind: string, label: string, price: number, image: string, color: number, width = 120, height = 80): DecorationDef => ({
   kind,
   label,
-  price,
+  price: scaled(price),
   color,
   shape: "rect",
   width,
@@ -194,7 +195,7 @@ const inCategory = (category: DecorationCategory, defs: DecorationDef[]): Decora
 const wallArt = (kind: string, label: string, price: number, image: string, width: number, height: number, color = 0xd4a373): DecorationDef => ({
   kind,
   label,
-  price,
+  price: scaled(price),
   color,
   shape: "rect",
   width,

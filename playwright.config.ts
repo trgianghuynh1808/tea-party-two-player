@@ -6,6 +6,10 @@ import {
   TEST_SERVER_URL,
 } from './tests/ports';
 
+/* Tests use the base (unscaled) prices; webServer inherits these env vars. */
+process.env.PRICE_SCALE ??= '1';
+process.env.VITE_PRICE_SCALE ??= '1';
+
 /**
  * Playwright config cho tea-party-two-players
  * - Server (Colyseus + Express): http://localhost:2568, health check tại /health

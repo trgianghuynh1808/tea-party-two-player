@@ -3,6 +3,7 @@
 // agree on the rules. Ids are saved in shop files and synced to clients: keep existing ones when editing.
 
 import { HARVEST_EXP } from "./progression.js";
+import { scaled } from "./pricing.js";
 
 // ---------------------------------------------------------------- Crops
 
@@ -78,7 +79,7 @@ export const FARM_CELLS_PER_LAND = 6;
 /** The garden has this many plots (cells): FARM_CELLS_PER_LAND per land. A plot id is land * 6 + cell. */
 export const FARM_PLOT_COUNT = FARM_LAND_COUNT * FARM_CELLS_PER_LAND;
 /** Price of each land by index (must all be > 0). Buying a land unlocks its 6 plots. */
-export const FARM_LAND_PRICES: readonly number[] = [40, 60, 90, 130];
+export const FARM_LAND_PRICES: readonly number[] = [40, 60, 90, 130].map(scaled);
 /** The land (0..FARM_LAND_COUNT-1) a plot belongs to. */
 export const farmLandOf = (plotId: number): number => Math.floor(plotId / FARM_CELLS_PER_LAND);
 /** Position of a plot inside its land (0..5): column = cell % 3, row = floor(cell / 3). */
@@ -87,7 +88,7 @@ export const farmCellIndex = (plotId: number): number => plotId % FARM_CELLS_PER
 export const farmLandPlots = (land: number): number[] =>
   Array.from({ length: FARM_CELLS_PER_LAND }, (_, i) => land * FARM_CELLS_PER_LAND + i);
 /** Price of one pot at the farm shop (must be > 0): pots are shared, any crop grows in any of them. */
-export const FARM_POT_PRICE = 20;
+export const FARM_POT_PRICE = scaled(20);
 
 /** Growth phases of one crop: "sown" = planted, waiting for water; the rest grow after watering. */
 export type FarmCropPhase = "sown" | "seed" | "sprout" | "mature" | "ripe";
@@ -176,7 +177,7 @@ export const FARM_BIRDS: readonly FarmBirdDef[] = [
 ];
 
 /** Price of any bird at the farm shop. */
-export const FARM_BIRD_PRICE = 900;
+export const FARM_BIRD_PRICE = scaled(900);
 /** Catch interval in seconds, the same for every bird. */
 export const FARM_BIRD_CATCH_SECONDS = 5;
 
@@ -204,7 +205,7 @@ export const FARM_WORKER_TASK_LABELS: Record<FarmWorkerTask, string> = {
 };
 
 /** Hiring one worker (host-only transaction). */
-export const FARM_WORKER_HIRE_PRICE = 150;
+export const FARM_WORKER_HIRE_PRICE = scaled(150);
 /** Most workers a whole garden can hire. */
 export const FARM_WORKER_MAX = 8;
 /** What a free worker looks for first: the first task in this order that has a plot to work on. */

@@ -1,6 +1,8 @@
 // The fishing pond: fish species, rods and reel maths, shared by the server (simulation) and the
 // client (labels, colors). Balancing numbers live here so both sides agree (see the task file).
 
+import { scaled } from "./pricing";
+
 /** Rarity rank of a fish, common → mythic. Order matches the rods' bite tables. */
 export type FishTier = "common" | "uncommon" | "rare" | "epic" | "mythic" | "vip";
 
@@ -98,11 +100,11 @@ export interface RodDef {
 }
 
 export const RODS: readonly RodDef[] = [
-  { level: 1, name: "Cần tre", price: 0, reel: 1.0, bite: [1, 0.9, 0.5, 0.25, 0.05], lineColor: 0x3d2c29 },
-  { level: 2, name: "Cần gỗ", price: 300, reel: 1.2, bite: [1, 1, 0.65, 0.4, 0.12], lineColor: 0x2e9e44 },
-  { level: 3, name: "Cần carbon", price: 900, reel: 1.5, bite: [1, 1, 0.8, 0.6, 0.25], lineColor: 0x1e88e5 },
-  { level: 4, name: "Cần hợp kim", price: 2200, reel: 1.9, bite: [1, 1, 0.95, 0.8, 0.5], lineColor: 0x8e44ad },
-  { level: 5, name: "Cần vàng", price: 5000, reel: 2.4, bite: [1, 1, 1, 1, 0.85], lineColor: 0xf5b301 },
+  { level: 1, name: "Cần tre", price: scaled(0), reel: 1.0, bite: [1, 0.9, 0.5, 0.25, 0.05], lineColor: 0x3d2c29 },
+  { level: 2, name: "Cần gỗ", price: scaled(300), reel: 1.2, bite: [1, 1, 0.65, 0.4, 0.12], lineColor: 0x2e9e44 },
+  { level: 3, name: "Cần carbon", price: scaled(900), reel: 1.5, bite: [1, 1, 0.8, 0.6, 0.25], lineColor: 0x1e88e5 },
+  { level: 4, name: "Cần hợp kim", price: scaled(2200), reel: 1.9, bite: [1, 1, 0.95, 0.8, 0.5], lineColor: 0x8e44ad },
+  { level: 5, name: "Cần vàng", price: scaled(5000), reel: 2.4, bite: [1, 1, 1, 1, 0.85], lineColor: 0xf5b301 },
 ];
 
 export const getRod = (level: number): RodDef | undefined => RODS.find((r) => r.level === level);
