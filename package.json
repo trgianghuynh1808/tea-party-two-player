@@ -14,12 +14,14 @@
     "build": "npm run build -w client",
     "start": "npm run start -w server",
     "serve": "npm run build && npm start",
-    "typecheck": "npm run typecheck -w server && npm run typecheck -w client"
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w client",
+    "test:unit": "node --import tsx --test unit-tests/*.test.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
     "@types/node": "^26.6.6",
-    "concurrently": "^10.0.7"
+    "concurrently": "^10.0.7",
+    "tsx": "^4.23.15"
   },
   "engines": {
     "node": ">=20"
