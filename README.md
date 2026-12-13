@@ -431,6 +431,9 @@ WebSocket from the same origin. Then either:
   - `PUT /admin/users/<name>/shop` with a shop save as JSON body (`{"money": 100, "decorations": [...]}`): replaces
     that user's shop, live (open rooms update right away). Example:
     `curl -X PUT -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" --data @backup.json https://<host>/admin/users/Ng%E1%BB%8Dc/shop`
+  - `PATCH /admin/users/<name>/money` with `{"set": 300000}` or `{"delta": -50}`: writes the shop to storage right away, reads
+    it back and compares the money, then answers `{ok, money, applied, shopId, storage}` (`storage` = backend name, e.g.
+    "Upstash Redis"). A failed write or read-back mismatch answers HTTP 500 with a message, never `ok: true`.
 - If the save can't be read (storage down), rooms can't be opened ("Không tải được quán") until it can, so an
   empty shop never overwrites the real save.
 - Catalog and placement rules: `shared/src/decor.ts`.
