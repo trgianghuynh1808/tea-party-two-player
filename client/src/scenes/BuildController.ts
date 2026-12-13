@@ -10,12 +10,19 @@ import {
   YARD,
   YARD_COLS,
   YARD_ROWS,
+  FARM,
+  FARM_BUILD_COL0,
+  FARM_BUILD_COLS,
+  FARM_BUILD_ROW0,
+  FARM_BUILD_ROWS,
+  FARM_NO_BUILD_RECTS,
   buildRefund,
   buildRotationCount,
   cellAt,
   cellRect,
   cellsForTool,
   getBuildTile,
+  isFarmCell,
   normalizeTileRotation,
   planCellChange,
   planTileMove,
@@ -29,6 +36,9 @@ import { ensureDecorTextures } from "./DecorController";
 import { layoutRect, toLayout } from "../forceLandscape";
 import { BUILD_PALETTE_DRAG, type BuildPaletteDrag } from "../ui/BuildPanel";
 import { isScreenUi } from "../input/TouchControls";
+
+/** A cell on the yard grid or the garden grid (the garden's rows are negative). */
+const inGrid = (cx: number, cy: number) => (cx >= 0 && cy >= 0 && cx < YARD_COLS && cy < YARD_ROWS) || isFarmCell(cx, cy);
 
 const UI_DEPTH = 15000;
 const OK_COLOR = 0x2a9d8f;
@@ -166,7 +176,7 @@ export class BuildController {
     const wx = cam.scrollX + ((p.x - rect.left) / rect.width) * WORLD_WIDTH;
     const wy = cam.scrollY + ((p.y - rect.top) / rect.height) * WORLD_HEIGHT;
     const cell = cellAt(wx, wy);
-    if (cell.cx < 0 || cell.cy < 0 || cell.cx >= YARD_COLS || cell.cy >= YARD_ROWS) return undefined;
+    if (!inGrid(cell.cx, cell.cy)) return undefined;
     return cell;
   }
 
@@ -221,7 +231,7 @@ export class BuildController {
   private onDown(pointer: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[] = []) {
     if (!this.enabled || this.dragStart || this.dragProp || isScreenUi(over)) return;
     const cell = cellAt(pointer.worldX, pointer.worldY);
-    if (cell.cx < 0 || cell.cy < 0 || cell.cx >= YARD_COLS || cell.cy >= YARD_ROWS) return;
+    if (!inGrid(cell.cx, cell.cy)) return;
     if (this.tool) {
       this.dragStart = cell;
       this.dragPointerId = pointer.id;
@@ -329,7 +339,7 @@ export class BuildController {
     const def = getBuildTile(selected.kind);
     if (!def) return;
     const cell = cellAt(pointer.worldX, pointer.worldY);
-    const inside = cell.cx >= 0 && cell.cy >= 0 && cell.cx < YARD_COLS && cell.cy < YARD_ROWS;
+    const inside = inGrid(cell.cx, cell.cy);
     const plan = inside ? planTileMove(this.room.state.tiles ?? new Map(), selected.key, cell.cx, cell.cy) : undefined;
     const overSell = this.isOverSellZone(pointer.x, pointer.y);
     const ok = overSell || !!plan;
@@ -474,5 +484,20 @@ export class BuildController {
     for (let c = 0; c <= YARD_COLS; c++) g.lineBetween(YARD.x + c * BUILD_TILE, YARD.y, YARD.x + c * BUILD_TILE, YARD.y + YARD.height);
     for (let r = 0; r <= YARD_ROWS; r++) g.lineBetween(YARD.x, YARD.y + r * BUILD_TILE, YARD.x + YARD.width, YARD.y + r * BUILD_TILE);
     g.fillStyle(ERASE_COLOR, 0.12).fillRect(SHOP_LOT.left, SHOP_LOT.top, SHOP_LOT.right - SHOP_LOT.left, SHOP_LOT.bottom - SHOP_LOT.top);
+    // The garden's grid (negative rows, over the FARM box) with the lands, buildings and doormat tinted.
+    for (let c = 0; c <= FARM_BUILD_COLS; c++) {
+      const x = (FARM_BUILD_COL0 + c) * BUILD_TILE;
+      g.lineBetween(x, FARM.y, x, FARM.y + FARM.height);
+    }
+    for (let r = 0; r <= FARM_BUILD_ROWS; r++) {
+      const y = YARD.y + (FARM_BUILD_ROW0 + r) * BUILD_TILE;
+      g.lineBetween(FARM.x, y, FARM.x + FARM.width, y);
+    }
+    g.fillStyle(ERASE_COLOR, 0.12);
+    for (const z of FARM_NO_BUILD_RECTS) {
+      const left = Math.max(z.left, FARM.x);
+      const top = Math.max(z.top, FARM.y);
+      g.fillRect(left, top, Math.min(z.right, FARM.x + FARM.width) - left, Math.min(z.bottom, FARM.y + FARM.height) - top);
+    }
   }
 }

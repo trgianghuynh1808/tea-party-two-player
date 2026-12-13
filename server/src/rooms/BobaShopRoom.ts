@@ -2403,12 +2403,12 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.syncCarried(player, true);
   }
 
-  /** No solid tile on top of someone standing in the yard (shared by build and move_tile). */
+  /** No solid tile on top of someone standing in the yard or garden (shared by build and move_tile). */
   private blockedCell() {
     return (cx: number, cy: number) => {
       const r = cellRect(cx, cy);
       for (const p of this.state.players.values()) {
-        if (isInYard(p) && inRect(p, r, PLAYER_RADIUS)) return true;
+        if ((isInYard(p) || areaOf(p) === "farm") && inRect(p, r, PLAYER_RADIUS)) return true;
       }
       return false;
     };

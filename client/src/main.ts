@@ -739,13 +739,15 @@ function startGame(room: Room<BobaShopState>) {
     const playing = room.state.phase === GamePhase.Playing;
     const host = room.state.hostName || "chủ phòng";
     const area = currentArea;
-    const inYard = area === "yard";
+    const inYard = area === "yard" || area === "farm";
     const inBuilding = area === "shop" || area === "restaurant";
-    // Yard: any time. Tea shop / restaurant: only between shifts. Pond and garden: nothing to build or decorate.
+    // Yard and garden: any time (Build). Tea shop / restaurant: only between shifts. Pond: nothing to build or decorate.
     buildBtn.disabled = !(inYard || (inBuilding && !playing));
     buildBtn.title = amHost
       ? inYard
-        ? "Xây nhà trên đất trống"
+        ? area === "farm"
+          ? "Xây trên đất trống trong vườn (không xây lên đất trồng)"
+          : "Xây nhà trên đất trống"
         : inBuilding
           ? playing
             ? "Trang trí chỉ làm được ngoài giờ ca"
@@ -754,7 +756,9 @@ function startGame(room: Room<BobaShopState>) {
               : "Trang trí quán (ngoài giờ ca)"
           : "Khu này không có gì để xây hay trang trí"
       : inYard
-        ? `Xây giúp ${host} trên đất trống, trả bằng ví của bạn`
+        ? area === "farm"
+          ? `Xây giúp ${host} trong vườn (không xây lên đất trồng), trả bằng ví của bạn`
+          : `Xây giúp ${host} trên đất trống, trả bằng ví của bạn`
         : inBuilding
           ? playing
             ? "Trang trí chỉ làm được ngoài giờ ca"
@@ -1007,9 +1011,9 @@ function setBuilding(on: boolean) {
 }
 
 /**
- * The one "Xây" button. While it is on, the active controller and panel follow the area: the yard uses Build,
+ * The one "Xây" button. While it is on, the active controller and panel follow the area: the yard and the garden use Build,
  * the tea shop and the restaurant use Decorate. Walking to another kind of area while on simply switches over
- * (the old one is turned off first); the pond and the garden turn it off (see updateDecorateBtn).
+ * (the old one is turned off first); the garden uses Build like the yard; the pond turns it off (see updateDecorateBtn).
  */
 function setBuildMode(on: boolean) {
   buildOn = on;
@@ -1019,7 +1023,7 @@ function setBuildMode(on: boolean) {
 }
 
 function syncBuildSub() {
-  const wantBuild = buildOn && currentArea === "yard";
+  const wantBuild = buildOn && (currentArea === "yard" || currentArea === "farm");
   const wantDecor = buildOn && (currentArea === "shop" || currentArea === "restaurant");
   if (building && !wantBuild) setBuilding(false);
   if (decorating && !wantDecor) setDecorating(false);

@@ -411,7 +411,7 @@ export function resolveCollisions(pos: Vec2, tiles?: TileGetter): Vec2 {
   // At the pond, players stay on the wooden dock (no stations, no back wall).
   if (area === "pond") return resolveDockCollisions(pos);
   // In the garden, players walk anywhere inside the fence.
-  if (area === "farm") return resolveFarmCollisions(pos);
+  if (area === "farm") return resolveFarmCollisions(pos, tiles);
   let { x, y } = pos;
 
   for (const s of area === "shop" ? STATIONS : RESTAURANT_STATIONS) {
@@ -453,9 +453,22 @@ function resolveDockCollisions(pos: Vec2): Vec2 {
 }
 
 /** In the garden, players walk on the fenced ground only (clamped inside it). */
-function resolveFarmCollisions(pos: Vec2): Vec2 {
-  const x = Math.max(FARM.x + PLAYER_RADIUS, Math.min(FARM.x + FARM.width - PLAYER_RADIUS, pos.x));
-  const y = Math.max(FARM.y + PLAYER_RADIUS, Math.min(FARM.y + FARM.height - PLAYER_RADIUS, pos.y));
+function resolveFarmCollisions(pos: Vec2, tiles?: TileGetter): Vec2 {
+  let { x, y } = pos;
+  if (tiles) {
+    // Built walls, fences and props block here as in the yard (same grid, negative rows).
+    const c0 = Math.floor((x - PLAYER_RADIUS - YARD.x) / BUILD_TILE);
+    const c1 = Math.floor((x + PLAYER_RADIUS - YARD.x) / BUILD_TILE);
+    const r0 = Math.floor((y - PLAYER_RADIUS - YARD.y) / BUILD_TILE);
+    const r1 = Math.floor((y + PLAYER_RADIUS - YARD.y) / BUILD_TILE);
+    for (let cy = r0; cy <= r1; cy++) {
+      for (let cx = c0; cx <= c1; cx++) {
+        for (const r of blockingRects(tiles, cx, cy)) ({ x, y } = pushOutOfRect(x, y, r.left, r.top, r.right, r.bottom));
+      }
+    }
+  }
+  x = Math.max(FARM.x + PLAYER_RADIUS, Math.min(FARM.x + FARM.width - PLAYER_RADIUS, x));
+  y = Math.max(FARM.y + PLAYER_RADIUS, Math.min(FARM.y + FARM.height - PLAYER_RADIUS, y));
   return { x, y };
 }
 

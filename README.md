@@ -373,8 +373,9 @@ WebSocket from the same origin. Then either:
 ## Decorating & saving
 
 - One button, **🔨 Xây** (it reads **Xong** while on), covers building and decorating; what it does depends on where
-  you stand. In the yard it opens the Build panel (below). Inside the tea shop or the restaurant it opens the furniture
-  catalog and works between shifts only (not during a shift); it is off at the pond and in the garden. Everyone may add new pieces (paid from their own wallet) and move, turn and sell
+  you stand. In the yard and in the garden it opens the Build panel (below). Inside the tea shop or the restaurant it opens the furniture
+  catalog and works between shifts only (not during a shift); it is off at the pond. In the garden you can build floors, walls, fences and
+  props on the open lawn, but not on the four lands, the worker house, the bird nest or the doormat and entry point (red cells in the grid). Everyone may add new pieces (paid from their own wallet) and move, turn and sell
   placed furniture (the 50% refund goes to the host).
 - Drag furniture from the side panel into the shop to buy it (both players, paid from the buyer's wallet).
   Drag placed furniture to move it, or drop it on **🗑** to sell it back for 50%.
@@ -392,7 +393,7 @@ WebSocket from the same origin. Then either:
   piece is dragged into the yard from the Build panel. (The old **Mèo Pochi** and **Chuồng thú cưng** pieces are no
   longer sold; ones already placed keep working.) Art: Cat Pack - Pochi by ToffeeCraft (cut by
   `client/assets-src/tools/cut_pet.py`; check the pack's licence before redistributing the art).
-- **🔨 Xây** in the yard (build mode) uses the same gestures as decorating for the one-cell pieces (trees,
+- **🔨 Xây** in the yard or the garden (build mode) uses the same gestures as decorating for the one-cell pieces (trees,
   outdoor props, furniture): with no material picked, click a placed piece to select it, drag it to move it
   (green cell = fits, red = can't), drop it on **🗑** or press **Delete** to sell it back for 50%, **R** /
   **⟳ Xoay** to turn it (only pieces with all four side artworks can turn), and **Esc** or a click on an empty cell
@@ -461,7 +462,7 @@ pieces and can delete them, unless a shop still owns one.
   in the shift picker.
 - In the garden: watch the plots and staff in the **🌱 Vườn** tab; buy lands and seeds, hire and buy birds in the
   **🛒 Cửa hàng** tab, and sell the harvest and pests with the single **Bán hết** button in **🏚️ Nhà kho**. The action key does nothing there.
-- **🔨 Xây** (yard, tea shop, restaurant): **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
+- **🔨 Xây** (yard, garden, tea shop, restaurant): **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
   side artworks can turn), **Delete** sells the selected yard piece, **Esc** (or a click on an empty cell) deselects.
 - Dance: the **💃 Múa** button (bottom-left of the game box) toggles the dance for Cô bé dơi and Cậu bé pha thuốc; it is hidden for other characters, while lying or sitting, and while fishing at the pond.
 - Tantrum: the **😭 Ăn vạ** button, placed next to **💃 Múa** in the same bottom-left bar, toggles the tantrum for the same two characters, with the same hiding rules.

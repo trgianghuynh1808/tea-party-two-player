@@ -5,6 +5,7 @@ import {
   BUILD_TILES,
   CONNECT,
   FARM_ENTER_ZONE,
+  FARM,
   FARM_GATE,
   FARM_GATE_DOOR_X,
   OUTDOOR,
@@ -20,6 +21,7 @@ import {
   SHOP_DOOR_X,
   SHOP_ENTER_ZONE,
   YARD,
+  areaOf,
   SHOP_LOT,
   VIEW_ORDER,
   WALL_THICKNESS,
@@ -201,10 +203,14 @@ export class YardView {
         nowMs,
         home: p.home,
         players,
-        clamp: (x, y) => ({
-          x: Phaser.Math.Clamp(x, YARD.x + 8, YARD.x + YARD.width - 8),
-          y: Phaser.Math.Clamp(y, YARD.y + 8, YARD.y + YARD.height - 2),
-        }),
+        // A house in the garden keeps its cat inside the garden box, one in the yard inside the yard.
+        clamp: (x, y) => {
+          const box = areaOf(p.home) === "farm" ? FARM : YARD;
+          return {
+            x: Phaser.Math.Clamp(x, box.x + 8, box.x + box.width - 8),
+            y: Phaser.Math.Clamp(y, box.y + 8, box.y + box.height - 2),
+          };
+        },
       });
       p.sprite.setDepth(p.sprite.y);
       p.actor.zText.setDepth(p.sprite.y + 1);
