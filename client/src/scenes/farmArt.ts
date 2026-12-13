@@ -3,7 +3,7 @@
 // - young: the seed / sprout phases (also the seed's thumbnail in the UI)
 // - mature / ripe: the growing plant
 // - item: the harvested produce (warehouse, shop)
-// The "sown" phase (waiting for water) shows only the tilled soil.
+// The "sown" phase (waiting for water) shows the young sprout too, standing on the tilled soil.
 
 import Phaser from "phaser";
 import { FARM_CROPS, type FarmCropPhase } from "@boba/shared";
@@ -11,8 +11,8 @@ import { FARM_CROPS, type FarmCropPhase } from "@boba/shared";
 export const FARM_ART_DIR = "assets/farm";
 export const FARM_CROP_ART_DIR = `${FARM_ART_DIR}/crops`;
 
-/** The tilled-soil tile (task T66), repeated across a plot's inner area. */
-export const FARM_SOIL_TILLED_KEY = "tile-soil-tilled";
+/** The tilled-soil picture (one image per plot cell, 165x148). */
+export const FARM_SOIL_TILLED_KEY = "plot-soil-tilled";
 
 export type FarmArtStage = "young" | "mature" | "ripe" | "item";
 const ART_STAGES: readonly FarmArtStage[] = ["young", "mature", "ripe", "item"];
@@ -71,12 +71,12 @@ export const farmStageArtKey = (species: string, stage: FarmArtStage): string =>
 export const FARM_ART_KEYS: readonly string[] = FARM_CROPS.flatMap((c) => ART_STAGES.map((s) => farmStageArtKey(c.id, s)));
 
 /**
- * The texture key of one plot's current picture: undefined = nothing to draw ("" no crop or
- * "sown" waiting for water: only the soil shows).
+ * The texture key of one plot's current picture: undefined = nothing to draw (no crop). "sown"
+ * (waiting for water), seed and sprout all show the young sprout.
  */
 export function farmArtKey(species: string, phase: FarmCropPhase | ""): string | undefined {
-  if (!species || !phase || phase === "sown") return undefined;
-  if (phase === "seed" || phase === "sprout") return farmStageArtKey(species, "young");
+  if (!species || !phase) return undefined;
+  if (phase === "sown" || phase === "seed" || phase === "sprout") return farmStageArtKey(species, "young");
   return farmStageArtKey(species, phase === "mature" ? "mature" : "ripe");
 }
 
@@ -101,6 +101,6 @@ export function preloadFarmTextures(scene: Phaser.Scene): void {
     if (!scene.textures.exists(key)) scene.load.image(key, `${FARM_ART_DIR}/${key}.png`);
   }
   if (!scene.textures.exists(FARM_SOIL_TILLED_KEY)) {
-    scene.load.image(FARM_SOIL_TILLED_KEY, `${FARM_ART_DIR}/tile_soil_tilled.png`);
+    scene.load.image(FARM_SOIL_TILLED_KEY, `${FARM_ART_DIR}/plot_soil_tilled.png`);
   }
 }

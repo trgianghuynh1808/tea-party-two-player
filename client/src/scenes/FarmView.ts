@@ -41,8 +41,8 @@ const PLANT_DEPTH = TAG_DEPTH - 0.5;
 
 /** The plant sprite stands on this row: its foot is FARM_PLANT_BASE_Y px below its cell centre. */
 const PLANT_BASE_Y = FARM_PLANT_BASE_Y;
-/** Uniform zoom of the plant art (the sprites are 2x pixel art, so 0.5 shows them 1:1), anchored at the plant's foot. */
-const PLANT_SCALE = 0.5;
+/** Uniform zoom of the plant art (the sprites are 2x art, so 0.9 shows them a bit under 2x the old size), anchored at the plant's foot. */
+const PLANT_SCALE = 0.9;
 /** Land labels live in the gap just under each land's bottom border: "Ô N" left, state / price right. */
 const LABEL_ROW1_Y = FARM_LAND_H / 2 + 9;
 /** The thin progress bar under each plant (centre-relative) and the water drop above it. */
@@ -103,7 +103,7 @@ interface PlotView {
   /** Soil patch of one plot, only shown for owned plots. */
   soil: Phaser.GameObjects.Rectangle;
   /** Repeating tilled-soil tile over the soil, only shown for owned tilled / planted plots. */
-  soilTile?: Phaser.GameObjects.TileSprite;
+  soilTile?: Phaser.GameObjects.Image;
   /** The plant sprite, reused every frame. */
   plantImage: Phaser.GameObjects.Image;
   pest: Phaser.GameObjects.Image;
@@ -610,15 +610,15 @@ export class FarmView {
       return obj;
     };
     const soil = add(this.scene.add.rectangle(at.x, at.y, FARM_CELL_DX, FARM_CELL_DY, 0x9c7457).setDepth(SOIL_DEPTH + 0.1).setVisible(false));
-    // The tilled-soil tile, repeated over the cell with one uniform scale on both axes so the
-    // furrows stay crisp. The flat soil colour above stays as the fallback / other states.
-    let soilTile: Phaser.GameObjects.TileSprite | undefined;
+    // The tilled-soil picture: one smooth image per cell. The flat soil colour above stays as the fallback.
+    let soilTile: Phaser.GameObjects.Image | undefined;
     if (this.scene.textures.exists(FARM_SOIL_TILLED_KEY)) {
-      this.scene.textures.get(FARM_SOIL_TILLED_KEY).setFilter(Phaser.Textures.FilterMode.NEAREST);
+      this.scene.textures.get(FARM_SOIL_TILLED_KEY).setFilter(Phaser.Textures.FilterMode.LINEAR);
       soilTile = add(
         this.scene.add
-          .tileSprite(at.x, at.y, FARM_CELL_DX, FARM_CELL_DY, FARM_SOIL_TILLED_KEY)
-          .setTileScale(1, 1)
+          .image(at.x, at.y, FARM_SOIL_TILLED_KEY)
+          .setOrigin(0.5)
+          .setDisplaySize(92, 74)
           .setVisible(false)
           .setDepth(SOIL_DEPTH + 0.2),
       );
@@ -655,10 +655,11 @@ export class FarmView {
     v.soilTile?.setVisible(plot.tilled || !!plot.cropSpecies);
 
     // The plant picture, bottom-anchored over the tilled soil: young while seed / sprout, then
-    // mature, then ripe. A plot with no crop or one still "sown" (waiting for water) shows soil only.
+    // mature, then ripe. "sown" (waiting for water) also shows the young plant; no crop = soil only.
     const phase = (plot.cropPhase || "") as FarmCropPhase;
-    const growing = !!plot.cropSpecies && phase !== "sown";
-    const cropKey = growing ? farmArtKey(plot.cropSpecies, phase) : undefined;
+    const hasPlant = !!plot.cropSpecies;
+    const growing = hasPlant && phase !== "sown";
+    const cropKey = hasPlant ? farmArtKey(plot.cropSpecies, phase) : undefined;
     const hasCropArt = !!cropKey && this.scene.textures.exists(cropKey);
     if (hasCropArt) {
       if (v.plantImage.texture.key !== cropKey) v.plantImage.setTexture(cropKey);
