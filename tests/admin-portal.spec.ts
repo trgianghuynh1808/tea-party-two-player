@@ -1,6 +1,8 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { BUILD_TILES, YARD_COLS, YARD_ROWS, canBuildCell, getBuildTile, getDecorationDef, tileKey } from "@boba/shared";
-import { joinAsHost } from "./helpers";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { BUILD_TILES, emptyFarmSave, YARD_COLS, YARD_ROWS, canBuildCell, getBuildTile, getDecorationDef, tileKey } from "@boba/shared";
+import { joinAsHost, shopFile, shopIdOf, submitPlayerName, writeShopSave } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
 
 /**
@@ -365,4 +367,81 @@ test("T9: portal select — the option list keeps dark text on a light backgroun
   } finally {
     await context.close();
   }
+});
+
+/** The local player's wallet as the client sees it (window.__GAME__.state mirrors Player.money). */
+async function myMoney(page: Page): Promise<number | undefined> {
+  return page.evaluate(() => {
+    const g = (window as unknown as { __GAME__?: { room: { sessionId: string }; state: { players: { get(id: string): { money: number } | undefined } } } }).__GAME__;
+    return g?.state.players.get(g.room.sessionId)?.money;
+  });
+}
+
+/** Admin PATCH /money with { set } while the player is in the room, then check client, save file and a fresh room. */
+async function checkAdminMoney(page: Page, request: APIRequestContext, user: string): Promise<void> {
+  const patch = await request.patch(`${SERVER}/admin/users/${encodeURIComponent(user)}/money`, { headers: AUTH, data: { set: 300000 } });
+  expect(patch.status()).toBe(200);
+  expect(await patch.json()).toMatchObject({ ok: true, money: 300000, shopId: shopIdOf(user), storage: expect.any(String) });
+  // The write is awaited before the answer: the file already holds the money.
+  expect(JSON.parse(await readFile(shopFile(user), "utf8")).money).toBe(300000);
+  // The in-room player sees the new wallet.
+  await expect.poll(() => myMoney(page), { timeout: 5000 }).toBe(300000);
+  // Debounced save (1 s) lands in the shop file the admin API reports.
+  const info = (await (await request.get(`${SERVER}/admin/users/${encodeURIComponent(user)}`, { headers: AUTH })).json()) as { user: { shopId: string } };
+  expect(info.user.shopId).toBe(shopIdOf(user));
+  await expect
+    .poll(
+      async () => {
+        try {
+          return JSON.parse(await readFile(path.join("server/data/shops", `${info.user.shopId}.json`), "utf8")).money;
+        } catch {
+          return undefined; // not written yet
+        }
+      },
+      { timeout: 6000 },
+    )
+    .toBe(300000);
+  // Leave, then open a brand-new room as the same user.
+  await page.locator("#leave-btn").click();
+  await page.locator("#lobby-main").waitFor();
+  await page.locator("#create-btn").click();
+  await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+  await expect.poll(() => myMoney(page), { timeout: 5000 }).toBe(300000);
+  // Still correct after a few farm ticks and a debounce window.
+  await page.waitForTimeout(3000);
+  expect(await myMoney(page)).toBe(300000);
+  expect(JSON.parse(await readFile(shopFile(user), "utf8")).money).toBe(300000);
+}
+
+test("T10: admin money set reaches the in-room player, the shop file and a new room, also with a working farm", async ({ page, request, browser }) => {
+  test.setTimeout(90_000);
+  // Part 1: no farm. Accented name (stays within USERNAME_MAX 16).
+  const user = `Bé ${Date.now().toString(36)}`;
+  await joinAsHost(page, user);
+  expect(await myMoney(page)).toBe(0);
+  await checkAdminMoney(page, request, user);
+
+  // Part 2: a host whose garden has a plot, a pot, workers and a bird (offline-shaped farm save).
+  const user2 = `Bé2 ${Date.now().toString(36)}`;
+  const base = Date.now();
+  const farm = emptyFarmSave(base - 60_000);
+  farm.plots[0].owned = true;
+  farm.plots[0].tilled = true;
+  farm.plots[0].pot = { level: 1 };
+  farm.workers = [
+    { task: "till", nextActAt: base },
+    { task: "water", nextActAt: base },
+    { task: "harvest", nextActAt: base },
+  ] as unknown as typeof farm.workers;
+  farm.birds = [{ level: 1, nextActAt: base }] as unknown as typeof farm.birds;
+  await writeShopSave(user2, { version: 1, money: 500, decorations: [], farm });
+  const ctx2 = await browser.newContext();
+  const page2 = await ctx2.newPage();
+  await page2.goto("/?test=1");
+  await submitPlayerName(page2, user2);
+  await page2.locator("#create-btn").click();
+  await page2.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+  await expect.poll(() => myMoney(page2)).toBe(500);
+  await checkAdminMoney(page2, request, user2);
+  await ctx2.close();
 });

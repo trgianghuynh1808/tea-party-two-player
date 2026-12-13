@@ -892,7 +892,7 @@ $("setMoneyBtn").addEventListener("click", async () => {
       method: "PATCH",
       body: JSON.stringify({ set: value }),
     });
-    setMsg("Đã đặt lại tiền của " + detailName + ": " + fmtMoney(data.money), "success");
+    setMsg("Đã đặt lại tiền của " + detailName + ": " + fmtMoney(data.money) + " (đã ghi vào " + data.storage + ", shop " + data.shopId + ")", "success");
     await loadDetail(detailName);
   } catch (err) { handleError(err); }
 });
@@ -905,7 +905,7 @@ $("deltaMoneyBtn").addEventListener("click", async () => {
       method: "PATCH",
       body: JSON.stringify({ delta: value }),
     });
-    setMsg("Đã cộng/trừ " + value + " cho " + detailName + ": còn " + fmtMoney(data.money), "success");
+    setMsg("Đã cộng/trừ " + value + " cho " + detailName + ": còn " + fmtMoney(data.money) + " (đã ghi vào " + data.storage + ", shop " + data.shopId + ")", "success");
     await loadDetail(detailName);
   } catch (err) { handleError(err); }
 });

@@ -14,7 +14,7 @@ import {
   removeCustomDecoration,
   usernameKey,
 } from "@boba/shared";
-import { deleteCustomDecor, deleteUserRecords, listUsers, loadUser, parseShopSave, saveCustomDecor, type CustomDecorRecord } from "./persistence/ShopStore.js";
+import { deleteCustomDecor, deleteUserRecords, listUsers, loadUser, parseShopSave, saveCustomDecor, storageName, type CustomDecorRecord } from "./persistence/ShopStore.js";
 import { forgetShop, openShop, type Piece, type RefundMode } from "./shop/SharedShop.js";
 import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from "./customDecor.js";
 
@@ -151,7 +151,7 @@ export function registerAdminRoutes(app: Application): void {
       const shop = await openShop(name, usernameKey(name), false);
       const dropped = await shop.replace(save);
       console.log(`[admin] restored shop of ${name}: $${shop.money}, ${shop.pieces.length} decorations (${dropped} dropped)`);
-      res.json({ ok: true, shopId: shop.shopId, money: shop.money, decorations: shop.pieces.length, dropped });
+      res.json({ ok: true, shopId: shop.shopId, money: shop.money, decorations: shop.pieces.length, dropped, storage: storageName });
     } catch (err) {
       console.error("[admin] restore failed", err);
       res.status(500).json({ error: String(err) });
@@ -211,10 +211,12 @@ export function registerAdminRoutes(app: Application): void {
       const shop = found.shop;
       const applied = hasSet ? shop.adjustMoney((amount as number) - shop.money) : shop.adjustMoney(amount as number);
       console.log(`[admin] money of ${name} ${hasSet ? `set to $${shop.money}` : `adjusted by $${applied} -> $${shop.money}`}`);
-      res.json({ ok: true, money: shop.money, applied });
+      // Report ok only once storage holds the new value (written, read back and compared).
+      const stored = await shop.persistAndVerify();
+      res.json({ ok: true, money: shop.money, applied, shopId: stored.shopId, storage: storageName });
     } catch (err) {
       console.error("[admin] money update failed", err);
-      res.status(500).json({ error: String(err) });
+      res.status(500).json({ error: `Không ghi được tiền vào ${storageName}: ${err instanceof Error ? err.message : String(err)}` });
     }
   });
 

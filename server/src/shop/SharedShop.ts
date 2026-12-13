@@ -581,6 +581,24 @@ export class SharedShop {
     }
   }
 
+  /**
+   * Admin tool: write the current state now and read it back from storage. Unlike flush() this throws
+   * when the write or the read fails or the stored money differs from what was written.
+   */
+  async persistAndVerify(): Promise<{ shopId: string; money: number }> {
+    if (this.discarded) throw new Error("shop was deleted");
+    clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    const snapshot = this.snapshot();
+    await saveShop(this.shopId, snapshot);
+    const stored = await loadShop(this.shopId);
+    if (!stored) throw new Error(`shop ${this.shopId} not found in storage after writing`);
+    if (stored.money !== snapshot.money) {
+      throw new Error(`storage holds $${stored.money} for ${this.shopId}, expected $${snapshot.money}`);
+    }
+    return { shopId: this.shopId, money: snapshot.money };
+  }
+
   private scheduleSave() {
     if (this.discarded) return;
     clearTimeout(this.saveTimer);
