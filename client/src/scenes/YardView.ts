@@ -19,6 +19,7 @@ import {
   SHOP_BUILDING,
   SHOP_DOOR_X,
   SHOP_ENTER_ZONE,
+  YARD,
   SHOP_LOT,
   VIEW_ORDER,
   WALL_THICKNESS,
@@ -37,7 +38,9 @@ import {
   type TileGetter,
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
-import { decorTextureKey } from "./DecorController";
+import { decorTextureKey, type PetRenderInfo } from "./DecorController";
+import { PetActor, makePetSprite } from "./petArt";
+import { petSeedOf } from "@boba/shared";
 import type { LightSource } from "./LightView";
 
 const GROUND_DEPTH = -1000;
@@ -136,6 +139,8 @@ interface RotationGetter {
 export class YardView {
   private cells = new Map<string, CellView>();
   private unsubscribers: (() => void)[] = [];
+  /** House cats of `decor_pet_house` tiles, by cell id (kept across redraws so a neighbour's change does not reset the cat). */
+  private pets = new Map<string, { actor: PetActor; sprite: Phaser.GameObjects.Sprite; home: { x: number; y: number } }>();
   private readonly tiles: TileGetter;
   private readonly rotations: RotationGetter;
 
@@ -189,7 +194,44 @@ export class YardView {
     });
   }
 
+  /** Move every yard house cat (called each frame with the wall clock and every player's world position). */
+  update(nowMs: number, players: readonly { x: number; y: number }[]) {
+    for (const p of this.pets.values()) {
+      const pose = p.actor.update({
+        nowMs,
+        home: p.home,
+        players,
+        clamp: (x, y) => ({
+          x: Phaser.Math.Clamp(x, YARD.x + 8, YARD.x + YARD.width - 8),
+          y: Phaser.Math.Clamp(y, YARD.y + 8, YARD.y + YARD.height - 2),
+        }),
+      });
+      p.sprite.setDepth(p.sprite.y);
+      p.actor.zText.setDepth(p.sprite.y + 1);
+      void pose;
+    }
+  }
+
+  /** Yard house cats as drawn right now (test hook `pets()`). */
+  petInfos(): PetRenderInfo[] {
+    const out: PetRenderInfo[] = [];
+    for (const [id, p] of this.pets) {
+      const pose = p.actor.pose ?? { x: p.home.x, y: p.home.y, t: 0, moving: false, facing: "right" as const, mode: p.actor.mode };
+      out.push({ id: `tile:${id}`, kind: "pet_house", homeX: p.home.x, homeY: p.home.y, ...pose, source: "tile" });
+    }
+    return out;
+  }
+
+  private removePet(id: string) {
+    const p = this.pets.get(id);
+    if (!p) return;
+    p.actor.destroy();
+    p.sprite.destroy();
+    this.pets.delete(id);
+  }
+
   destroy() {
+    for (const id of [...this.pets.keys()]) this.removePet(id);
     this.unsubscribers.forEach((off) => off());
     this.cells.clear();
   }
@@ -216,6 +258,8 @@ export class YardView {
     old?.floor?.destroy();
     old?.structure?.destroy();
     this.cells.delete(id);
+    const petDef = getBuildTile(structureAt(this.tiles, cx, cy)?.kind);
+    if (petDef?.decor !== "pet_house") this.removePet(id);
 
     const floor = floorAt(this.tiles, cx, cy);
     const structure = structureAt(this.tiles, cx, cy);
@@ -247,6 +291,7 @@ export class YardView {
         const at = propAnchor(cx, cy);
         view.structure = this.scene.add.image(at.x, at.y + PROP_ART_DROP, tex.key).setOrigin(0.5, 1).setScale(tex.scale).setDepth(at.y);
         if (structure.decor && decorLight(structure.decor)) view.lightKind = structure.decor;
+        if (structure.decor === "pet_house") this.syncPet(id, view.structure, structure.decor);
       }
     } else if (structure) {
       const key = pieceKey(pieceName(this.tiles, structure, cx, cy));
@@ -259,6 +304,22 @@ export class YardView {
       }
     }
     this.cells.set(id, view);
+  }
+
+  /** Create (once) the cat of a pet_house tile; its spot is the centre of the cage footprint (cage image bottom minus half the footprint). */
+  private syncPet(id: string, img: Phaser.GameObjects.Image, decorKind: string) {
+    const def = getDecorationDef(decorKind);
+    const home = { x: img.x, y: img.y - (def?.height ?? 30) / 2 };
+    const existing = this.pets.get(id);
+    if (existing) {
+      existing.home = home;
+      return;
+    }
+    if (!def?.pet?.house) return;
+    const sprite = makePetSprite(this.scene, def);
+    if (!sprite) return;
+    const actor = new PetActor(this.scene, def.kind, def.pet as typeof def.pet & { house: NonNullable<typeof def.pet.house> }, petSeedOf(`tile:${id}`), sprite);
+    this.pets.set(id, { actor, sprite, home });
   }
 
   // ---------------------------------------------------------------- Textures

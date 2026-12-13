@@ -90,7 +90,6 @@ const inviteBtn = $<HTMLButtonElement>("invite-btn");
 const invitePopupRoot = $<HTMLElement>("invite-popup");
 const joinRequestPopupRoot = $<HTMLElement>("join-request-popup");
 const leaveBtn = $<HTMLButtonElement>("leave-btn");
-const decorateBtn = $<HTMLButtonElement>("decorate-btn");
 const fullscreenBtn = $<HTMLButtonElement>("fullscreen-btn");
 const ordersRoot = $<HTMLElement>("orders-panel");
 const decorRoot = $<HTMLElement>("decor-panel");
@@ -140,6 +139,10 @@ let fishGuide: FishGuide | undefined;
 let farmPanel: FarmPanel | undefined;
 let decorPanel: DecorPanel | undefined;
 let decorating = false;
+/** The single "Xây" button is on: the panel and controller follow the area (yard: Build, shop/restaurant: Decorate). */
+let buildOn = false;
+/** Area the local player is in (module level so the Xây button can follow it). */
+let currentArea: Area = "shop";
 let buildPanel: BuildPanel | undefined;
 let building = false;
 /** Last build tool picked ("" = none; the panel is rebuilt for every room). */
@@ -724,7 +727,6 @@ function startGame(room: Room<BobaShopState>) {
   // add new pieces (paid from their own wallet). Building is on the host's land outside the shop: anyone
   // (paying from their own wallet), any time.
   let amHost = false;
-  let area: Area = "shop";
   /** Private rooms: only the host can invite, so the button stays disabled for guests. */
   const updateInviteBtn = () => {
     inviteBtn.disabled = !amHost;
@@ -736,34 +738,33 @@ function startGame(room: Room<BobaShopState>) {
   const updateDecorateBtn = () => {
     const playing = room.state.phase === GamePhase.Playing;
     const host = room.state.hostName || "chủ phòng";
+    const area = currentArea;
     const inYard = area === "yard";
-    // The pond and the garden are places to fish and to farm, not to decorate.
-    const inPond = area === "pond";
-    const inFarm = area === "farm";
-    decorateBtn.disabled = playing || inYard || inPond || inFarm;
-    decorateBtn.title = !amHost
-      ? `Trang trí giúp ${host} (ngoài giờ ca), tiền trừ ví của bạn, chỉ thêm đồ mới`
-      : inYard
-        ? "Vào trong tiệm trà hoặc nhà hàng để trang trí"
-        : inPond
-          ? "Khu câu cá không có đồ trang trí"
-          : inFarm
-            ? "Vườn rau không có đồ trang trí"
+    const inBuilding = area === "shop" || area === "restaurant";
+    // Yard: any time. Tea shop / restaurant: only between shifts. Pond and garden: nothing to build or decorate.
+    buildBtn.disabled = !(inYard || (inBuilding && !playing));
+    buildBtn.title = amHost
+      ? inYard
+        ? "Xây nhà trên đất trống"
+        : inBuilding
+          ? playing
+            ? "Trang trí chỉ làm được ngoài giờ ca"
             : area === "restaurant"
               ? "Trang trí nhà hàng (ngoài giờ ca)"
-              : "Trang trí quán (ngoài giờ ca)";
-    if (decorateBtn.disabled && decorating) setDecorating(false);
-    // Guests build on the host's land too, paid from their own wallet (empty cells only).
-    buildBtn.disabled = !inYard;
-    buildBtn.title = !inYard
-      ? "Ra khỏi quán (cửa ở giữa cạnh dưới) để xây nhà"
-      : amHost
-        ? "Xây nhà trên đất trống"
-        : `Xây giúp ${host} trên đất trống, trả bằng ví của bạn`;
-    if (buildBtn.disabled && building) setBuilding(false);
+              : "Trang trí quán (ngoài giờ ca)"
+          : "Khu này không có gì để xây hay trang trí"
+      : inYard
+        ? `Xây giúp ${host} trên đất trống, trả bằng ví của bạn`
+        : inBuilding
+          ? playing
+            ? "Trang trí chỉ làm được ngoài giờ ca"
+            : `Trang trí giúp ${host} (ngoài giờ ca), tiền trừ ví của bạn, chỉ thêm đồ mới`
+          : "Khu này không có gì để xây hay trang trí";
+    if (buildBtn.disabled && buildOn) setBuildMode(false);
+    else syncBuildSub();
   };
   game.events.on(AREA_EVENT, (next: Area) => {
-    area = next;
+    currentArea = next;
     updateDecorateBtn();
     shiftOverlay?.setArea(next);
     fishingPanel?.setArea(next);
@@ -771,7 +772,7 @@ function startGame(room: Room<BobaShopState>) {
     farmPanel?.setArea(next);
     profilePanel?.setArea(next);
     // At the pond the fish & rod guide replaces the orders; in the garden the farm panel does.
-    ordersRoot.hidden = next === "pond" || next === "farm";
+    ordersRoot.hidden = next === "pond" || next === "farm" || buildOn;
   });
   // Clicking another player's character opens their profile; it closes if they leave the room.
   game.events.on(PLAYER_PROFILE_EVENT, (sessionId: string) => {
@@ -823,6 +824,8 @@ function stopGame() {
   buildPanel?.destroy();
   buildPanel = undefined;
   if (building) setBuilding(false);
+  setBuildMode(false);
+  currentArea = "shop";
   shiftOverlay = undefined;
   fishingPanel?.destroy();
   fishingPanel = undefined;
@@ -983,8 +986,6 @@ async function syncPresence() {
 function setDecorating(on: boolean) {
   if (on && building) setBuilding(false);
   decorating = on;
-  decorateBtn.classList.toggle("active", on);
-  decorateBtn.querySelector("span")!.textContent = on ? "Xong" : "Trang trí";
   decorRoot.hidden = !on;
   ordersRoot.hidden = on;
   if (on) shiftOverlay?.collapse(); // the shift card would cover the shop
@@ -996,8 +997,6 @@ function setDecorating(on: boolean) {
 function setBuilding(on: boolean) {
   if (on && decorating) setDecorating(false);
   building = on;
-  buildBtn.classList.toggle("active", on);
-  buildBtn.querySelector("span")!.textContent = on ? "Xong" : "Xây";
   buildRoot.hidden = !on;
   ordersRoot.hidden = on;
   if (on) {
@@ -1007,16 +1006,32 @@ function setBuilding(on: boolean) {
   game?.events.emit(BUILD_MODE_EVENT, on);
 }
 
+/**
+ * The one "Xây" button. While it is on, the active controller and panel follow the area: the yard uses Build,
+ * the tea shop and the restaurant use Decorate. Walking to another kind of area while on simply switches over
+ * (the old one is turned off first); the pond and the garden turn it off (see updateDecorateBtn).
+ */
+function setBuildMode(on: boolean) {
+  buildOn = on;
+  buildBtn.classList.toggle("active", on);
+  buildBtn.querySelector("span")!.textContent = on ? "Xong" : "Xây";
+  syncBuildSub();
+}
+
+function syncBuildSub() {
+  const wantBuild = buildOn && currentArea === "yard";
+  const wantDecor = buildOn && (currentArea === "shop" || currentArea === "restaurant");
+  if (building && !wantBuild) setBuilding(false);
+  if (decorating && !wantDecor) setDecorating(false);
+  if (wantBuild && !building) setBuilding(true);
+  if (wantDecor && !decorating) setDecorating(true);
+  if (!buildOn) ordersRoot.hidden = currentArea === "pond" || currentArea === "farm";
+}
+
 buildBtn.addEventListener("click", () => {
   if (!currentRoom || buildBtn.disabled) return;
-  setBuilding(!building);
+  setBuildMode(!buildOn);
   buildBtn.blur(); // keep Space / WASD for the game
-});
-
-decorateBtn.addEventListener("click", () => {
-  if (!currentRoom || decorateBtn.disabled) return;
-  setDecorating(!decorating);
-  decorateBtn.blur(); // keep Space for the game
 });
 
 // ---------------------------------------------------------------- Fullscreen (Android; iPhone Safari has no Fullscreen API)

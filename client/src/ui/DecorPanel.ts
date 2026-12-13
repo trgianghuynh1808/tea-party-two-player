@@ -1,5 +1,5 @@
 import { Callbacks, type Room } from "@colyseus/sdk";
-import { DECORATION_CATALOG, DECORATION_CATEGORIES, DECORATION_REFUND_RATE, rotationCount, type DecorationDef } from "@boba/shared";
+import { decorationsForSale, DECORATION_CATEGORIES, DECORATION_REFUND_RATE, rotationCount, type DecorationDef } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { addRotateBadge, makeRotateButton } from "./rotateUi";
 import { decorImageUrl } from "../customCatalog";
@@ -80,7 +80,7 @@ export class DecorPanel {
     const open = loadOpenSections();
     const groups = [...DECORATION_CATEGORIES, { id: "other", title: "Khác" }];
     for (const group of groups) {
-      const defs = DECORATION_CATALOG.filter((d) => (d.category ?? "other") === group.id);
+      const defs = decorationsForSale().filter((d) => (d.category ?? "other") === group.id);
       if (defs.length === 0) continue;
       const section = document.createElement("details");
       section.className = "decor-section";

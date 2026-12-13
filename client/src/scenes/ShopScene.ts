@@ -813,7 +813,14 @@ export class ShopScene extends Phaser.Scene {
       view.lastY = carrier.container.y;
     }
     for (const view of this.players.values()) this.syncUmbrella(view);
-    this.decor?.update(Date.now());
+    {
+      const people: { x: number; y: number }[] = [];
+      this.room?.state.players.forEach((p) => {
+        if (p.online) people.push({ x: p.x, y: p.y });
+      });
+      this.decor?.update(Date.now(), people);
+      this.yard?.update(Date.now(), people);
+    }
     this.customers?.update(dt);
     this.staffView?.update(dt);
     this.chefView?.update(dt);
@@ -1114,7 +1121,7 @@ export class ShopScene extends Phaser.Scene {
 
   /** Every pet as drawn right now (position, walking, facing). */
   petRenderInfo(): PetRenderInfo[] {
-    return this.decor?.petInfos() ?? [];
+    return [...(this.decor?.petInfos() ?? []), ...(this.yard?.petInfos() ?? [])];
   }
 
   /** Every lamp glow as drawn right now (alpha 0 by day). */
@@ -1162,6 +1169,14 @@ export class ShopScene extends Phaser.Scene {
       textureKey: view.sprite.texture.key,
       cropHeight: view.cropHeight,
     };
+  }
+
+  /** Client-pixel point of a world position (test hook). */
+  worldScreenPoint(x: number, y: number): { x: number; y: number } {
+    const cam = this.cameras.main;
+    const rect = this.game.canvas.getBoundingClientRect();
+    const scale = rect.width / this.scale.width;
+    return { x: rect.left + ((x - cam.scrollX) * cam.zoom + cam.x) * scale, y: rect.top + ((y - cam.scrollY) * cam.zoom + cam.y) * scale };
   }
 
   /** Client-pixel point at the middle of a player's body (e2e: click the sprite for real); null for an unknown session. */

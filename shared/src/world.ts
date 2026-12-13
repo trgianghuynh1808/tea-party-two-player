@@ -250,6 +250,8 @@ export interface BuildTileDef {
   decor?: string;
   /** Furniture props: decorate-catalog group (build panel section). */
   category?: DecorationCategory;
+  /** Retired piece: no longer on sale (hidden from the build panel) but saved tiles still draw and sell. */
+  retired?: boolean;
   /** Props that block movement: size (world px) of the blocked box at the foot of the prop (trunk, base...). */
   block?: { w: number; h: number };
 }
@@ -271,6 +273,7 @@ export function decorProp(d: DecorationDef): BuildTileDef {
     group: "decor",
     decor: d.kind,
     category: d.category,
+    ...(d.retired ? { retired: true } : {}),
     // The floor footprint blocks players, capped to the cell.
     block: { w: Math.min(d.width, BUILD_TILE - 4), h: Math.min(d.height, 16) },
   };
@@ -331,6 +334,9 @@ export const BUILD_TILES: BuildTileDef[] = [
   // Rugs and wall art aren't included: they don't fit the one-object-per-cell grid.
   ...DECORATION_CATALOG.filter((d) => d.layer === "object").map(decorProp),
 ];
+
+/** Tiles on sale in the build panel (retired pieces stay in BUILD_TILES so saved tiles keep drawing). */
+export const buildTilesForSale = (): BuildTileDef[] => BUILD_TILES.filter((t) => !t.retired);
 
 export const getBuildTile = (kind: string | undefined) => (kind ? BUILD_TILES.find((t) => t.kind === kind) : undefined);
 

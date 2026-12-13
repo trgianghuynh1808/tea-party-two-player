@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { joinAsHost } from "./helpers";
+import { joinAsHost, openShopDecorate } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
 
 /**
@@ -223,8 +223,8 @@ test("T3: a saved custom piece shows up in Build and (when enabled) in Decorate 
 
     // 3. Close Build, then check Decorate if it is enabled from the yard.
     await page.click("#build-btn");
-    if (await page.locator("#decorate-btn").isEnabled()) {
-      await page.click("#decorate-btn");
+    {
+      await openShopDecorate(page);
       await page.evaluate(() =>
         document.querySelectorAll<HTMLDetailsElement>("#decor-panel details.decor-section").forEach((s) => (s.open = true)),
       );
@@ -233,11 +233,6 @@ test("T3: a saved custom piece shows up in Build and (when enabled) in Decorate 
       const img = card.locator("img.swatch-img");
       await expect(img).toHaveAttribute("src", new RegExp(`^https?://.+/${kind}\\.png$`));
       await expect.poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
-    } else {
-      test.info().annotations.push({
-        type: "note",
-        description: "Decorate không bật được khi còn ở sân; chỉ kiểm tra phần Build.",
-      });
     }
 
     // 4. Cleanup (the player never bought the piece, so the delete is allowed).

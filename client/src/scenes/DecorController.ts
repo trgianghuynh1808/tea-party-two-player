@@ -25,7 +25,7 @@ import {
 import type { BobaShopState, Decoration } from "@boba/shared/schema";
 import type { LightSource } from "./LightView";
 import type { PaletteDragStart } from "../ui/DecorPanel";
-import { ensurePetAnim, makePetSprite, petRunAnimKey } from "./petArt";
+import { ensurePetAnim, makePetSprite, petRunAnimKey, PetActor } from "./petArt";
 import { layoutRect, toLayout } from "../forceLandscape";
 
 const OK_COLOR = 0x2a9d8f;
@@ -250,7 +250,9 @@ interface DecorView {
   /** Pets: the roaming run sprite (also listed in `visual`); the main image only shows while decorating. */
   pet?: Phaser.GameObjects.Sprite;
   /** Pets: last pose drawn, for the test hook. */
-  petInfo?: { x: number; y: number; t: number; moving: boolean; facing: "left" | "right" };
+  petInfo?: { x: number; y: number; t: number; moving: boolean; facing: "left" | "right"; mode: string };
+  /** Pet houses: the cat's state machine and drawing (created on the first update, after the sprite is in the container). */
+  actor?: PetActor;
 }
 
 /** One pet as drawn right now (test hook `pets()`). */
@@ -264,6 +266,10 @@ export interface PetRenderInfo {
   t: number;
   moving: boolean;
   facing: "left" | "right";
+  /** roam | go_sleep | sleep | wake for a pet_house; "roam" for the old free-roaming pets. */
+  mode: string;
+  /** Where the pet is drawn from: a decoration (Decorate mode) or a yard tile (Build mode). */
+  source: "tile" | "decor";
 }
 
 /** Add the roaming sprite of a pet piece to `visual` (no-op for other pieces or while its strip is loading). */
@@ -360,8 +366,8 @@ export class DecorController {
   }
 
   /** Move every pet along its walk (called each frame with the wall clock, T3). */
-  update(nowMs: number) {
-    for (const view of this.views.values()) if (view.pet) this.updatePet(view, nowMs);
+  update(nowMs: number, players: readonly { x: number; y: number }[] = []) {
+    for (const view of this.views.values()) if (view.pet) this.updatePet(view, nowMs, players);
   }
 
   /** Pets as drawn right now. */
@@ -369,16 +375,20 @@ export class DecorController {
     const out: PetRenderInfo[] = [];
     for (const [id, view] of this.views) {
       if (!view.def.pet) continue;
-      const info = view.petInfo ?? { x: view.container.x, y: view.container.y, t: 0, moving: false, facing: "right" as const };
-      out.push({ id, kind: view.def.kind, homeX: view.state.x, homeY: view.state.y, ...info });
+      const info = view.petInfo ?? { x: view.container.x, y: view.container.y, t: 0, moving: false, facing: "right" as const, mode: "roam" };
+      out.push({ id, kind: view.def.kind, homeX: view.state.x, homeY: view.state.y, ...info, source: "decor" });
     }
     return out;
   }
 
-  private updatePet(view: DecorView, nowMs: number) {
+  private updatePet(view: DecorView, nowMs: number, players: readonly { x: number; y: number }[] = []) {
     const sprite = view.pet;
     const pet = view.def.pet;
     if (!sprite || !pet) return;
+    if (pet.house) {
+      this.updateHousePet(view, sprite, pet as typeof pet & { house: NonNullable<typeof pet.house> }, nowMs, players);
+      return;
+    }
     const main = view.visual[0] as Phaser.GameObjects.Image | undefined;
     // Decorating: the still picture on the spot (what the player selects and drags); otherwise the roaming sprite only.
     const roaming = !this.enabled;
@@ -403,7 +413,36 @@ export class DecorController {
       sprite.stop();
       sprite.setFrame(pet.idleFrame);
     }
-    view.petInfo = { x: c.x + dx, y: c.y + dy, t: nowMs, moving: pose.moving, facing: pose.facing };
+    view.petInfo = { x: c.x + dx, y: c.y + dy, t: nowMs, moving: pose.moving, facing: pose.facing, mode: "roam" };
+  }
+
+  /** pet_house: the cat is a PetActor (spot = centre of the cage footprint, so the sprite sits at the container origin). */
+  private updateHousePet(
+    view: DecorView,
+    sprite: Phaser.GameObjects.Sprite,
+    pet: NonNullable<DecorationDef["pet"]> & { house: NonNullable<NonNullable<DecorationDef["pet"]>["house"]> },
+    nowMs: number,
+    players: readonly { x: number; y: number }[],
+  ) {
+    if (!view.actor) {
+      sprite.setPosition(0, 0);
+      view.actor = new PetActor(this.scene, view.def.kind, pet, petSeedOf(view.state.id), sprite);
+    }
+    // The cage picture always shows (it is the piece); only the cat hides while decorating (it stays still in the cage).
+    const roaming = !this.enabled;
+    const c = view.container;
+    const room = decorRoomAt({ x: c.x, y: c.y });
+    const pose = view.actor.update({
+      nowMs,
+      home: { x: c.x, y: c.y },
+      origin: { x: 0, y: 0 },
+      players,
+      active: roaming,
+      clamp: room
+        ? (x, y) => ({ x: Phaser.Math.Clamp(x, room.floor.minX, room.floor.maxX), y: Phaser.Math.Clamp(y, room.floor.minY, room.floor.maxY) })
+        : undefined,
+    });
+    view.petInfo = { x: pose.x, y: pose.y, t: nowMs, moving: pose.moving, facing: pose.facing, mode: pose.mode };
   }
 
   /** Called when a decoration is added to the synced state. */
@@ -649,6 +688,8 @@ export class DecorController {
   private redrawVisual(view: DecorView, rotation: number) {
     view.rotation = rotation;
     for (const o of view.visual) o.destroy();
+    view.actor?.destroy();
+    view.actor = undefined;
     const visual = buildDecorVisual(this.scene, view.def, rotation);
     view.pet = withPet(this.scene, view.def, visual.objects);
     view.visual = visual.objects;

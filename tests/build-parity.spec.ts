@@ -3,7 +3,9 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import {
+  BUILD_TILE,
   BUILD_TILES,
+  cellRect,
   YARD_COLS,
   YARD_ROWS,
   buildRotationCount,
@@ -237,7 +239,7 @@ test("T3: the build panel starts with no tool picked, rotatable cards carry the 
     })),
   );
   const expected = [
-    ...BUILD_TILES.map((def) => ({ label: def.label, badge: buildRotationCount(def) > 1 ? "⟳" : "" })),
+    ...BUILD_TILES.filter((def) => !def.retired).map((def) => ({ label: def.label, badge: buildRotationCount(def) > 1 ? "⟳" : "" })),
     { label: "Tẩy (kéo để dỡ)", badge: "" },
   ];
   const key = (item: { label: string; badge: string }) => `${item.label}\u0000${item.badge}`;
@@ -251,4 +253,163 @@ test("T3: the build panel starts with no tool picked, rotatable cards carry the 
   await floor.click();
   await expect(floor).not.toHaveClass(/selected/);
   expect(await page.locator("#build-panel .build-item.selected").count()).toBe(0);
+});
+
+// ---------------------------------------------------------------- T4/T5: drag furniture out of the build panel
+
+const worldCenterOf = (cx: number, cy: number) => ({ x: cellRect(cx, cy).left + BUILD_TILE / 2, y: cellRect(cx, cy).top + BUILD_TILE / 2 });
+
+/** Walk next to the cell so the camera shows it, then return the page point of its centre. */
+async function screenPointOfCell(page: Page, cx: number, cy: number) {
+  const c = worldCenterOf(cx, cy);
+  await sendTile(page, "debug_warp", { x: c.x + 120, y: c.y + 80 });
+  await page.waitForTimeout(600);
+  return page.evaluate(
+    ([x, y]) => (window as { __GAME__?: { worldToScreen(x: number, y: number): { x: number; y: number } | null } }).__GAME__?.worldToScreen(x, y) ?? null,
+    [c.x, c.y] as const,
+  );
+}
+
+/** Press a furniture card of the build panel and drag it with the real mouse onto a page point. */
+async function dragCardTo(page: Page, tool: string, to: { x: number; y: number }) {
+  const card = page.locator(`#build-panel button[data-tool="${tool}"]`);
+  await card.scrollIntoViewIfNeeded();
+  const box = (await card.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.mouse.up();
+}
+
+const moneyOfPage = (page: Page) =>
+  page.evaluate(() => {
+    const g = (window as { __GAME__?: { room: { sessionId: string; state: { players: Map<string, { money: number }> } } } }).__GAME__!;
+    return g.room.state.players.get(g.room.sessionId)?.money ?? 0;
+  });
+
+test("T4: in the yard, dragging a furniture card from the build panel onto an empty cell buys it with no tool picked", async ({ page, request }) => {
+  const user = uniqueUser();
+  try {
+    await joinAsHost(page, user);
+    const patch = await request.patch(`${SERVER}/admin/users/${encodeURIComponent(user)}/money`, { headers: AUTH, data: { set: 500 } });
+    expect(patch.status()).toBe(200);
+    await expect.poll(() => moneyOfPage(page)).toBe(500);
+    await page.locator("#build-btn").click();
+    await expect(page.locator("#build-panel")).toBeVisible();
+    await expect(page.locator("#build-panel .build-item.selected")).toHaveCount(0);
+
+    const [{ cx, cy }] = buildableCells(1);
+    const key = tileKey(cx, cy, "structure");
+    const point = await screenPointOfCell(page, cx, cy);
+    expect(point).not.toBeNull();
+    await dragCardTo(page, "decor_plant", point!);
+    await expect.poll(async () => (await tilesOf(page))[key]).toBe("decor_plant");
+    expect(await moneyOfPage(page)).toBeLessThan(500);
+    await expect(page.locator("#build-panel .build-item.selected")).toHaveCount(0);
+
+    // Dropped outside the yard grid / on the panel: nothing is bought.
+    const before = Object.keys(await tilesOf(page)).length;
+    const box = (await page.locator("#build-panel").boundingBox())!;
+    await dragCardTo(page, "decor_plant", { x: box.x + 5, y: box.y + 5 });
+    await page.waitForTimeout(500);
+    expect(Object.keys(await tilesOf(page)).length).toBe(before);
+  } finally {
+    await rm(shopFile(user), { force: true });
+    await rm(userFile(user), { force: true });
+  }
+});
+
+test("T5: a guest dragging furniture can fill an empty cell with their own money but not replace the host's piece", async ({ browser, request }) => {
+  const hostName = uniqueUser();
+  const guestName = uniqueUser();
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    await joinAsHost(host, hostName);
+    const [a, b] = buildableCells(2);
+    const keyA = tileKey(a.cx, a.cy, "structure");
+    const keyB = tileKey(b.cx, b.cy, "structure");
+    await sendTile(host, "build_tiles", { tool: "decor_plant", x0: a.cx, y0: a.cy, x1: a.cx, y1: a.cy, rotation: 0 });
+    // The host's wallet is $0 here, so the piece comes from a patched wallet: give money first if the build was refused.
+    if (!(await tilesOf(host))[keyA]) {
+      await request.patch(`${SERVER}/admin/users/${encodeURIComponent(hostName)}/money`, { headers: AUTH, data: { set: 500 } });
+      await expect.poll(() => moneyOfPage(host)).toBe(500);
+      await sendTile(host, "build_tiles", { tool: "decor_plant", x0: a.cx, y0: a.cy, x1: a.cx, y1: a.cy, rotation: 0 });
+    }
+    await expect.poll(async () => (await tilesOf(host))[keyA]).toBe("decor_plant");
+
+    const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
+    await guest.goto(`/?test=1&room=${encodeURIComponent(roomId)}`);
+    await submitPlayerName(guest, guestName);
+    await guest.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    await expect.poll(async () => Object.keys(await tilesOf(guest)).length).toBeGreaterThan(0);
+    const patch = await request.patch(`${SERVER}/admin/users/${encodeURIComponent(guestName)}/money`, { headers: AUTH, data: { set: 500 } });
+    expect(patch.status()).toBe(200);
+    await expect.poll(() => moneyOfPage(guest)).toBe(500);
+    await guest.locator("#build-btn").click();
+    await expect(guest.locator("#build-panel")).toBeVisible();
+
+    // Onto the host's piece: refused, nothing changes and nothing is charged.
+    const pointA = await screenPointOfCell(guest, a.cx, a.cy);
+    await dragCardTo(guest, "decor_bed_red", pointA!);
+    await guest.waitForTimeout(800);
+    expect((await tilesOf(guest))[keyA]).toBe("decor_plant");
+    expect(await moneyOfPage(guest)).toBe(500);
+
+    // Onto an empty cell: placed and paid from the guest's own wallet.
+    const pointB = await screenPointOfCell(guest, b.cx, b.cy);
+    await dragCardTo(guest, "decor_bed_red", pointB!);
+    await expect.poll(async () => (await tilesOf(host))[keyB]).toBe("decor_bed_red");
+    expect(await moneyOfPage(guest)).toBeLessThan(500);
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+    for (const n of [hostName, guestName]) {
+      await rm(shopFile(n), { force: true });
+      await rm(userFile(n), { force: true });
+    }
+  }
+});
+
+test("pet house T2: a pet_house dragged from the build panel into the yard has a cat (source tile) that sleeps when nobody is near and wakes", async ({ page, request }) => {
+  const user = uniqueUser();
+  type Pet = { kind: string; homeX: number; homeY: number; x: number; y: number; mode: string; source: string };
+  const petsOf = () => page.evaluate(() => (window as { __GAME__?: { pets(): Pet[] } }).__GAME__?.pets() ?? []);
+  try {
+    await page.goto("/?test=1&petSleepSeconds=2");
+    await submitPlayerName(page, user);
+    await page.locator("#create-btn").click();
+    await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    const patch = await request.patch(`${SERVER}/admin/users/${encodeURIComponent(user)}/money`, { headers: AUTH, data: { set: 5000 } });
+    expect(patch.status()).toBe(200);
+    await expect.poll(() => moneyOfPage(page)).toBe(5000);
+    await page.locator("#build-btn").click();
+
+    const [{ cx, cy }] = buildableCells(1);
+    const key = tileKey(cx, cy, "structure");
+    const point = await screenPointOfCell(page, cx, cy);
+    await dragCardTo(page, "decor_pet_house", point!);
+    await expect.poll(async () => (await tilesOf(page))[key]).toBe("decor_pet_house");
+
+    // Player right next to it: roaming.
+    await expect.poll(async () => (await petsOf())[0]?.mode).toBe("roam");
+    expect((await petsOf())[0]).toMatchObject({ kind: "pet_house", source: "tile" });
+
+    // Far away (> 150 px): the cat goes to bed in front of the cage.
+    const c = worldCenterOf(cx, cy);
+    await sendTile(page, "debug_warp", { x: c.x + 600, y: c.y });
+    await expect.poll(async () => (await petsOf())[0]?.mode, { timeout: 20_000 }).toBe("sleep");
+    const [asleep] = await petsOf();
+    expect(Math.abs(asleep.x - asleep.homeX)).toBeLessThanOrEqual(3);
+    expect(asleep.y).toBeGreaterThan(asleep.homeY + 10);
+
+    // Close (< 90 px): it wakes up.
+    await sendTile(page, "debug_warp", { x: asleep.x, y: asleep.y + 40 });
+    await expect.poll(async () => (await petsOf())[0]?.mode).not.toBe("sleep");
+  } finally {
+    await rm(shopFile(user), { force: true });
+    await rm(userFile(user), { force: true });
+  }
 });

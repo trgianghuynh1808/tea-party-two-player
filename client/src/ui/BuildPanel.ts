@@ -1,5 +1,5 @@
 import { Callbacks, type Room } from "@colyseus/sdk";
-import { BUILD_REFUND_RATE, BUILD_TILES, DECORATION_CATEGORIES, ERASE_TOOL, buildRotationCount, type BuildTileDef } from "@boba/shared";
+import { BUILD_REFUND_RATE, buildTilesForSale, DECORATION_CATEGORIES, ERASE_TOOL, buildRotationCount, type BuildTileDef } from "@boba/shared";
 import { propThumbnail } from "../scenes/YardView";
 import { isTouchDevice } from "../input/TouchControls";
 import { addRotateBadge, makeRotateButton } from "./rotateUi";
@@ -8,6 +8,16 @@ import type { BobaShopState } from "@boba/shared/schema";
 
 /** game.events event: turn the prop being placed / the selected prop (⟳ button, build mode). */
 export const BUILD_ROTATE = "build-rotate";
+
+/** window event (detail: BuildPaletteDrag): the player pressed a furniture item in the panel, BuildController drags it. */
+export const BUILD_PALETTE_DRAG = "build-palette-drag";
+export interface BuildPaletteDrag {
+  /** Build tile kind (`decor_<kind>`). */
+  tool: string;
+  pointerId: number;
+  clientX: number;
+  clientY: number;
+}
 
 const hex = (color: number) => "#" + color.toString(16).padStart(6, "0");
 
@@ -19,7 +29,7 @@ const GROUPS: { title: string; has: (def: BuildTileDef) => boolean }[] = [
   { title: "🪵 Đồ ngoài trời (bấm vào 1 ô)", has: (d) => d.group === "outdoor" },
   // Furniture shared with the decorate catalog, in its groups (rugs / wall art have no yard version).
   ...DECORATION_CATEGORIES.map((c) => ({
-    title: `${c.title} (nội thất, bấm vào 1 ô)`,
+    title: `${c.title} (nội thất, kéo vào sân)`,
     has: (d: BuildTileDef) => d.group === "decor" && d.category === c.id,
   })),
 ];
@@ -47,7 +57,7 @@ export class BuildPanel {
     const help = Object.assign(document.createElement("p"), {
       className: "hint",
       textContent:
-        "Chọn vật liệu rồi kéo trên đất trống. Không chọn vật liệu nào thì bấm vật đã đặt để chọn, kéo để di chuyển, R/⟳ để xoay, kéo vào 🗑 hoặc Delete để bán. " +
+        "Chọn vật liệu rồi kéo trên đất trống; nội thất thì kéo thẳng từ bảng vào một ô trống. Không chọn vật liệu nào thì bấm vật đã đặt để chọn, kéo để di chuyển, R/⟳ để xoay, kéo vào 🗑 hoặc Delete để bán. " +
         "Tường đứng trên sàn: lát sàn phủ cả các ô tường để sàn liền tới chân tường. " +
         "Tường chặn đường đi, nhớ đặt một ô Cửa để vào nhà. " +
         `Xây đè hoặc dùng Tẩy được hoàn ${BUILD_REFUND_RATE * 100}% tiền ô cũ. ` +
@@ -59,13 +69,13 @@ export class BuildPanel {
     const list = Object.assign(document.createElement("div"), { className: "decor-list" });
 
     for (const group of GROUPS) {
-      const defs = BUILD_TILES.filter(group.has);
+      const defs = buildTilesForSale().filter(group.has);
       if (!defs.length) continue;
       list.append(Object.assign(document.createElement("h3"), { className: "build-group", textContent: group.title }));
       for (const def of defs) {
         const price = def.shape === "prop" ? `$${def.price}` : `$${def.price}/ô`;
         const btn = this.makeButton(def.kind, def.label, price, hex(def.color), hex(def.accent), propThumbnail(def), !def.decor);
-        btn.title = "Đặt lên một ô trống";
+        if (!def.decor) btn.title = "Đặt lên một ô trống";
         addRotateBadge(btn, buildRotationCount(def) > 1);
         list.append(btn);
       }
@@ -114,6 +124,18 @@ export class BuildPanel {
     const name = Object.assign(document.createElement("span"), { className: "name", textContent: label });
     const cost = Object.assign(document.createElement("strong"), { textContent: price });
     el.append(swatch, name, cost);
+    el.dataset.tool = tool;
+    if (tool.startsWith("decor_")) {
+      // Furniture: press and drag it onto an empty yard cell (no tool is picked), like the decorate catalog.
+      el.title = "Kéo vào sân để mua và đặt";
+      el.addEventListener("pointerdown", (e) => {
+        e.preventDefault(); // no text selection / native image drag
+        this.select(""); // drop a picked tool: the drag replaces it
+        window.dispatchEvent(new CustomEvent<BuildPaletteDrag>(BUILD_PALETTE_DRAG, { detail: { tool, pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY } }));
+      });
+      this.buttons.set(tool, el);
+      return el;
+    }
     el.addEventListener("click", () => {
       // Pressing the selected tool again unpicks it ("" = work on placed props instead).
       this.select(this.selected === tool ? "" : tool);

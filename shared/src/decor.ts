@@ -62,6 +62,8 @@ export interface DecorationDef {
    * instead of the floor in front of it. Default `SIT_LIFT_RATIO` of the artwork height (see seatSitLift); the bath tubs use 14.
    */
   sitLift?: number;
+  /** Retired pieces are no longer sold (hidden from the Decorate and Build palettes) but saved ones still draw. */
+  retired?: boolean;
   /** Pet decorations: the artwork it runs around with (T1, see pets.ts); `image` is the idle picture on the spot. */
   pet?: PetDef;
   /** Beds: where the sleeper's head goes, as a fraction of the artwork (0..1 from its top-left, as drawn). */
@@ -431,6 +433,7 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     // T1: art cut by cut_pet.py from the Cat Pack - Pochi sheets. Pochi roams around its spot (petPose).
     {
       ...decor("pet_cat_pochi", "Mèo Pochi", 300, "pets/pochi_idle", 28, 16, 32, 0xf4a261),
+      retired: true,
       pet: {
         sheet: "assets/decor/pets/pochi_run.png",
         frames: 7,
@@ -442,9 +445,27 @@ export const DECORATION_CATALOG: DecorationDef[] = [
         idleFrame: 0,
       },
     },
-    decor("pet_cage", "Chuồng thú cưng", 50, "pets/pet_cage", 44, 30, 38, 0xb08968),
+    { ...decor("pet_cage", "Chuồng thú cưng", 50, "pets/pet_cage", 44, 30, 38, 0xb08968), retired: true },
+    // Pochi lives in the cage: roams within PET_ROAM_RADIUS, sleeps in front of it (see stepPet). Spot = footprint centre.
+    {
+      ...decor("pet_house", "Chuồng mèo Pochi", 350, "pets/pet_cage", 44, 30, 38, 0xb08968),
+      pet: {
+        sheet: "assets/decor/pets/pochi_run.png",
+        frames: 7,
+        frameWidth: 32,
+        frameHeight: 32,
+        fps: 10,
+        roamRadius: PET_ROAM_RADIUS,
+        speed: PET_SPEED,
+        idleFrame: 0,
+        house: { sleep: { dx: 0, dy: 24 }, foot: { x: -22, y: -15, w: 44, h: 30 } },
+      },
+    },
   ]),
 ];
+
+/** Pieces on sale in the Decorate palette (retired ones are hidden but still resolve via getDecorationDef). */
+export const decorationsForSale = (): DecorationDef[] => DECORATION_CATALOG.filter((d) => !d.retired);
 
 export const getDecorationDef = (kind: string) => DECORATION_CATALOG.find((d) => d.kind === kind);
 
