@@ -52,6 +52,7 @@ type StationLabelScene = {
   textureStats(): { total: number; loaded: number; pending: boolean };
   playerRenderInfo(sessionId: string): PlayerRenderInfo | null;
   playerScreenPoint(sessionId: string): { x: number; y: number } | null;
+  worldScreenPoint(x: number, y: number): { x: number; y: number };
   frameStats(): FrameStats;
 };
 
@@ -101,7 +102,7 @@ export type GameTestHook = {
   weatherRender(): WeatherRenderInfo | null;
   /** Every lamp glow as drawn (kind, head x/y, alpha, radius, colour), alpha 0 by day; [] without a scene. */
   lights(): LightRenderInfo[];
-  /** Every pet as drawn (id, kind, home and current x/y, t = clock used, moving, facing); [] without a scene. */
+  /** Every pet as drawn (id, kind, home and current x/y, t = clock used, moving, facing, mode = roam/go_sleep/sleep/wake, source = "tile" for yard Build pieces or "decor"); [] without a scene. */
   pets(): PetRenderInfo[];
   /** The tea-shop staff NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
   staffRender(): StaffRenderInfo | null;
@@ -121,6 +122,8 @@ export type GameTestHook = {
   playerRender(sessionId: string): PlayerRenderInfo | null;
   /** Client-pixel point at the middle of a player's body (click it to open their profile); null for an unknown sessionId. */
   playerScreenPoint(sessionId: string): { x: number; y: number } | null;
+  /** Client-pixel point of a world position (e2e drags onto a yard cell); null without a scene. */
+  worldToScreen(x: number, y: number): { x: number; y: number } | null;
   /** Count of scene `update` calls and of slow ones (delta > 25 ms); null without a scene. */
   frameStats(): FrameStats | null;
 };
@@ -160,6 +163,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     textureStats: () => getShopScene()?.textureStats() ?? null,
     playerRender: (sessionId) => getShopScene()?.playerRenderInfo(sessionId) ?? null,
     playerScreenPoint: (sessionId) => getShopScene()?.playerScreenPoint(sessionId) ?? null,
+    worldToScreen: (x, y) => getShopScene()?.worldScreenPoint(x, y) ?? null,
     frameStats: () => getShopScene()?.frameStats() ?? null,
   };
 }

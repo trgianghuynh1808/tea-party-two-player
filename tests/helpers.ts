@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Page } from "@playwright/test";
-import { usernameKey } from "@boba/shared";
+import { SHOP_ENTRY_SPAWN, usernameKey } from "@boba/shared";
 
 /** The part of `window.__GAME__` these helpers use (full shape: client/src/testHook.ts). */
 type GameHook = { send(type: string, payload?: unknown): void };
@@ -45,4 +45,25 @@ export async function joinAsHost(page: Page, username: string): Promise<void> {
 export async function startRestaurantShift(page: Page): Promise<void> {
   await page.evaluate(() => (window as { __GAME__?: GameHook }).__GAME__?.send("start_shift", { venue: "restaurant" }));
   await page.locator("#orders-panel .order .part-into").first().waitFor({ timeout: 20_000 });
+}
+
+/**
+ * Walk into the tea shop and press the single "Xây" button, which then shows the furniture catalog (#decor-panel,
+ * drag-and-drop decorating). In the yard the same button shows the Build panel (#build-panel) instead.
+ */
+export async function openShopDecorate(page: Page): Promise<void> {
+  // The scene boots after __GAME__ exists: wait for the local player's sprite, or the mode toggle would be missed.
+  await page.waitForFunction(() => {
+    const g = (window as { __GAME__?: { room: { sessionId: string }; playerScreenPoint(s: string): unknown } }).__GAME__;
+    return !!g && g.playerScreenPoint(g.room.sessionId) !== null;
+  });
+  await page.evaluate((spawn) => (window as { __GAME__?: GameHook }).__GAME__?.send("debug_warp", spawn), SHOP_ENTRY_SPAWN);
+  const btn = page.locator("#build-btn");
+  await btn.waitFor();
+  await page.waitForFunction(() => {
+    const b = document.querySelector<HTMLButtonElement>("#build-btn");
+    return !!b && !b.disabled && /trang trí/i.test(b.title);
+  });
+  if (!(await btn.evaluate((el) => el.classList.contains("active")))) await btn.click();
+  await page.locator("#decor-panel").waitFor({ state: "visible" });
 }

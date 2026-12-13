@@ -116,7 +116,7 @@ test("T1: a guest opens decorate mode and buys a piece with their own wallet, th
 
     // Players spawn in the yard; the guest goes inside the tea shop, where decorating is open.
     await send(guest, "debug_warp", SHOP_ENTRY_SPAWN);
-    await expect(guest.locator("#decorate-btn")).toBeEnabled();
+    await expect(guest.locator("#build-btn")).toBeEnabled();
 
     const kind = cheapestKind();
     const price = getDecorationDef(kind)!.price;

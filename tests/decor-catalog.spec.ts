@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { inflateSync } from "node:zlib";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import {
   DECORATION_CATALOG,
   DECORATION_CATEGORIES,
@@ -20,7 +20,7 @@ import {
   SHOP_ENTRY_SPAWN,
   type PlacedDecoration,
 } from "@boba/shared";
-import { joinAsHost, shopFile, userFile } from "./helpers";
+import { joinAsHost, openShopDecorate, shopFile, submitPlayerName, userFile } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
 
 test("T1: bed_pink is gone from the catalog, its art file is deleted, and other beds remain", () => {
@@ -571,7 +571,7 @@ const uniqueUser = () => `p1-${Date.now().toString(36)}-${userSeq++}`;
 
 test("rotate-badge T1: only items with rotationCount > 1 carry the ⟳ badge in the decor panel", async ({ page }) => {
   await joinAsHost(page, uniqueUser());
-  await page.locator("#decorate-btn").click();
+  await openShopDecorate(page);
   // The panel remembers collapsed groups, so open every section before counting cards.
   await page.evaluate(() =>
     document.querySelectorAll<HTMLDetailsElement>("#decor-panel details.decor-section").forEach((s) => (s.open = true)),
@@ -583,7 +583,7 @@ test("rotate-badge T1: only items with rotationCount > 1 carry the ⟳ badge in 
     })),
   );
   // Expected: one card per catalog item, badged with ⟳ iff the piece can be turned.
-  const expected = DECORATION_CATALOG.map((def) => ({
+  const expected = DECORATION_CATALOG.filter((def) => !def.retired).map((def) => ({
     label: def.label,
     badge: rotationCount(def) > 1 ? "⟳" : "",
   }));
@@ -697,7 +697,7 @@ test("only-4-views T3: only 4-view pieces show the ⟳ badge in the decorate and
   await joinAsHost(page, uniqueUser());
 
   // Decorate panel: read the badges by card name.
-  await page.locator("#decorate-btn").click();
+  await openShopDecorate(page);
   await page.evaluate(() =>
     document.querySelectorAll<HTMLDetailsElement>("#decor-panel details.decor-section").forEach((s) => (s.open = true)),
   );
@@ -715,7 +715,10 @@ test("only-4-views T3: only 4-view pieces show the ⟳ badge in the decorate and
   expect(decorBadges["Sofa tím oải hương"]).toBe(true);
   expect(decorBadges["Kệ sách"]).toBe(true);
 
-  // Build panel: opening it closes Decorate; players start in the yard so it is enabled.
+  // Build panel: turn the button off, walk out to the yard and turn it on again (the yard shows the Build panel).
+  await page.locator("#build-btn").click();
+  await page.evaluate(() => (window as { __GAME__?: { send(t: string, p?: unknown): void } }).__GAME__?.send("debug_warp", { x: 700, y: 1200 }));
+  await expect(page.locator("#build-btn")).toHaveAttribute("title", /Xây/);
   await page.locator("#build-btn").click();
   await page.locator("#build-panel .build-item").first().waitFor();
   const buildBadges = (await page.evaluate(() =>
@@ -730,7 +733,7 @@ test("only-4-views T3: only 4-view pieces show the ⟳ badge in the decorate and
   expect(buildBadges["Sofa tím oải hương"]).toBe(true);
 });
 
-type PetInfo = { id: string; kind: string; homeX: number; homeY: number; x: number; y: number; t: number };
+type PetInfo = { id: string; kind: string; homeX: number; homeY: number; x: number; y: number; t: number; mode?: string; source?: string };
 const petsOf = (page: Page) =>
   page.evaluate(() => (window as { __GAME__?: { pets(): PetInfo[] } }).__GAME__?.pets() ?? []);
 
@@ -758,7 +761,7 @@ test("PET T1: a pet cat roams by petPose, stands still while decorating, and the
     expect(placedKinds.map((d) => d.kind).sort()).toStrictEqual(["pet_cage", "pet_cat_pochi"]);
 
     // Step 1: decorating -> the cat stands on its spot.
-    await page.locator("#decorate-btn").click();
+    await openShopDecorate(page);
     await expect.poll(async () => (await petsOf(page)).length).toBe(1);
     await expect
       .poll(async () => {
@@ -768,7 +771,7 @@ test("PET T1: a pet cat roams by petPose, stands still while decorating, and the
       .toBe(true);
 
     // Step 2: leave decorating -> the cat follows petPose within the roam radius.
-    await page.locator("#decorate-btn").click();
+    await page.locator("#build-btn").click();
     const def = getDecorationDef("pet_cat_pochi")!;
     const pet = def.pet!;
     let checked = 0;
@@ -789,4 +792,90 @@ test("PET T1: a pet cat roams by petPose, stands still while decorating, and the
     await rm(shopFile(name), { force: true });
     await rm(userFile(name), { force: true });
   }
+});
+
+// ---------------------------------------------------------------- pet house (cat that sleeps and wakes)
+
+const setMoneyOf = async (request: APIRequestContext, name: string, money: number) => {
+  const r = await request.patch(`${SERVER}/admin/users/${encodeURIComponent(name)}/money`, { headers: AUTH, data: { set: money } });
+  expect(r.status()).toBe(200);
+};
+const warpTo = (page: Page, x: number, y: number) =>
+  page.evaluate(([px, py]) => (window as { __GAME__?: GameHook }).__GAME__?.send("debug_warp", { x: px, y: py }), [x, y] as const);
+
+test("pet house T1: a pet_house placed by dragging from the decorate catalog roams, sleeps when nobody is near and wakes when a player returns", async ({
+  page,
+  request,
+}) => {
+  const name = uniqueUser();
+  try {
+    // petSleepSeconds shortens the 20 s idle time (test mode only).
+    await page.goto("/?test=1&petSleepSeconds=2");
+    await submitPlayerName(page, name);
+    await page.locator("#create-btn").click();
+    await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    await setMoneyOf(request, name, 5000);
+    await openShopDecorate(page);
+    const card = page.locator("#decor-panel .decor-item", { hasText: "Chuồng mèo Pochi" });
+    await page.evaluate(() =>
+      document.querySelectorAll<HTMLDetailsElement>("#decor-panel details.decor-section").forEach((s) => (s.open = true)),
+    );
+    await card.scrollIntoViewIfNeeded();
+    // A spot with room around it (the drop snaps to the grid, so a corner spot could round into a wall).
+    const floor = DECOR_ROOMS[0].floor;
+    let spot: { x: number; y: number } | undefined;
+    for (let y = floor.maxY - 60; y >= floor.minY && !spot; y -= 10)
+      for (let x = floor.minX + 60; x <= floor.maxX - 60 && !spot; x += 10) {
+        const around = [-20, 0, 20].flatMap((dx) => [-20, 0, 20].map((dy) => canPlaceDecoration("pet_house", x + dx, y + dy, [], undefined, 0)));
+        if (around.every(Boolean)) spot = { x, y };
+      }
+    if (!spot) throw new Error("no free spot for pet_house");
+    const target = await page.evaluate(
+      ([x, y]) => (window as { __GAME__?: { worldToScreen(x: number, y: number): { x: number; y: number } | null } }).__GAME__!.worldToScreen(x, y),
+      [spot.x, spot.y] as const,
+    );
+    const box = (await card.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target!.x, target!.y, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(async () => (await decorationsOf(page)).map((d) => d.kind)).toStrictEqual(["pet_house"]);
+    await page.locator("#build-btn").click(); // leave the mode: the cat shows up
+
+    // A player right next to the cat: it roams.
+    await warpTo(page, spot.x, spot.y + 40);
+    await expect.poll(async () => (await petsOf(page))[0]?.mode).toBe("roam");
+    expect((await petsOf(page))[0].source).toBe("decor");
+
+    // Everybody far away (the yard, > 150 px): the cat walks to its bed in front of the cage and sleeps.
+    await warpTo(page, 700, 1200);
+    await expect.poll(async () => (await petsOf(page))[0]?.mode, { timeout: 20_000 }).toBe("sleep");
+    const [asleep] = await petsOf(page);
+    expect(Math.abs(asleep.x - asleep.homeX)).toBeLessThanOrEqual(3);
+    expect(asleep.y).toBeGreaterThan(asleep.homeY + 10); // below (in front of) the cage footprint centre
+
+    // A player comes within 90 px: the cat wakes up.
+    await warpTo(page, asleep.x, asleep.y + 40);
+    await expect.poll(async () => (await petsOf(page))[0]?.mode).not.toBe("sleep");
+  } finally {
+    await rm(shopFile(name), { force: true });
+    await rm(userFile(name), { force: true });
+  }
+});
+
+test("pet house T3: the old pet pieces are gone from the decorate catalog and from the build panel, pet_house is in both", async ({ page }) => {
+  await joinAsHost(page, uniqueUser());
+  await openShopDecorate(page);
+  const decorNames = await page.locator("#decor-panel .decor-item .name").allTextContents();
+  expect(decorNames).toContain("Chuồng mèo Pochi");
+  expect(decorNames).not.toContain("Mèo Pochi");
+  expect(decorNames).not.toContain("Chuồng thú cưng");
+  await page.locator("#build-btn").click();
+  await warpTo(page, 700, 1200);
+  await expect(page.locator("#build-btn")).toHaveAttribute("title", /Xây/);
+  await page.locator("#build-btn").click();
+  await expect(page.locator("#build-panel")).toBeVisible();
+  await expect(page.locator('#build-panel button[data-tool="decor_pet_house"]')).toHaveCount(1);
+  await expect(page.locator('#build-panel button[data-tool="decor_pet_cat_pochi"]')).toHaveCount(0);
+  await expect(page.locator('#build-panel button[data-tool="decor_pet_cage"]')).toHaveCount(0);
 });

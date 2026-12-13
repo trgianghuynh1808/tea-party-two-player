@@ -116,22 +116,22 @@ test("T2: no profile opens while decorating or when clicking one's own sprite", 
     // Decorating is only open inside the shop: both players walk in, a little apart.
     await send(host, "debug_warp", SHOP_ENTRY_SPAWN);
     await send(guest, "debug_warp", { x: SHOP_ENTRY_SPAWN.x - 90, y: SHOP_ENTRY_SPAWN.y });
-    await expect(host.locator("#decorate-btn")).toBeEnabled();
+    await expect(host.locator("#build-btn")).toBeEnabled();
     const guestId = await sessionIdOf(guest);
     const hostId = await sessionIdOf(host);
     await expect.poll(async () => (await screenPointOf(host, guestId)) !== null).toBe(true);
 
     // Decorate mode on: clicking the guest must not open the profile.
-    await host.locator("#decorate-btn").click();
-    await expect(host.locator("#decorate-btn")).toHaveClass(/active/);
+    await host.locator("#build-btn").click();
+    await expect(host.locator("#build-btn")).toHaveClass(/active/);
     const guestPoint = await screenPointOf(host, guestId);
     await host.mouse.click(guestPoint!.x, guestPoint!.y);
     await host.waitForTimeout(500);
     await expect(host.locator("#modal")).toBeHidden();
 
     // Decorate mode off: the same click opens the profile again, so the block was the mode, not the sprite.
-    await host.locator("#decorate-btn").click();
-    await expect(host.locator("#decorate-btn")).not.toHaveClass(/active/);
+    await host.locator("#build-btn").click();
+    await expect(host.locator("#build-btn")).not.toHaveClass(/active/);
     const guestPointAgain = await screenPointOf(host, guestId);
     await host.mouse.click(guestPointAgain!.x, guestPointAgain!.y);
     await expect(host.locator("#modal")).toBeVisible();

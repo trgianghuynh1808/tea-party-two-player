@@ -386,8 +386,9 @@ WebSocket from the same origin. Then either:
 
 ## Decorating & saving
 
-- The host and guests press **🪑 Trang trí** between shifts (not during a shift) to enter decorate mode inside the
-  tea shop or the restaurant. Everyone may add new pieces (paid from their own wallet) and move, turn and sell
+- One button, **🔨 Xây** (it reads **Xong** while on), covers building and decorating; what it does depends on where
+  you stand. In the yard it opens the Build panel (below). Inside the tea shop or the restaurant it opens the furniture
+  catalog and works between shifts only (not during a shift); it is off at the pond and in the garden. Everyone may add new pieces (paid from their own wallet) and move, turn and sell
   placed furniture (the 50% refund goes to the host).
 - Drag furniture from the side panel into the shop to buy it (both players, paid from the buyer's wallet).
   Drag placed furniture to move it, or drop it on **🗑** to sell it back for 50%.
@@ -396,20 +397,25 @@ WebSocket from the same origin. Then either:
 - The **⟳** badge on a catalog card means the piece has artwork for all four sides and can be turned: press **R**
   (or the **⟳ Xoay** button) to rotate the piece you're placing or have selected. Pieces with a single image (rugs,
   most beds/chairs/cabinets, outdoor props, custom furniture from the portal) can't be turned and carry no badge.
-- **🐱 Thú cưng** (tab in the catalog): **Mèo Pochi** ($3000) roams around the spot it was placed on: it walks to a
-  point within 80 px, rests, walks back to exactly that spot and rests again. The walk is computed from the clock
-  (`shared/src/pets.ts`), so both players see the same pose with no sync. While decorating, the cat stays still on
-  its spot so you can select and drag it. Pets never block placing furniture or players. **Chuồng thú cưng** ($500)
-  is an ordinary piece with no cat. Art: Cat Pack - Pochi by ToffeeCraft (cut by `client/assets-src/tools/cut_pet.py`;
-  check the pack's licence before redistributing the art).
-- **🔨 Xây** (build mode, in the yard) uses the same gestures as decorating for the one-cell pieces (trees,
+- **🐱 Thú cưng** (tab in the catalog): **Chuồng mèo Pochi** ($3500 at the default price scale) is a cage with the cat
+  Pochi living in it. While a player is within 150 px the cat roams within 80 px of the cage (never through it). After
+  20 s with nobody within 150 px it walks to its bed in front of the cage and sleeps (drawn standing, a bit darker,
+  with "z z"); a player coming within 90 px wakes it. Each player's screen runs this on its own from the players'
+  positions, so nothing is synced and two screens can differ slightly. While decorating the cat hides and the cage
+  can be selected and dragged. Pets never block placing furniture or players. The cat and cage also work when the
+  piece is dragged into the yard from the Build panel. (The old **Mèo Pochi** and **Chuồng thú cưng** pieces are no
+  longer sold; ones already placed keep working.) Art: Cat Pack - Pochi by ToffeeCraft (cut by
+  `client/assets-src/tools/cut_pet.py`; check the pack's licence before redistributing the art).
+- **🔨 Xây** in the yard (build mode) uses the same gestures as decorating for the one-cell pieces (trees,
   outdoor props, furniture): with no material picked, click a placed piece to select it, drag it to move it
   (green cell = fits, red = can't), drop it on **🗑** or press **Delete** to sell it back for 50%, **R** /
   **⟳ Xoay** to turn it (only pieces with all four side artworks can turn), and **Esc** or a click on an empty cell
   to deselect. Both players can select / move /
   turn / sell; guests can still only build new pieces on empty cells (no replacing, no eraser). The panel starts
-  with no material picked
-  (press the selected tool again to unpick it), and floors / walls / fences / doors keep the drag-to-draw tools.
+  with no material picked. Furniture cards (every one-cell piece, including the cat house) are dragged straight from
+  the panel onto an empty yard cell (**R** turns the ghost, **Esc** or dropping elsewhere cancels); floors / walls /
+  fences / doors keep the pick-a-tool-then-drag-to-draw tools (press the selected tool again to unpick it). Walking
+  from the yard into the shop (or back) while **Xây** is on switches the panel and the tools to that area.
   Placed pieces keep their rotation when the shop is saved and for the other player.
 - One shop per username (`server/src/shop/SharedShop.ts`, save id = hash of the name), one instance per server so
   every room using it (as host's furniture or as a player's wallet) sees the same state. Money + furniture + the
@@ -469,7 +475,7 @@ pieces and can delete them, unless a shop still owns one.
   in the shift picker.
 - In the garden: watch the plots and staff in the **🌱 Vườn** tab; buy lands, pots, upgrades, hire and sell in the
   **🛒 Cửa hàng** tab, and sell the harvest with the single **Bán hết** button in **🏚️ Nhà kho**. The action key does nothing there.
-- Decorate / build modes: **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
+- **🔨 Xây** (yard, tea shop, restaurant): **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
   side artworks can turn), **Delete** sells the selected yard piece, **Esc** (or a click on an empty cell) deselects.
 - Dance: the **💃 Múa** button (bottom-left of the game box) toggles the dance for Cô bé dơi and Cậu bé pha thuốc; it is hidden for other characters, while lying or sitting, and while fishing at the pond.
 - Tantrum: the **😭 Ăn vạ** button, placed next to **💃 Múa** in the same bottom-left bar, toggles the tantrum for the same two characters, with the same hiding rules.

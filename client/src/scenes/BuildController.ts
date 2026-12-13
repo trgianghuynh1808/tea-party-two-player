@@ -25,6 +25,9 @@ import {
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { propTexture } from "./YardView";
+import { ensureDecorTextures } from "./DecorController";
+import { layoutRect, toLayout } from "../forceLandscape";
+import { BUILD_PALETTE_DRAG, type BuildPaletteDrag } from "../ui/BuildPanel";
 import { isScreenUi } from "../input/TouchControls";
 
 const UI_DEPTH = 15000;
@@ -55,6 +58,8 @@ interface SelectedProp {
 export class BuildController {
   private enabled = false;
   private tool = "";
+  /** A furniture item being dragged out of the panel (the tool is set to it only while the drag lasts). */
+  private palette?: { cleanup: () => void };
   /** Which way a prop placed with the current tool faces (R turns the ghost). */
   private ghostRotation = 0;
   private dragStart?: { cx: number; cy: number };
@@ -104,6 +109,83 @@ export class BuildController {
     scene.input.on(Phaser.Input.Events.POINTER_MOVE, this.onMove, this);
     scene.input.on(Phaser.Input.Events.POINTER_UP, this.onUp, this);
     window.addEventListener("keydown", this.onKeyDown);
+    window.addEventListener(BUILD_PALETTE_DRAG, this.onPaletteEvent);
+  }
+
+  private onPaletteEvent = (e: Event) => this.startPaletteDrag((e as CustomEvent<BuildPaletteDrag>).detail);
+
+  /**
+   * Drag a furniture piece out of the panel (no tool picked): the ghost follows the cell under the pointer, dropping
+   * it on a valid empty cell buys and places it (BuildTiles, one cell), dropping elsewhere or Esc cancels.
+   */
+  startPaletteDrag(event: BuildPaletteDrag) {
+    const def = getBuildTile(event.tool);
+    if (!def || def.shape !== "prop" || !this.enabled) return;
+    this.cancelPalette();
+    this.dragStart = undefined;
+    this.cancelPropDrag();
+    this.select(undefined);
+    this.tool = event.tool;
+    this.ghostRotation = 0;
+    this.hoverCell = undefined;
+    let last = { x: event.clientX, y: event.clientY };
+    if (def.decor) ensureDecorTextures(this.scene, def.decor, () => this.paletteUpdate(last));
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== event.pointerId) return;
+      last = { x: e.clientX, y: e.clientY };
+      this.paletteUpdate(last);
+    };
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== event.pointerId) return;
+      const cell = e.type === "pointerup" ? this.paletteCell(e.clientX, e.clientY) : undefined;
+      const tool = this.tool;
+      const rotation = this.ghostRotation;
+      this.cancelPalette();
+      if (cell && cellsForTool(tool, cell.cx, cell.cy, cell.cx, cell.cy).length && this.room.state.tiles && planCellChange(this.room.state.tiles, tool, cell.cx, cell.cy, !this.isHost())) {
+        this.room.send(Messages.BuildTiles, { tool, x0: cell.cx, y0: cell.cy, x1: cell.cx, y1: cell.cy, rotation } satisfies BuildTilesMessage);
+      }
+    };
+    const cleanup = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+    this.palette = { cleanup };
+    this.paletteUpdate(last);
+  }
+
+  /** The yard cell under a page position, or undefined when the pointer is outside the game canvas. */
+  private paletteCell(clientX: number, clientY: number): { cx: number; cy: number } | undefined {
+    const rect = layoutRect(this.scene.game.canvas);
+    const p = toLayout(clientX, clientY);
+    if (p.x < rect.left || p.x > rect.right || p.y < rect.top || p.y > rect.bottom) return undefined;
+    const cam = this.scene.cameras.main;
+    const wx = cam.scrollX + ((p.x - rect.left) / rect.width) * WORLD_WIDTH;
+    const wy = cam.scrollY + ((p.y - rect.top) / rect.height) * WORLD_HEIGHT;
+    const cell = cellAt(wx, wy);
+    if (cell.cx < 0 || cell.cy < 0 || cell.cx >= YARD_COLS || cell.cy >= YARD_ROWS) return undefined;
+    return cell;
+  }
+
+  private paletteUpdate(at: { x: number; y: number }) {
+    if (!this.palette) return;
+    const cell = this.paletteCell(at.x, at.y);
+    if (!cell) return this.clearPreview();
+    this.hoverCell = cell;
+    this.showPreview(cell, cell);
+  }
+
+  private cancelPalette() {
+    if (!this.palette) return;
+    this.palette.cleanup();
+    this.palette = undefined;
+    this.tool = "";
+    this.ghostRotation = 0;
+    this.hoverCell = undefined;
+    this.clearPreview();
   }
 
   /** `showGrid`: keep the cell grid on while input is paused (phones walking around in build mode). */
@@ -111,12 +193,14 @@ export class BuildController {
     this.enabled = enabled;
     this.grid.setVisible(showGrid);
     this.dragStart = undefined;
+    this.cancelPalette();
     this.cancelPropDrag();
     this.select(undefined);
     this.clearPreview();
   }
 
   setTool(tool: string) {
+    this.cancelPalette();
     this.tool = tool;
     this.ghostRotation = 0;
     this.hoverCell = undefined;
@@ -130,6 +214,8 @@ export class BuildController {
     this.scene.input.off(Phaser.Input.Events.POINTER_MOVE, this.onMove, this);
     this.scene.input.off(Phaser.Input.Events.POINTER_UP, this.onUp, this);
     window.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener(BUILD_PALETTE_DRAG, this.onPaletteEvent);
+    this.cancelPalette();
   }
 
   private onDown(pointer: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[] = []) {
@@ -305,6 +391,11 @@ export class BuildController {
     if (e.code === "KeyR" && !e.repeat) {
       e.preventDefault();
       this.rotate();
+      return;
+    }
+    if (e.code === "Escape" && this.palette) {
+      e.preventDefault();
+      this.cancelPalette();
       return;
     }
     if (e.code === "Escape" && this.selected) {
