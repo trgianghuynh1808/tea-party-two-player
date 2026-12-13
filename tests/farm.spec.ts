@@ -352,14 +352,14 @@ test("T1: no pot — buy land and a seed, sow, water, grow through every phase, 
   await expect.poll(async () => (await snap(page)).me.money).toBe(200);
 
   await page.locator('.farm-tab[data-tab="shop"]').click();
-  // No pot anywhere in the UI; the shop sells all 28 crops with a loaded young-sprout thumbnail.
+  // No pot anywhere in the UI; the shop sells all 28 crops with a loaded item (produce) thumbnail.
   await expect(page.locator("#farm-buy-pot")).toHaveCount(0);
   await expect(page.locator("#farm-upgrade")).toHaveCount(0);
   await expect(page.locator(".farm-buy-seeds")).toHaveCount(FARM_CROPS.length);
   expect(FARM_CROPS.length).toBe(28);
   for (const id of [carrot.id, "star-apple", "coconut"]) {
     const thumb = page.locator(`.farm-buy-seeds[data-species="${id}"] img`);
-    await expect(thumb).toHaveAttribute("src", new RegExp(`crops/${id}-young\\.png$`));
+    await expect(thumb).toHaveAttribute("src", new RegExp(`crops/${id}-item\\.png$`));
     await expect.poll(() => thumb.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBeGreaterThan(0);
   }
 
