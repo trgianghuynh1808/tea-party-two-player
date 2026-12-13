@@ -11,8 +11,6 @@ import {
   FARM_PEST_RESPAWN_SECONDS,
   FARM_LAND_COUNT,
   FARM_LAND_PRICES,
-  FARM_POT_MAX_LEVEL,
-  FARM_POT_PRICE,
   FARM_WORKER_ACT_SECONDS,
   FARM_WORKER_HIRE_PRICE,
   FARM_WORKER_JOB_ORDER,
@@ -23,16 +21,12 @@ import {
   FARM_WORKER_REST_SECONDS,
   FARM_BIRD_OUTBOUND_SECONDS,
   FARM_BIRD_RETURN_SECONDS,
-  canUseFarmShopCrop,
   farmGrowthSeconds,
   farmLandPlots,
   farmPlotAt,
-  farmPotFactor,
-  farmPotUpgradeChance,
-  farmPotUpgradeCost,
+  farmStorageSellValue,
   getFarmBird,
   getFarmCrop,
-  isFarmSeedRetired,
   type FarmAction,
   type FarmBirdSave,
   type FarmPlotSave,
@@ -43,7 +37,7 @@ import {
 
 /** Who is acting: the host's wallet (transactions charge through it) and their rights. */
 export interface FarmActionContext {
-  /** Host's wallet before the action; only the host may trade, hire or upgrade. */
+  /** Host's wallet before the action; only the host may trade or hire. */
   money: number;
   /** true = the sender opened the room (the garden belongs to them). */
   isHost: boolean;
@@ -56,20 +50,14 @@ export type FarmActionResult =
 /** Transactions only the host may perform (tending is open to every player in the garden). */
 const HOST_ONLY = new Set<FarmAction["action"]>([
   "buy_land",
-  "buy_pot",
   "buy_seed",
   "hire_worker",
   "buy_bird",
-  "upgrade_pot",
-  "sell",
+  "sell_all",
 ]);
 
 const fail = (reason: string): FarmActionResult => ({ ok: false, reason });
 const ok = (money: number, message?: string): FarmActionResult => ({ ok: true, money, ...(message ? { message } : {}) });
-
-/** Whether any pot still carries this legacy species' marker (its seeds stay purchasable). */
-const hasPotOf = (save: FarmSave, species: string): boolean =>
-  save.plots.some((p) => p.pot?.legacySeedSpecies === species);
 
 /**
  * Apply one client action at `now`. Everything is validated before anything is mutated, so a refused
@@ -99,30 +87,9 @@ export function applyFarmAction(
       for (const c of cells) c!.owned = true;
       return ok(ctx.money - price);
     }
-    case "buy_pot": {
-      const plot = farmPlotAt(save, action.plot);
-      if (!plot) return fail("Không tìm thấy ô đất này");
-      if (!plot.owned) return fail("Phải mua ô đất trước");
-      if (plot.pot) return fail("Ô này đã có chậu rồi");
-      // Pots go into the first owned empty plot (lowest id) only.
-      const first = save.plots.find((p) => p.owned && !p.pot);
-      if (first && first.id !== plot.id) return fail("Hãy đặt chậu vào ô trống đầu tiên trước");
-      if (ctx.money < FARM_POT_PRICE) return fail("Không đủ tiền");
-      // One shared pot: any crop grows in it, the sown seed decides the species.
-      plot.pot = { level: 1 };
-      return ok(ctx.money - FARM_POT_PRICE);
-    }
     case "buy_seed": {
       const crop = getFarmCrop(action.species);
       if (!crop) return fail("Không có giống này");
-      // Retired seeds are never sold again (T67); legacy ones keep selling only while a pot
-      // carrying that species' marker still stands.
-      if (!canUseFarmShopCrop(crop, hasPotOf(save, crop.id)))
-        return fail(
-          isFarmSeedRetired(crop)
-            ? `Đã ngừng bán hạt ${crop.name}`
-            : `Hạt ${crop.name} là giống cũ, chỉ bán khi vườn còn chậu ${crop.name}`,
-        );
       const total = crop.seedPrice * action.count;
       if (ctx.money < total) return fail("Không đủ tiền");
       save.storage.seeds[crop.id] = (save.storage.seeds[crop.id] ?? 0) + action.count;
@@ -143,8 +110,7 @@ export function applyFarmAction(
       if (!plot.owned) return fail("Phải mua ô đất trước");
       if (!plot.tilled) return fail("Phải sới đất trước đã");
       if (plot.crop) return fail("Ô này đang có cây");
-      if (!plot.pot) return fail("Chưa có chậu trên ô này");
-      // The chosen seed leaves the shared store; any pot grows any species.
+      // The chosen seed leaves the shared store.
       if ((save.storage.seeds[crop.id] ?? 0) < 1) return fail(`Hết hạt ${crop.name}`);
       save.storage.seeds[crop.id] -= 1;
       plot.crop = { species: crop.id, phase: "sown", phaseEndsAt: 0 };
@@ -174,37 +140,6 @@ export function applyFarmAction(
       catchPlotPest(save, plot, now);
       return ok(ctx.money);
     }
-    case "upgrade_pot": {
-      const plot = farmPlotAt(save, action.plot);
-      if (!plot) return fail("Không tìm thấy ô đất này");
-      if (!plot.pot) return fail("Ô này chưa có chậu");
-      if (plot.pot.level >= FARM_POT_MAX_LEVEL) return fail("Chậu đã cấp cao nhất");
-      // Upgrades go in turn: the lowest level among upgradable pots first, the lowest id within that level.
-      const upgradable = save.plots.filter((p) => p.pot && p.pot.level < FARM_POT_MAX_LEVEL);
-      const lowest = Math.min(...upgradable.map((p) => p.pot!.level));
-      const next = upgradable.find((p) => p.pot!.level === lowest);
-      if (!next || next.id !== plot.id) return fail("Hãy nâng các chậu cấp thấp hơn trước");
-      const chance = farmPotUpgradeChance(plot.pot.level + 1);
-      if (chance === undefined) return fail("Không nâng được chậu này");
-      const cost = farmPotUpgradeCost(plot.pot.level + 1);
-      if (!cost) return fail("Không nâng được chậu này");
-      // Validate every ingredient before spending anything.
-      const missing = cost.filter((c) => (save.storage.pests[c.species] ?? 0) < c.count);
-      if (missing.length > 0) {
-        const need = missing
-          .map((c) => `${c.count} ${getFarmCrop(c.species)?.pestName ?? c.species} (có ${save.storage.pests[c.species] ?? 0})`)
-          .join(", ");
-        return fail(`Chưa đủ sâu để nâng chậu: cần ${need}`);
-      }
-      // Spend the whole recipe, then roll: a failure still loses the pests, the pot never drops a level.
-      for (const c of cost) save.storage.pests[c.species] -= c.count;
-      const planted = getFarmCrop(plot.crop?.species);
-      if (rng() < chance) {
-        plot.pot.level += 1;
-        return ok(ctx.money, `Nâng chậu${planted ? ` ${planted.name}` : ""} lên cấp ${plot.pot.level}!`);
-      }
-      return ok(ctx.money, "Nâng thất bại, mất các sâu đã dùng.");
-    }
     case "hire_worker": {
       // Every worker does all four tasks; the host only picks the look. The sower takes seeds from the shared store.
       if (save.workers.length >= FARM_WORKER_MAX) return fail(`Đã đủ ${FARM_WORKER_MAX} nhân viên`);
@@ -224,12 +159,13 @@ export function applyFarmAction(
       save.birds.push({ level: bird.level, nextActAt: now + FARM_BIRD_CATCH_SECONDS * 1000 });
       return ok(ctx.money - FARM_BIRD_PRICE);
     }
-    case "sell": {
-      const crop = getFarmCrop(action.species);
-      if (!crop) return fail("Không có giống này");
-      if ((save.storage.vegetables[crop.id] ?? 0) < action.count) return fail("Không đủ rau trong kho");
-      save.storage.vegetables[crop.id] -= action.count;
-      return ok(ctx.money + crop.sellPrice * action.count);
+    case "sell_all": {
+      // Everything in the warehouse goes at once: vegetables and caught pests.
+      const total = farmStorageSellValue(save.storage);
+      if (total <= 0) return fail("Kho không có gì để bán");
+      save.storage.vegetables = {};
+      save.storage.pests = {};
+      return ok(ctx.money + total, `Đã bán hết kho: +${total}`);
     }
   }
 }
@@ -338,7 +274,7 @@ function pickWorkerJob(save: FarmSave, worker: FarmWorkerSave): { plot: FarmPlot
         plot = save.plots.find((p) => free(p) && p.owned && !p.tilled && !p.crop);
         break;
       case "sow":
-        if (hasSowSeed(save)) plot = save.plots.find((p) => free(p) && p.owned && p.tilled && !p.crop && p.pot);
+        if (hasSowSeed(save)) plot = save.plots.find((p) => free(p) && p.owned && p.tilled && !p.crop);
         break;
       case "water":
         plot = save.plots.find((p) => free(p) && p.crop?.phase === "sown");
@@ -368,7 +304,7 @@ function doWorkerTask(
       // Re-pick the seed from the current store (a player or another worker may have spent it).
       const species = FARM_CROPS.find((c) => (save.storage.seeds[c.id] ?? 0) >= 1)?.id;
       if (!species) break;
-      if (!(plot.owned && plot.tilled && !plot.crop && plot.pot)) break;
+      if (!(plot.owned && plot.tilled && !plot.crop)) break;
       save.storage.seeds[species] -= 1;
       plot.crop = { species, phase: "sown", phaseEndsAt: 0 };
       break;
@@ -467,22 +403,21 @@ function runBird(save: FarmSave, bird: FarmBirdSave, at: number): void {
 /** Water a sown plot: growth starts at `at`, each phase ending is scheduled from the previous one. */
 function waterPlot(plot: FarmPlotSave, at: number): void {
   const crop = plot.crop;
-  if (!crop || crop.phase !== "sown" || !plot.pot) return;
+  if (!crop || crop.phase !== "sown") return;
   crop.phase = "seed";
-  crop.phaseEndsAt = at + farmGrowthSeconds(crop.species, "seed") * 1000 * farmPotFactor(plot.pot.level);
+  crop.phaseEndsAt = at + farmGrowthSeconds(crop.species, "seed") * 1000;
 }
 
 /** Move a growing crop to its next phase at the phase boundary `at` (deadlines chain absolutely). */
 function advancePlotPhase(plot: FarmPlotSave, at: number): void {
   const crop = plot.crop;
   if (!crop) return;
-  const factor = farmPotFactor(plot.pot?.level ?? 1);
   if (crop.phase === "seed") {
     crop.phase = "sprout";
-    crop.phaseEndsAt += farmGrowthSeconds(crop.species, "sprout") * 1000 * factor;
+    crop.phaseEndsAt += farmGrowthSeconds(crop.species, "sprout") * 1000;
   } else if (crop.phase === "sprout") {
     crop.phase = "mature";
-    crop.phaseEndsAt += farmGrowthSeconds(crop.species, "mature") * 1000 * factor;
+    crop.phaseEndsAt += farmGrowthSeconds(crop.species, "mature") * 1000;
     // A pest may move in as soon as the plant is mature (one per plot at a time, cooldown respected).
     if (!plot.pest && plot.pestCooldownUntil <= at) plot.pest = true;
   } else if (crop.phase === "mature") {
@@ -492,7 +427,7 @@ function advancePlotPhase(plot: FarmPlotSave, at: number): void {
   }
 }
 
-/** Harvest a ripe plot: one vegetable into the shared storage; the plot keeps its pot, loses its tilth. */
+/** Harvest a ripe plot: one vegetable into the shared storage; the plot loses its tilth. */
 function harvestPlot(save: FarmSave, plot: FarmPlotSave): string | undefined {
   const crop = plot.crop;
   if (!crop || crop.phase !== "ripe") return undefined;

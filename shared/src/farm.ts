@@ -1,4 +1,4 @@
-// The vegetable garden next to the fishing pond: crop catalog, pots, pests, workers and birds.
+// The vegetable garden next to the fishing pond: crop catalog, pests, workers and birds.
 // Balancing numbers live here so the server (simulation, validation) and the client (labels, prices)
 // agree on the rules. Ids are saved in shop files and synced to clients: keep existing ones when editing.
 
@@ -7,7 +7,7 @@ import { scaled } from "./pricing.js";
 
 // ---------------------------------------------------------------- Crops
 
-/** One crop species the garden can grow (each has its own pest; pots are shared, see FARM_POT_PRICE). */
+/** One crop species the garden can grow (each has its own pest, which can be caught and sold). */
 export interface FarmCropDef {
   id: string;
   /** Player-facing name (Vietnamese). */
@@ -18,63 +18,71 @@ export interface FarmCropDef {
   sellPrice: number;
   /** EXP a player earns for harvesting one plant of this crop by hand (must be > 0). */
   exp: number;
-  /** Multiplies every growth phase (seed, sprout, mature) of this crop, on top of the pot factor (must be >= 1). */
+  /** Multiplies every growth phase (seed, sprout, mature) of this crop (must be >= 1). */
   growthFactor: number;
-  /** Pest that infests this crop's mature plants; caught pests upgrade pots. */
+  /** Pest that infests this crop's mature plants; caught pests are sold from the warehouse. */
   pestId: string;
   /** Player-facing pest name (Vietnamese). */
   pestName: string;
-  /**
-   * true for the retired launch crops (task T64): new pots of them are no longer sold, but
-   * old gardens keep everything — a pot carrying this species' compatibility marker keeps its
-   * seeds sellable (see canUseFarmShopCrop / FarmPotSave.legacySeedSpecies), unless the crop
-   * is fully retired (see isFarmSeedRetired), which overrides the marker. Stored seeds can
-   * always still be sown, marker or not.
-   */
-  legacy?: boolean;
 }
 
-/** Every crop, new species first (the shop lists them in this order). Ids are saved / synced: keep existing ones when editing. */
+/** Every crop, cheapest first (the shop lists them in this order). Ids are saved / synced: keep existing ones when editing. */
 export const FARM_CROPS: readonly FarmCropDef[] = [
-  { id: "aloe", name: "Nha đam", seedPrice: 5, sellPrice: 12, exp: 5, growthFactor: 1, pestId: "sau_nha_dam", pestName: "Sâu nha đam" },
-  { id: "echeveria", name: "Sen đá Echeveria", seedPrice: 10, sellPrice: 26, exp: 9, growthFactor: 1.4, pestId: "sau_echeveria", pestName: "Sâu sen đá Echeveria" },
-  { id: "haworthia", name: "Sen đá Haworthia", seedPrice: 14, sellPrice: 36, exp: 12, growthFactor: 1.6, pestId: "sau_haworthia", pestName: "Sâu sen đá Haworthia" },
-  { id: "jade-plant", name: "Kim tiền", seedPrice: 42, sellPrice: 110, exp: 30, growthFactor: 2.6, pestId: "sau_kim_tien", pestName: "Sâu kim tiền" },
-  { id: "small-succulent", name: "Sen đá nhỏ", seedPrice: 8, sellPrice: 20, exp: 7, growthFactor: 1.2, pestId: "sau_sen_da_nho", pestName: "Sâu sen đá nhỏ" },
-  { id: "barrel-cactus", name: "Xương rồng tròn", seedPrice: 24, sellPrice: 64, exp: 19, growthFactor: 2, pestId: "sau_xuong_rong_tron", pestName: "Sâu xương rồng tròn" },
-  { id: "saguaro-cactus", name: "Xương rồng saguaro", seedPrice: 70, sellPrice: 190, exp: 48, growthFactor: 3.5, pestId: "sau_saguaro", pestName: "Sâu xương rồng saguaro" },
-  { id: "bunny-ear-cactus", name: "Xương rồng thỏ", seedPrice: 32, sellPrice: 84, exp: 24, growthFactor: 2.3, pestId: "sau_xuong_rong_tho", pestName: "Sâu xương rồng thỏ" },
-  { id: "christmas-cactus", name: "Xương rồng Noel", seedPrice: 55, sellPrice: 145, exp: 38, growthFactor: 3, pestId: "sau_xuong_rong_noel", pestName: "Sâu xương rồng Noel" },
-  { id: "string-of-pearls", name: "Chuỗi ngọc", seedPrice: 18, sellPrice: 48, exp: 15, growthFactor: 1.8, pestId: "sau_chuoi_ngoc", pestName: "Sâu chuỗi ngọc" },
-  // Launch crops, kept for old gardens: lookup, ids, prices and saved data stay unchanged.
-  { id: "lettuce", name: "Xà lách", seedPrice: 5, sellPrice: 12, exp: 5, growthFactor: 1, pestId: "sau_xa_lach", pestName: "Sâu xà lách", legacy: true },
-  { id: "carrot", name: "Cà rốt", seedPrice: 8, sellPrice: 20, exp: 7, growthFactor: 1, pestId: "sau_ca_rot", pestName: "Sâu cà rốt", legacy: true },
+  { id: "carrot", name: "Cà rốt", seedPrice: 5, sellPrice: 13, exp: 5, growthFactor: 1, pestId: "sau_carrot", pestName: "Sâu cà rốt" },
+  { id: "lettuce", name: "Xà lách", seedPrice: 6, sellPrice: 15, exp: 6, growthFactor: 1, pestId: "sau_lettuce", pestName: "Sâu xà lách" },
+  { id: "corn", name: "Bắp", seedPrice: 8, sellPrice: 20, exp: 7, growthFactor: 1.1, pestId: "sau_corn", pestName: "Sâu bắp" },
+  { id: "wheat", name: "Lúa mì", seedPrice: 9, sellPrice: 23, exp: 8, growthFactor: 1.2, pestId: "sau_wheat", pestName: "Sâu lúa mì" },
+  { id: "potato", name: "Khoai tây", seedPrice: 10, sellPrice: 25, exp: 8, growthFactor: 1.2, pestId: "sau_potato", pestName: "Sâu khoai tây" },
+  { id: "sweet-potato", name: "Khoai lang", seedPrice: 12, sellPrice: 30, exp: 10, growthFactor: 1.3, pestId: "sau_sweet_potato", pestName: "Sâu khoai lang" },
+  { id: "tomato", name: "Cà chua", seedPrice: 14, sellPrice: 35, exp: 11, growthFactor: 1.3, pestId: "sau_tomato", pestName: "Sâu cà chua" },
+  { id: "chili", name: "Ớt", seedPrice: 16, sellPrice: 40, exp: 12, growthFactor: 1.4, pestId: "sau_chili", pestName: "Sâu ớt" },
+  { id: "cauliflower", name: "Súp lơ", seedPrice: 18, sellPrice: 45, exp: 14, growthFactor: 1.5, pestId: "sau_cauliflower", pestName: "Sâu súp lơ" },
+  { id: "star-apple", name: "Vú sữa", seedPrice: 20, sellPrice: 50, exp: 15, growthFactor: 1.6, pestId: "sau_star_apple", pestName: "Sâu vú sữa" },
+  { id: "mushroom", name: "Nấm", seedPrice: 22, sellPrice: 55, exp: 16, growthFactor: 1.7, pestId: "sau_mushroom", pestName: "Sâu nấm" },
+  { id: "strawberry", name: "Dâu tây", seedPrice: 24, sellPrice: 60, exp: 18, growthFactor: 1.7, pestId: "sau_strawberry", pestName: "Sâu dâu tây" },
+  { id: "cotton", name: "Bông", seedPrice: 26, sellPrice: 65, exp: 19, growthFactor: 1.8, pestId: "sau_cotton", pestName: "Sâu bông" },
+  { id: "rice", name: "Lúa gạo", seedPrice: 28, sellPrice: 70, exp: 20, growthFactor: 1.9, pestId: "sau_rice", pestName: "Sâu lúa gạo" },
+  { id: "sugarcane", name: "Mía", seedPrice: 30, sellPrice: 75, exp: 22, growthFactor: 2, pestId: "sau_sugarcane", pestName: "Sâu mía" },
+  { id: "grape", name: "Nho", seedPrice: 32, sellPrice: 80, exp: 23, growthFactor: 2, pestId: "sau_grape", pestName: "Sâu nho" },
+  { id: "plum", name: "Mận", seedPrice: 34, sellPrice: 85, exp: 24, growthFactor: 2.1, pestId: "sau_plum", pestName: "Sâu mận" },
+  { id: "peach", name: "Đào", seedPrice: 36, sellPrice: 90, exp: 26, growthFactor: 2.2, pestId: "sau_peach", pestName: "Sâu đào" },
+  { id: "rose", name: "Hoa hồng", seedPrice: 38, sellPrice: 95, exp: 27, growthFactor: 2.3, pestId: "sau_rose", pestName: "Sâu hoa hồng" },
+  { id: "jasmine", name: "Hoa nhài", seedPrice: 40, sellPrice: 100, exp: 28, growthFactor: 2.3, pestId: "sau_jasmine", pestName: "Sâu hoa nhài" },
+  { id: "lemon", name: "Chanh", seedPrice: 42, sellPrice: 105, exp: 29, growthFactor: 2.4, pestId: "sau_lemon", pestName: "Sâu chanh" },
+  { id: "banana", name: "Chuối", seedPrice: 45, sellPrice: 113, exp: 31, growthFactor: 2.5, pestId: "sau_banana", pestName: "Sâu chuối" },
+  { id: "coconut", name: "Dừa", seedPrice: 48, sellPrice: 120, exp: 33, growthFactor: 2.7, pestId: "sau_coconut", pestName: "Sâu dừa" },
+  { id: "rubber-tree", name: "Cây cao su", seedPrice: 52, sellPrice: 130, exp: 36, growthFactor: 2.8, pestId: "sau_rubber_tree", pestName: "Sâu cây cao su" },
+  { id: "pineapple", name: "Dứa", seedPrice: 56, sellPrice: 140, exp: 39, growthFactor: 3, pestId: "sau_pineapple", pestName: "Sâu dứa" },
+  { id: "watermelon", name: "Dưa hấu", seedPrice: 60, sellPrice: 150, exp: 41, growthFactor: 3.1, pestId: "sau_watermelon", pestName: "Sâu dưa hấu" },
+  { id: "cocoa", name: "Ca cao", seedPrice: 65, sellPrice: 163, exp: 45, growthFactor: 3.3, pestId: "sau_cocoa", pestName: "Sâu ca cao" },
+  { id: "coffee", name: "Cà phê", seedPrice: 70, sellPrice: 175, exp: 48, growthFactor: 3.5, pestId: "sau_coffee", pestName: "Sâu cà phê" },
 ];
 
 export const getFarmCrop = (id: string | undefined): FarmCropDef | undefined =>
   FARM_CROPS.find((c) => c.id === id);
 
-/**
- * true for the crop whose seeds are retired for good (task T67): the shop never sells its seeds
- * again, even in an old garden that still holds the species' marker pot.
- * Stored seeds can still be sown, its plants tended and its vegetables sold.
- */
-export const isFarmSeedRetired = (crop: FarmCropDef): boolean => crop.id === "lettuce";
+/** Share of a crop's sell price that one caught pest of that crop sells for. */
+export const FARM_PEST_SELL_RATIO = 0.4;
 
-/**
- * Whether the shop may still sell this crop's seeds: every current crop qualifies, a legacy one
- * only while the garden still holds a pot carrying its compatibility marker — a fully retired
- * crop (isFarmSeedRetired) never qualifies, marker or not. This rules the seed SHOP only:
- * seeds already in the shared store can always be sown (workers pick them up on their own).
- */
-export const canUseFarmShopCrop = (crop: FarmCropDef, hasLegacyPot: boolean): boolean =>
-  !isFarmSeedRetired(crop) && (!crop.legacy || hasLegacyPot);
+/** Price of selling one caught pest of this species (earnings: never multiplied by PRICE_SCALE; unknown species: 0). */
+export const farmPestSellPrice = (species: string | undefined): number => {
+  const crop = getFarmCrop(species);
+  return crop ? Math.max(1, Math.round(crop.sellPrice * FARM_PEST_SELL_RATIO)) : 0;
+};
 
-// ---------------------------------------------------------------- Plots, pots, growth
+/** Money a whole warehouse is worth when sold at once (vegetables + pests). */
+export const farmStorageSellValue = (storage: { vegetables: Record<string, number>; pests: Record<string, number> }): number => {
+  let total = 0;
+  for (const [species, n] of Object.entries(storage.vegetables)) total += (getFarmCrop(species)?.sellPrice ?? 0) * Math.max(0, n);
+  for (const [species, n] of Object.entries(storage.pests)) total += farmPestSellPrice(species) * Math.max(0, n);
+  return total;
+};
+
+// ---------------------------------------------------------------- Plots, growth
 
 /** The garden has this many lands (ô đất), bought one by one in order from the farm shop. */
 export const FARM_LAND_COUNT = 4;
-/** Each land holds this many plots (cells, one small pot each; a 3x2 grid). */
+/** Each land holds this many plots (cells; a 3x2 grid). */
 export const FARM_CELLS_PER_LAND = 6;
 /** The garden has this many plots (cells): FARM_CELLS_PER_LAND per land. A plot id is land * 6 + cell. */
 export const FARM_PLOT_COUNT = FARM_LAND_COUNT * FARM_CELLS_PER_LAND;
@@ -87,8 +95,6 @@ export const farmCellIndex = (plotId: number): number => plotId % FARM_CELLS_PER
 /** The plot ids of one land, in order. */
 export const farmLandPlots = (land: number): number[] =>
   Array.from({ length: FARM_CELLS_PER_LAND }, (_, i) => land * FARM_CELLS_PER_LAND + i);
-/** Price of one pot at the farm shop (must be > 0): pots are shared, any crop grows in any of them. */
-export const FARM_POT_PRICE = scaled(20);
 
 /** Growth phases of one crop: "sown" = planted, waiting for water; the rest grow after watering. */
 export type FarmCropPhase = "sown" | "seed" | "sprout" | "mature" | "ripe";
@@ -105,62 +111,23 @@ export const FARM_PHASE_LABELS: Record<FarmCropPhase, string> = {
   ripe: "Chín, thu hoạch được",
 };
 
-/** Pots: level 1..3. Higher levels grow the same crop faster (duration multiplier, index = level - 1). */
-export const FARM_POT_MAX_LEVEL = 3;
-export const FARM_POT_GROWTH_FACTOR: readonly number[] = [1, 0.8, 0.6];
-
-/** Growth duration multiplier of a pot level (unknown levels fall back to 1). */
-export const farmPotFactor = (level: number): number =>
-  Number.isInteger(level) && level >= 1 && level <= FARM_POT_MAX_LEVEL ? FARM_POT_GROWTH_FACTOR[level - 1] : 1;
-
-/** P(success) of upgrading a pot TO the given level (2 or 3). Each attempt spends the whole pest
- * recipe of FARM_POT_UPGRADE_COST; a failed attempt still loses those pests, the pot never drops a level. */
-export const FARM_POT_UPGRADE_CHANCE: Readonly<Record<number, number>> = { 2: 0.65, 3: 0.35 };
-
-/** P(success) of upgrading to `toLevel` (undefined = no such upgrade step). */
-export const farmPotUpgradeChance = (toLevel: number): number | undefined =>
-  Number.isInteger(toLevel) ? FARM_POT_UPGRADE_CHANCE[toLevel] : undefined;
-
-/** One ingredient of a pot upgrade: `count` stored pests of the crop species `species`. */
-export interface FarmPotUpgradeIngredient {
-  species: string;
-  count: number;
-}
-
-/** Pest recipe of upgrading a pot TO the given level (fixed per target level, any crop on the plot). */
-export const FARM_POT_UPGRADE_COST: Readonly<Record<number, readonly FarmPotUpgradeIngredient[]>> = {
-  2: [
-    { species: "aloe", count: 3 },
-    { species: "small-succulent", count: 2 },
-  ],
-  3: [
-    { species: "echeveria", count: 3 },
-    { species: "barrel-cactus", count: 2 },
-    { species: "jade-plant", count: 1 },
-  ],
-};
-
-/** Pest recipe of upgrading to `toLevel` (undefined = no such upgrade step). */
-export const farmPotUpgradeCost = (toLevel: number): readonly FarmPotUpgradeIngredient[] | undefined =>
-  Number.isInteger(toLevel) ? FARM_POT_UPGRADE_COST[toLevel] : undefined;
-
 /** After a pest is caught, the plot grows no new pest for this long (seconds). */
 export const FARM_PEST_RESPAWN_SECONDS = 4;
 
-/** Seconds of one growing phase of a species, before the pot's speed factor (unknown species: factor 1). */
+/** Seconds of one growing phase of a species, (unknown species: factor 1). */
 export const farmGrowthSeconds = (species: string | undefined, phase: "seed" | "sprout" | "mature"): number =>
   FARM_GROWTH_SECONDS[phase] * (getFarmCrop(species)?.growthFactor ?? 1);
 
-/** Total seconds from watering to ripe for a crop in a level-1 pot (shown in the seed shop). */
+/** Total seconds from watering to ripe for a crop (shown in the seed shop). */
 export const farmCropGrowSeconds = (crop: FarmCropDef): number =>
   Math.round((FARM_GROWTH_SECONDS.seed + FARM_GROWTH_SECONDS.sprout + FARM_GROWTH_SECONDS.mature) * crop.growthFactor);
 
 /** EXP of one hand harvest of this species (unknown species fall back to HARVEST_EXP). */
 export const farmCropExp = (species: string | undefined): number => getFarmCrop(species)?.exp ?? HARVEST_EXP;
 
-/** Seconds of one growing phase with a pot's speed factor (progress bars use this on both sides). */
-export const farmPhaseSeconds = (phase: FarmCropPhase, potLevel: number, species?: string): number =>
-  farmGrowthSeconds(species, phase === "seed" ? "seed" : phase === "sprout" ? "sprout" : "mature") * farmPotFactor(potLevel);
+/** Seconds of one growing phase (progress bars use this on both sides). */
+export const farmPhaseSeconds = (phase: FarmCropPhase, species?: string): number =>
+  farmGrowthSeconds(species, phase === "seed" ? "seed" : phase === "sprout" ? "sprout" : "mature");
 
 // ---------------------------------------------------------------- Birds
 
@@ -228,18 +195,6 @@ export const FARM_MAX_EVENTS_PER_TICK = 500;
 
 // ---------------------------------------------------------------- Save shapes
 
-/** The pot standing on a plot: just its level — any crop grows in any pot (the seed picks the species). */
-export interface FarmPotSave {
-  /** 1..FARM_POT_MAX_LEVEL; a plot holds a pot iff this is > 0. */
-  level: number;
-  /**
-   * Only on pots saved before pots were split from crops (T68), and only when their species is
-   * retired (`legacy`): the marker keeps that crop's seeds sellable — unless the crop is fully
-   * retired (isFarmSeedRetired). Always absent on new pots.
-   */
-  legacySeedSpecies?: string;
-}
-
 /** A crop growing on a plot. Deadlines are absolute unix ms. */
 export interface FarmCropSave {
   /** Crop id (see FARM_CROPS). */
@@ -255,9 +210,8 @@ export interface FarmPlotSave {
   id: number;
   /** false until the host buys the plot at the farm shop. */
   owned: boolean;
-  /** Set by tilling, cleared by harvesting (the plot keeps its pot). */
+  /** Set by tilling, cleared by harvesting. */
   tilled: boolean;
-  pot: FarmPotSave | null;
   crop: FarmCropSave | null;
   /** true while a pest sits on the crop (it only appears during the "mature" phase). */
   pest: boolean;
@@ -328,7 +282,7 @@ export interface FarmStorageSave {
   vegetables: Record<string, number>;
   /** Seeds ready to sow. */
   seeds: Record<string, number>;
-  /** Caught pests, spent on pot upgrades. */
+  /** Caught pests, sold from the warehouse. */
   pests: Record<string, number>;
 }
 
@@ -341,6 +295,11 @@ export interface FarmSave {
   birds: FarmBirdSave[];
   /** The garden's simulated time is processed up to here (see advanceFarm). */
   processedAt: number;
+  /**
+   * Marks a save written with the 28-crop, potless catalog. Saves without it are older: their
+   * plants and warehouse are dropped on load (ids like carrot / lettuce changed meaning).
+   */
+  cropsV2?: true;
 }
 
 /** A fresh garden: every plot (all lands) unbought, empty storage, no workers, no birds. */
@@ -350,7 +309,6 @@ export function emptyFarmSave(now = 0): FarmSave {
       id,
       owned: false,
       tilled: false,
-      pot: null,
       crop: null,
       pest: false,
       pestCooldownUntil: 0,
@@ -359,6 +317,7 @@ export function emptyFarmSave(now = 0): FarmSave {
     workers: [],
     birds: [],
     processedAt: now,
+    cropsV2: true,
   };
 }
 
@@ -369,23 +328,21 @@ export const farmPlotAt = (save: FarmSave, id: number): FarmPlotSave | undefined
 // ---------------------------------------------------------------- Actions (client -> server)
 
 /**
- * One farm action (see Messages.FarmAction). Transactions (buying, hiring, selling, pot upgrades) are
+ * One farm action (see Messages.FarmAction). Transactions (buying, hiring, selling) are
  * host-only; tending (till / sow / water / harvest / catch_pest) is open to every player in the garden.
- * Sowing picks the crop: one seed of that species leaves the shared store and grows in the plot's pot.
+ * Sowing picks the crop: one seed of that species leaves the shared store and grows on the tilled plot.
  */
 export type FarmAction =
   | { action: "buy_land"; land: number }
-  | { action: "buy_pot"; plot: number }
   | { action: "buy_seed"; species: string; count: number }
   | { action: "till"; plot: number }
   | { action: "sow"; plot: number; species: string }
   | { action: "water"; plot: number }
   | { action: "harvest"; plot: number }
   | { action: "catch_pest"; plot: number }
-  | { action: "upgrade_pot"; plot: number }
   | { action: "hire_worker"; appearance: FarmWorkerAppearance }
   | { action: "buy_bird"; level: number }
-  | { action: "sell"; species: string; count: number };
+  | { action: "sell_all" };
 
 /** Narrow an untrusted payload to a valid FarmAction (ids / tasks / counts checked against the catalog). */
 export function parseFarmAction(payload: unknown): FarmAction | undefined {
@@ -399,8 +356,6 @@ export function parseFarmAction(payload: unknown): FarmAction | undefined {
       return typeof p.land === "number" && Number.isInteger(p.land) && p.land >= 0 && p.land < FARM_LAND_COUNT
         ? { action: "buy_land", land: p.land }
         : undefined;
-    case "buy_pot":
-      return validPlot(p.plot) ? { action: "buy_pot", plot: p.plot } : undefined;
     case "buy_seed":
       return validCrop(p.species) && validBuyCount(p.count)
         ? { action: "buy_seed", species: p.species, count: p.count }
@@ -413,7 +368,6 @@ export function parseFarmAction(payload: unknown): FarmAction | undefined {
     case "water":
     case "harvest":
     case "catch_pest":
-    case "upgrade_pot":
       return validPlot(p.plot) ? { action: p.action, plot: p.plot } : undefined;
     case "hire_worker": {
       const appearance = FARM_WORKER_APPEARANCES.find((a) => a === p.appearance);
@@ -423,10 +377,8 @@ export function parseFarmAction(payload: unknown): FarmAction | undefined {
       return typeof p.level === "number" && Number.isInteger(p.level) && p.level >= 1 && p.level <= FARM_BIRD_MAX_LEVEL
         ? { action: "buy_bird", level: p.level }
         : undefined;
-    case "sell":
-      return validCrop(p.species) && Number.isInteger(p.count) && (p.count as number) >= 1
-        ? { action: "sell", species: p.species, count: p.count as number }
-        : undefined;
+    case "sell_all":
+      return { action: "sell_all" };
     default:
       return undefined;
   }

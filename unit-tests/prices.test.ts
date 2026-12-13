@@ -9,7 +9,6 @@ import {
   FARM_BIRD_PRICE,
   FARM_CROPS,
   FARM_LAND_PRICES,
-  FARM_POT_PRICE,
   FARM_WORKER_HIRE_PRICE,
   FAST_SERVICE_TIP,
   FISH,
@@ -25,7 +24,6 @@ test("PRICE_SCALE defaults to 10", () => {
 
 test("garden and rod prices are scaled", () => {
   assert.deepEqual([...FARM_LAND_PRICES], [400, 600, 900, 1300]);
-  assert.equal(FARM_POT_PRICE, 200);
   assert.equal(FARM_WORKER_HIRE_PRICE, 1500);
   assert.equal(FARM_BIRD_PRICE, 9000);
   assert.deepEqual(RODS.map((r) => r.price), [0, 3000, 9000, 22000, 50000]);
@@ -46,9 +44,9 @@ test("every furniture and build tile price is a positive multiple of 10", () => 
 test("earnings are not scaled", () => {
   assert.equal(DRINKS.find((d) => d.id === "milk_tea_pearl")?.price, 30);
   assert.equal(FISH.find((f) => f.id === "ca_ro")?.price, 8);
-  const aloe = FARM_CROPS.find((c) => c.id === "aloe");
+  const aloe = FARM_CROPS.find((c) => c.id === "carrot");
   assert.equal(aloe?.seedPrice, 5);
-  assert.equal(aloe?.sellPrice, 12);
+  assert.equal(aloe?.sellPrice, 13);
   assert.equal(FAST_SERVICE_TIP, 5);
   assert.equal(MISSED_ORDER_PENALTY, 10);
 });

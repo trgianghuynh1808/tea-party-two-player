@@ -56,7 +56,7 @@ export * from "./restaurant";
 export * from "./venues";
 /** The fishing pond: species, rods, reel maths. */
 export * from "./fishing";
-/** The vegetable garden: crops, pots, pests, workers and birds. */
+/** The vegetable garden: crops, pests, workers and birds. */
 export * from "./farm";
 /** Player progression: EXP, level and lifetime stats (T81). */
 export * from "./progression";
@@ -123,8 +123,7 @@ export const Messages = {
   Retract: "retract",
   /** Buy the next rod level with the sender's own wallet. */
   UpgradeRod: "upgrade_rod",
-  /** A garden action (till / sow / water / harvest / catch_pest, or host-only buying, hiring, selling,
-   *  pot upgrades): payload narrowed by `parseFarmAction` to the FarmAction union (distinguished by `action`). */
+  /** A garden action (till / sow / water / harvest / catch_pest, or host-only buying, hiring, selling): payload narrowed by `parseFarmAction` to the FarmAction union (distinguished by `action`). */
   FarmAction: "farm_action",
   /** Invite an online player into this room (host only): { target } = invitee's name. */
   InvitePlayer: "invite_player",

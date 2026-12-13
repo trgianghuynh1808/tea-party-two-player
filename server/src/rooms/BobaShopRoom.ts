@@ -865,9 +865,6 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       row.id = plot.id;
       row.owned = plot.owned;
       row.tilled = plot.tilled;
-      // potSpecies is only the legacy-compat marker now; the pot itself is potLevel > 0.
-      row.potSpecies = plot.pot?.legacySeedSpecies ?? "";
-      row.potLevel = plot.pot?.level ?? 0;
       row.cropSpecies = plot.crop?.species ?? "";
       row.cropPhase = plot.crop?.phase ?? "";
       row.phaseEndsAt = plot.crop?.phaseEndsAt ?? 0;
@@ -1816,7 +1813,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
    * One garden action (Messages.FarmAction): only a player standing in the garden may act. The
    * payload is narrowed against the catalog (parseFarmAction: plot / crop / task / count), and the
    * host rights come from the session table, never from the message. Tending is open to everyone;
-   * transactions (buying, hiring, selling, pot upgrades) are refused for guests by runFarmAction,
+   * transactions (buying, hiring, selling) are refused for guests by runFarmAction,
    * which changes the host's wallet and garden together and mirrors both through shop events.
    */
   private handleFarmAction(client: Client, payload: unknown) {
@@ -1826,7 +1823,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (!action) return client.send(ServerEvents.InteractFailed, { reason: "Không rõ thao tác vườn" });
     const isHost = this.sessionNames.get(client.sessionId) === this.hostKey;
     const result = this.hostShop!.runFarmAction(action, isHost);
-    // The room's message channel doubles as the outcome line (e.g. pot upgrade success / failure text).
+    // The room's message channel doubles as the outcome line (e.g. sale totals).
     if (result.ok) {
       if (result.message) client.send(ServerEvents.InteractFailed, { reason: result.message });
       // A successful tending move briefly shows the matching tool on the doer for the whole room.
