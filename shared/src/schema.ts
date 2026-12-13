@@ -153,15 +153,8 @@ export class FarmPlot extends Schema {
   @type("number") id: number = 0;
   /** false until the host buys the plot at the farm shop. */
   @type("boolean") owned: boolean = false;
-  /** Set by tilling, cleared by harvesting (the plot keeps its pot). */
+  /** Set by tilling, cleared by harvesting . */
   @type("boolean") tilled: boolean = false;
-  /**
-   * Compatibility marker of a pre-T68 pot: the retired (legacy) crop whose seeds it
-   * still unlocks ("" = none). The pot itself is identified by potLevel > 0 — it has no species.
-   */
-  @type("string") potSpecies: string = "";
-  /** Pot level 1..3 (0 = no pot). */
-  @type("number") potLevel: number = 0;
   /** Crop id growing on the plot ("" = none). */
   @type("string") cropSpecies: string = "";
   /** FarmCropPhase of the growing crop ("" = none). */
@@ -211,7 +204,7 @@ export class FarmState extends Schema {
   @type({ map: "number" }) vegetables = new MapSchema<number>();
   /** Crop id -> seeds ready to sow. */
   @type({ map: "number" }) seeds = new MapSchema<number>();
-  /** Crop id -> caught pests (spent on pot upgrades). */
+  /** Crop id -> caught pests (sold from the warehouse). */
   @type({ map: "number" }) pests = new MapSchema<number>();
   @type([FarmWorker]) workers = new ArraySchema<FarmWorker>();
   @type([FarmBird]) birds = new ArraySchema<FarmBird>();

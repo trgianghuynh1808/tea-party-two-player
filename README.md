@@ -233,49 +233,34 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 
 - Outside, the street's right end (opposite the fishing gate) has the **🌱 Vườn rau** gate; its doormat leads into
   a garden next to the pond.
-- The garden has four lands (ô đất), each with six plots (a 3×2 grid of pots): 24 plots in all. Lands are bought
+- The garden has four lands (ô đất), each with six plots (a 3×2 grid of plots): 24 plots in all. Lands are bought
   one by one, in order, at $400, $600, $900 and $1300; buying a land opens its six plots. Everything is done in the
   **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** sidebar panel while you are in the garden. The **🌱 Vườn** tab shows the
   four land cards with their plots, the workers and the birds; the workers do the tending (sới đất, gieo hạt, tưới,
-  thu hoạch, bắt sâu). In the **🛒 Cửa hàng** tab, **Mua Ô** buys the next land in order, **Mua chậu** puts a pot on
-  the first owned plot without one, and **⬆️ Nâng chậu** upgrades the lowest-level potted plot (lowest id first).
-  You never pick a plot.
+  thu hoạch, bắt sâu). In the **🛒 Cửa hàng** tab, **Mua Ô** buys the next land in order. You never pick a plot.
 - A little pixel-art **workers' wooden house** (stepped roof, a clear door) stands on the left of the garden,
   facing the open lawn in front of the plots. It is always there and never covers the plots, their labels or the
   exit; its door's foot is where every hired worker starts and ends each trip.
-- A plot needs a pot before sowing. Pots are shared: the shop's one "Mua chậu" button ($200) puts the same pot on
-  the first owned plot without one, the sown seed decides the species, and after a harvest the same pot can grow
-  something else. Seeds are sold per species in the shop's own Hạt giống section — 10 succulents and cacti (nha đam, sen đá
-  Echeveria / Haworthia / nhỏ, kim tiền, xương rồng tròn / saguaro / thỏ / Noel, chuỗi ngọc). Each species has its
-  own seed price, sell price, growth time and harvest EXP (the seed row shows the price, the total grow time and the
-  EXP; e.g. nha đam $5 / $12, grows in about 30s, 5 EXP; saguaro $70 / $190, about 105s, 48 EXP). Workers sow one of
-  the species still in the shared seed store (catalog order); a watered crop grows through seed → sprout → mature →
-  ripe (5/5/20s × the species' growth factor; a higher pot level grows faster); an unwatered plot waits
-  at "đã gieo, chờ tưới".
-- Every pot and plant is a pixel-art sprite: a new pot starts at level I in terracotta, then turns pink (II) and
-  cream (III) as it is upgraded; a growing crop shows its own sprite in that same colour, growing with each phase
-  (sprout → seedling → young → grown). The shop's pot button and seed rows show the same pictures as thumbnails.
-- Lettuce and carrot are legacy crops: their pots are no longer sold, but an old garden keeps working — standing
-  pots still grow (any seed fits them now) and can be tended, upgraded, harvested and sold. Lettuce seeds are
-  retired for good: the shop never sells them again, even with a lettuce marker pot, and opening an old garden
-  drops any lettuce seeds still in its shared store (no refund), so neither a player nor the hired sower can sow
-  them. Plants already growing, harvested lettuce, pests, pots and the wallet stay untouched. Carrot keeps the
-  marker rule: its seeds stay buyable (and sowable) while the garden still holds a pot carrying that species'
-  compatibility marker. The panel hides a legacy species once neither its marker pot nor any of its stock is
-  left; legacy crops keep their emoji art over the shared pot (the sprite pack has no lettuce or carrot).
+- There are no pots: a plot only needs to be bought (with its land) and tilled before sowing. Seeds are sold per
+  species in the shop's own Hạt giống section — 28 crops, listed cheapest first (cà rốt, xà lách, bắp, lúa mì,
+  khoai tây, khoai lang, cà chua, ớt, súp lơ, vú sữa, nấm, dâu tây, bông, lúa gạo, mía, nho, mận, đào, hoa hồng,
+  hoa nhài, chanh, chuối, dừa, cây cao su, dứa, dưa hấu, ca cao, cà phê). Each species has its own seed price
+  ($5 to $70 before the price scale), sell price (about 2.5× the seed), growth time and harvest EXP (the seed row
+  shows the price, the total grow time and the EXP; e.g. cà rốt $5 / $13, grows in about 30s, 5 EXP; cà phê
+  $70 / $175, about 105s, 48 EXP). Workers sow one of the species still in the shared seed store (catalog order,
+  cà rốt first); a watered crop grows through seed → sprout → mature → ripe (5/5/20s × the species' growth factor);
+  an unwatered plot waits at "đã gieo, chờ tưới".
+- Every crop is a pixel-art sprite with a young, a mature and a ripe picture, plus an item picture used for the
+  harvested vegetable in the warehouse and the shop thumbnails.
 - Pests appear while the plant is mature, wiggling on its leaves as one of six pixel-art insects chosen by crop
-  species. Crops can share a sprite, but catching a pest still stores it by crop species in the shared warehouse.
-  ⬆️ nâng chậu (in the 🛒 Cửa hàng tab) opens a preview first: the target plot (the lowest-level potted plot below the top level, lowest id first), the current → next pot picture with their level labels
-  (I → II / II → III), and the recipe of pests the level needs, one row per species with its picture, name, and
-  "có/cần" (stored/needed; a short row is marked). The recipe depends only on the target level, not on the crop
-  planted on the plot: level II takes 3 Sâu nha đam + 2 Sâu sen đá nhỏ; level III takes 3 Sâu sen đá Echeveria +
-  2 Sâu xương rồng tròn + 1 Sâu kim tiền. "Tiền cần: $0" and the success rate (65% for level II, 35% for level III)
-  follow. Nothing is spent until **Xác nhận**; **Hủy** (or Esc, or leaving the garden) just closes it. An upgrade
-  costs no money. The button is disabled unless the whole recipe is in the warehouse, and the server checks it too.
-  A confirmed attempt spends the whole recipe, whatever the roll; a failed attempt keeps the pot at its level.
-- The garden belongs to the host: the host buys lands / pots / seeds, hires workers, buys birds and sells the
-  harvest (money goes to the host's wallet). The **🏚️ Nhà kho** tab has one **Bán hết · +$X** button that sells every
-  vegetable in the warehouse (legacy lettuce included); there are no per-crop sell buttons. Tending (till, sow, water,
+  species (`PEST_ART_BY_SPECIES` in `farmArt.ts`). Crops can share an insect sprite, but a caught pest is stored by
+  crop species in the shared warehouse ("Sâu <tên cây>"). Pests are for sale: one pest sells for 40% of its
+  crop's sell price (`farmPestSellPrice`, at least $1; earnings are never scaled by the price scale).
+- The garden belongs to the host: the host buys lands / seeds, hires workers, buys birds and sells the
+  harvest (money goes to the host's wallet). The **🏚️ Nhà kho** tab shows the warehouse as three grids —
+  **Hạt giống** (seeds), **Nông sản** (vegetables) and **Sâu** (pests) — and has one **Bán hết · +$X** button
+  (host-only, the `sell_all` action) that sells every vegetable and every pest at once; there are no per-crop sell
+  buttons and seeds are not sold. Tending (till, sow, water,
   harvest, catch pests) is done by the hired workers and birds; the panel has no tending buttons.
 - The shop's **Nhân viên** section has one hire button, **Thuê nhân viên · $1500**, and two looks to pick from,
   **Hoa hướng dương** (sunflower) or **Nấm** (mushroom). The look you pick is the one the new worker gets. The garden
@@ -287,15 +272,15 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   6s if there's nothing to do, even while nobody is in the garden. When it finds work, it walks to that plot in 4s,
   spends 0.8s there, then takes 5s to walk home and rests for 2s before checking again. On arrival it re-checks that
   exact plot (and the seed store, for sowing); if the job was already done meanwhile it skips it and heads home.
-  Sowing takes the first species that still has a seed in the shared store (catalog order, nha đam first) into the
-  first owned, tilled, free plot with a pot. A worker never buys anything.
+  Sowing takes the first species that still has a seed in the shared store (catalog order, cà rốt first) into the
+  first owned, tilled, free plot. A worker never buys anything.
 - The **🌱 Vườn** tab lists every worker as **Nhân viên 1…n** with what it is doing: resting at home, walking to a
   plot, working on it, or heading home. A worker on a trip is highlighted. Both players see the same list.
 - Looks are kept across trips and reloads and shared by both players. Older saves: each old per-task worker becomes
   one general worker, keeping at most 8 (the first ones in the save). An in-progress trip keeps its original schedule
   and task; free workers are saved without a task.
 - Both players see the same trip: the worker walks the grass lane around the lands, then steps onto the soil and
-  stands just right of its plot's pot, then retraces the route home and disappears. Its position
+  stands just right of its plot, then retraces the route home and disappears. Its position
   follows the trip's absolute schedule (someone joining mid-trip sees the worker at the right point). At the plot
   it swings the task's tool (cuốc / xẻng / bình tưới / liềm). The tool gesture
   is just the animation — the server decides the actual work. Sprites live in
@@ -318,24 +303,25 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - The **🌱 Vườn** tab lists every bird with what it is doing: resting in the nest, flying to plot N, catching a pest on
   plot N, or heading home. Both players see the same list.
 - Leaving the garden does not stop the workers or birds. The host's shop saves each bird and its in-progress trip,
-  along with the plots, pots, crop phases and warehouse. Absolute deadlines let the server catch up when the shop
+  along with the plots, crop phases and warehouse. Absolute deadlines let the server catch up when the shop
   reopens without awarding a catch a second time. Older saves load into the two looks: in a bird list, old levels
   II and IV become Chim Băng and I and III become Chim lửa; a save with one bird (`birdLevel`) becomes Chim Băng only
   from old level IV and Chim lửa otherwise. The bird keeps its trip; the old second target is dropped. Older garden saves move to the
   4-land layout: old plot i becomes plot i × 6 (the first plot of land i), and the other five plots of that land are
   owned with it. An old save from the six-plot garden may still own plots 4 and 5: they are removed when the shop
-  opens and refunded to the host's wallet ($180 / $250, plus $200 if they had a pot). A save that holds more workers
+  opens and refunded to the host's wallet ($180 / $250). A save that holds more workers
   or birds than the limits is trimmed the same way ($1500 per worker, $9000 per bird). Crops on a removed plot are
-  lost; the warehouse is kept.
+  lost.
+  Gardens saved before the 28-crop catalog (no `cropsV2` flag in the save) are migrated when the shop opens:
+  pots are removed, every plant growing and the whole warehouse (seeds, vegetables, pests) are cleared, and nothing
+  is refunded; bought lands, tilled plots, workers and birds are kept. A migrated save is not changed again.
 - The garden is not a shift and has no furniture, so build / decorate modes are off there. Numbers live in
   `shared/src/farm.ts`; rendering is in `client/src/scenes/FarmView.ts` (plant sprites picked by
   `client/src/scenes/farmArt.ts`, worker sprites by `client/src/scenes/farmWorkerArt.ts`) and the panel in
   `client/src/ui/FarmPanel.ts`.
-- The pot / plant sprites in `client/public/assets/farm/<model>-<stage>-<colour>.png` were rendered offline from
-  the free **Succulents & Cacti** pack by Sinclarity (https://sinclarity.itch.io; its licence allows use in games
-  but not redistributing the source files, which are not part of this repo). Regenerate them with Blender 4.x:
-  `blender --background --python client/assets-src/tools/render_farm_plants.py --`, then re-check the set with
-  `python3 client/assets-src/tools/render_farm_plants.py --verify`.
+- The crop sprites in `client/public/assets/farm/crops/<id>-<young|mature|ripe|item>.png` are cut from the source
+  sheet `client/assets-src/sheets/farm-crops.jpg` by `client/assets-src/tools/cut_farm_crops.py`. The six pest
+  insects are `client/public/assets/farm/pest-*.png`.
 
 ## Mobile
 
@@ -375,7 +361,7 @@ WebSocket from the same origin. Then either:
 - `WEATHER_SLOT_SECONDS=60 npm run dev` — shorter weather slots (default 600 = 10 minutes; server only; the season/day cycle is 8 slots).
 - `FISH_TEST=1 npm run dev` — test fishing mode: every fish is a Cá rô that always bites; the VIPs never appear on their own (summon one with `debug_spawn_mermaid`) (server only).
 - `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid` and `debug_order` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add a take-away order `{ drinks: [...] }` during a shift, or set the weather slot with `debug_weather { slot }`; server only; used by e2e).
-- `PRICE_SCALE=<n>` (server) / `VITE_PRICE_SCALE=<n>` (client) — multiplier for everything the player buys (furniture, build tiles, rods, garden land/pots, workers, birds); default 10, so `$40` shows as `$400`. Earnings (drinks, tips, fish, crop sales) are not scaled. Playwright sets both to 1.
+- `PRICE_SCALE=<n>` (server) / `VITE_PRICE_SCALE=<n>` (client) — multiplier for everything the player buys (furniture, build tiles, rods, garden land, workers, birds); default 10, so `$40` shows as `$400`. Earnings (drinks, tips, fish, crop sales) are not scaled. Playwright sets both to 1.
 - `VITE_SERVER_URL=http://host:2567` — point the client at another game server.
 - `npm run test:unit` — pure unit tests in `unit-tests/` (no browser, no server).
 - `npx playwright test` — e2e tests run on their own ports (server 2568, client 5174) and never reuse your dev server on 2567/5173.
@@ -473,8 +459,8 @@ pieces and can delete them, unless a shop still owns one.
   When the mermaid or merman is on the line, press Space (or **🎵 NHỊP!**) on each beat instead.
   The action button only casts / retracts. You can also start a session from the yard with the **🎣 Câu cá** card
   in the shift picker.
-- In the garden: watch the plots and staff in the **🌱 Vườn** tab; buy lands, pots, upgrades, hire and sell in the
-  **🛒 Cửa hàng** tab, and sell the harvest with the single **Bán hết** button in **🏚️ Nhà kho**. The action key does nothing there.
+- In the garden: watch the plots and staff in the **🌱 Vườn** tab; buy lands and seeds, hire and buy birds in the
+  **🛒 Cửa hàng** tab, and sell the harvest and pests with the single **Bán hết** button in **🏚️ Nhà kho**. The action key does nothing there.
 - **🔨 Xây** (yard, tea shop, restaurant): **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
   side artworks can turn), **Delete** sells the selected yard piece, **Esc** (or a click on an empty cell) deselects.
 - Dance: the **💃 Múa** button (bottom-left of the game box) toggles the dance for Cô bé dơi and Cậu bé pha thuốc; it is hidden for other characters, while lying or sitting, and while fishing at the pond.

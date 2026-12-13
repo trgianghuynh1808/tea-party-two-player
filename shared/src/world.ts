@@ -161,13 +161,13 @@ export const farmCellSpot = (plotId: number) => {
   const cell = farmCellIndex(plotId);
   return { x: land.x + ((cell % 3) - 1) * FARM_CELL_DX, y: land.y + (Math.floor(cell / 3) - 0.5) * FARM_CELL_DY };
 };
-/** The pot's foot sits this many px below the cell centre (pot centred in its cell). */
-export const FARM_POT_BASE_Y = 12;
-/** A worker stands this far right of the pot, feet on the pot's ground line. */
+/** The plant's foot (its base on the soil) sits this many px below the cell centre. */
+export const FARM_PLANT_BASE_Y = 12;
+/** A worker stands this far right of the pot, feet on the plant ground line. */
 export const FARM_WORKER_STAND_DX = 44;
 export const farmWorkerStand = (plotId: number) => {
   const at = farmCellSpot(plotId);
-  return { x: at.x + FARM_WORKER_STAND_DX, y: at.y + FARM_POT_BASE_Y };
+  return { x: at.x + FARM_WORKER_STAND_DX, y: at.y + FARM_PLANT_BASE_Y };
 };
 /** Walking lane of a land's workers: top lands use the house's row, bottom lands the gap between the rows. */
 export const farmWorkerLaneY = (land: number) => (land < 2 ? FARM_WORKER_HOME.y : 372);

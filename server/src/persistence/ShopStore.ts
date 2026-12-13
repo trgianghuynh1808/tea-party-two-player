@@ -3,7 +3,7 @@ import { getCharacter } from "@boba/shared";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_CELLS_PER_LAND, FARM_PLOT_COUNT, FARM_POT_MAX_LEVEL, FARM_POT_PRICE, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type ShopSave } from "@boba/shared";
+import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_CELLS_PER_LAND, FARM_PLOT_COUNT, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type ShopSave } from "@boba/shared";
 
 /**
  * The game's database: three collections.
@@ -393,8 +393,7 @@ const LEGACY_LAND_COUNT = 4;
  *
  * Old saves can exceed the current limits (the legacy plots 4 and 5, workers past FARM_WORKER_MAX, birds
  * past FARM_BIRD_MAX). The excess is dropped and
- * `refund` is what it cost: each owned legacy plot (LEGACY_PLOT_PRICES, plus FARM_POT_PRICE if it has
- * a pot; pot levels, crops and seeds are not refunded), each readable worker past FARM_WORKER_MAX
+ * `refund` is what it cost: each owned legacy plot (LEGACY_PLOT_PRICES; pots, crops and seeds are not refunded), each readable worker past FARM_WORKER_MAX
  * (FARM_WORKER_HIRE_PRICE) and each readable bird in `birds` past FARM_BIRD_MAX (FARM_BIRD_PRICE). The
  * single-bird `birdLevel` format is never over the limit. The refund comes from the save's own data,
  * so a save already within the limits refunds 0 and re-reading a migrated save never pays twice.
@@ -403,6 +402,9 @@ function parseFarmSave(data: unknown): { farm: FarmSave; refund: number } {
   const farm = emptyFarmSave();
   let refund = 0;
   if (!isRecord(data)) return { farm, refund };
+  // Saves before the 28-crop, potless catalog have no flag. Their crop ids (carrot, lettuce) now mean
+  // something else, so plants and warehouse are cleared; pots are simply ignored. Nothing is refunded.
+  const isCropsV2 = data.cropsV2 === true;
   const refundedPlots = new Set<number>();
   const savedPlots: unknown[] = Array.isArray(data.plots) ? data.plots : [];
   // An old save (one big pot per plot) never has an id past LEGACY_MAX_PLOTS - 1; a current one holds 24 plots.
@@ -414,7 +416,7 @@ function parseFarmSave(data: unknown): { farm: FarmSave; refund: number } {
       const legacyPrice = LEGACY_PLOT_PRICES[id];
       if (legacyPrice !== undefined && entry.owned === true && !refundedPlots.has(id)) {
         refundedPlots.add(id);
-        refund += legacyPrice + (isRecord(entry.pot) ? FARM_POT_PRICE : 0);
+        refund += legacyPrice;
       }
       if (id < 0 || id >= LEGACY_LAND_COUNT) continue;
       // Plot i becomes the first cell of land i; the land's other 5 cells are empty but owned with it.
@@ -425,20 +427,8 @@ function parseFarmSave(data: unknown): { farm: FarmSave; refund: number } {
     const plot = farm.plots[id];
     plot.owned = entry.owned === true;
     plot.tilled = entry.tilled === true;
-    if (isRecord(entry.pot)) {
-      // Pots saved before T68 carried the crop they grew. The level always survives; only a
-      // retired (legacy) species becomes the compatibility marker (seed shop rights), read
-      // from the old `species` field or the new `legacySeedSpecies` one.
-      const level = clampInt(entry.pot.level, 1, FARM_POT_MAX_LEVEL, 1);
-      const marker =
-        typeof entry.pot.legacySeedSpecies === "string" && getFarmCrop(entry.pot.legacySeedSpecies)?.legacy
-          ? entry.pot.legacySeedSpecies
-          : typeof entry.pot.species === "string" && getFarmCrop(entry.pot.species)?.legacy
-            ? entry.pot.species
-            : undefined;
-      plot.pot = marker ? { level, legacySeedSpecies: marker } : { level };
-    }
-    if (isRecord(entry.crop)) {
+    // Plants of a save without the cropsV2 flag are dropped: the catalog was replaced (no refund).
+    if (isCropsV2 && isRecord(entry.crop)) {
       const cropRec = entry.crop;
       if (typeof cropRec.species === "string" && getFarmCrop(cropRec.species)) {
         const phase = FARM_PHASES.find((p) => p === cropRec.phase);
@@ -449,10 +439,10 @@ function parseFarmSave(data: unknown): { farm: FarmSave; refund: number } {
         }
       }
     }
-    plot.pest = entry.pest === true;
+    plot.pest = plot.crop !== null && entry.pest === true;
     plot.pestCooldownUntil = validTime(entry.pestCooldownUntil);
   }
-  if (isRecord(data.storage)) {
+  if (isCropsV2 && isRecord(data.storage)) {
     farm.storage.vegetables = parseFarmCounts(data.storage.vegetables);
     farm.storage.seeds = parseFarmCounts(data.storage.seeds);
     farm.storage.pests = parseFarmCounts(data.storage.pests);

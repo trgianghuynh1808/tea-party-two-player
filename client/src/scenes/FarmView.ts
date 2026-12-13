@@ -8,7 +8,7 @@ import {
   FARM_CELL_DY,
   FARM_LAND_W,
   FARM_LAND_H,
-  FARM_POT_BASE_Y,
+  FARM_PLANT_BASE_Y,
   farmCellSpot,
   farmLandSpot,
   farmWorkerStand,
@@ -25,7 +25,7 @@ import {
   type FarmCropPhase,
 } from "@boba/shared";
 import type { BobaShopState, FarmBird, FarmPlot, FarmWorker } from "@boba/shared/schema";
-import { FARM_SOIL_TILLED_KEY, farmArtKey, farmPestArtKey, farmPotArtKey } from "./farmArt";
+import { FARM_SOIL_TILLED_KEY, farmArtKey, farmPestArtKey } from "./farmArt";
 import { FARM_BIRD_TEXTURE_KEY, farmBirdTextureKey } from "./farmBirdArt";
 import { WORKER_STEP_MS, workerFrameIndex, workerTextureKey, type WorkerFacing } from "./farmWorkerArt";
 import { FARM_TOOL_LONG_EDGE_PX, farmToolTextureKey } from "./farmToolArt";
@@ -36,21 +36,19 @@ const HOME_DEPTH = -900;
 const SOIL_DEPTH = -960;
 /** Labels, plants and marks lie flat on the ground: players always draw on top of them. */
 const TAG_DEPTH = -940;
-/** Pot / plant art sits just under the tags (and above the soil) so a tall crop never hides the state label. */
+/** Plant art sits just under the tags (and above the soil) so a tall crop never hides the state label. */
 const PLANT_DEPTH = TAG_DEPTH - 0.5;
 
-/** The pot / plant sprite stands on this row: the pot's foot is FARM_POT_BASE_Y px below its cell centre. */
-const PLANT_BASE_Y = FARM_POT_BASE_Y;
-/** Uniform zoom of the pot / plant art (and the legacy emoji) on the map, anchored at the pot base. */
-const PLANT_SCALE = 0.9;
-/** Legacy emoji centre, scaled from the pot base like the sprite. */
-const PLANT_EMOJI_Y = PLANT_BASE_Y - (PLANT_BASE_Y + 2) * PLANT_SCALE;
+/** The plant sprite stands on this row: its foot is FARM_PLANT_BASE_Y px below its cell centre. */
+const PLANT_BASE_Y = FARM_PLANT_BASE_Y;
+/** Uniform zoom of the plant art (the sprites are 2x pixel art, so 0.5 shows them 1:1), anchored at the plant's foot. */
+const PLANT_SCALE = 0.5;
 /** Land labels live in the gap just under each land's bottom border: "Ô N" left, state / price right. */
 const LABEL_ROW1_Y = FARM_LAND_H / 2 + 9;
-/** The thin progress bar under each pot (centre-relative) and the water drop above it. */
+/** The thin progress bar under each plant (centre-relative) and the water drop above it. */
 const CELL_BAR_W = 40;
 const CELL_BAR_Y = PLANT_BASE_Y + 6;
-/** Water drop offset from the cell centre (x) and from the pot base row (y): just above the pot rim, to the right. */
+/** Water drop offset from the cell centre (x) and from the plant base row (y): just above the soil, to the right. */
 const DROP_OFFSET_X = 16;
 const DROP_OFFSET_Y = -24;
 
@@ -84,10 +82,6 @@ const WORKER_SCALE = 0.85;
 /** The task tool's offset from the worker's feet (source px) and flip, for the side-facing-left work pose. */
 const WORKER_TOOL = { x: -12, y: -26, flip: true };
 
-/** Fallback art for the legacy crops (they have no sprites in the T64 pack). */
-const PHASE_PLANT: Record<FarmCropPhase, string> = { sown: "", seed: "🌰", sprout: "🌱", mature: "🌿", ripe: "🥬" };
-const CROP_EMOJI: Record<string, string> = { lettuce: "🥬", carrot: "🥕" };
-
 /**
  * Phaser's `Text.setColor` always re-renders the text canvas and re-uploads its texture, even for the
  * same colour (`setText` and `setFontSize` already skip unchanged values), so only call it on a change.
@@ -106,13 +100,12 @@ interface LandView {
 }
 
 interface PlotView {
-  /** Soil patch under one pot, only shown for owned plots. */
+  /** Soil patch of one plot, only shown for owned plots. */
   soil: Phaser.GameObjects.Rectangle;
   /** Repeating tilled-soil tile over the soil, only shown for owned tilled / planted plots. */
   soilTile?: Phaser.GameObjects.TileSprite;
-  /** The pot / plant sprite of the new species, reused every frame (legacy keeps the text below). */
+  /** The plant sprite, reused every frame. */
   plantImage: Phaser.GameObjects.Image;
-  plant: Phaser.GameObjects.Text;
   pest: Phaser.GameObjects.Image;
   /** Water drop shown while the sown seed waits for water. */
   drop: Phaser.GameObjects.Text;
@@ -630,7 +623,7 @@ export class FarmView {
           .setDepth(SOIL_DEPTH + 0.2),
       );
     }
-    // One reused image per plot: the pot / plant sprite, bottom-anchored (pot base on PLANT_BASE_Y).
+    // One reused image per plot: the plant sprite, bottom-anchored (foot on PLANT_BASE_Y).
     const plantImage = add(
       this.scene.add
         .image(at.x, at.y + PLANT_BASE_Y, "__DEFAULT")
@@ -639,24 +632,21 @@ export class FarmView {
         .setVisible(false)
         .setDepth(PLANT_DEPTH),
     );
-    const plant = add(this.scene.add.text(at.x, at.y + PLANT_EMOJI_Y, "", { fontSize: "24px" }).setOrigin(0.5).setDepth(PLANT_DEPTH));
     const pest = add(this.scene.add.image(at.x, at.y + PLANT_BASE_Y, "__DEFAULT").setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
     const drop = add(this.scene.add.text(at.x + DROP_OFFSET_X, at.y + PLANT_BASE_Y + DROP_OFFSET_Y, "💧", { fontSize: "9px" }).setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
     const barX = at.x - CELL_BAR_W / 2;
     const barBg = add(this.scene.add.rectangle(barX, at.y + CELL_BAR_Y, CELL_BAR_W, 4, 0xf1e6d6).setOrigin(0, 0.5).setDepth(TAG_DEPTH).setVisible(false));
     const bar = add(this.scene.add.rectangle(barX, at.y + CELL_BAR_Y, 0, 4, 0x2a9d8f).setOrigin(0, 0.5).setDepth(TAG_DEPTH).setVisible(false));
-    return { soil, soilTile, plantImage, plant, pest, drop, barBg, bar };
+    return { soil, soilTile, plantImage, pest, drop, barBg, bar };
   }
 
   private renderPlot(i: number, plot: FarmPlot | undefined, now: number) {
     const v = this.plots[i];
     if (!plot || !plot.owned) {
-      for (const obj of [v.soil, v.soilTile, v.plantImage, v.plant, v.pest, v.drop, v.barBg, v.bar]) obj?.setVisible(false);
+      for (const obj of [v.soil, v.soilTile, v.plantImage, v.pest, v.drop, v.barBg, v.bar]) obj?.setVisible(false);
       return;
     }
     v.soil.setVisible(true);
-
-    const potLevel = plot.potLevel;
 
     // Soil: tilled soil is darker than bare soil.
     if (plot.cropSpecies) v.soil.setFillStyle(0x6d4c41, 1);
@@ -664,26 +654,17 @@ export class FarmView {
     else v.soil.setFillStyle(0x9c7457, 1);
     v.soilTile?.setVisible(plot.tilled || !!plot.cropSpecies);
 
-    // The pot / plant picture, bottom-anchored over the soil: the growing crop's own sprite when
-    // it has one, else the shared pot in the level's colour with the crop's emoji on top (legacy
-    // species have no sprites). No crop or "sown" (waiting for water) shows the empty pot, so
-    // harvesting returns the pot image. A plot without a pot shows nothing but soil.
+    // The plant picture, bottom-anchored over the tilled soil: young while seed / sprout, then
+    // mature, then ripe. A plot with no crop or one still "sown" (waiting for water) shows soil only.
     const phase = (plot.cropPhase || "") as FarmCropPhase;
     const growing = !!plot.cropSpecies && phase !== "sown";
-    const cropKey = growing ? farmArtKey(plot.cropSpecies, phase, potLevel) : undefined;
+    const cropKey = growing ? farmArtKey(plot.cropSpecies, phase) : undefined;
     const hasCropArt = !!cropKey && this.scene.textures.exists(cropKey);
-    const artKey = hasCropArt ? cropKey : potLevel > 0 ? farmPotArtKey(potLevel) : undefined;
-    if (artKey) {
-      if (v.plantImage.texture.key !== artKey) v.plantImage.setTexture(artKey);
+    if (hasCropArt) {
+      if (v.plantImage.texture.key !== cropKey) v.plantImage.setTexture(cropKey);
       v.plantImage.setVisible(true);
     } else {
       v.plantImage.setVisible(false);
-    }
-    if (growing && !hasCropArt) {
-      const emoji = phase === "ripe" ? CROP_EMOJI[plot.cropSpecies] ?? "🥗" : PHASE_PLANT[phase] ?? "";
-      v.plant.setVisible(true).setText(emoji || "•").setFontSize((phase === "seed" ? 14 : phase === "sprout" ? 18 : 24) * PLANT_SCALE);
-    } else {
-      v.plant.setVisible(false);
     }
 
     // The pest: a wiggling bug on the plant's leaves, only while a crop is drawn.
@@ -696,13 +677,9 @@ export class FarmView {
       }
       v.pest.setVisible(true);
       const wobble = Math.sin(this.time * 6) * 2;
-      if (hasCropArt) {
-        const w = v.plantImage.displayWidth;
-        const h = v.plantImage.displayHeight;
-        v.pest.setPosition(at.x + w * 0.12 + wobble, at.y + PLANT_BASE_Y - h * 0.5);
-      } else {
-        v.pest.setPosition(v.plant.x + wobble, v.plant.y - v.plant.displayHeight * 0.15);
-      }
+      const w = v.plantImage.displayWidth;
+      const h = v.plantImage.displayHeight;
+      v.pest.setPosition(at.x + w * 0.12 + wobble, at.y + PLANT_BASE_Y - h * 0.5);
     } else {
       v.pest.setVisible(false);
     }
@@ -712,7 +689,7 @@ export class FarmView {
 
     // The thin phase progress bar (absolute deadline, the same maths as the panel).
     if (plot.cropSpecies && (phase === "seed" || phase === "sprout" || phase === "mature") && plot.phaseEndsAt > 0) {
-      const dur = farmPhaseSeconds(phase, potLevel, plot.cropSpecies) * 1000;
+      const dur = farmPhaseSeconds(phase, plot.cropSpecies) * 1000;
       const left = Math.max(0, plot.phaseEndsAt - now);
       const pct = dur > 0 ? Math.min(1, 1 - left / dur) : 1;
       v.barBg.setVisible(true);
