@@ -86,7 +86,7 @@ export const farmArtUrl = (species: string, phase: FarmCropPhase | ""): string |
   return key ? `${FARM_CROP_ART_DIR}/${key}.png` : undefined;
 };
 
-/** The seed packet picture in the UI: the crop's young sprout. */
+/** The seed picture in the warehouse seed grid: the crop's young sprout (the shop uses the item picture). */
 export const farmSeedArtUrl = (species: string): string => `${FARM_CROP_ART_DIR}/${farmStageArtKey(species, "young")}.png`;
 
 /** The harvested produce picture (warehouse, shop). */

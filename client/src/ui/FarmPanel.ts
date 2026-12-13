@@ -204,9 +204,9 @@ export class FarmPanel {
       const btn = el("button", "btn small farm-buy-seeds") as HTMLButtonElement;
       btn.type = "button";
       btn.dataset.species = crop.id;
-      // The young sprout previews the seed.
+      // The shop thumbnail shows the finished produce (item), not the seed sprout.
       const thumb = el("img", "farm-thumb");
-      thumb.src = farmSeedArtUrl(crop.id);
+      thumb.src = farmItemArtUrl(crop.id);
       thumb.alt = "";
       const label = el("span", "farm-buy-label", seedLabel(crop));
       btn.append(thumb, label);
