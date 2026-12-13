@@ -359,7 +359,7 @@ export const layerOf = (def: BuildTileDef): TileLayer => (def.shape === "floor" 
 /** Synced / saved key of a cell's layer: "f:12,7" (floor) or "s:12,7" (structure). */
 export const tileKey = (cx: number, cy: number, layer: TileLayer) => `${layer === "floor" ? "f" : "s"}:${cx},${cy}`;
 export function parseTileKey(key: string): { cx: number; cy: number; layer: TileLayer } | undefined {
-  const m = /^([fs]):(\d+),(\d+)$/.exec(key);
+  const m = /^([fs]):(-?\d+),(-?\d+)$/.exec(key);
   return m ? { layer: m[1] === "f" ? "floor" : "structure", cx: Number(m[2]), cy: Number(m[3]) } : undefined;
 }
 
@@ -454,9 +454,74 @@ export const cellAt = (x: number, y: number) => ({
 
 const overlaps = (a: Rect, b: Rect) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 
-/** Inside the yard and off the shop's lot. */
+// ---------------------------------------------------------------- Garden build grid
+// The yard's 40px grid (cellRect / cellAt, origin at YARD) is extended over the garden box (FARM) with NEGATIVE
+// rows: world y 0..600 is cy -25..-11, world x 4200..5160 is cx 105..128. Tiles there live in the same
+// state.tiles / tileRotations maps as the yard's.
+
+/** First garden column / row in grid cells, and the garden grid's size. */
+export const FARM_BUILD_COL0 = FARM.x / BUILD_TILE;
+export const FARM_BUILD_ROW0 = (FARM.y - YARD.y) / BUILD_TILE;
+export const FARM_BUILD_COLS = FARM.width / BUILD_TILE;
+export const FARM_BUILD_ROWS = FARM.height / BUILD_TILE;
+
+/** The garden's grid area in cells (inclusive-exclusive: col0 <= cx < col0 + cols). */
+export const farmBuildRect = () => ({
+  col0: FARM_BUILD_COL0,
+  row0: FARM_BUILD_ROW0,
+  cols: FARM_BUILD_COLS,
+  rows: FARM_BUILD_ROWS,
+});
+
+/** Is this grid cell inside the garden box (before the no-build zones)? */
+export const isFarmCell = (cx: number, cy: number) =>
+  Number.isInteger(cx) &&
+  Number.isInteger(cy) &&
+  cx >= FARM_BUILD_COL0 &&
+  cx < FARM_BUILD_COL0 + FARM_BUILD_COLS &&
+  cy >= FARM_BUILD_ROW0 &&
+  cy < FARM_BUILD_ROW0 + FARM_BUILD_ROWS;
+
+const rectAround = (x: number, y: number, halfW: number, halfH: number): Rect => ({
+  left: x - halfW,
+  top: y - halfH,
+  right: x + halfW,
+  bottom: y + halfH,
+});
+
+/**
+ * Garden areas nobody can build on (world px): the 4 lands (bought or not, touching cells are refused), the
+ * worker house, the bird nest, and the exit mat / entry point with one cell (40 px) to spare so the way in and
+ * out can't be walled off.
+ */
+export const FARM_NO_BUILD_RECTS: readonly Rect[] = [
+  ...Array.from({ length: 4 }, (_, land) => {
+    const at = farmLandSpot(land);
+    return rectAround(at.x, at.y, FARM_LAND_W / 2, FARM_LAND_H / 2);
+  }),
+  // Worker house (art stands left of the plots, its door foot is FARM_WORKER_HOME).
+  { left: FARM.x, top: FARM.y, right: FARM_WORKER_HOME.x + 74, bottom: FARM_WORKER_HOME.y + 40 },
+  // Bird nest on the top-right corner.
+  rectAround(FARM_BIRD_NEST.x, FARM_BIRD_NEST.y, 80, 76),
+  // Exit mat, one cell around it.
+  {
+    left: FARM_EXIT_ZONE.left - BUILD_TILE,
+    top: FARM_EXIT_ZONE.top - BUILD_TILE,
+    right: FARM_EXIT_ZONE.right + BUILD_TILE,
+    bottom: FARM_EXIT_ZONE.bottom + BUILD_TILE,
+  },
+  // Entry point, one cell around a 40 px box.
+  rectAround(FARM_ENTRY_SPAWN.x, FARM_ENTRY_SPAWN.y, 20 + BUILD_TILE, 20 + BUILD_TILE),
+];
+
+/** Yard cell off the shop's lot, or a garden cell clear of the lands, buildings and doormat. */
 export function canBuildCell(cx: number, cy: number): boolean {
-  if (!Number.isInteger(cx) || !Number.isInteger(cy) || cx < 0 || cy < 0 || cx >= YARD_COLS || cy >= YARD_ROWS) return false;
+  if (!Number.isInteger(cx) || !Number.isInteger(cy)) return false;
+  if (isFarmCell(cx, cy)) {
+    const r = cellRect(cx, cy);
+    return !FARM_NO_BUILD_RECTS.some((z) => overlaps(r, z));
+  }
+  if (cx < 0 || cy < 0 || cx >= YARD_COLS || cy >= YARD_ROWS) return false;
   return !overlaps(cellRect(cx, cy), SHOP_LOT);
 }
 
