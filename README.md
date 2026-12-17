@@ -1,10 +1,27 @@
 # Tiệm Trà Bé Ngọc Giang
 
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
+![Phaser](https://img.shields.io/badge/Phaser-3.90-8E44AD)
+![Colyseus](https://img.shields.io/badge/Colyseus-0.18-F5A623)
+![Vite](https://img.shields.io/badge/Vite-646CFF?logo=vite&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-339933?logo=nodedotjs&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-Playwright-2EAD33?logo=playwright&logoColor=white)
+
 2-player online co-op boba tea shop game (npm workspaces monorepo).
 
 - `server/` — Node.js + TypeScript + Colyseus 0.18 (`BobaShopRoom`: 2 players per room; `PresenceRoom`: who is online, used for invites; `SharedShop`: money + furniture + garden + progression shared by all rooms)
 - `client/` — Vite + TypeScript + Phaser 3.90
 - `shared/` — constants, station layout, movement code and Colyseus Schema used by both sides
+
+## Contents
+
+- [Run](#run)
+- [Gameplay](#gameplay)
+- [Mobile](#mobile)
+- [Play online with a friend (free)](#play-online-with-a-friend-free)
+- [Dev options](#dev-options)
+- [Decorating and saving](#decorating--saving)
+- [Controls](#controls)
 
 ## Run
 
