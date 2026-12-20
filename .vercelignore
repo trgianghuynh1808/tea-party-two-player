@@ -1,0 +1,8 @@
+.venv-art
+node_modules
+.agents
+tests
+test-results
+server/data
+.playwright-mcp
+client/assets-src

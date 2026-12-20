@@ -25,7 +25,7 @@ function versionPlugin(isBuild: boolean): Plugin {
 }
 
 export default defineConfig(({ command }) => ({
-  // GitHub Pages serves the site under /<repo-name>/; the CD workflow sets BASE_PATH.
+  // Optional sub-path hosting: set BASE_PATH (e.g. /repo/). Vercel and Render serve from "/".
   base: process.env.BASE_PATH || "/",
   define: {
     __BUILD_ID__: JSON.stringify(command === "build" ? buildId : "dev"),

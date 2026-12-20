@@ -370,6 +370,8 @@ WebSocket from the same origin. Then either:
 - **Render free web service** (permanent URL, no computer needed): push the repo to GitHub, then in Render
   choose *New → Blueprint* and select the repo (uses `render.yaml`). Free instances sleep after 15 minutes
   without traffic; the first visit afterwards takes about a minute.
+- **Vercel for the client** (static site, `vercel.json`): import the repo in Vercel and set the project env var
+  `VITE_SERVER_URL` to the Render server URL (e.g. `https://boba-shop.onrender.com`); changing it needs a redeploy.
 
 ## Dev options
 

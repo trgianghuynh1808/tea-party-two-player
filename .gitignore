@@ -42,3 +42,5 @@ server/data
 .agents/attachments/
 .agents/profile
 .agents/profiles.bak/
+.vercel
+.env*.local
