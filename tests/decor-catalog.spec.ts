@@ -773,7 +773,8 @@ test("PET T1: a pet cat roams by petPose, stands still while decorating, and the
     await page.locator("#build-btn").click();
     const def = getDecorationDef("pet_cat_pochi")!;
     const pet = def.pet!;
-    let checked = 0;
+    const { floor } = DECOR_ROOMS[0];
+    const inside = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
     for (let i = 0; i < 6; i++) {
       await page.waitForTimeout(500);
       const [p] = await petsOf(page);
@@ -781,12 +782,11 @@ test("PET T1: a pet cat roams by petPose, stands still while decorating, and the
       expect(Math.abs(p.x - p.homeX)).toBeLessThanOrEqual(pet.roamRadius + 1);
       expect(Math.abs(p.y - p.homeY)).toBeLessThanOrEqual(pet.roamRadius + 1);
       const pose = petPose(petSeedOf(p.id), p.t, pet);
-      const wantX = p.homeX + pose.dx;
-      const wantY = p.homeY + pose.dy;
-      // The client clamps the feet to the floor; only compare when the pose lies inside the clamp.
-      if (Math.abs(p.x - wantX) <= 3 && Math.abs(p.y - wantY) <= 3) checked++;
+      // The client keeps the feet on the floor: it may stand at the edge for as long as its target lies outside.
+      const feet = def.height / 2;
+      expect(Math.abs(p.x - inside(p.homeX + pose.dx, floor.minX, floor.maxX))).toBeLessThanOrEqual(3);
+      expect(Math.abs(p.y - (inside(p.homeY + feet + pose.dy, floor.minY, floor.maxY) - feet))).toBeLessThanOrEqual(3);
     }
-    expect(checked).toBeGreaterThan(0);
   } finally {
     await rm(shopFile(name), { force: true });
     await rm(userFile(name), { force: true });
