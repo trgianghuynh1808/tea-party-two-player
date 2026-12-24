@@ -832,14 +832,14 @@ test("pet house T1: a pet_house in the shop roams, sleeps when nobody is near an
     await expect.poll(async () => (await petsOf(page))[0]?.mode).toBe("roam");
     expect((await petsOf(page))[0].source).toBe("decor");
 
-    // Everybody far away (the yard, > 150 px): the cat walks to its bed in front of the cage and sleeps.
+    // Everybody far away (out in the yard): the cat walks to its bed in front of the cage and sleeps.
     await warpTo(page, 700, 1200);
     await expect.poll(async () => (await petsOf(page))[0]?.mode, { timeout: 20_000 }).toBe("sleep");
     const [asleep] = await petsOf(page);
     expect(Math.abs(asleep.x - asleep.homeX)).toBeLessThanOrEqual(3);
     expect(asleep.y).toBeGreaterThan(asleep.homeY + 10); // below (in front of) the cage footprint centre
 
-    // A player comes within 90 px: the cat wakes up.
+    // A player comes back into the shop: the cat wakes up.
     await warpTo(page, asleep.x, asleep.y + 40);
     await expect.poll(async () => (await petsOf(page))[0]?.mode).not.toBe("sleep");
   } finally {

@@ -4,10 +4,16 @@ import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   BUILD_TILES,
+  DECOR_ROOMS,
   DECORATION_CATALOG,
   PET_ROAM_RADIUS,
   PET_SLEEP_AFTER_SECONDS,
-  PET_WAKE_DIST,
+  PET_SIGHT_DIST,
+  PET_SLEEP_SPREAD_SECONDS,
+  PET_WAKE_SPREAD_SECONDS,
+  petHasCompany,
+  petSleepAfter,
+  petWakeDelay,
   buildTilesForSale,
   decorationsForSale,
   getBuildTile,
@@ -26,7 +32,6 @@ import {
   cellRect,
   houseRect,
   houseWalls,
-  PET_SLEEP_IDLE_DIST,
   PET_TOUR_SECONDS,
   initPetLife,
   petHomeAt,
@@ -41,6 +46,8 @@ import {
 
 const DEF = { roamRadius: 80, speed: 28 };
 const SLOT_S = PET_REST_HOME_SECONDS + PET_REST_FAR_SECONDS + (2 * DEF.roamRadius) / DEF.speed;
+/** Somewhere in the open yard. */
+const YARD_SPOT = (({ left, bottom }) => ({ x: left, y: bottom }))(cellRect(30, 20));
 const SEEDS = ["a", "b", "pet-1", "decor-42", "x9"].map(petSeedOf);
 
 test("petPose stays inside the roam radius", () => {
@@ -115,9 +122,9 @@ const HOUSE_DEF = getDecorationDef("pet_house")!.pet!;
 const HOUSE = HOUSE_DEF.house!;
 const PD = { roamRadius: HOUSE_DEF.roamRadius, speed: HOUSE_DEF.speed, house: HOUSE };
 const inFoot = (x: number, y: number) => x > HOUSE.foot.x && x < HOUSE.foot.x + HOUSE.foot.w && y > HOUSE.foot.y && y < HOUSE.foot.y + HOUSE.foot.h;
-const run = (st: PetState, seconds: number, dist: number | null, onStep?: (p: ReturnType<typeof stepPet>) => void) => {
+const run = (st: PetState, seconds: number, company: boolean, onStep?: (p: ReturnType<typeof stepPet>) => void) => {
   for (let i = 0; i < seconds * 20; i++) {
-    const p = stepPet(st, 50, dist, PD);
+    const p = stepPet(st, 50, company, PD);
     onStep?.(p);
   }
 };
@@ -125,24 +132,24 @@ const run = (st: PetState, seconds: number, dist: number | null, onStep?: (p: Re
 test("house cat stays within 80 px and off the cage footprint", () => {
   for (const seed of SEEDS) {
     const st = initPetState(seed, HOUSE);
-    run(st, 400, 120, (p) => {
+    run(st, 400, true, (p) => {
       assert.ok(Math.hypot(p.dx, p.dy) <= PET_ROAM_RADIUS + 1e-6);
       assert.ok(!inFoot(p.dx, p.dy), `on the cage at ${p.dx},${p.dy}`);
     });
   }
 });
 
-test("house cat does not sleep while a player is within 150 px", () => {
+test("house cat does not sleep while it has company", () => {
   const st = initPetState(SEEDS[0], HOUSE);
-  run(st, PET_SLEEP_AFTER_SECONDS * 3, 149, (p) => assert.equal(p.mode, "roam"));
+  run(st, PET_SLEEP_AFTER_SECONDS * 3, true, (p) => assert.equal(p.mode, "roam"));
 });
 
-test("house cat sleeps in front of the cage after 20 s alone, wakes at 90 px, then roams", () => {
+test("house cat sleeps in front of the cage after 20 s alone, wakes for company, then roams", () => {
   for (const seed of SEEDS) {
     const st = initPetState(seed, HOUSE);
-    run(st, PET_SLEEP_AFTER_SECONDS - 1, null, (p) => assert.equal(p.mode, "roam"));
+    run(st, PET_SLEEP_AFTER_SECONDS - 1, false, (p) => assert.equal(p.mode, "roam"));
     let sawGo = false;
-    run(st, 60, null, (p) => {
+    run(st, 60, false, (p) => {
       if (p.mode === "go_sleep") sawGo = true;
       assert.ok(!inFoot(p.dx, p.dy));
     });
@@ -151,11 +158,15 @@ test("house cat sleeps in front of the cage after 20 s alone, wakes at 90 px, th
     assert.equal(st.dx, HOUSE.sleep.dx);
     assert.equal(st.dy, HOUSE.sleep.dy);
     assert.ok(HOUSE.sleep.dy >= HOUSE.foot.y + HOUSE.foot.h);
-    const p = stepPet(st, 50, PET_WAKE_DIST - 1, PD);
+    let p = stepPet(st, 50, true, PD);
+    for (let s = 0.05; p.mode === "sleep"; s += 0.05) {
+      assert.ok(s <= PET_WAKE_SPREAD_SECONDS + 0.1, `still asleep after ${s} s`);
+      p = stepPet(st, 50, true, PD);
+    }
     assert.equal(p.mode, "wake");
     assert.equal(p.moving, false);
     let roamed = false;
-    run(st, 10, PET_WAKE_DIST - 1, (q) => {
+    run(st, 10, true, (q) => {
       if (q.mode === "roam") roamed = true;
     });
     assert.ok(roamed);
@@ -167,14 +178,14 @@ test("a cat far from bed walks around the cage to sleep", () => {
   st.dx = 0;
   st.dy = -60; // behind the cage
   st.idleSeconds = PET_SLEEP_AFTER_SECONDS;
-  run(st, 30, null, (p) => assert.ok(!inFoot(p.dx, p.dy)));
+  run(st, 45, false, (p) => assert.ok(!inFoot(p.dx, p.dy)));
   assert.equal(st.mode, "sleep");
 });
 
 test("same seed gives the same walk", () => {
   const a = initPetState(7, HOUSE);
   const b = initPetState(7, HOUSE);
-  for (let i = 0; i < 400; i++) assert.deepEqual(stepPet(a, 50, 120, PD), stepPet(b, 50, 120, PD));
+  for (let i = 0; i < 400; i++) assert.deepEqual(stepPet(a, 50, true, PD), stepPet(b, 50, true, PD));
 });
 
 test("retired pet pieces (Pochi's house too) are not for sale but still resolve", () => {
@@ -274,6 +285,8 @@ const ROOMS: Record<string, PetBounds | undefined> = {
   building: { minX: -200, maxX: 200, minY: -200, maxY: 200, walls: [{ x: 40, y: -100, w: 200, h: 160 }] },
   // In the yard cell right behind a building, and right beside one.
   behind: { minX: -600, maxX: 600, minY: -600, maxY: 600, walls: [{ x: -220, y: 4, w: 440, h: 200 }] },
+  // Top row of the yard, a building right below.
+  topRow: { minX: -600, maxX: 600, minY: -28, maxY: 1500, walls: [{ x: -100, y: 4, w: 320, h: 200 }] },
   beside: { minX: -600, maxX: 600, minY: -600, maxY: 600, walls: [{ x: 20, y: -140, w: 440, h: 200 }] },
 };
 const inHome = (x: number, y: number) =>
@@ -345,19 +358,19 @@ test("petLifePose uses every pose: walks all four ways, stands, sits and blinks"
   assert.deepEqual([...seen].sort(), ["back", "front", "side-left", "side-right", "sit", "sit-blink", "stand", "stand-blink"]);
 });
 
-/** Step a pet every 50 ms; `dist` = px from the closest player at that moment. */
-function live(kind: string, seed: number, room: PetBounds | undefined, seconds: number, dist: (s: number) => number | null) {
+/** Step a pet every 50 ms; `company` = somebody is around at that moment. */
+function live(kind: string, seed: number, room: PetBounds | undefined, seconds: number, company: (s: number) => boolean) {
   const state = initPetLife();
   const start = 1_766_500_000_000;
   const poses = [];
-  for (let ms = 0; ms <= seconds * 1000; ms += 50) poses.push({ s: ms / 1000, ms: start + ms, ...stepPetLife(state, seed, start + ms, dist(ms / 1000), petDefOf(kind), room) });
+  for (let ms = 0; ms <= seconds * 1000; ms += 50) poses.push({ s: ms / 1000, ms: start + ms, ...stepPetLife(state, seed, start + ms, company(ms / 1000), petDefOf(kind), room) });
   return poses;
 }
 
 test("a pet with somebody near follows its tour, awake", () => {
   for (const seed of SEEDS) {
     const pose = tourPose(seed, "pet_rabbit", ROOMS.corner);
-    for (const p of live("pet_rabbit", seed, ROOMS.corner, 180, () => PET_SLEEP_IDLE_DIST - 1)) {
+    for (const p of live("pet_rabbit", seed, ROOMS.corner, 180, () => true)) {
       const want = pose(p.ms);
       assert.ok(Math.hypot(p.dx - want.dx, p.dy - want.dy) < 1e-6);
       assert.equal(p.mode, want.mode);
@@ -371,16 +384,16 @@ test("left alone it goes to bed on the porch, wakes when somebody comes and catc
       for (const seed of SEEDS) {
         const at = `${kind} ${name} ${seed}`;
         // Alone for 60 s, then somebody stays.
-        const poses = live(kind, seed, room, 110, (s) => (s < 60 ? null : PET_WAKE_DIST - 1));
+        const poses = live(kind, seed, room, 110, (s) => s >= 60);
         const porch = petPorch(room);
         for (const [i, p] of poses.entries()) {
           assert.ok(!inHome(p.dx, p.dy) && inRoom(p.dx, p.dy, room), `${at}: at ${p.dx},${p.dy}`);
-          if (p.s < PET_SLEEP_AFTER_SECONDS || p.s > 60) assert.notEqual(p.mode, "sleep", `${at}: ${p.s}`);
+          if (p.s < PET_SLEEP_AFTER_SECONDS || p.s > 60 + PET_WAKE_SPREAD_SECONDS + 0.1) assert.notEqual(p.mode, "sleep", `${at}: ${p.s}`);
           if (p.mode === "sleep") assert.deepEqual([p.dx, p.dy], [porch.x, porch.y]);
           if (i) assert.ok(Math.hypot(p.dx - poses[i - 1].dx, p.dy - poses[i - 1].dy) <= petDefOf(kind).speed * 0.05 * 1.7 + 1e-6, `${at}: jump at ${p.s}`);
         }
         assert.equal(poses[59 * 20].mode, "sleep", at);
-        const awake = poses[60 * 20 + 10];
+        const awake = poses.find((p) => p.s >= 60 && p.mode !== "sleep")!;
         assert.deepEqual([awake.mode, awake.dx, awake.dy], ["stand", porch.x, porch.y]);
         const end = poses.at(-1)!;
         const want = petLifePose(seed, end.ms, petDefOf(kind), room);
@@ -391,7 +404,7 @@ test("left alone it goes to bed on the porch, wakes when somebody comes and catc
 });
 
 test("two screens that saw a pet fall asleep at different times agree again once it is awake", () => {
-  const near = (from: number) => (s: number) => (s > from && s < 50 ? null : 80);
+  const near = (from: number) => (s: number) => !(s > from && s < 50);
   const a = live("pet_penguin", 5, undefined, 90, near(0));
   const b = live("pet_penguin", 5, undefined, 90, near(12));
   assert.deepEqual(a.at(-1), b.at(-1));
@@ -400,8 +413,8 @@ test("two screens that saw a pet fall asleep at different times agree again once
 test("after a hidden tab the pet is where the tour is, at once", () => {
   const state = initPetLife();
   const def = petDefOf("pet_corgi");
-  stepPetLife(state, 9, 1000, 50, def);
-  const p = stepPetLife(state, 9, 31_000, 50, def);
+  stepPetLife(state, 9, 1000, true, def);
+  const p = stepPetLife(state, 9, 31_000, true, def);
   assert.deepEqual(p, petLifePose(9, 31_000, def));
   assert.ok(petTour(9, 0, def).steps.length > 4);
 });
@@ -426,7 +439,7 @@ test("Pochi right behind or beside the player's house still walks about, never t
     const walls = houseWalls(house, home);
     for (const seed of SEEDS) {
       const st = initPetState(seed, HOUSE);
-      const step = (dist: number | null) => stepPet(st, 50, dist, PD, { walls });
+      const step = (company: boolean) => stepPet(st, 50, company, PD, { walls });
       const xs: number[] = [];
       const ys: number[] = [];
       let moving = 0;
@@ -435,7 +448,7 @@ test("Pochi right behind or beside the player's house still walks about, never t
         assert.ok(!inFoot(p.dx, p.dy) && !(x > r.left && x < r.right && y > r.top && y < r.bottom), `${cx},${cy} seed ${seed}: at ${p.dx},${p.dy}`);
       };
       for (let i = 0; i < 6000; i++) {
-        const p = step(80);
+        const p = step(true);
         check(p);
         xs.push(p.dx);
         ys.push(p.dy);
@@ -443,8 +456,28 @@ test("Pochi right behind or beside the player's house still walks about, never t
       }
       assert.ok(moving > 1500, `${cx},${cy} seed ${seed}: moves ${moving} of 6000`);
       assert.ok(Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) > 60);
-      for (let i = 0; i < 1200; i++) check(step(null));
+      for (let i = 0; i < 1200; i++) check(step(false));
       assert.equal(st.mode, "sleep");
     }
+  }
+});
+
+test("company: anyone in the same room or garden, and in the yard whoever is within sight", () => {
+  for (const { floor } of DECOR_ROOMS) {
+    const corner = { x: floor.minX + 20, y: floor.minY + 20 };
+    const far = { x: floor.maxX - 20, y: floor.maxY - 20 };
+    assert.ok(petHasCompany(corner, [far]), "the far corner of the room");
+    assert.ok(!petHasCompany(corner, [YARD_SPOT]) && !petHasCompany(YARD_SPOT, [corner]) && !petHasCompany(corner, []));
+  }
+  assert.ok(petHasCompany(YARD_SPOT, [{ x: YARD_SPOT.x + PET_SIGHT_DIST, y: YARD_SPOT.y }]));
+  assert.ok(!petHasCompany(YARD_SPOT, [{ x: YARD_SPOT.x + PET_SIGHT_DIST + 1, y: YARD_SPOT.y }]));
+});
+
+test("pets fall asleep after 20 s or a little more, and wake, each at its own moment", () => {
+  const seeds = Array.from({ length: 30 }, (_, i) => petSeedOf(`pet-${i}`));
+  for (const [of, min, spread] of [[petSleepAfter, PET_SLEEP_AFTER_SECONDS, PET_SLEEP_SPREAD_SECONDS], [petWakeDelay, 0, PET_WAKE_SPREAD_SECONDS]] as const) {
+    const times = seeds.map(of);
+    assert.ok(times.every((t) => t >= min && t <= min + spread));
+    assert.ok(Math.max(...times) - Math.min(...times) > spread / 2);
   }
 });

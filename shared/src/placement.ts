@@ -52,6 +52,19 @@ export const decorRoomAt = (p: { x: number; y: number }) => {
 /** Minimum gap between furniture and stations so machines stay easy to see and reach. */
 const STATION_MARGIN = 6;
 
+/** Outdoors a player this close (px) keeps a pet awake: about as far as the screen shows. */
+export const PET_SIGHT_DIST = 480;
+
+/** Whether a pet living at `home` has somebody around: anyone in its room (or garden), or within sight in the yard. */
+export function petHasCompany(home: { x: number; y: number }, players: Iterable<{ x: number; y: number }>): boolean {
+  const area = areaOf(home);
+  for (const p of players) {
+    if (areaOf(p) !== area) continue;
+    if (area !== "yard" || Math.hypot(p.x - home.x, p.y - home.y) <= PET_SIGHT_DIST) return true;
+  }
+  return false;
+}
+
 interface Rect {
   left: number;
   top: number;

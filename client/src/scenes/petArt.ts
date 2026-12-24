@@ -15,6 +15,7 @@ import {
   getDecorationDef,
   initPetLife,
   initPetState,
+  petHasCompany,
   petHomeAt,
   stepPet,
   stepPetLife,
@@ -168,15 +169,7 @@ export class PetActor {
     }
     const dt = this.lastMs === undefined ? 0 : Math.max(0, f.nowMs - this.lastMs);
     this.lastMs = f.nowMs;
-    // Distance to the nearest player, measured from the cat's own position.
-    const cx = f.home.x + this.state.dx;
-    const cy = f.home.y + this.state.dy;
-    let nearest: number | null = null;
-    for (const p of f.players) {
-      const d = Math.hypot(p.x - cx, p.y - cy);
-      if (nearest === null || d < nearest) nearest = d;
-    }
-    const pose = stepPet(this.state, dt, nearest, this.pet as PetDef & { house: NonNullable<PetDef["house"]> }, { sleepAfterSeconds: this.sleepAfter, walls: f.walls });
+    const pose = stepPet(this.state, dt, petHasCompany(f.home, f.players), this.pet as PetDef & { house: NonNullable<PetDef["house"]> }, { sleepAfterSeconds: this.sleepAfter, walls: f.walls });
     let wx = f.home.x + pose.dx;
     let wy = f.home.y + pose.dy;
     if (f.clamp) {
@@ -250,7 +243,7 @@ export interface LifePetFrame {
   nowMs: number;
   /** World position of the foot of the home's picture. */
   home: { x: number; y: number };
-  /** Every player's world position: the pet sleeps while nobody is near. */
+  /** Every player's world position: the pet sleeps while none is around (petHasCompany). */
   players: readonly { x: number; y: number }[];
   /** Room around `home` the pet stays in. */
   bounds: PetBounds;
@@ -295,10 +288,7 @@ export class LifePet {
   }
 
   update({ nowMs, home, players, bounds, shown }: LifePetFrame): LifePetPose {
-    const at = this.state.at ?? { x: 0, y: 0 };
-    let nearest: number | null = null;
-    for (const q of players) nearest = Math.min(nearest ?? Infinity, Math.hypot(q.x - home.x - at.x, q.y - home.y - at.y));
-    const p = stepPetLife(this.state, this.seed, nowMs, nearest, this.pet, bounds, { sleepAfterSeconds: this.sleepAfter });
+    const p = stepPetLife(this.state, this.seed, nowMs, petHasCompany(home, players), this.pet, bounds, { sleepAfterSeconds: this.sleepAfter });
     const frame = this.pet.life.row * PET_ATLAS.columns + p.column;
     const pose = (this.pose = { x: home.x + p.dx, y: home.y + p.dy, t: nowMs, moving: p.moving, facing: p.facing, mode: p.mode, frame });
     if (!shown || !ensurePetAtlas(this.scene)) {

@@ -258,6 +258,18 @@ test("T2: every pet lives in the tea shop, the restaurant and the yard, and yard
   }
 });
 
+/** From now on the pets of this page think nobody is around, wherever the players are. */
+const leaveAlone = (page: Page) =>
+  page.evaluate(async () => {
+    const { LifePet, PetActor } = await import(/* @vite-ignore */ `${location.origin}/src/scenes/petArt.ts`);
+    for (const { prototype } of [LifePet, PetActor]) {
+      const { update } = prototype;
+      prototype.update = function (frame: object) {
+        return update.call(this, { ...frame, players: [] });
+      };
+    }
+  });
+
 /** Enter as the host, with the pets falling asleep after `seconds` alone. */
 async function joinWithSleep(page: Page, name: string, seconds: number) {
   await page.goto(`/?test=1&petSleepSeconds=${seconds}`);
@@ -360,14 +372,13 @@ test("T4: every kind can be patted, the old cats of a save and sleeping pets too
     for (const piece of await piecesOf(page)) await pat(page, piece.id);
 
     // Asleep, new and old: hearts, and the nap goes on.
+    await leaveAlone(page);
     let sleeper: Pet | undefined;
     await expect
       .poll(async () => (sleeper = (await petsOf(page)).find((p) => p.mode === "sleep" && p.kind !== "pet_house")), { timeout: 60_000 })
       .toBeTruthy();
     await pat(page, sleeper!.id);
     const house = (await petsOf(page)).find((p) => p.kind === "pet_house" && p.source === "decor")!;
-    // Far from Pochi but still in the shop.
-    await send(page, "debug_warp", { x: house.homeX > 480 ? house.homeX - 250 : house.homeX + 250, y: house.homeY });
     const houseMode = async () => (await petsOf(page)).find((p) => p.id === house.id)!.mode;
     await expect.poll(houseMode, { timeout: 30_000 }).toBe("sleep");
     await heartsGone(page);
@@ -411,8 +422,9 @@ test("T5: on a 640x360 phone a tap pats a pet, and the action button and walking
         { kind: "pet_duckling", ...under!, rotation: 0 },
       ],
     });
-    // Nobody near them: they lie in front of their homes, where they were put.
+    // Asleep: they lie in front of their homes, where they were put.
     await joinWithSleep(page, name, 1);
+    await leaveAlone(page);
     await send(page, "debug_warp", SHOP_ENTRY_SPAWN);
     await areaIs(page, "shop");
     await expect.poll(async () => (await petsOf(page)).filter((p) => p.drawn && p.mode === "sleep").length, { timeout: 30_000 }).toBe(2);
@@ -744,19 +756,43 @@ test("T10: every pet walks around its own home, on every device and graphics lev
     }
   }
 
-  // Alone they go to bed; whoever comes close wakes them.
+  // Company keeps them awake: anyone in the room, or within sight in the yard. Alone they go to bed.
   const name = uniqueUser("t10s");
   const page = await (await browser.newContext({ baseURL: TEST_CLIENT_URL })).newPage();
   try {
-    await writeShopSave(name, { version: 1, money: 0, decorations: [{ kind: "pet_corgi", ...at[0], rotation: 0 }] });
+    const [cell] = cells;
+    await writeShopSave(name, {
+      version: 1,
+      money: 0,
+      decorations: ["pet_corgi", "pet_house"].map((kind, i) => ({ kind, ...at[i], rotation: 0 })),
+      tiles: { [tileKey(cell.cx, cell.cy, "structure")]: "decor_pet_rabbit" },
+    });
     await joinWithSleep(page, name, 2);
-    await send(page, "debug_warp", { x: at[0].x + 300, y: at[0].y });
+    const modes = async (source: string) => (await petsOf(page)).filter((p) => p.source === source).map((p) => p.mode);
+    const asleep = (source: string) => expect.poll(async () => (await modes(source)).every((m) => m === "sleep"), { timeout: 25_000 }).toBe(true);
+    const awakeFor = async (source: string, ms: number) => {
+      await expect.poll(async () => (await modes(source)).some((m) => m === "sleep" || m === "go_sleep"), { timeout: 15_000 }).toBe(false);
+      for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(250)) {
+        for (const mode of await modes(source)) expect(["sleep", "go_sleep"]).not.toContain(mode);
+      }
+    };
+    // The other end of the shop.
+    const { floor } = DECOR_ROOMS[0];
+    await send(page, "debug_warp", { x: at[0].x > (floor.minX + floor.maxX) / 2 ? floor.minX + 60 : floor.maxX - 60, y: floor.minY + 150 });
     await areaIs(page, "shop");
-    await expect.poll(async () => (await petsOf(page))[0].mode, { timeout: 20_000 }).toBe("sleep");
-    const [asleep] = await petsOf(page);
-    expect([asleep.x, asleep.y]).toEqual([at[0].x, at[0].y + 15 + 8]);
-    await send(page, "debug_warp", { x: asleep.x + 50, y: asleep.y });
-    await expect.poll(async () => (await petsOf(page))[0].mode, { timeout: 15_000 }).toBe("walk");
+    await awakeFor("decor", 5000);
+    await asleep("tile"); // nobody out there
+    const r = cellRect(cell.cx, cell.cy);
+    await send(page, "debug_warp", { x: r.left + 400, y: r.bottom });
+    await areaIs(page, "yard");
+    await awakeFor("tile", 5000);
+    await asleep("decor");
+    const corgi = (await petsOf(page)).find((p) => p.kind === "pet_corgi")!;
+    expect([corgi.x, corgi.y]).toEqual([at[0].x, at[0].y + 15 + 8]);
+    await send(page, "debug_warp", { x: r.left + 800, y: r.bottom });
+    await asleep("tile");
+    await send(page, "debug_warp", { x: r.left + 400, y: r.bottom });
+    await awakeFor("tile", 1000);
   } finally {
     await page.context().close();
     await cleanup(name);

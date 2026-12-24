@@ -158,7 +158,7 @@ export function petPose(seed: number, nowMs: number, def: Pick<PetDef, "roamRadi
 //   petTour      one PET_TOUR_SECONDS round from the porch and back: strolls with short rests, a pure function of
 //                (seed, wall clock), so two screens agree without syncing anything
 //   stepPetLife  what is drawn: follows the tour while somebody is near, else goes to bed on the porch like Pochi
-//                (same distances and times as stepPet), and catches up with the tour after waking
+//                (same rules as stepPet), and catches up with the tour after waking
 // Offsets are px from the foot of the home's picture (x right, y down).
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -170,6 +170,9 @@ const PET_PORCHES = [
   { x: 30, y: -2 },
   { x: -30, y: -2 },
   { x: 0, y: -38 },
+  // Top row of the yard with a building right below: neither in front nor behind, and closer to the back wall.
+  { x: 30, y: -14 },
+  { x: -30, y: -14 },
 ];
 /** Length (seconds) of one round. */
 export const PET_TOUR_SECONDS = 60;
@@ -178,6 +181,9 @@ export const PET_TOUR_REST_MIN = 2;
 export const PET_TOUR_REST_MAX = 3.2;
 /** Places a stroll passes before the next rest, and how far apart they are if there is room. */
 const STROLL_STOPS = 3;
+/** Where there is little room the stops are close together: up to MAX_STOPS then, until the stroll is this long (px). */
+const STROLL_PX = 120;
+const MAX_STOPS = 9;
 const STROLL_MIN_PX = 45;
 /** With less room than this it stays put rather than shuffle about. */
 const STROLL_WORTH_PX = 12;
@@ -280,7 +286,7 @@ export function petTour(seed: number, round: number, def: Pick<PetDef, "roamRadi
   const wander = (from: Point): Point[] | undefined => {
     let best: Point[] | undefined;
     let far = STROLL_WORTH_PX;
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 40 && (i < 12 || far < STROLL_MIN_PX / 2); i++) {
       const angle = rand() * Math.PI * 2;
       const dist = def.roamRadius * (TARGET_MIN_RATIO + (1 - TARGET_MIN_RATIO) * rand());
       const to = { x: Math.cos(angle) * dist, y: Math.sin(angle) * dist };
@@ -302,17 +308,24 @@ export function petTour(seed: number, round: number, def: Pick<PetDef, "roamRadi
   let at = porch;
   for (let left = 40; left > 0; left--) {
     let stroll: Point[] = [];
+    let full = false;
     const rest = PET_TOUR_REST_MIN + rand() * (PET_TOUR_REST_MAX - PET_TOUR_REST_MIN);
-    for (let stop = 0; stop < STROLL_STOPS; stop++) {
+    for (let stop = 0; stop < STROLL_STOPS || (stop < MAX_STOPS && seconds(at, stroll) * speed < STROLL_PX); stop++) {
       const from = stroll.at(-1) ?? at;
       const more = wander(from);
       if (!more) break;
       const next = [...stroll, ...more];
       const back = wayAround(next.at(-1)!, porch, bounds)!;
-      if (time + seconds(at, next) + rest + seconds(next.at(-1)!, back) + PET_TOUR_REST_MIN > PET_TOUR_SECONDS) break;
+      if (time + seconds(at, next) + rest + seconds(next.at(-1)!, back) + PET_TOUR_REST_MIN > PET_TOUR_SECONDS) {
+        full = true;
+        break;
+      }
       stroll = next;
     }
-    if (!stroll.length) break;
+    if (!stroll.length) {
+      if (full) break;
+      continue; // no luck with this one: draw again
+    }
     walk(at, stroll);
     at = stroll.at(-1)!;
     go(at, at, rest, rand() < SIT_SHARE);
@@ -379,8 +392,10 @@ export interface PetLifeState {
   at?: Point;
   facing: "left" | "right";
   lastMs: number;
-  /** Seconds since a player was last within PET_SLEEP_IDLE_DIST. */
+  /** Seconds since it last had company. */
   idleSeconds: number;
+  /** Seconds of company while in bed. */
+  companySeconds: number;
   /** In bed or on the way there. */
   sleepy: boolean;
   /** Seconds left standing after waking up. */
@@ -388,17 +403,17 @@ export interface PetLifeState {
   tour?: { key: string; value: PetTour };
 }
 
-export const initPetLife = (): PetLifeState => ({ facing: "right", lastMs: 0, idleSeconds: 0, sleepy: false, wakeLeft: 0 });
+export const initPetLife = (): PetLifeState => ({ facing: "right", lastMs: 0, idleSeconds: 0, companySeconds: 0, sleepy: false, wakeLeft: 0 });
 
 /** Longest gap (seconds) a pet walks through; after a longer one (hidden tab) it is simply where it should be. */
 const MAX_STEP_SECONDS = 1;
 
-/** Move an atlas pet on to `nowMs`. `nearestPlayerDist` = px from the pet to the closest player, null = nobody. */
+/** Move an atlas pet on to `nowMs`. `company` = a player is around (petHasCompany). */
 export function stepPetLife(
   state: PetLifeState,
   seed: number,
   nowMs: number,
-  nearestPlayerDist: number | null,
+  company: boolean,
   def: Pick<PetDef, "roamRadius" | "speed" | "fps">,
   bounds?: PetBounds,
   /** Test-only override, like stepPet's. */
@@ -410,12 +425,12 @@ export function stepPetLife(
   const dt = Math.max(0, gap);
   state.lastMs = nowMs;
 
-  const dist = nearestPlayerDist ?? Infinity;
-  state.idleSeconds = dist < PET_SLEEP_IDLE_DIST ? 0 : state.idleSeconds + dt;
-  if (state.sleepy && dist < PET_WAKE_DIST) {
+  state.idleSeconds = company ? 0 : state.idleSeconds + dt;
+  state.companySeconds = company && state.sleepy ? state.companySeconds + dt : 0;
+  if (state.sleepy && company && state.companySeconds >= petWakeDelay(seed)) {
     state.sleepy = false;
     state.wakeLeft = PET_WAKE_SECONDS;
-  } else if (!state.sleepy && state.idleSeconds >= (opts?.sleepAfterSeconds ?? PET_SLEEP_AFTER_SECONDS)) {
+  } else if (!state.sleepy && state.idleSeconds >= (opts?.sleepAfterSeconds ?? petSleepAfter(seed))) {
     state.sleepy = true;
   }
 
@@ -476,16 +491,17 @@ export function parsePetTileId(id: string): { cx: number; cy: number } | undefin
 
 // ---------------------------------------------------------------------------------------------------------------
 // Pet house cat (client side, nothing synced): a small state machine stepped every frame.
-//   roam -> (nobody within PET_SLEEP_IDLE_DIST for PET_SLEEP_AFTER_SECONDS) -> go_sleep -> sleep
-//   sleep/go_sleep -> (a player within PET_WAKE_DIST) -> wake -> roam
+//   roam -> (no company for PET_SLEEP_AFTER_SECONDS or a little more) -> go_sleep -> sleep
+//   sleep/go_sleep -> (company, see petHasCompany) -> wake -> roam
 // ---------------------------------------------------------------------------------------------------------------
 
-/** A player this close (px) wakes the cat up. */
-export const PET_WAKE_DIST = 90;
-/** While a player is this close (px) the sleep countdown stays at zero. */
-export const PET_SLEEP_IDLE_DIST = 150;
-/** Seconds without anyone within PET_SLEEP_IDLE_DIST before the cat goes to sleep. */
+/** Seconds without company before a pet goes to sleep. */
 export const PET_SLEEP_AFTER_SECONDS = 20;
+/** Each pet takes up to this much longer (seconds) to fall asleep, and to wake up: they don't all do it at once. */
+export const PET_SLEEP_SPREAD_SECONDS = 8;
+export const PET_WAKE_SPREAD_SECONDS = 1.5;
+export const petSleepAfter = (seed: number) => PET_SLEEP_AFTER_SECONDS + PET_SLEEP_SPREAD_SECONDS * hash01(seed * 5 + 2);
+export const petWakeDelay = (seed: number) => PET_WAKE_SPREAD_SECONDS * hash01(seed * 7 + 3);
 /** Seconds the cat stays put after waking up, before it roams again. */
 export const PET_WAKE_SECONDS = 1.2;
 /** Standing time (seconds, min..max) between two roam walks. */
@@ -507,8 +523,10 @@ export interface PetState {
   dx: number;
   dy: number;
   facing: "left" | "right";
-  /** Seconds since a player was last within PET_SLEEP_IDLE_DIST. */
+  /** Seconds since it last had company, and of company while sleeping. */
   idleSeconds: number;
+  companySeconds: number;
+  seed: number;
   /** Seconds left standing still (roam rest, or wake). */
   restLeft: number;
   /** Waypoints still to walk (roam target or the way to bed). */
@@ -624,6 +642,8 @@ export function initPetState(seed: number, house: PetHouseDef): PetState {
     dy: house.sleep.dy,
     facing: "right",
     idleSeconds: 0,
+    companySeconds: 0,
+    seed,
     restLeft: PET_ROAM_REST_MIN,
     path: [],
     rng: seed | 0,
@@ -631,13 +651,12 @@ export function initPetState(seed: number, house: PetHouseDef): PetState {
 }
 
 /**
- * Advance the cat by `dtMs`. `nearestPlayerDist` is the distance (px) to the closest player, null/undefined when
- * nobody is around. Mutates `state` and returns the pose to draw (offset from the placed spot).
+ * Advance the cat by `dtMs`. `company` = a player is around (petHasCompany). Mutates `state` and returns the pose to draw (offset from the placed spot).
  */
 export function stepPet(
   state: PetState,
   dtMs: number,
-  nearestPlayerDist: number | null | undefined,
+  company: boolean,
   def: Pick<PetDef, "roamRadius" | "speed"> & { house: PetHouseDef },
   /** `sleepAfterSeconds` is a test-only override of the idle time before sleeping (e2e must not wait 20 s). */
   opts?: {
@@ -647,7 +666,6 @@ export function stepPet(
   },
 ): PetHousePose {
   const dt = Math.max(0, Math.min(dtMs, 1000)) / 1000;
-  const dist = nearestPlayerDist ?? Infinity;
   const house = def.house;
   const box = houseBox(house);
   const rand = () => nextRand(state);
@@ -664,10 +682,11 @@ export function stepPet(
     state.path = [];
   }
 
-  if (dist < PET_SLEEP_IDLE_DIST) state.idleSeconds = 0;
+  state.companySeconds = company && (state.mode === "sleep" || state.mode === "go_sleep") ? state.companySeconds + dt : 0;
+  if (company) state.idleSeconds = 0;
   else state.idleSeconds += dt;
 
-  if ((state.mode === "sleep" || state.mode === "go_sleep") && dist < PET_WAKE_DIST) {
+  if ((state.mode === "sleep" || state.mode === "go_sleep") && company && state.companySeconds >= petWakeDelay(state.seed)) {
     state.mode = "wake";
     state.restLeft = PET_WAKE_SECONDS;
     state.path = [];
@@ -715,7 +734,7 @@ export function stepPet(
     }
   } else {
     // roam
-    if (state.idleSeconds >= (opts?.sleepAfterSeconds ?? PET_SLEEP_AFTER_SECONDS)) {
+    if (state.idleSeconds >= (opts?.sleepAfterSeconds ?? petSleepAfter(state.seed))) {
       state.mode = "go_sleep";
       state.path = wayTo(bed) ?? [bed];
       if (walk()) {

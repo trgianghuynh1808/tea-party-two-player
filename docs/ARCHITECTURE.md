@@ -21,10 +21,11 @@ Detailed per-feature notes and the full codebase map, moved out of `AGENTS.md` s
   client draws the same pose and nothing is synced. `pet_cage` is retired too (plain piece). `SharedShop.buy` / `build` refuse `retired` pieces; moving, turning, selling and erasing placed ones still work. (2) `pet_house` (`retired`, `pet.house`
   = `PetHouseDef`: `sleep` point in front of the cage and `foot` footprint; the placed spot is the centre of the cage
   footprint): a cat living in a cage, driven by a client-side state machine, nothing synced. `stepPet(state, dtMs,
-  nearestPlayerDist, def, opts?)` mutates a `PetState` (`initPetState(seed, house)`) with modes `PetMode` = `roam`
+  company, def, opts?)` mutates a `PetState` (`initPetState(seed, house)`) with modes `PetMode` = `roam`
   (roam within 80 px, routing around the footprint, rest `PET_ROAM_REST_MIN..MAX` between walks), `go_sleep`, `sleep`,
-  `wake`. Nobody within `PET_SLEEP_IDLE_DIST` (150 px) for `PET_SLEEP_AFTER_SECONDS` (20 s) -> `go_sleep` -> `sleep` at
-  the bed; a player within `PET_WAKE_DIST` (90 px) -> `wake` (`PET_WAKE_SECONDS`) -> `roam`. `opts.sleepAfterSeconds`
+  `wake`. No company for `PET_SLEEP_AFTER_SECONDS` (20 s, plus up to 8 s that differ per pet: `petSleepAfter`) -> `go_sleep` -> `sleep` at
+  the bed; company -> (`petWakeDelay`, up to 1.5 s) `wake` (`PET_WAKE_SECONDS`) -> `roam`. Company (`petHasCompany` in `placement.ts`) = any player
+  in the pet's room or garden, or within `PET_SIGHT_DIST` (480 px) of its home in the yard. `opts.sleepAfterSeconds`
   is only used by e2e. `petArt.ts` `PetActor` owns the state and the sprite (running animation, flip, standing frame
   darker and 2 px lower with a Phaser Text "z z" while asleep): `update({ nowMs, home, players, origin?, clamp?, active? })`
   returns `PetActorPose` (`x`, `y`, `t`, `moving`, `facing`, `mode`); `clamp` keeps the feet in the room, `active:false`
@@ -44,10 +45,10 @@ Detailed per-feature notes and the full codebase map, moved out of `AGENTS.md` s
   `petTour(seed, round, def, bounds?)` plans one round of `PET_TOUR_SECONDS` from the porch and back (strolls past up to three
   places, rests of 2-4 s, routed around the home; walking at least half the time) and `petLifePose(seed, nowMs, def, bounds?, tour?)`
   is the pose on it: pure, from the wall clock, so two screens agree as far as their clocks do. `bounds` = the room, plus
-  `walls`: boxes in it that no stretch of a walk may cross (`YardView` passes `houseWalls`, the player's house; `stepPet` takes them too, for Pochi). `stepPetLife(state, seed, nowMs, nearestPlayerDist, def, bounds?,
-  opts?)` is what gets drawn: the tour while somebody is near; alone it goes to bed on the porch and wakes by the same
-  distances and times as Pochi (`PET_SLEEP_*`, `PET_WAKE_*`, `petSleepSeconds` in tests), then hurries back onto the tour.
-  Only who is near is local, so screens differ for a moment at most. It returns the offset, `mode` (`walk` / `stand` /
+  `walls`: boxes in it that no stretch of a walk may cross (`YardView` passes `houseWalls`, the player's house; `stepPet` takes them too, for Pochi). `stepPetLife(state, seed, nowMs, company, def, bounds?,
+  opts?)` is what gets drawn: the tour while it has company; alone it goes to bed on the porch and wakes by the same
+  rules as Pochi (`petHasCompany`, `petSleepAfter`, `petWakeDelay`, `petSleepSeconds` in tests), then hurries back onto the tour.
+  Only the company is local, so screens differ for a moment at most. It returns the offset, `mode` (`walk` / `stand` /
   `sit` / `sleep`), the atlas `column` and `flip`. All pictures are in one spritesheet, `PET_ATLAS`
   (`assets/decor/pets/pets.png`: a row per pet, shadows and "z z" inside the frames, separate left / right nap frames so the
   z's are never mirrored, a row of hearts, then the empty homes at `petHomeAt(row)`), drawn by `client/assets-src/pets/draw_pets.py`
