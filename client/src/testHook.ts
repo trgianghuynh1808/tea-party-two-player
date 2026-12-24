@@ -8,6 +8,7 @@ import type { DrawnPiece, PetRenderInfo } from "./scenes/DecorController";
 import type { LightRenderInfo } from "./scenes/LightView";
 import type { PondRenderInfo, PondRodInfo } from "./scenes/PondView";
 import type { WeatherRenderInfo } from "./scenes/WeatherView";
+import type { HouseRenderInfo } from "./scenes/HouseView";
 
 /**
  * Per-map performance counters for the e2e sampler: `textRedraws` is the running count of Phaser Text canvas
@@ -70,6 +71,7 @@ type StationLabelScene = {
   weatherRenderInfo(): WeatherRenderInfo | null;
   lightRenderInfo(): LightRenderInfo[];
   petRenderInfo(): PetRenderInfo[];
+  houseRenderInfo(): HouseRenderInfo | null;
   petHearts(): string[];
   chefRenderInfo(): StaffRenderInfo | null;
   farmBirdRenderInfo(): BirdRenderInfo | null;
@@ -133,6 +135,8 @@ export type GameTestHook = {
   lights(): LightRenderInfo[];
   /** Every pet as drawn (id, kind, home and current x/y, t = clock used, moving, facing, mode = roam/go_sleep/sleep/wake or walk/stand/sit/sleep for atlas pets (with `frame`, `drawn`), source = "tile" for yard Build pieces or "decor"); [] without a scene. */
   pets(): PetRenderInfo[];
+  /** The player's house as drawn (picture box, opacity, look of the room) and the spot being picked for it; null without a scene. */
+  house(): HouseRenderInfo | null;
   /** Ids of the pets with hearts over them right now (patted by either player). */
   petHearts(): string[];
   /** The tea-shop staff NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
@@ -195,6 +199,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     weatherRender: () => getShopScene()?.weatherRenderInfo() ?? null,
     lights: () => getShopScene()?.lightRenderInfo() ?? [],
     pets: () => getShopScene()?.petRenderInfo() ?? [],
+    house: () => getShopScene()?.houseRenderInfo() ?? null,
     petHearts: () => getShopScene()?.petHearts() ?? [],
     staffRender: () => getShopScene()?.staffRenderInfo() ?? null,
     chefRender: () => getShopScene()?.chefRenderInfo() ?? null,

@@ -229,6 +229,8 @@ export interface LifePetFrame {
   home: { x: number; y: number };
   /** Room around `home` the pet stays in. */
   bounds: PetBounds;
+  /** Where a walk from home to `target` (px offsets from home) stops, for what stands in the way. */
+  limit?: (target: { x: number; y: number }) => { x: number; y: number };
   /** false = not drawn: another place is on screen, or the still picture stands in for it (decorating, building). */
   shown: boolean;
 }
@@ -267,8 +269,8 @@ export class LifePet {
     return this.pose?.mode === "sleep" ? 24 : this.pet.life.tall;
   }
 
-  update({ nowMs, home, bounds, shown }: LifePetFrame): LifePetPose {
-    const p = petLifePose(this.seed, nowMs, this.pet, bounds);
+  update({ nowMs, home, bounds, limit, shown }: LifePetFrame): LifePetPose {
+    const p = petLifePose(this.seed, nowMs, this.pet, bounds, limit);
     const frame = this.pet.life.row * PET_ATLAS.columns + p.column;
     const pose = (this.pose = { x: home.x + p.dx, y: home.y + p.dy, t: nowMs, moving: p.moving, facing: p.facing, mode: p.mode, frame });
     if (!shown || !ensurePetAtlas(this.scene)) {

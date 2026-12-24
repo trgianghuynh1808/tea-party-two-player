@@ -194,6 +194,8 @@ export function petLifePose(
   nowMs: number,
   def: Pick<PetDef, "roamRadius" | "speed" | "fps">,
   bounds?: PetBounds,
+  /** Where a walk from home to `target` (px offsets) has to stop, for what stands in the way. */
+  limit?: (target: { x: number; y: number }) => { x: number; y: number },
 ): PetLifePose {
   const speed = Math.max(1, def.speed);
   const slot = petLifeSlotSeconds(def);
@@ -217,11 +219,12 @@ export function petLifePose(
     return { dx: 0, dy: 0, moving: false, facing, mode: "sleep", column: first + calm, flip: false };
   }
 
-  const target = targetOf(seed, cycle, def.roamRadius);
+  let target = targetOf(seed, cycle, def.roamRadius);
   if (bounds) {
     target.x = between(target.x, bounds.minX, bounds.maxX);
     target.y = between(target.y, bounds.minY, bounds.maxY);
   }
+  if (limit) target = limit(target);
   const walk = Math.hypot(target.x, target.y) / speed;
   const away = target.x >= 0 ? "right" : "left";
   const back = away === "right" ? "left" : "right";

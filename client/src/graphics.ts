@@ -32,9 +32,9 @@ export interface GraphicsConfig {
   noelFlakesTouch: number;
   noelGlow: boolean;
   noelTwinkle: boolean;
-  // Read by the house and fashion branches once merged (see docs/ARCHITECTURE.md, "Graphics levels").
-  /** House: most pixels per world px a text gets while the camera is zoomed in. */
+  /** House (ShopScene.fitCloseTexts): most pixels per world px a text gets while the camera is zoomed in. */
   zoomedTextResolution: number;
+  // Read by the fashion branch once merged (see docs/ARCHITECTURE.md, "Graphics levels").
   /** Fashion: composed character sheets kept after nobody wears them, in MB. */
   idleCharacterMB: number;
 }

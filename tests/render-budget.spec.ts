@@ -14,6 +14,9 @@ import {
   FARM_CROPS,
   FARM_WORKER_MAX,
   GIFT_BOX_MAX,
+  HOUSE,
+  HOUSES,
+  HOUSE_ENTRY_SPAWN,
   NOEL_ACTIVE,
   NOEL_ALL_PARTS,
   RESTAURANT,
@@ -23,6 +26,8 @@ import {
   canPlaceDecoration,
   decorationsForSale,
   emptyFarmSave,
+  houseDoor,
+  houseRect,
   tileKey,
   type Area,
 } from "@boba/shared";
@@ -38,6 +43,8 @@ const MAX_DRAWS = 150;
 const MAX_VERTICES = 10_000;
 const MAX_ALLOCATED_KB = 600;
 
+/** The biggest house, right of the built land: "yard, built land" sees nearly all of it. */
+const CASTLE = { kind: "castle", cx: 28, cy: 22 };
 const PLACES: { name: string; area: Area; x: number; y: number }[] = [
   { name: "shop", area: "shop", x: 480, y: 480 },
   { name: "restaurant", area: "restaurant", x: 1900, y: 540 },
@@ -46,7 +53,11 @@ const PLACES: { name: string; area: Area; x: number; y: number }[] = [
   { name: "yard, built land", area: "yard", x: 1080, y: 1980 },
   { name: "garden", area: "farm", x: 4680, y: 200 },
   { name: "pond", area: "pond", x: 3480, y: 110 },
+  { name: "yard, castle door", area: "yard", ...houseDoor(CASTLE)!.outsideSpawn },
+  { name: "house", area: "house", ...HOUSE_ENTRY_SPAWN },
 ];
+const HOUSE_PIECES = 40;
+const HOUSE_PETS = ["pet_corgi", "pet_rabbit", "pet_duckling"];
 const NOEL_FURNITURE = DECORATION_CATALOG.filter((d) => d.event === "noel");
 const PETS = decorationsForSale().filter((d) => d.pet).map((d) => d.kind);
 /** No longer sold, still in older saves: it sleeps in its house under a "z z" text. */
@@ -67,7 +78,9 @@ const PHONE = {
 type Probe = { draws: number; vertices: number; frames: number; contexts: WeakRef<object>[]; listeners(): Record<string, number> };
 type Hook = {
   send(type: string, payload?: unknown): void;
-  state: { giftBoxes: { size: number } };
+  room: { roomId: string };
+  state: { giftBoxes: { size: number }; house: { kind: string; cx: number; cy: number }; players: { size: number } };
+  house(): { kind: string; visible: boolean; box: { left: number; top: number; right: number; bottom: number } | null } | null;
   furniture(): { kind: string; textureKey?: string }[];
   pets(): { id: string; kind: string; mode: string; source: string; drawn?: boolean }[];
   mapFrameStats(): { area: Area } | null;
@@ -157,6 +170,10 @@ function fullSave(): Record<string, unknown> {
   for (const kind of [...PETS, HOUSE_CAT]) furnish(shop, 1, kind);
   furnish(shop, 25 - decorations.length);
   furnish(RESTAURANT, 25);
+  const before = decorations.length;
+  for (const kind of HOUSE_PETS) furnish(HOUSE, 1, kind);
+  furnish(HOUSE, before + HOUSE_PIECES - decorations.length);
+  expect(decorations.length - before, "pieces in the house").toBe(HOUSE_PIECES);
 
   const tiles: Record<string, string> = {};
   const props = BUILD_TILES.filter((t) => t.shape === "prop" && !t.retired).map((t) => t.kind);
@@ -189,7 +206,7 @@ function fullSave(): Record<string, unknown> {
   for (const crop of FARM_CROPS) farm.storage.seeds[crop.id] = 500;
   for (let i = 0; i < FARM_WORKER_MAX; i++) farm.workers.push({ nextActAt: now, appearance: i % 2 ? "sunflower" : "mushroom" });
   for (let i = 0; i < FARM_BIRD_MAX; i++) farm.birds.push({ level: 1 + (i % FARM_BIRD_MAX_LEVEL), nextActAt: now });
-  return { version: 1, money: 500_000, rodLevel: 5, decorations, tiles, tileRotations: {}, caught: {}, farm };
+  return { version: 1, money: 500_000, rodLevel: 5, decorations, tiles, tileRotations: {}, caught: {}, farm, house: CASTLE };
 }
 
 // Recording a trace runs code of its own in the page, which would count as the game's.
@@ -288,6 +305,18 @@ async function dropGiftBoxes(page: Page) {
   expect(await boxes()).toBe(GIFT_BOX_MAX);
 }
 
+/** A second player in the same room, standing in the house for good. */
+async function joinInHouse(browser: Browser, host: Page): Promise<Page> {
+  const roomId = await host.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.room.roomId);
+  const page = await (await browser.newContext({ viewport: { width: 640, height: 360 } })).newPage();
+  await page.goto(`${client!.url}/?test=1&room=${encodeURIComponent(roomId)}`);
+  await submitPlayerName(page, `rg-${Date.now().toString(36)}-${userSeq++}`);
+  await page.waitForFunction(() => !!(window as unknown as ProbedWindow).__GAME__?.mapFrameStats(), null, { timeout: 90_000 });
+  await send(page, "debug_warp", { x: HOUSE_ENTRY_SPAWN.x + 60, y: HOUSE_ENTRY_SPAWN.y });
+  await expect.poll(() => host.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.state.players.size)).toBe(2);
+  return page;
+}
+
 /** All the pets on sale walk about in the tea shop. */
 async function petsDrawn(page: Page) {
   const drawn = () => page.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.pets().filter((p) => p.source === "decor" && p.drawn).map((p) => p.kind));
@@ -315,6 +344,9 @@ for (const noel of [false, true]) {
       await dropGiftBoxes(page);
       await noelFurnitureDrawn(page);
     }
+    // The house stands where the save put it, and is seen with two people in it.
+    expect(await page.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.house()?.kind)).toBe(CASTLE.kind);
+    const guest = await joinInHouse(browser, page);
     const report: Record<string, unknown>[] = [];
     for (const slot of [DAY, NIGHT]) {
       await send(page, "debug_weather", { slot });
@@ -324,6 +356,10 @@ for (const noel of [false, true]) {
           .poll(() => page.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.mapFrameStats()?.area), { timeout: 20_000 })
           .toBe(area);
         await page.waitForTimeout(1500); // arrival, Noel pictures of the place
+        if (area === "house") {
+          const pets = await page.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.pets().filter((p) => p.source === "decor" && p.drawn).map((p) => p.kind));
+          expect(pets).toEqual(expect.arrayContaining(HOUSE_PETS));
+        }
         const cost = await frameCost(page, cdp);
         const where = `${name}, ${slot === DAY ? "day" : "night"}`;
         report.push({ where, ...cost });
@@ -337,6 +373,7 @@ for (const noel of [false, true]) {
     await testInfo.attach("frame-cost", { body: JSON.stringify(report, null, 2), contentType: "application/json" });
     console.log(report.map((r) => JSON.stringify(r)).join("\n"));
     expect(errors).toEqual([]);
+    await guest.context().close();
     await page.context().close();
   });
 }
@@ -357,6 +394,11 @@ test("T3: leaving and entering a room five times leaves nothing behind", async (
     await enterRoom(page);
     await expect.poll(games, { message: `games in room ${round}`, timeout: 20_000 }).toBe(1);
     await expect(page.locator("#game canvas")).toHaveCount(1);
+    // Leave from inside the house on some rounds, with its second camera on.
+    if (round % 2) {
+      await send(page, "debug_warp", HOUSE_ENTRY_SPAWN);
+      await expect.poll(() => page.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.mapFrameStats()?.area)).toBe("house");
+    }
     if (round === 1) inRoom = await listeners();
     else expect(await listeners(), `listeners in room ${round}`).toEqual(inRoom);
     await leaveRoom(page);
@@ -430,8 +472,8 @@ test("T5: Noel follows the graphics level: all of it on a computer at Bình thư
   }
 });
 
-test("T6: nothing in view is left out: gift boxes and their pointer, pets and their hearts, furniture whose artwork is missing", async ({ browser }) => {
-  test.setTimeout(180_000);
+test("T6: nothing in view is left out: gift boxes and their pointer, pets and their hearts, furniture whose artwork is missing, every house and the room inside", async ({ browser }) => {
+  test.setTimeout(240_000);
   await setNoel(true);
   const { page, errors } = await openPhone(browser);
   await page.route(/\/assets\/decor\/.*noel/, (route) => route.fulfill({ status: 404, body: "" }));
@@ -453,15 +495,26 @@ test("T6: nothing in view is left out: gift boxes and their pointer, pets and th
   await send(page, "debug_weather", { slot: DAY });
   await dropGiftBoxes(page);
 
-  /** Objects whose box touches the view but which the camera would not draw, and what it does draw. */
+  /** Objects whose box touches the view but which no camera would draw, those drawn twice, and what is drawn. */
   const look = () =>
-    page.evaluate(() => {
-      type Piece = { type: string; visible: boolean; scrollFactorX: number; x: number; y: number; texture?: { key: string }; getBounds?(): { x: number; y: number; right: number; bottom: number } };
-      type Boxes = { scene: { cameras: { main: { worldView: { x: number; y: number; right: number; bottom: number } }; getVisibleChildren(list: Piece[], camera: unknown): Piece[] }; children: { list: Piece[] } } };
+    page.evaluate(async () => {
+      type View = { x: number; y: number; right: number; bottom: number };
+      type Camera = { visible: boolean; worldView: View };
+      type Piece = { type: string; visible: boolean; scrollFactorX: number; x: number; y: number; texture?: { key: string }; getBounds?(): View };
+      type Boxes = { scene: { cameras: { main: Camera; cameras: Camera[]; getVisibleChildren(list: Piece[], camera: Camera): Piece[] }; children: { list: Piece[] } } };
+      await new Promise((done) => requestAnimationFrame(done)); // the game's frame ran just before this one's
       const { scene } = (window as unknown as { __BOXES__: Boxes }).__BOXES__;
-      const { main } = scene.cameras;
+      const { main, cameras } = scene.cameras;
       const view = main.worldView;
-      const drawn = new Set(scene.cameras.getVisibleChildren(scene.children.list, main));
+      const drawn = new Set<Piece>();
+      const twice: Piece[] = [];
+      for (const camera of cameras.filter((c) => c.visible)) {
+        for (const o of [...scene.cameras.getVisibleChildren(scene.children.list, camera)]) {
+          if (drawn.has(o)) twice.push(o);
+          drawn.add(o);
+        }
+      }
+      const name = (o: Piece) => `${o.type} ${o.texture?.key ?? ""} ${Math.round(o.x)},${Math.round(o.y)}`;
       const left = scene.children.list.filter((o) => {
         if (!o.visible || drawn.has(o) || !o.getBounds || (o as unknown as { alpha: number }).alpha === 0) return false;
         const b = o.getBounds();
@@ -469,7 +522,9 @@ test("T6: nothing in view is left out: gift boxes and their pointer, pets and th
       });
       const count = (key: string, fixed: boolean) => [...drawn].filter((o) => o.texture?.key === key && o.visible && (o.scrollFactorX === 0) === fixed).length;
       return {
-        leftOut: left.map((o) => `${o.type} ${o.texture?.key ?? ""} ${Math.round(o.x)},${Math.round(o.y)}`),
+        leftOut: left.map(name),
+        twice: twice.map(name),
+        cameras: cameras.filter((c) => c.visible).length,
         boxes: count("noel-gift-boxes", false),
         pointer: count("noel-gift-boxes", true),
         placeholders: count("__WHITE", false),
@@ -506,8 +561,49 @@ test("T6: nothing in view is left out: gift boxes and their pointer, pets and th
     await send(page, "debug_warp", { x, y });
     await expect.poll(() => page.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.mapFrameStats()?.area), { timeout: 20_000 }).toBe(area);
     await page.waitForTimeout(700);
-    expect((await look()).leftOut, `${name}: in view but not drawn`).toEqual([]);
+    const { leftOut, twice, cameras } = await look();
+    expect(leftOut, `${name}: in view but not drawn`).toEqual([]);
+    expect(twice, `${name}: drawn by both cameras`).toEqual([]);
+    expect(cameras, `${name}: cameras`).toBe(area === "house" ? 2 : 1);
   }
+
+  // Every house from outside, also when only an edge of it is in view. Swapped on this screen only.
+  for (const { id } of HOUSES) {
+    await page.evaluate((kind) => ((window as unknown as ProbedWindow).__GAME__!.state.house.kind = kind), id);
+    await expect.poll(() => page.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.house()?.kind)).toBe(id);
+    const box = await page.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.house()!.box!);
+    const [cx, cy] = [(box.left + box.right) / 2, (box.top + box.bottom) / 2];
+    for (const [side, at] of Object.entries({
+      // Clear of the castle's footprint: on the server it still stands there.
+      "in front": { x: cx, y: Math.max(box.bottom, houseRect(CASTLE)!.bottom) + 60 },
+      "right edge": { x: box.right + 470, y: cy },
+      "left edge": { x: box.left - 470, y: cy },
+      "bottom edge": { x: cx, y: box.bottom + 290 },
+    })) {
+      await send(page, "debug_warp", at);
+      await expect
+        .poll(() => page.evaluate(({ x, y }) => {
+          const g = (window as unknown as { __GAME__: { room: { sessionId: string }; playerRender(id: string): { x: number; y: number } } }).__GAME__;
+          const me = g.playerRender(g.room.sessionId);
+          return Math.hypot(me.x - x, me.y - y) < 2;
+        }, at), { message: `${id}, ${side}: arrival` })
+        .toBe(true);
+      expect((await look()).leftOut, `${id}, ${side}: in view but not drawn`).toEqual([]);
+    }
+  }
+
+  // Leaving: the second camera's listener goes with SHUTDOWN, before the scene drops all of its own at DESTROY.
+  await send(page, "debug_warp", HOUSE_ENTRY_SPAWN);
+  await page.evaluate(() => {
+    type Listener = { context: object };
+    const { scene } = (window as unknown as { __BOXES__: { scene: { events: { once(e: string, f: () => void): void; _events: Record<string, Listener | Listener[]> } } } }).__BOXES__;
+    const held = () => [scene.events._events.prerender ?? []].flat().filter((l) => "hud" in l.context).length;
+    const w = window as unknown as { __HUD__: number[] };
+    w.__HUD__ = [held()];
+    scene.events.once("destroy", () => w.__HUD__.push(held()));
+  });
+  await leaveRoom(page);
+  expect(await page.evaluate(() => (window as unknown as { __HUD__: number[] }).__HUD__)).toEqual([1, 0]);
   expect(errors).toEqual([]);
   await page.context().close();
 });

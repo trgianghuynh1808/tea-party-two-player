@@ -1,11 +1,11 @@
-// Where furniture can be placed: on the floor / back wall of the tea shop or of the restaurant.
+// Where furniture can be placed: on the floor / back wall of the tea shop, the restaurant or the player's house.
 // Shared by server (validation) and client (drag preview). Kept apart from decor.ts so it can use the
 // restaurant and world modules without an import cycle.
 
 import { WALL_SKIRTING, footprintOf, getDecorationDef, type PlacedDecoration } from "./decor";
 import { STATIONS, WALL_BOTTOM, type StationDef } from "./menu";
 import { RESTAURANT_STATIONS } from "./restaurant";
-import { RESTAURANT, areaOf } from "./world";
+import { HOUSE, HOUSE_WALL_BOTTOM, RESTAURANT, areaOf } from "./world";
 
 export interface PlaceBox {
   minX: number;
@@ -16,7 +16,7 @@ export interface PlaceBox {
 
 /** A room players can decorate. */
 export interface DecorRoom {
-  area: "shop" | "restaurant";
+  area: "shop" | "restaurant" | "house";
   /** Floor furniture stays on the floor, below the back wall. */
   floor: PlaceBox;
   /** Wall pieces hang between the ceiling edge and the skirting board. */
@@ -34,6 +34,13 @@ const room = (area: DecorRoom["area"], x: number, y: number, width: number, heig
 export const DECOR_ROOMS: DecorRoom[] = [
   room("shop", 0, 0, 960, 600, STATIONS),
   room("restaurant", RESTAURANT.x, RESTAURANT.y, RESTAURANT.width, RESTAURANT.height, RESTAURANT_STATIONS),
+  {
+    area: "house",
+    floor: { minX: HOUSE.x, minY: HOUSE.y + HOUSE_WALL_BOTTOM, maxX: HOUSE.x + HOUSE.width, maxY: HOUSE.y + HOUSE.height },
+    // Lower than the shop's wall: the whole height counts, and the tallest plants (96 px) hang a little over the skirting.
+    wall: { minX: HOUSE.x, minY: HOUSE.y, maxX: HOUSE.x + HOUSE.width, maxY: HOUSE.y + HOUSE_WALL_BOTTOM + 10 },
+    stations: [],
+  },
 ];
 
 /** The room a position is in (undefined outdoors). */
@@ -63,7 +70,7 @@ const overlaps = (a: Rect, b: Rect) => a.left < b.right && a.right > b.left && a
 
 /**
  * Can a decoration of `kind`, turned to `rotation`, be placed with its center at (x, y)?
- * It must fit inside one room (tea shop or restaurant). `others` = the host's furniture; `ignoreId` = the piece being moved.
+ * It must fit inside one room (tea shop, restaurant or house). `others` = the host's furniture; `ignoreId` = the piece being moved.
  */
 export function canPlaceDecoration(
   kind: string,

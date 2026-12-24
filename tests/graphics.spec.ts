@@ -7,6 +7,9 @@ import {
   FARM_ENTRY_SPAWN,
   FARM_WORKER_MAX,
   FARM_YARD_SPAWN,
+  HOUSE,
+  HOUSE_ENTRY_SPAWN,
+  HOUSE_ZOOM,
   POND_ENTRY_SPAWN,
   RESTAURANT,
   RESTAURANT_ENTRY_SPAWN,
@@ -14,9 +17,10 @@ import {
   canBuildCell,
   canPlaceDecoration,
   emptyFarmSave,
+  houseDoor,
   tileKey,
 } from "@boba/shared";
-import { joinAsHost, submitPlayerName, writeShopSave } from "./helpers";
+import { joinAsGuest, joinAsHost, submitPlayerName, writeShopSave } from "./helpers";
 import { TEST_CLIENT_URL } from "./ports";
 
 /**
@@ -28,13 +32,15 @@ import { TEST_CLIENT_URL } from "./ports";
  *   garden on a snowy night, and nothing drawn again while standing still. New art or effects that break it belong to
  *   the level Đẹp, or must be made cheaper: do not raise the numbers.
  * - T4: switching levels back and forth leaves no objects behind.
- * - T5: an older browser (no Object.hasOwn, sessionStorage blocked) with a stored level still gets into a room.
+ * - T5: in the house, where the camera is closer, names are as sharp as each level allows, also when it changes there.
+ * - T6: an older browser (no Object.hasOwn, sessionStorage blocked) with a stored level still gets into a room.
  */
 
 type Level = "ultra" | "low" | "normal" | "high";
 type Stats = { level: Level; drawCalls: number; vertices: number; drawn: number; objects: number; graphicsRedraws: number; textureMB: number };
 type Hook = {
-  room: { sessionId: string };
+  room: { roomId: string; sessionId: string };
+  house(): { kind: string } | null;
   state: { phase: string };
   send(type: string, payload?: unknown): void;
   graphics(): Stats | null;
@@ -58,14 +64,17 @@ const setLevel = async (page: Page, level: Level) => {
   }, level);
 };
 
+const CASTLE = { kind: "castle", cx: 28, cy: 22 };
 const PLACES = [
   { area: "shop", at: SHOP_ENTRY_SPAWN },
   { area: "restaurant", at: RESTAURANT_ENTRY_SPAWN },
   { area: "yard", at: FARM_YARD_SPAWN },
   { area: "pond", at: POND_ENTRY_SPAWN },
   { area: "farm", at: FARM_ENTRY_SPAWN },
+  { area: "yard", at: houseDoor(CASTLE)!.outsideSpawn, name: "castle" },
+  { area: "house", at: HOUSE_ENTRY_SPAWN },
 ] as const;
-async function goTo(page: Page, { area, at }: (typeof PLACES)[number]) {
+async function goTo(page: Page, { area, at }: { area: string; at: { x: number; y: number } }) {
   await send(page, "debug_warp", at);
   await expect.poll(() => areaOfPage(page), { timeout: 20_000 }).toBe(area);
   await page.waitForTimeout(900);
@@ -200,7 +209,7 @@ test("T2: the slow-device line leaves the buttons free and only opens the menu",
   }
 });
 
-/** A host who bought a lot: 25 pieces in the shop and in the restaurant, a floored yard with props, the whole garden. */
+/** A host who bought a lot: 25 pieces in the shop and in the restaurant, a floored yard with props, the whole garden, a castle with 40 pieces. */
 function fullSave() {
   const now = Date.now();
   let seed = 42;
@@ -225,6 +234,17 @@ function fullSave() {
       placed += 1;
     }
   }
+  const housePets = ["pet_corgi", "pet_rabbit", "pet_duckling"];
+  let inHouse = 0;
+  for (let tries = 0; tries < 60_000 && inHouse < 40; tries++) {
+    const kind = housePets[inHouse] ?? kinds[Math.floor(rnd() * kinds.length)].kind;
+    const x = Math.round((HOUSE.x + rnd() * HOUSE.width) / 10) * 10;
+    const y = Math.round((HOUSE.y + rnd() * HOUSE.height) / 10) * 10;
+    if (!canPlaceDecoration(kind, x, y, decorations, undefined, 0)) continue;
+    decorations.push({ id: `d${decorations.length}`, kind, x, y, rotation: 0 });
+    inHouse += 1;
+  }
+  expect(inHouse, "pieces in the house").toBe(40);
   const tiles: Record<string, string> = {};
   const props = BUILD_TILES.filter((t) => t.shape === "prop").map((t) => t.kind);
   const floors = ["floor_wood", "floor_stone", "path_dirt", "floor_pink"];
@@ -237,25 +257,26 @@ function fullSave() {
       if (Math.abs(cx + cy * 3) % 5 === 0) tiles[tileKey(cx, cy, "structure")] = props[next++ % props.length];
     }
   }
-  return { version: 1, money: 500_000, rodLevel: 5, decorations, tiles, tileRotations: {}, caught: {}, farm };
+  return { version: 1, money: 500_000, rodLevel: 5, decorations, tiles, tileRotations: {}, caught: {}, farm, house: CASTLE };
 }
 
 /**
  * Ceilings per frame. Measured on commit 2aafe6a (before the levels) with the same kind of save and a phone:
  * draw calls 177 / 177 / 397 / 152 / 177, objects sent to the renderer 277 / 277 / 741 / 251 / 338, 80 000 vertices and
- * 143 MB of textures everywhere. Same order of places as PLACES.
+ * 143 MB of textures everywhere. Same order of places as PLACES; the castle has the yard's numbers and the house (both its cameras) the shop's.
  */
 const BUDGET = {
-  normal: { drawCalls: [130, 160, 150, 100, 120], drawn: [160, 200, 200, 110, 170], vertices: 12_000, textureMB: 120 },
-  low: { drawCalls: [120, 150, 140, 90, 110], drawn: [150, 190, 190, 100, 160], vertices: 9_000, textureMB: 115 },
-  ultra: { drawCalls: [110, 140, 130, 80, 100], drawn: [140, 180, 180, 90, 150], vertices: 8_000, textureMB: 115 },
+  normal: { drawCalls: [130, 160, 150, 100, 120, 150, 130], drawn: [160, 200, 200, 110, 170, 200, 160], vertices: 12_000, textureMB: 120 },
+  low: { drawCalls: [120, 150, 140, 90, 110, 140, 120], drawn: [150, 190, 190, 100, 160, 190, 150], vertices: 9_000, textureMB: 115 },
+  ultra: { drawCalls: [110, 140, 130, 80, 100, 130, 110], drawn: [140, 180, 180, 90, 150, 180, 140], vertices: 8_000, textureMB: 115 },
 };
 
 test("T3: every place stays inside its frame budget at Bình thường, Nhẹ and Siêu nhẹ", async ({ browser }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(480_000);
   const user = uniqueUser("t3");
   await writeShopSave(user, fullSave());
   const context = await phone(browser, 640, 360);
+  const guestContext = await phone(browser, 640, 360);
   try {
     const page = await context.newPage();
     await joinAsHost(page, user);
@@ -265,7 +286,13 @@ test("T3: every place stays inside its frame budget at Bình thường, Nhẹ an
     await page.waitForTimeout(3500);
     // The save really is on screen: the numbers below mean nothing in an empty shop.
     expect((await stats(page)).objects).toBeGreaterThan(1000);
+    expect(await page.evaluate(() => (window as TestWindow).__GAME__!.house()?.kind)).toBe("castle");
+    // Two people in the house.
+    const guest = await guestContext.newPage();
+    await joinAsGuest(guest, await page.evaluate(() => (window as TestWindow).__GAME__!.room.roomId), uniqueUser("t3g"));
+    await goTo(guest, { area: "house", at: { x: HOUSE_ENTRY_SPAWN.x + 60, y: HOUSE_ENTRY_SPAWN.y } });
     for (const [i, place] of PLACES.entries()) {
+      const spot = "name" in place ? place.name : place.area;
       await goTo(page, place);
       for (const level of ["high", "normal", "low", "ultra"] as const) {
         await setLevel(page, level);
@@ -281,11 +308,11 @@ test("T3: every place stays inside its frame budget at Bình thường, Nhẹ an
         }
         const redraws = (await stats(page)).graphicsRedraws - before.graphicsRedraws;
         const textRedraws = (await page.evaluate(() => (window as TestWindow).__GAME__!.mapFrameStats()!.textRedraws)) - texts;
-        console.log(`GFX T3 ${place.area} ${level} ${JSON.stringify({ ...worst, redraws, textRedraws, objects: before.objects })}`);
-        await page.screenshot({ path: `.claude/screenshots/gfx-${place.area}-${level}.png` });
+        console.log(`GFX T3 ${spot} ${level} ${JSON.stringify({ ...worst, redraws, textRedraws, objects: before.objects })}`);
+        await page.screenshot({ path: `.claude/screenshots/gfx-${spot}-${level}.png` });
         if (level === "high") continue; // Đẹp may cost more
         const max = BUDGET[level];
-        const name = `${place.area} ${level}`;
+        const name = `${spot} ${level}`;
         expect.soft(worst.drawCalls, `${name} draw calls`).toBeLessThanOrEqual(max.drawCalls[i]);
         expect.soft(worst.drawn, `${name} objects drawn`).toBeLessThanOrEqual(max.drawn[i]);
         expect.soft(worst.vertices, `${name} vertices`).toBeLessThanOrEqual(max.vertices);
@@ -295,6 +322,7 @@ test("T3: every place stays inside its frame budget at Bình thường, Nhẹ an
       }
     }
   } finally {
+    await guestContext.close();
     await context.close();
   }
 });
@@ -318,7 +346,44 @@ test("T4: switching levels back and forth leaves no objects behind", async ({ pa
   }
 });
 
-test("T5: a stored level and a blocked sessionStorage do not stop an older browser", async ({ page }) => {
+test("T5: names in the house are drawn as sharp as each level allows, also when it changes inside", async ({ page }) => {
+  test.setTimeout(120_000);
+  const user = uniqueUser("t5");
+  await writeShopSave(user, fullSave());
+  await joinAsHost(page, user);
+  await expect.poll(() => areaOfPage(page), { timeout: 30_000 }).toBeTruthy();
+  await page.evaluate(async () => {
+    const { HouseView } = await import(/* @vite-ignore */ `${location.origin}/src/scenes/HouseView.ts`);
+    type Text = { type: string; style: { resolution: number; fontSize: string } };
+    const { update } = HouseView.prototype;
+    HouseView.prototype.update = function (dt: number, people: { list: Text[] }[]) {
+      (window as unknown as { __NAMES__: unknown }).__NAMES__ = () =>
+        people.map((p) => p.list.find((o) => o.type === "Text")!.style).map((s) => ({ resolution: s.resolution, size: parseFloat(s.fontSize) }));
+      update.call(this, dt, people);
+    };
+  });
+  const name = () => page.evaluate(() => (window as unknown as { __NAMES__: () => { resolution: number; size: number }[] }).__NAMES__()[0]);
+  const shop = PLACES[0];
+  const house = PLACES[PLACES.length - 1];
+  await goTo(page, shop);
+  const outside = await name();
+  expect(outside.resolution).toBe(1);
+  for (const inside of [false, true]) {
+    // The level is picked in the shop before going in, then in the house itself.
+    if (inside) await goTo(page, house);
+    for (const [level, resolution] of [["ultra", 1], ["low", 1.5], ["normal", HOUSE_ZOOM], ["high", HOUSE_ZOOM]] as const) {
+      if (!inside) await goTo(page, shop);
+      await setLevel(page, level);
+      if (!inside) await goTo(page, house);
+      await expect.poll(async () => (await name()).resolution, { message: `${level}, picked ${inside ? "inside" : "outside"}` }).toBeCloseTo(resolution, 3);
+      expect((await name()).size).toBeCloseTo(outside.size / HOUSE_ZOOM, 1); // as big on the screen as elsewhere
+    }
+  }
+  await goTo(page, shop);
+  expect(await name()).toEqual(outside);
+});
+
+test("T6: a stored level and a blocked sessionStorage do not stop an older browser", async ({ page }) => {
   test.setTimeout(90_000);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -333,7 +398,7 @@ test("T5: a stored level and a blocked sessionStorage do not stop an older brows
   });
   // Without ?test=1: test mode never measures the frame rate, the part that reads sessionStorage.
   await page.goto("/");
-  await submitPlayerName(page, uniqueUser("t5"));
+  await submitPlayerName(page, uniqueUser("t6"));
   await page.locator("#lobby-graphics-btn").click();
   await expect(page.locator('.graphics-level[aria-checked="true"]')).toHaveAttribute("data-level", "low");
   await page.locator("#modal-close").click();

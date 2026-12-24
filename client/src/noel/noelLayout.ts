@@ -160,6 +160,8 @@ export const NOEL_LAYOUT: Record<Area, NoelLayout> = {
       { art: "lights", x: POND.x + 600, y: 38, count: 5, depth: POND_SNOW_DEPTH + 1 },
     ],
   },
+  // The player's own room: nothing of ours in it.
+  house: { flat: [], standing: [], hung: [], strings: [] },
   shop: {
     flat: [],
     standing: [

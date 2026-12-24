@@ -5,7 +5,6 @@ import {
   DECOR_GRID,
   Messages,
   VIEW_ORDER,
-  WALL_BOTTOM,
   DECOR_ROOMS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -26,6 +25,7 @@ import {
   type Area,
 } from "@boba/shared";
 import type { BobaShopState, Decoration } from "@boba/shared/schema";
+import { screenToWorld } from "./HouseView";
 import { gfx } from "../graphics";
 import type { LightSource } from "./LightView";
 import type { PaletteDragStart } from "../ui/DecorPanel";
@@ -361,6 +361,8 @@ export class DecorController {
   private dragPointerId = -1;
   private dragStart = { x: 0, y: 0, rotation: 0 };
   private lastDragPointer = { x: 0, y: 0 };
+  /** From the point where the drag started to the piece's centre (world px). */
+  private dragOffset = { x: 0, y: 0 };
   /** Last placed piece the player touched: R / ⟳ turns it. */
   private selectedId: string | null = null;
   private readonly grid: Phaser.GameObjects.Graphics;
@@ -380,7 +382,7 @@ export class DecorController {
     // Tea shop and restaurant: the floor, and the strip of wall where art can hang.
     for (const room of DECOR_ROOMS) {
       this.drawGrid(room.floor.minX, room.floor.maxX, room.floor.minY, room.floor.maxY);
-      this.drawGrid(room.wall.minX, room.wall.maxX, room.floor.minY - WALL_BOTTOM, room.wall.maxY);
+      this.drawGrid(room.wall.minX, room.wall.maxX, room.wall.minY - (room.wall.minY % DECOR_GRID), Math.min(room.wall.maxY, room.floor.minY));
     }
     this.footprint = scene.add.rectangle(0, 0, 1, 1, OK_COLOR, 0.3).setDepth(FLOOR_DEPTH + 2).setVisible(false);
 
@@ -764,14 +766,18 @@ export class DecorController {
     this.dragPointerId = pointer.id;
     this.dragStart = { x: hit.view.container.x, y: hit.view.container.y, rotation: hit.view.rotation };
     this.lastDragPointer = { x: pointer.x, y: pointer.y };
+    const down = screenToWorld(this.scene.cameras.main, pointer.downX, pointer.downY);
+    this.dragOffset = { x: hit.view.container.x - down.x, y: hit.view.container.y - down.y };
     hit.view.container.setDepth(UI_DEPTH - 1);
     this.sellZone.setVisible(true);
   }
 
-  private onDrag(pointer: Phaser.Input.Pointer, obj: Phaser.GameObjects.GameObject, dragX: number, dragY: number) {
+  /** Follows the pointer through the main camera: Phaser's own dragX / dragY may come from the camera of the screen texts (see ZoomedView). */
+  private onDrag(pointer: Phaser.Input.Pointer, obj: Phaser.GameObjects.GameObject) {
     const hit = this.viewOf(obj);
     if (!hit || this.draggingId !== hit.id || pointer.id !== this.dragPointerId) return;
-    hit.view.container.setPosition(snapToGrid(dragX), snapToGrid(dragY));
+    const at = screenToWorld(this.scene.cameras.main, pointer.x, pointer.y);
+    hit.view.container.setPosition(snapToGrid(at.x + this.dragOffset.x), snapToGrid(at.y + this.dragOffset.y));
     this.lastDragPointer = { x: pointer.x, y: pointer.y };
     this.previewDrag(hit.view, pointer.x, pointer.y);
   }
@@ -938,10 +944,10 @@ export class DecorController {
     const p = toLayout(clientX, clientY);
     const inside = p.x >= rect.left && p.x <= rect.right && p.y >= rect.top && p.y <= rect.bottom;
     if (!inside) return undefined;
-    // Screen -> world: the restaurant's camera may be scrolled.
-    const cam = this.scene.cameras.main;
-    const x = snapToGrid(cam.scrollX + ((p.x - rect.left) / rect.width) * WORLD_WIDTH);
-    const y = snapToGrid(cam.scrollY + ((p.y - rect.top) / rect.height) * WORLD_HEIGHT);
+    // Screen -> world: the restaurant's camera may be scrolled, the house's is zoomed.
+    const at = screenToWorld(this.scene.cameras.main, ((p.x - rect.left) / rect.width) * WORLD_WIDTH, ((p.y - rect.top) / rect.height) * WORLD_HEIGHT);
+    const x = snapToGrid(at.x);
+    const y = snapToGrid(at.y);
     return { x, y, ok: canPlaceDecoration(this.ghost.def.kind, x, y, this.placed(), undefined, this.ghost.rotation) };
   }
 

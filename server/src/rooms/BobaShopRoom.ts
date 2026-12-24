@@ -113,6 +113,10 @@ import {
   isPlayerSeatEnabled,
   areaOf,
   doorAt,
+  doorsWith,
+  houseDoor,
+  housePaid,
+  parseHouseAction,
   isProcess,
   makeFood,
   venueMenu,
@@ -153,6 +157,8 @@ import {
   type SellTileMessage,
   type StartShiftMessage,
   type Venue,
+  type HouseResultEvent,
+  type PlacedHouse,
   type MachineOverflowEvent,
   type OrderExpiredEvent,
   type JoinOptions,
@@ -502,6 +508,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     },
     upgrade_rod: (client: Client) => {
       this.handleUpgradeRod(client);
+    },
+    house_action: (client: Client, payload: unknown) => {
+      this.handleHouseAction(client, payload);
     },
     farm_action: (client: Client, payload: unknown) => {
       this.handleFarmAction(client, payload);
@@ -1046,6 +1055,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     for (const [key, kind] of this.hostShop?.tiles ?? []) this.state.tiles.set(key, kind);
     this.state.tileRotations.clear();
     for (const [key, rot] of this.hostShop?.tileRotations ?? []) this.state.tileRotations.set(key, rot);
+    this.mirrorHouse(this.hostShop?.house);
   }
 
   /** Copy the host's garden into this room's synced state (FarmState mirrors FarmSave). */
@@ -1151,10 +1161,40 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
           else this.state.tileRotations.set(key, rot);
         }
         return;
+      case "house":
+        this.mirrorHouse(event.house);
+        return;
       case "farm":
         this.mirrorFarm(event.farm);
         return;
     }
+  }
+
+  /** Show the shop's house. When it's gone, whoever was inside comes out where its door was. */
+  private mirrorHouse(house: PlacedHouse | undefined) {
+    const mirror = this.state.house;
+    const oldDoor = houseDoor(mirror);
+    mirror.enabled = true;
+    mirror.kind = house?.kind ?? "";
+    mirror.cx = house?.cx ?? 0;
+    mirror.cy = house?.cy ?? 0;
+    mirror.paid = housePaid(house);
+    if (house || !oldDoor) return;
+    const spot = resolveCollisions(oldDoor.outsideSpawn, this.state.tiles, mirror);
+    this.state.players.forEach((player, sessionId) => {
+      if (areaOf(player) !== "house" || player.carriedBy) return; // a carried player comes along with their carrier
+      this.stopEmotes(player);
+      this.releaseEmbrace(sessionId);
+      player.bedId = "";
+      player.seatId = "";
+      player.seatSlot = 0;
+      player.x = spot.x;
+      player.y = spot.y;
+      player.direction = "down";
+      player.teleportSeq++;
+      this.resetMoveBudget(sessionId);
+      this.syncCarried(player, true);
+    });
   }
 
   private toDecoration(piece: Piece): Decoration {
@@ -2229,7 +2269,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       return;
     }
     // Walls in the yard come from the synced tiles (the same data the clients use to predict movement).
-    const resolved = resolveCollisions({ x, y }, this.state.tiles);
+    const resolved = resolveCollisions({ x, y }, this.state.tiles, this.state.house);
     // Walking stops the dance and the tantrum (and lets go of a hug); only turning on the spot does not.
     if (Math.hypot(resolved.x - player.x, resolved.y - player.y) > 0.5) {
       this.stopEmotes(player);
@@ -2261,7 +2301,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const bed = this.findBed(player.bedId);
     player.bedId = "";
     if (bed) {
-      const p = bedExitPoint(bed, this.state.tiles);
+      const p = bedExitPoint(bed, this.state.tiles, this.state.house);
       player.x = p.x;
       player.y = p.y;
     }
@@ -2309,7 +2349,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.seatId = "";
     player.seatSlot = 0;
     if (seat) {
-      const p = seatExitPoint(seat, this.state.tiles);
+      const p = seatExitPoint(seat, this.state.tiles, this.state.house);
       player.x = p.x;
       player.y = p.y;
     }
@@ -2481,7 +2521,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.carryArms = false;
     if (carrier) carrier.carryArms = false;
     if (!carrier || !rider) return;
-    let at = resolveCollisions({ x: carrier.x + 28, y: carrier.y }, this.state.tiles);
+    let at = resolveCollisions({ x: carrier.x + 28, y: carrier.y }, this.state.tiles, this.state.house);
     if (areaOf(at) !== areaOf(carrier)) at = { x: carrier.x, y: carrier.y };
     rider.x = at.x;
     rider.y = at.y;
@@ -2542,7 +2582,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const side = other.x >= player.x ? 1 : -1;
     let at: { x: number; y: number } | undefined;
     for (const s of [side, -side]) {
-      const spot = resolveCollisions({ x: player.x + s * HUG_GAP, y: player.y }, this.state.tiles);
+      const spot = resolveCollisions({ x: player.x + s * HUG_GAP, y: player.y }, this.state.tiles, this.state.house);
       if (areaOf(spot) === areaOf(player) && Math.hypot(spot.x - (player.x + s * HUG_GAP), spot.y - player.y) <= COLLISION_TOLERANCE) {
         at = spot;
         break;
@@ -2598,7 +2638,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const side = other.x >= player.x ? 1 : -1;
     let at: { x: number; y: number } | undefined;
     for (const s of [side, -side]) {
-      const spot = resolveCollisions({ x: player.x + s * KISS_GAP, y: player.y }, this.state.tiles);
+      const spot = resolveCollisions({ x: player.x + s * KISS_GAP, y: player.y }, this.state.tiles, this.state.house);
       if (areaOf(spot) === areaOf(player) && Math.hypot(spot.x - (player.x + s * KISS_GAP), spot.y - player.y) <= COLLISION_TOLERANCE) {
         at = spot;
         break;
@@ -2648,12 +2688,12 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.sleeping = false;
   }
 
-  /** Through a door (tea shop, restaurant, pond, garden): from the doormat outside to inside, or from the exit inside to the yard. */
+  /** Through a door (tea shop, restaurant, pond, garden, house): from the doormat outside to inside, or from the exit inside to the yard. */
   private handleUseDoor(client: Client) {
     const player = this.state.players.get(client.sessionId);
     if (!player) return;
     // A little slack: the client reports positions every 50 ms.
-    const at = doorAt(player, 24);
+    const at = doorAt(player, 24, doorsWith(this.state.house));
     if (!at) return;
     if (player.carriedBy) return; // the carrier decides where they go
     this.stopEmotes(player);
@@ -2722,6 +2762,27 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (!this.hostShop) return;
     const error = this.hostShop.sellTile(payload?.cx, payload?.cy);
     if (error) client.send(ServerEvents.InteractFailed, { reason: error });
+  }
+
+  /** The host buys, moves, swaps or sells the house; the sender always gets a HouseResult. Allowed during shifts, like building. */
+  private handleHouseAction(client: Client, payload: unknown) {
+    const action = parseHouseAction(payload);
+    const key = this.sessionNames.get(client.sessionId);
+    if (!action || !key || !this.hostShop) return;
+    const people: { x: number; y: number }[] = [];
+    this.state.players.forEach((player) => {
+      // Lying or sitting: what matters is the spot where they will get up.
+      const bed = player.bedId ? this.findBed(player.bedId) : undefined;
+      const seat = player.seatId ? this.findSeat(player.seatId) : undefined;
+      if (bed) people.push(bedExitPoint(bed, this.state.tiles, this.state.house));
+      else if (seat) people.push(seatExitPoint(seat, this.state.tiles, this.state.house));
+      else people.push({ x: player.x, y: player.y });
+    });
+    const plan = this.hostShop.runHouseAction(action, key === this.hostKey, people);
+    const result: HouseResultEvent = plan.ok
+      ? { action: action.action, ok: true, amount: plan.amount }
+      : { action: action.action, ok: false, reason: plan.reason, amount: 0 };
+    client.send(ServerEvents.HouseResult, result);
   }
 
   private handleInteract(client: Client) {
@@ -2974,6 +3035,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private handleSellDecoration(client: Client, payload: { id: string }) {
     const blocked = this.decorateBlockedReason(client);
     if (blocked) return client.send(ServerEvents.InteractFailed, { reason: blocked });
-    this.hostShop!.sell(payload?.id);
+    const error = this.hostShop!.sell(payload?.id);
+    if (error) client.send(ServerEvents.InteractFailed, { reason: error });
   }
 }

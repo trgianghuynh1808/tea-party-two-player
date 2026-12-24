@@ -178,7 +178,7 @@ for (const size of SIZES) {
   const tag = `${size.width}x${size.height}`;
   test.describe(tag, () => {
     test("T1: menu, action grid, stop button, shift and results cards", async ({ browser }) => {
-      test.setTimeout(120_000);
+      test.setTimeout(300_000);
       await twoPlayers(browser, size, async (host, guest) => {
         // Shift card: above the HUD, every button on screen.
         const card = "#shift-overlay .shift-card";

@@ -233,6 +233,19 @@ export class Staff extends Schema {
   @type("string") want: string = "";
 }
 
+/** The host's house in the yard (mirrors PlacedHouse in @boba/shared). */
+export class HouseState extends Schema {
+  /** HouseDef id, or "" = no house. */
+  @type("string") kind: string = "";
+  /** Top-left yard cell of its footprint. */
+  @type("number") cx: number = 0;
+  @type("number") cy: number = 0;
+  /** True on servers that know houses: clients hide the house shop until they see it. */
+  @type("boolean") enabled: boolean = false;
+  /** What it was bought for: refunds and swaps go by this, not by the catalog price (0 = no house). */
+  @type("number") paid: number = 0;
+}
+
 /** A Noel gift box lying in the yard (world position of its foot); see shared/src/noelExtras.ts. */
 export class GiftBox extends Schema {
   @type("number") x: number = 0;
@@ -292,4 +305,7 @@ export class BobaShopState extends Schema {
 
   /** This server takes `pat_pet`. Missing on older ones, which disconnect whoever sends a message they don't know. */
   @type("boolean") petPats: boolean = true;
+
+  /** The host's house (keep last: clients and servers of different versions match fields by position). */
+  @type(HouseState) house = new HouseState();
 }

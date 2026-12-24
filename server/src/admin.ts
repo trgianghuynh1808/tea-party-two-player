@@ -12,6 +12,7 @@ import {
   addCustomDecoration,
   areaOf,
   decorPropKind,
+  getHouse,
   isCustomDecoration,
   levelFromExp,
   minExpForLevel,
@@ -22,7 +23,7 @@ import {
   type EventId,
 } from "@boba/shared";
 import { deleteCustomDecor, deleteUserRecords, listUsers, loadUser, saveCustomDecor, storageName, type CustomDecorRecord } from "./persistence/ShopStore.js";
-import { forgetShop, openShop, type Piece, type RefundMode } from "./shop/SharedShop.js";
+import { forgetShop, openShop, type Piece, type RefundMode, type SharedShop } from "./shop/SharedShop.js";
 import { EVENT_PARTS, eventConfig, hasUnsavedEvents, isEventRunning, replayGift, updateEvent } from "./events/EventStore.js";
 import { countGiftClaims } from "./events/giftClaims.js";
 import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from "./customDecor.js";
@@ -30,20 +31,22 @@ import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from
 /**
  * Admin API (backups / restores / the /portal admin page), enabled only when ADMIN_TOKEN is set.
  * Send the token as "Authorization: Bearer <ADMIN_TOKEN>"; the token is never logged or put in URLs.
- * - GET    /admin/users                     -> all users with money, level, xp and furniture counts per venue
+ * - GET    /admin/users                     -> all users with money, level, xp, furniture counts per venue (tea shop,
+ *   restaurant, house) and the house they own
  * - GET    /admin/users/:name               -> the user record + their shop (money + furniture), live from the server
  * - PUT    /admin/users/:name/shop          -> body = a shop save ({ money, decorations }): replaces that user's shop
- *   (creates the user if they never played); fields missing from the body keep their current value.
+ *   (creates the user if they never played); fields missing from the body keep their current value
+ *   (`house: null` removes the house, without a refund).
  *   `saved: false` = applied, but the storage write failed and is being retried. Works while the server runs: open rooms update right away.
  * - DELETE /admin/users/:name               -> body { confirm: true }: deletes the user's record and shop save
  *   (money + furniture) from storage, no backup. 409 while the user is in a room; the shop's late
  *   saves are blocked, so a deleted user can't be written back.
- * - GET    /admin/users/:name/decorations   -> that user's furniture with venue (tea shop / restaurant), plus
- *   their money and level (level, xp, xp inside the level `into` / `needed`, and the settable `maxLevel`)
+ * - GET    /admin/users/:name/decorations   -> that user's furniture with venue (tea shop / restaurant / house), plus
+ *   the house they own ({ kind, label, price, cx, cy } or null), their money and level (level, xp, xp inside the level `into` / `needed`, and the settable `maxLevel`)
  * - PATCH  /admin/users/:name/money        -> body { set } (new total, >= 0) or { delta } (add/remove)
  * - PATCH  /admin/users/:name/level        -> body { set } (level, 1..ADMIN_MAX_LEVEL): sets xp to that level's
  *   minimum, so the xp bar restarts at 0; money and the other stats stay
- * - DELETE /admin/users/:name/decorations -> body { ids } or { venue } ("shop" | "restaurant"),
+ * - DELETE /admin/users/:name/decorations -> body { ids } or { venue } ("shop" | "restaurant" | "house"),
  *   optional { refund: "full" | "none" } (default full): removed pieces refund their FULL price
  * - GET    /admin/users/:name/tiles     -> that user's yard tiles grouped by kind (label, shape, price, count)
  * - DELETE /admin/users/:name/tiles     -> body { kinds } (tile kind array) or { all: true }, optional
@@ -85,6 +88,14 @@ async function shopOfUser(name: string) {
   const user = await loadUser(usernameKey(name));
   if (!user) return { error: 404 as const };
   return { shop: await openShop(user.name, user.key, false) };
+}
+
+/** The house a user owns, with its catalog name and price; null = none. */
+function houseInfo(shop: SharedShop) {
+  const { house } = shop;
+  if (!house) return null;
+  const def = getHouse(house.kind);
+  return { kind: house.kind, label: def?.label ?? house.kind, price: def?.price ?? 0, cx: house.cx, cy: house.cy };
 }
 
 /** Kind for a new custom piece: custom_<slug from the label>, with a random suffix while the slug is taken. */
@@ -144,8 +155,10 @@ export function registerAdminRoutes(app: Application): void {
             counts: {
               shop: pieces.filter((p) => p.venue === "shop").length,
               restaurant: pieces.filter((p) => p.venue === "restaurant").length,
+              house: pieces.filter((p) => p.venue === "house").length,
               tiles: shop.tiles.size,
             },
+            house: houseInfo(shop),
           };
         }),
       );
@@ -215,7 +228,7 @@ export function registerAdminRoutes(app: Application): void {
       const found = await shopOfUser(name);
       if ("error" in found) return void res.status(404).json({ error: "user not found" });
       const { money, progress } = found.shop;
-      res.json({ name, money, xp: progress.xp, ...levelFromExp(progress.xp), maxLevel: ADMIN_MAX_LEVEL, pieces: found.shop.piecesByVenue() });
+      res.json({ name, money, xp: progress.xp, ...levelFromExp(progress.xp), maxLevel: ADMIN_MAX_LEVEL, house: houseInfo(found.shop), pieces: found.shop.piecesByVenue() });
     } catch (err) {
       console.error("[admin] read decorations failed", err);
       res.status(500).json({ error: String(err) });
@@ -279,8 +292,8 @@ export function registerAdminRoutes(app: Application): void {
     if (hasIds && (!Array.isArray(body.ids) || body.ids.some((id) => typeof id !== "string"))) {
       return void res.status(400).json({ error: "ids must be an array of strings" });
     }
-    if (hasVenue && body.venue !== "shop" && body.venue !== "restaurant") {
-      return void res.status(400).json({ error: "venue must be \"shop\" or \"restaurant\"" });
+    if (hasVenue && body.venue !== "shop" && body.venue !== "restaurant" && body.venue !== "house") {
+      return void res.status(400).json({ error: "venue must be \"shop\", \"restaurant\" or \"house\"" });
     }
     const refund = parseRefundMode(body.refund);
     if (!refund) return void res.status(400).json({ error: "refund must be \"full\" or \"none\"" });
@@ -289,7 +302,7 @@ export function registerAdminRoutes(app: Application): void {
       if ("error" in found) return void res.status(404).json({ error: "user not found" });
       const shop = found.shop;
       const ids = hasIds ? (body.ids as string[]) : undefined;
-      const venue = hasVenue ? (body.venue as "shop" | "restaurant") : undefined;
+      const venue = hasVenue ? (body.venue as "shop" | "restaurant" | "house") : undefined;
       const selector: string[] | ((piece: Piece) => boolean) =
         ids && venue
           ? (piece) => ids.includes(piece.id) && areaOf(piece) === venue

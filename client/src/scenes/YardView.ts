@@ -45,6 +45,7 @@ import { decorTextureKey, ensureDecorTextures, type DrawnPiece, type PetRenderIn
 import { PetActor, ensurePetAtlas, makeLifePet, makePetSprite, type LifePet, type PetSpot } from "./petArt";
 import { petSeedOf, petTileId } from "@boba/shared";
 import type { LightSource } from "./LightView";
+import { keepOutOfHouse } from "./HouseView";
 import { bake } from "./bake";
 
 const GROUND_DEPTH = -1000;
@@ -258,12 +259,13 @@ export class YardView {
         home: p.home,
         players,
         // A house in the garden keeps its cat inside the garden box, one in the yard inside the yard.
+        // The player's house stops it like a wall.
         clamp: (x, y) => {
           const box = areaOf(p.home) === "farm" ? FARM : YARD;
-          return {
+          return keepOutOfHouse(this.room.state.house, p.home, {
             x: Phaser.Math.Clamp(x, box.x + 8, box.x + box.width - 8),
             y: Phaser.Math.Clamp(y, box.y + 8, box.y + box.height - 2),
-          };
+          });
         },
       });
       if (!this.isShown(p.home)) {
@@ -288,7 +290,12 @@ export class YardView {
       };
       const shown = this.isShown(home);
       const still = this.building || !ensurePetAtlas(this.scene);
-      p.life.update({ nowMs, home, bounds, shown: shown && !still });
+      // They stop in front of the player's house, like the old cats above.
+      const limit = (to: { x: number; y: number }) => {
+        const stop = keepOutOfHouse(this.room.state.house, home, { x: home.x + to.x, y: home.y + to.y });
+        return { x: stop.x - home.x, y: stop.y - home.y };
+      };
+      p.life.update({ nowMs, home, bounds, limit, shown: shown && !still });
       this.cells.get(id)?.structure?.setVisible(shown && still);
     }
   }
