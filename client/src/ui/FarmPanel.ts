@@ -32,6 +32,7 @@ import { farmItemArtUrl, farmPestArtUrl, farmSeedArtUrl } from "../scenes/farmAr
 import { farmBirdSheetUrl } from "../scenes/farmBirdArt";
 import { WORKER_ART_DIR } from "../scenes/farmWorkerArt";
 import type { BobaShopState, FarmPlot } from "@boba/shared/schema";
+import { feedCropsInStore, sellAllWarning } from "./livestockView";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
   Object.assign(document.createElement(tag), { className, textContent: text });
@@ -40,6 +41,9 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text 
 const UPDATE_MS = 300;
 /** How long a server message (error / sell result) stays readable. */
 const MSG_MS = 6000;
+/** "Bán hết" asks once more when it would sell the animals' feed: from this long after the first click, for this long. */
+const SELL_ALL_GUARD_MS = 400;
+const SELL_ALL_ASK_MS = 6000;
 
 /** Emoji of each worker task, shown in the garden's worker status lines. */
 const TASK_EMOJI: Record<FarmWorkerTask, string> = { till: "⛏️", sow: "🌱", water: "💧", harvest: "🧺" };
@@ -165,6 +169,9 @@ export class FarmPanel {
   private readonly storeEmpty = new Map<string, HTMLElement>();
   /** The single warehouse button: sells every stored vegetable and pest at once. */
   private readonly sellAllBtn = el("button", "btn small") as HTMLButtonElement;
+  /** Shown while the warehouse has crops the livestock farm's animals eat; selling then takes a second click. */
+  private readonly sellAllWarnEl = el("p", "farm-seed-warn");
+  private sellAllAskedAt = -Infinity;
 
   constructor(
     private readonly root: HTMLElement,
@@ -193,6 +200,8 @@ export class FarmPanel {
     this.seedWarnEl.hidden = true;
     this.sellAllBtn.id = "farm-sell-all";
     this.sellAllBtn.type = "button";
+    this.sellAllWarnEl.id = "farm-sell-warn";
+    this.sellAllWarnEl.hidden = true;
 
     const send = (payload: object) => this.room.send(Messages.FarmAction, payload);
     /** Click = act now (the server validates everything again). */
@@ -351,10 +360,17 @@ export class FarmPanel {
     }
     // One click sells every stored vegetable and pest (the server pays the host and reports it in #farm-msg).
     this.sellAllBtn.addEventListener("click", () => {
-      send({ action: "sell_all" });
       this.sellAllBtn.blur(); // keep Space for the game
+      const waited = performance.now() - this.sellAllAskedAt;
+      if (!this.sellAllWarnEl.hidden && (waited < SELL_ALL_GUARD_MS || waited > SELL_ALL_ASK_MS)) {
+        if (waited > SELL_ALL_ASK_MS) this.sellAllAskedAt = performance.now();
+        this.render();
+        return;
+      }
+      this.sellAllAskedAt = -Infinity;
+      send({ action: "sell_all" });
     });
-    sections[1].append(this.sellAllBtn);
+    sections[1].append(this.sellAllWarnEl, this.sellAllBtn);
     store.append(el("h2", "", "Nhà kho"), ...sections);
     this.pages.store = store;
 
@@ -676,7 +692,12 @@ export class FarmPanel {
     const total = farmStorageSellValue({ vegetables, pests });
     const any = stocked.vegetables + stocked.pests > 0;
     this.sellAllBtn.disabled = !host || !any;
-    this.sellAllBtn.textContent = `Bán hết · +$${total}`;
+    const { livestock } = this.room.state;
+    const warning = host && livestock?.enabled ? sellAllWarning(feedCropsInStore([...livestock.animals.values()].map((a) => a.species), (crop) => vegetables[crop] ?? 0)) : "";
+    this.sellAllWarnEl.hidden = !warning;
+    if (this.sellAllWarnEl.textContent !== warning) this.sellAllWarnEl.textContent = warning;
+    const asking = !!warning && performance.now() - this.sellAllAskedAt <= SELL_ALL_ASK_MS;
+    this.sellAllBtn.textContent = `${asking ? "Bấm lần nữa để bán hết" : "Bán hết"} · +$${total}`;
     this.sellAllBtn.title = !host
       ? "Chỉ chủ vườn bán (tiền vào ví chủ)"
       : !any

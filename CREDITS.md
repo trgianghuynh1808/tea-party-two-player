@@ -255,7 +255,8 @@ The furniture in `client/public/assets/decor/noel/` is original art drawn by
 
 ## Livestock farm
 
-The pictures in `client/public/assets/livestock/` are built by `client/assets-src/livestock/build_livestock.py`.
+The pictures in `client/public/assets/livestock/` are built by `client/assets-src/livestock/build_livestock.py`
+(`workers.png` by `build_worker_faces.py` next to it, from this game's own outfit pictures in `client/public/assets/fashion/`).
 
 - **Drawn for this game** by script (`draw_livestock.py`, `draw_props.py`; no third-party art): the animals, their houses,
   feed mill, sacks, troughs, pond, mud, pen fences and gates, lamp, truck, scale, tools, effects and product icons. The

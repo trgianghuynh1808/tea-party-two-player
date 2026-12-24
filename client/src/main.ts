@@ -60,6 +60,7 @@ import { KissButton } from "./ui/KissButton";
 import { buildGraphicsPanel, showSlowHint, watchFrameRate } from "./ui/GraphicsPanel";
 import { FishGuide } from "./ui/FishGuide";
 import { FarmPanel } from "./ui/FarmPanel";
+import { LivestockPanel } from "./ui/LivestockPanel";
 import { SERVER_NOW_KEY } from "./scenes/FarmView";
 import { InvitePanel } from "./ui/InvitePanel";
 import { InvitePopup } from "./ui/InvitePopup";
@@ -152,6 +153,7 @@ let fishingPanel: FishingPanel | undefined;
 let actionMenu: ActionMenu | undefined;
 let fishGuide: FishGuide | undefined;
 let farmPanel: FarmPanel | undefined;
+let livestockPanel: LivestockPanel | undefined;
 let decorPanel: DecorPanel | undefined;
 let decorating = false;
 /** The single "Xây" button is on: the panel and controller follow the area (yard: Build, shop/restaurant/house: Decorate). */
@@ -681,6 +683,7 @@ function startGame(room: Room<BobaShopState>) {
   fishGuide = new FishGuide(fishGuideRoot, room);
   // The garden's own panel: plots, shop and warehouse (shown while in the garden).
   farmPanel = new FarmPanel(farmPanelRoot, room, serverNow);
+  livestockPanel = new LivestockPanel(farmPanelRoot, room, serverNow);
   // The local player's profile HUD: corner button (avatar, level, EXP bar) + popup in the modal.
   profilePanel = new ProfilePanel(room);
   hudRow.append(profilePanel.button);
@@ -771,6 +774,7 @@ function startGame(room: Room<BobaShopState>) {
     fishingPanel?.setArea(next);
     fishGuide?.setArea(next);
     farmPanel?.setArea(next);
+    livestockPanel?.setArea(next);
     profilePanel?.setArea(next);
     weatherHud?.setArea(next);
     buildPanel?.setArea(next);
@@ -864,6 +868,8 @@ function stopGame() {
   fishGuide = undefined;
   farmPanel?.destroy();
   farmPanel = undefined;
+  livestockPanel?.destroy();
+  livestockPanel = undefined;
   profilePanel?.destroy();
   profilePanel = undefined;
   // The lobby shows the clothes we left in.
