@@ -30,7 +30,7 @@ const MAX_TIME = 8.64e15;
  * Parts of an event this server has: the portal only shows the switches of these. The config may hold more (a
  * feature still to come); add its name here together with the feature.
  */
-export const EVENT_PARTS: readonly (keyof EventConfig)[] = ["theme", "snow"];
+export const EVENT_PARTS: readonly (keyof EventConfig)[] = ["theme", "snow", "specialMenu", "giftBoxes"];
 
 let events: EventsConfig = defaultEvents();
 /** Counts changes; storage is up to date when `savedRevision` equals it. */

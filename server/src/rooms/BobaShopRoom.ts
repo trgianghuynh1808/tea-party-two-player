@@ -169,10 +169,20 @@ import {
   tileKey,
   type PatPetMessage,
   type PetPattedEvent,
+  NOEL_ALL_PARTS,
+  NOEL_REFRESH_SECONDS,
+  type DebugNoelMessage,
+  type DebugGiftBoxMessage,
+  DEBUG_GIFT_BOX,
+  GIFT_BOX_DAILY_LIMIT,
+  GIFT_BOX_TAKEN,
 } from "@boba/shared";
+import { noelParts } from "../noelExtras/eventState.js";
+import { GiftBoxField } from "../noelExtras/giftBoxes.js";
+import { eventSaleClosed } from "../noelExtras/furnitureSale.js";
 import { StaffBot } from "../shop/StaffBot.js";
 import { ChefBot } from "../shop/ChefBot.js";
-import { BobaShopState, Decoration, FarmBird, FarmPlot, FarmWorker, Fish, Order, Player, Station } from "@boba/shared/schema";
+import { BobaShopState, Decoration, FarmBird, FarmPlot, FarmWorker, Fish, GiftBox, Order, Player, Station } from "@boba/shared/schema";
 import { eventConfig, isEventRunning } from "../events/EventStore.js";
 import { openShop, shopOf, type Piece, type SharedShop, type ShopEvent } from "../shop/SharedShop.js";
 import { loadUser } from "../persistence/ShopStore.js";
@@ -349,6 +359,12 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private touchedShops = new Set<SharedShop>();
   /** Seconds until the next sparse garden tick (see update / tickFarm). */
   private farmTickLeft = FARM_TICK_SECONDS;
+  /** Seconds until the Noel event state is read again. */
+  private noelRefreshLeft = 0;
+  /** Test-only (debug_noel, DEBUG_WARP=1): forced Noel bits; null = follow the event. */
+  private noelOverride: number | null = null;
+  /** The Noel gift boxes in the yard (synced as state.giftBoxes). Whoever takes one is paid into their own wallet. */
+  private giftBoxes?: GiftBoxField;
   /** Seconds left before the workers' work waiting in the host's shop (SharedShop.farmWork) is reported. */
   private farmWorkDueIn = FARM_WORK_NOTICE_SECONDS;
   /** The tea shop's staff NPC (mirrored into state.staff by syncStaff). */
@@ -514,6 +530,14 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
           debug_weather: (_client: Client, payload: DebugWeatherMessage) => {
             this.handleDebugWeather(payload);
           },
+          debug_noel: (_client: Client, payload: DebugNoelMessage) => {
+            this.noelOverride = typeof payload?.parts === "number" ? payload.parts & NOEL_ALL_PARTS : null;
+            this.updateNoel(NOEL_REFRESH_SECONDS);
+          },
+          [DEBUG_GIFT_BOX]: (_client: Client, payload?: DebugGiftBoxMessage) => {
+            const { x, y } = payload ?? {};
+            this.giftBoxes?.drop(typeof x === "number" && typeof y === "number" ? { x, y } : undefined);
+          },
         }
       : {}),
   };
@@ -536,6 +560,19 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.unsubscribeShop = hostShop.subscribe((event) => this.onShopEvent(event));
 
     this.updateWeather();
+    this.updateNoel(NOEL_REFRESH_SECONDS);
+    this.giftBoxes = new GiftBoxField(this.state, {
+      makeBox: ({ x, y }) => Object.assign(new GiftBox(), { x, y }),
+      pay: (sessionId, amount) => {
+        const key = this.sessionNames.get(sessionId);
+        return key ? shopOf(key).openGiftBox(amount) : undefined;
+      },
+      taken: (event) => this.broadcast(GIFT_BOX_TAKEN, event),
+      refused: (sessionId) =>
+        this.clients.getById(sessionId)?.send(ServerEvents.Notice, {
+          text: `Bạn đã mở đủ ${GIFT_BOX_DAILY_LIMIT} hộp quà hôm nay, mai quay lại nhé!`,
+        }),
+    });
     this.state.hostName = host;
     this.state.roomName = normalizeRoomTitle(options.roomName, `Phòng của ${host}`);
     this.updateListing();
@@ -1147,6 +1184,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.syncStaffMask();
     this.updateFishing(dt);
     this.updateWeather();
+    this.updateNoel(dt);
+    this.giftBoxes?.tick(dt);
 
     // The garden runs on absolute deadlines: one sparse tick per second keeps it (and catch-up) moving.
     this.farmTickLeft -= dt;
@@ -1463,7 +1502,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   /** A new customer (or group) walks in; undefined when there is no free seat for them. */
   private createOrder(progress: number): Order | undefined {
     let kind = pickCustomerKind(progress);
-    const menu = venueMenu(this.state.venue, progress);
+    const menu = venueMenu(this.state.venue, progress, this.state.noelParts);
     const randomDrink = () => menu[Math.floor(Math.random() * menu.length)].id;
     let count = kind === CustomerKind.Group ? (progress >= 0.6 && Math.random() < 0.5 ? 3 : 2) : 1;
 
@@ -2117,6 +2156,15 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (this.state.weatherSecondsLeft !== secondsLeft) this.state.weatherSecondsLeft = secondsLeft;
   }
 
+  /** Mirror the running parts of the Noel event into the schema, re-read every NOEL_REFRESH_SECONDS. */
+  private updateNoel(dt: number) {
+    this.noelRefreshLeft -= dt;
+    if (dt < NOEL_REFRESH_SECONDS && this.noelRefreshLeft > 0) return;
+    this.noelRefreshLeft = NOEL_REFRESH_SECONDS;
+    const parts = this.noelOverride ?? noelParts(Date.now());
+    if (this.state.noelParts !== parts) this.state.noelParts = parts;
+  }
+
   /** Test-only: make the weather clock show the given slot. */
   private handleDebugWeather(payload: DebugWeatherMessage) {
     const slot = Number(payload?.slot);
@@ -2643,6 +2691,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private handleBuildTiles(client: Client, payload: BuildTilesMessage) {
     const key = this.sessionNames.get(client.sessionId);
     if (!this.hostShop || !key) return;
+    const closed = eventSaleClosed(payload?.tool, this.state.noelParts);
+    if (closed) return client.send(ServerEvents.InteractFailed, { reason: closed });
     const payer = shopOf(key);
     const error = this.hostShop.build(
       payload?.tool,
@@ -2889,6 +2939,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (blocked) return client.send(ServerEvents.InteractFailed, { reason: blocked });
     const key = this.sessionNames.get(client.sessionId);
     if (!key) return;
+    const closed = eventSaleClosed(payload?.kind, this.state.noelParts);
+    if (closed) return client.send(ServerEvents.InteractFailed, { reason: closed });
     const error = this.hostShop!.buy(payload?.kind, payload?.x, payload?.y, payload?.rotation, shopOf(key));
     if (error) client.send(ServerEvents.InteractFailed, { reason: error });
   }

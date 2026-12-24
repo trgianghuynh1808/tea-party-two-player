@@ -145,6 +145,8 @@ export const Messages = {
   DebugOrder: "debug_order",
   /** Test-only (DEBUG_WARP=1): jump the weather clock to this slot: DebugWeatherMessage. */
   DebugWeather: "debug_weather",
+  /** Test-only (DEBUG_WARP=1): force this room's Noel event bits: DebugNoelMessage. */
+  DebugNoel: "debug_noel",
 } as const;
 
 export interface PatPetMessage {
@@ -841,3 +843,5 @@ export function findInteractTarget(
 export * from "./interaction";
 /** Seasonal events (Noel) switched from the admin portal. */
 export * from "./events";
+/** Noel menu, furniture and gift boxes: the synced event bits. */
+export * from "./noelExtras";

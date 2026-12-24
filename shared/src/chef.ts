@@ -18,6 +18,14 @@ export const CHEF_HOME = at(780, 430);
  * so the chef never walks through the machines.
  */
 export const CHEF_LANE_X = RESTAURANT.x + 860;
+/** Second lane, between the left galley (inner machines end at x 256 local) and the dining area: for the plate shelf and egg crate. */
+export const CHEF_LEFT_LANE_X = RESTAURANT.x + 290;
+/**
+ * The left galley's outer machines are used from the aisle between its two columns (x 102..172 local). The aisle is
+ * entered from below the inner column, whose last machine ends at y 390 local.
+ */
+export const CHEF_AISLE_X = RESTAURANT.x + 132;
+export const CHEF_AISLE_ENTRY_Y = RESTAURANT.y + 440;
 
 /** Gap between a station and the chef standing at it. */
 const CRATE_STAND_OFFSET_Y = 46;
@@ -28,8 +36,12 @@ const DELIVERY_STAND = at(780, 500);
 /** Gap below a table's bottom edge where the chef stands to serve it. */
 const TABLE_STAND_GAP = 22;
 
-/** The chef only makes glass dishes (juice, coffee, latte); plates and bowls stay with the players. */
-export const isChefDish = (dish: Pick<DishDef, "container"> | undefined): boolean => dish?.container === "glass";
+/**
+ * The chef makes glass dishes (juice, coffee, latte) and the event's dishes (yule log), the latter only when no
+ * glass dish is waiting because they take long; the other plates and bowls stay with the players.
+ */
+export const isChefDish = (dish: Pick<DishDef, "container" | "event"> | undefined): boolean =>
+  dish?.container === "glass" || dish?.event !== undefined;
 
 export interface ChefStand {
   x: number;
@@ -38,12 +50,13 @@ export interface ChefStand {
   face: Direction;
 }
 
-/** Standing point for a restaurant station: below a crate, left of a machine, above the glass shelf / take-away counter. */
+/** Standing point for a restaurant station: below a crate, left of a machine (right of the left galley's outer ones), above the glass shelf / take-away counter. */
 export function chefStandPoint(def: Pick<StationDef, "type" | "x" | "y">): ChefStand {
   switch (def.type) {
     case StationType.Crate:
       return { x: def.x, y: def.y + CRATE_STAND_OFFSET_Y, face: "up" };
     case StationType.Cooker:
+      if (def.x < CHEF_AISLE_X) return { x: CHEF_AISLE_X, y: def.y, face: "left" };
       return { x: def.x - COOKER_STAND_OFFSET_X, y: def.y, face: "right" };
     case StationType.DeliveryCounter:
       return { ...DELIVERY_STAND, face: "down" };

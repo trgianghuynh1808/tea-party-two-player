@@ -1,14 +1,19 @@
 // The restaurant's chef NPC (T118), as a pure class: no Colyseus, no timers. BobaShopRoom feeds it a `ChefWorld`
 // view every tick and applies the action it returns.
 //
-// Per job (one glass dish, the most urgent order's first missing one): fetch a glass at the shelf, then per dish part
+// Per job (one chef dish, the most urgent order's first missing one; event plates only when no glass dish is
+// waiting): fetch its container at the shelf, then per dish part
 // either add it straight from its crate or fetch it from the crate and "use" a machine for each cooking step (a
 // virtual use: the real machine is never occupied), and finally carry the drink to the table (or the take-away
-// counter) of an order still waiting for it. It walks Manhattan-style along the vertical lane `CHEF_LANE_X`.
+// counter) of an order still waiting for it. It walks Manhattan-style along the vertical lanes
+// `CHEF_LANE_X` and `CHEF_LEFT_LANE_X`.
 
 import {
+  CHEF_AISLE_ENTRY_Y,
+  CHEF_AISLE_X,
   CHEF_HOME,
   CHEF_LANE_X,
+  CHEF_LEFT_LANE_X,
   CHEF_SPEED,
   EMPTY_HAND,
   PROCESSES,
@@ -23,6 +28,7 @@ import {
   parseFood,
   containerParts,
   type ChefStand,
+  type ContainerId,
   type Direction,
   type DishDef,
   type ProcessId,
@@ -59,14 +65,14 @@ interface Point {
 }
 
 interface Stop {
-  kind: "glass" | "crate" | "process" | "serve";
+  kind: "container" | "crate" | "process" | "serve";
   /** Mirrors Staff.want while heading to / standing at this stop. */
   want: string;
   point: Point;
   face: Direction;
   /** Seconds spent at the stop before its effect happens. */
   seconds: number;
-  /** "crate" stops: the part that goes into the glass here (undefined when only fetching an ingredient). */
+  /** "crate" stops: the part that goes into the container here (undefined when only fetching an ingredient). */
   part?: string;
   /** "process" stops: the machine's cooking method. */
   process?: ProcessId;
@@ -76,7 +82,8 @@ interface Stop {
 
 const ARRIVE_EPSILON = 0.5;
 
-const GLASS_SHELF = RESTAURANT_STATIONS.find((s) => s.type === StationType.Shelf && s.container === "glass") as StationDef;
+const shelfOf = (container: ContainerId) =>
+  RESTAURANT_STATIONS.find((s) => s.type === StationType.Shelf && s.container === container) as StationDef;
 const DELIVERY = RESTAURANT_STATIONS.find((s) => s.type === StationType.DeliveryCounter) as StationDef;
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -139,24 +146,30 @@ export class ChefBot {
 
   // ---------------------------------------------------------------- Jobs
 
-  /** The first missing glass dish of the most urgent order (tables that no longer exist are skipped). */
+  /**
+   * The first missing glass dish of the most urgent order (tables that no longer exist are skipped); with no glass
+   * dish waiting, the first event dish.
+   */
   private nextDish(world: ChefWorld): { dish: DishDef; orderId: string } | undefined {
     const orders = [...world.orders].sort((a, b) => a.timeLeft - b.timeLeft);
+    let other: { dish: DishDef; orderId: string } | undefined;
     for (const order of orders) {
       if (order.tableId && !world.tables.has(order.tableId)) continue;
       for (const id of order.pending) {
         const dish = getDish(id);
-        if (dish && isChefDish(dish)) return { dish, orderId: order.id };
+        if (!dish || !isChefDish(dish)) continue;
+        if (dish.container === "glass") return { dish, orderId: order.id };
+        other ??= { dish, orderId: order.id };
       }
     }
-    return undefined;
+    return other;
   }
 
   private startJob(dish: DishDef, orderId: string, world: ChefWorld) {
     const stops: Stop[] = [];
     const stand = (def: StationDef) => chefStandPoint(def);
-    const shelf = stand(GLASS_SHELF);
-    stops.push({ kind: "glass", want: "glass", point: shelf, face: shelf.face, seconds: STAFF_PAUSE_SECONDS });
+    const shelf = stand(shelfOf(dish.container));
+    stops.push({ kind: "container", want: dish.container, point: shelf, face: shelf.face, seconds: STAFF_PAUSE_SECONDS });
     for (const part of dish.parts) {
       const parsed = parseFood(part);
       if (!parsed) continue;
@@ -180,7 +193,7 @@ export class ChefBot {
           face: "right",
           seconds: Math.max(PROCESSES[process].seconds, STAFF_PAUSE_SECONDS),
           process,
-          // The glass takes the finished part once its last step is done.
+          // The container takes the finished part once its last step is done.
           part: i === last ? part : undefined,
         });
       });
@@ -245,8 +258,9 @@ export class ChefBot {
     const stop = this.stops[this.index];
     if (stop.kind === "serve") return this.serve(stop, world);
 
-    if (stop.kind === "glass") this.held = makeContainer("glass", []);
-    if (stop.part !== undefined) this.held = makeContainer("glass", [...containerParts(this.held), stop.part]);
+    const container = (this.dish as DishDef).container;
+    if (stop.kind === "container") this.held = makeContainer(container, []);
+    if (stop.part !== undefined) this.held = makeContainer(container, [...containerParts(this.held), stop.part]);
     this.index++;
     this.beginStop(world);
     return null;
@@ -262,7 +276,7 @@ export class ChefBot {
       this.cancelJob();
       return action;
     }
-    // Someone served this dish meanwhile: go to another order awaiting it, or drop the glass.
+    // Someone served this dish meanwhile: go to another order awaiting it, or drop it.
     if (!this.aimServe(stop, world)) {
       this.cancelJob();
       return null;
@@ -284,7 +298,7 @@ export class ChefBot {
 
   // ---------------------------------------------------------------- Movement
 
-  /** Waypoints to `to`: along the lane, up/down it, then to the stand point. */
+  /** Waypoints to `to`: along the shorter lane, up/down it, then to the stand point. The left galley has its own way in. */
   private route(to: Point): Point[] {
     const points: Point[] = [];
     let at: Point = { x: this.x, y: this.y };
@@ -294,8 +308,15 @@ export class ChefBot {
         at = p;
       }
     };
-    add({ x: CHEF_LANE_X, y: at.y });
-    add({ x: CHEF_LANE_X, y: to.y });
+    const inAisle = (p: Point) => Math.abs(p.x - CHEF_AISLE_X) <= ARRIVE_EPSILON;
+    if (inAisle(at)) add({ x: CHEF_AISLE_X, y: CHEF_AISLE_ENTRY_Y });
+    const end = inAisle(to) ? { x: CHEF_AISLE_X, y: CHEF_AISLE_ENTRY_Y } : to;
+    const start = at;
+    const detour = (lane: number) => Math.abs(start.x - lane) + Math.abs(end.x - lane);
+    const lane = detour(CHEF_LEFT_LANE_X) < detour(CHEF_LANE_X) ? CHEF_LEFT_LANE_X : CHEF_LANE_X;
+    add({ x: lane, y: at.y });
+    add({ x: lane, y: end.y });
+    add({ x: end.x, y: end.y });
     add({ x: to.x, y: to.y });
     return points;
   }

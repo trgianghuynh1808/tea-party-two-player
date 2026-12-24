@@ -154,6 +154,16 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   (`sitVisibleShare` 0.75); the water line stays where it was. A third player is refused ("Bồn tắm đủ người rồi").
   Same shift lock and yard rules as chairs.
 
+- Noel menu: while the Noel event's special menu is on, customers also order **Trà gừng quế** ($30, Trà đen → Chanh dây)
+  and **Cacao nóng** ($38, Sữa → Trân châu → Kem cheese) in the tea shop, and **Bánh khúc cây** ($58, blended then boiled
+  egg + brewed coffee on a plate) in the restaurant. The staff member and the chef can make them. When it is switched off,
+  nobody orders them any more, and orders already taken can still be made and served.
+
+- Noel gift boxes: while the Noel event's gift boxes are on, a box falls in the yard every 2-4 minutes (the first after
+  20 seconds, at most 3 at once), on open ground, never inside a house or a fenced-in place. Walk onto it to open it:
+  $15-$40 for whoever gets there first, up to 8 boxes per player per day (Vietnam time). A pointer at the edge of the
+  screen shows the way to the nearest box. A box nobody takes disappears after 10 minutes.
+
 Add or change drinks, ingredients and machines in `shared/src/menu.ts`; shift length, pace and star thresholds per venue in `shared/src/venues.ts`.
 
 ### Restaurant
@@ -417,7 +427,7 @@ WebSocket from the same origin. Then either:
 - `FISH_SECONDS=20 npm run dev` — shorter fishing sessions for testing (server only; default 600).
 - `WEATHER_SLOT_SECONDS=60 npm run dev` — shorter weather slots (default 600 = 10 minutes; server only; the season/day cycle is 8 slots).
 - `FISH_TEST=1 npm run dev` — test fishing mode: every fish is a Cá rô that always bites; the VIPs never appear on their own (summon one with `debug_spawn_mermaid`) (server only).
-- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid` and `debug_order` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add an ordinary fish with its species id; `debug_reel_mode` with `miss: true` makes every ordinary fish dodge your hook, or add a take-away order `{ drinks: [...] }` during a shift, or set the weather slot with `debug_weather { slot }`; server only; used by e2e).
+- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid`, `debug_order`, `debug_noel` and `debug_gift_box` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add an ordinary fish with its species id; `debug_reel_mode` with `miss: true` makes every ordinary fish dodge your hook, or add a take-away order `{ drinks: [...] }` during a shift, or set the weather slot with `debug_weather { slot }`; server only; used by e2e).
 - `EVENTS_DEFAULT=off npm run dev` — seasonal events start switched off while no event config is saved (server only; unset = Noel on). A saved config always wins.
 - `EVENTS_RECORD=<name>` — keep the event config in a record of its own instead of `config` (server only; the e2e server uses `e2e`).
 - `PRICE_SCALE=<n>` (server) / `VITE_PRICE_SCALE=<n>` (client) — multiplier for everything the player buys (furniture, build tiles, rods, garden land, workers, birds); default 10, so `$40` shows as `$400`. Earnings (drinks, tips, fish, crop sales) are not scaled. Playwright sets both to 1.
@@ -460,6 +470,9 @@ WebSocket from the same origin. Then either:
   a player is within 150 px, sleeps in front of it after 20 s alone and wakes when a player comes within 90 px; each
   screen runs this on its own, so two screens can differ slightly. Art: Cat Pack - Pochi by ToffeeCraft (cut by
   `client/assets-src/tools/cut_pet.py`; check the pack's licence before redistributing the art).
+- Christmas furniture (group **🎄 Noel**: two trees, fireplace, snowman, gift pile, reindeer chair, wreath, stockings,
+  light string, rug) is only sold while the Noel event runs; the group appears and disappears live. Pieces you
+  own stay when the event ends and can still be moved and sold.
 - **🔨 Xây** in the yard or the garden (build mode) uses the same gestures as decorating for the one-cell pieces (trees,
   outdoor props, furniture): with no material picked, click a placed piece to select it, drag it to move it
   (green cell = fits, red = can't), drop it on **🗑** or press **Delete** to sell it back for 50%, **R** /
@@ -524,7 +537,8 @@ game domain redirects there (`redirects` in `vercel.json`).
 **🎄 Event** in the admin portal (works on a phone) shows whether the Noel event is running and how many players took the
 current gift.
 
-- Switches apply at once: the whole event, **Trang trí**, **Tuyết rơi** and the gift.
+- Switches apply at once: the whole event, **Trang trí**, **Tuyết rơi**, **Menu Noel**, **Hộp quà ngoài sân** and the gift.
+  Noel furniture is on sale while the event as a whole runs.
 - Gift: amount (up to $100000) and message. **Phát lại quà** starts a new round, so everyone can take the gift once more.
 - Optional start and end dates; with no end the event runs until it is switched off.
 - API: `GET /events` (public) gives the config and the server time. With the admin token: `GET /admin/events`,

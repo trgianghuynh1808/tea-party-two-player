@@ -26,6 +26,7 @@ import {
   type PetState,
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
+import { loadImages } from "../noelExtras/lazyImages";
 import { isTouchDevice } from "../input/TouchControls";
 import { BUILD_PALETTE_DRAG, type BuildPaletteDrag } from "../ui/BuildPanel";
 import { PALETTE_DRAG_START, PETS_CATALOG_OPEN, type PaletteDragStart } from "../ui/DecorPanel";
@@ -206,23 +207,19 @@ export class PetActor {
 // ---------------------------------------------------------------- Atlas pets
 
 const PET_ATLAS_KEY = "pets-atlas";
-/** A load that failed is tried again after this long. */
-const ATLAS_RETRY_MS = 5000;
-const atlasTriedAt = new WeakMap<Phaser.Scene, number>();
+/** Scenes that asked for the atlas already (loadImages retries by itself). */
+const atlasAsked = new WeakSet<Phaser.Scene>();
 
-/** Whether the pet atlas is in; if not, start loading it (safe to call every frame, also while other art loads). */
+/** Whether the pet atlas is in; if not, fetch it (safe to call every frame: it is asked for once). */
 export function ensurePetAtlas(scene: Phaser.Scene): boolean {
   if (scene.textures.exists(PET_ATLAS_KEY)) return true;
-  const now = performance.now();
-  const tried = atlasTriedAt.get(scene);
-  if (tried !== undefined && now - tried < ATLAS_RETRY_MS) return false;
-  atlasTriedAt.set(scene, now);
+  if (atlasAsked.has(scene)) return false;
+  atlasAsked.add(scene);
   const { sheet, frameWidth, frameHeight, margin, spacing } = PET_ATLAS;
-  scene.load.once(`${Phaser.Loader.Events.FILE_KEY_COMPLETE}spritesheet-${PET_ATLAS_KEY}`, () =>
-    scene.textures.get(PET_ATLAS_KEY).setFilter(Phaser.Textures.FilterMode.NEAREST),
-  );
-  scene.load.spritesheet(PET_ATLAS_KEY, sheet, { frameWidth, frameHeight, margin, spacing });
-  if (scene.load.isReady()) scene.load.start();
+  loadImages(scene, [`${import.meta.env.BASE_URL}${sheet}`], ([image]) => {
+    if (scene.textures.exists(PET_ATLAS_KEY)) return;
+    scene.textures.addSpriteSheet(PET_ATLAS_KEY, image, { frameWidth, frameHeight, margin, spacing })?.setFilter(Phaser.Textures.FilterMode.NEAREST);
+  });
   return false;
 }
 
@@ -391,7 +388,7 @@ export class PetCare {
     this.press = undefined;
     // The atlas goes with the room; the next one loads it again only if it has pets.
     if (this.scene.textures?.exists(PET_ATLAS_KEY)) this.scene.textures.remove(PET_ATLAS_KEY);
-    atlasTriedAt.delete(this.scene);
+    atlasAsked.delete(this.scene);
   }
 
   private loadAtlas = () => void ensurePetAtlas(this.scene);
