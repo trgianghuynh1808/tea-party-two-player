@@ -2,6 +2,7 @@ import type { Room } from "@colyseus/sdk";
 import { Messages, type Area, type FarmToolAction } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import type { BirdRenderInfo, BirdTripRenderInfo } from "./scenes/FarmView";
+import type { GraphicsStats } from "./graphics";
 import type { StaffRenderInfo } from "./scenes/StaffView";
 import type { DrawnPiece, PetRenderInfo } from "./scenes/DecorController";
 import type { LightRenderInfo } from "./scenes/LightView";
@@ -71,6 +72,7 @@ type StationLabelScene = {
   lightRenderInfo(): LightRenderInfo[];
   petRenderInfo(): PetRenderInfo[];
   houseRenderInfo(): HouseRenderInfo | null;
+  petHearts(): string[];
   chefRenderInfo(): StaffRenderInfo | null;
   farmBirdRenderInfo(): BirdRenderInfo | null;
   farmBirdsRenderInfo(): BirdTripRenderInfo[];
@@ -81,6 +83,7 @@ type StationLabelScene = {
   playerScreenPoint(sessionId: string): { x: number; y: number } | null;
   worldScreenPoint(x: number, y: number): { x: number; y: number };
   frameStats(): FrameStats;
+  graphicsStats(): GraphicsStats;
 };
 
 /** One hired worker's sprite as it is actually drawn (see FarmView.workerRenderInfo). */
@@ -130,10 +133,12 @@ export type GameTestHook = {
   weatherRender(): WeatherRenderInfo | null;
   /** Every lamp glow as drawn (kind, head x/y, alpha, radius, colour), alpha 0 by day; [] without a scene. */
   lights(): LightRenderInfo[];
-  /** Every pet as drawn (id, kind, home and current x/y, t = clock used, moving, facing, mode = roam/go_sleep/sleep/wake, source = "tile" for yard Build pieces or "decor"); [] without a scene. */
+  /** Every pet as drawn (id, kind, home and current x/y, t = clock used, moving, facing, mode = roam/go_sleep/sleep/wake or walk/stand/sit/sleep for atlas pets (with `frame`, `drawn`), source = "tile" for yard Build pieces or "decor"); [] without a scene. */
   pets(): PetRenderInfo[];
   /** The player's house as drawn (picture box, opacity, look of the room) and the spot being picked for it; null without a scene. */
   house(): HouseRenderInfo | null;
+  /** Ids of the pets with hearts over them right now (patted by either player). */
+  petHearts(): string[];
   /** The tea-shop staff NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
   staffRender(): StaffRenderInfo | null;
   /** The restaurant chef NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
@@ -161,6 +166,10 @@ export type GameTestHook = {
   canvasUi(): CanvasUiInfo | null;
   /** Count of scene `update` calls and of slow ones (delta > 25 ms); null without a scene. */
   frameStats(): FrameStats | null;
+  /** Graphics level in use and what the last frame cost (draw calls, vertices, objects, texture memory); null without a scene. */
+  graphics(): GraphicsStats | null;
+  /** Show the "Máy hơi chậm?" line: in test mode the frame rate never brings it up by itself (busy machines). */
+  slowHint(): void;
 };
 
 declare global {
@@ -173,7 +182,7 @@ declare global {
 export const isTestMode = new URLSearchParams(location.search).get(TEST_MODE_PARAM) === "1";
 
 /** Assign `window.__GAME__` so e2e tests can drive the game; a no-op outside test mode. */
-export function installTestHook(room: Room<BobaShopState>, getShopScene: () => StationLabelScene | undefined): void {
+export function installTestHook(room: Room<BobaShopState>, getShopScene: () => StationLabelScene | undefined, slowHint: () => void): void {
   if (!isTestMode) return;
   window.__GAME__ = {
     room,
@@ -191,6 +200,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     lights: () => getShopScene()?.lightRenderInfo() ?? [],
     pets: () => getShopScene()?.petRenderInfo() ?? [],
     house: () => getShopScene()?.houseRenderInfo() ?? null,
+    petHearts: () => getShopScene()?.petHearts() ?? [],
     staffRender: () => getShopScene()?.staffRenderInfo() ?? null,
     chefRender: () => getShopScene()?.chefRenderInfo() ?? null,
     farmBird: () => getShopScene()?.farmBirdRenderInfo() ?? null,
@@ -203,5 +213,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     worldToScreen: (x, y) => getShopScene()?.worldScreenPoint(x, y) ?? null,
     canvasUi: () => getShopScene()?.canvasUiInfo() ?? null,
     frameStats: () => getShopScene()?.frameStats() ?? null,
+    graphics: () => getShopScene()?.graphicsStats() ?? null,
+    slowHint,
   };
 }

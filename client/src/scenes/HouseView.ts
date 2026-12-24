@@ -33,6 +33,7 @@ import {
   type Rect,
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
+import { bake } from "./bake";
 import { HOUSE_PLACING, type HousePlaceRequest, type HousePlacing } from "../ui/BuildPanel";
 
 const FLOOR_DEPTH = -1000;
@@ -96,8 +97,17 @@ export class ZoomedView {
   constructor(private readonly scene: Phaser.Scene) {
     const { width, height } = scene.scale;
     this.hud = scene.cameras.add(0, 0, width, height, false, "hud").setVisible(false);
-    // After everything of this frame was created and moved, right before it is drawn.
-    scene.events.on(Phaser.Scenes.Events.POST_UPDATE, this.split, this);
+    // After everything of this frame was created and moved (some views do that in POST_UPDATE), right before it is drawn.
+    scene.events.on(Phaser.Scenes.Events.PRE_RENDER, this.split, this);
+    scene.events.once(Phaser.Scenes.Events.SHUTDOWN, this.destroy, this);
+    scene.events.once(Phaser.Scenes.Events.DESTROY, this.destroy, this);
+  }
+
+  private destroy() {
+    const { events } = this.scene;
+    events.off(Phaser.Scenes.Events.PRE_RENDER, this.split, this);
+    events.off(Phaser.Scenes.Events.SHUTDOWN, this.destroy, this);
+    events.off(Phaser.Scenes.Events.DESTROY, this.destroy, this);
   }
 
   setZoom(zoom: number) {
@@ -186,6 +196,8 @@ export class HouseView {
   private readonly mat: Phaser.GameObjects.Rectangle;
   private readonly hint: Phaser.GameObjects.Text;
   private roomArt: Phaser.GameObjects.GameObject[] = [];
+  /** Textures baked for the plain floor and wall, dropped once the room is drawn again (usually with its pictures). */
+  private paintKeys: string[] = [];
   private area?: Area;
   private drawn = "";
   private interior = "";
@@ -319,6 +331,13 @@ export class HouseView {
     for (const o of this.roomArt) o.destroy();
     this.roomArt = [];
     const { scene } = this;
+    for (const key of this.paintKeys) if (scene.textures.exists(key)) scene.textures.remove(key);
+    this.paintKeys = [];
+    const paint = (g: Phaser.GameObjects.Graphics, part: string) => {
+      const key = `house-${part}:${def.id}`;
+      this.paintKeys.push(key);
+      this.roomArt.push(bake(g, key));
+    };
     const look = def.interior;
     const { x, y, width, height } = HOUSE;
     const redraw = () => {
@@ -342,20 +361,25 @@ export class HouseView {
         g.fillRect(x, py, width, 2);
         for (let px = x + 60 + (row % 3) * 70; px < x + width; px += 210) g.fillRect(px, py, 2, Math.min(30, y + height - py));
       }
-      this.roomArt.push(g);
+      paint(g, "floor");
     }
-    const wall = scene.add.graphics().setDepth(WALL_DEPTH + 1);
     if (!picture(look.wallImage, y, HOUSE_WALL_BOTTOM, WALL_DEPTH)) {
       const paper = HOUSE_WALL_BOTTOM - WALL_SKIRTING;
+      const wall = scene.add.graphics().setDepth(WALL_DEPTH);
       wall.fillStyle(look.wall).fillRect(x, y, width, paper);
       wall.fillStyle(look.wallAccent);
       for (let px = x + 12; px < x + width; px += 34) wall.fillRect(px, y, 8, paper);
       wall.fillStyle(0x9c7457).fillRect(x, y, width, 6).fillRect(x, y + paper, width, WALL_SKIRTING);
+      paint(wall, "wall");
     }
-    wall.fillGradientStyle(0x3d2c29, 0x3d2c29, 0x3d2c29, 0x3d2c29, 0.28, 0.28, 0, 0).fillRect(x, floorTop, width, 8);
+    // Gradients can't be baked.
+    const shadow = scene.add.graphics().setDepth(WALL_DEPTH + 1);
+    shadow.fillGradientStyle(0x3d2c29, 0x3d2c29, 0x3d2c29, 0x3d2c29, 0.28, 0.28, 0, 0).fillRect(x, floorTop, width, 8);
+    this.roomArt.push(shadow);
     // The view is a little taller than the room: the front wall's top edge fills the rest.
-    wall.fillStyle(FRONT_COLOR).fillRect(x, y + height, width, FRONT_EDGE).fillStyle(0x3d2c29, 0.45).fillRect(x, y + height, width, 2);
-    this.roomArt.push(wall);
+    const front = scene.add.graphics().setDepth(WALL_DEPTH + 1);
+    front.fillStyle(FRONT_COLOR).fillRect(x, y + height, width, FRONT_EDGE).fillStyle(0x3d2c29, 0.45).fillRect(x, y + height, width, 2);
+    this.roomArt.push(bake(front, "house-front")); // the same for every house
   }
 
   info(): Omit<HouseRenderInfo, "placing"> {

@@ -42,10 +42,11 @@ import {
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { decorTextureKey, ensureDecorTextures, type DrawnPiece, type PetRenderInfo } from "./DecorController";
-import { PetActor, makePetSprite } from "./petArt";
-import { petSeedOf } from "@boba/shared";
+import { PetActor, ensurePetAtlas, makeLifePet, makePetSprite, type LifePet, type PetSpot } from "./petArt";
+import { petSeedOf, petTileId } from "@boba/shared";
 import type { LightSource } from "./LightView";
 import { keepOutOfHouse } from "./HouseView";
+import { bake } from "./bake";
 
 const GROUND_DEPTH = -1000;
 const FLOOR_DEPTH = -900;
@@ -111,6 +112,9 @@ function pieceName(tiles: TileGetter, def: BuildTileDef, cx: number, cy: number)
   return `${def.kind}_${mask}${doorSouth ? "d" : ""}`;
 }
 
+/** The grass is drawn with copies of one picture this wide and high (a multiple of the 96 px pattern). */
+const GRASS_PX = 480;
+
 /** Deterministic noise so the drawn textures look the same for everyone. */
 function noise(seed: number) {
   let s = seed;
@@ -152,6 +156,10 @@ export class YardView {
   private unsubscribers: (() => void)[] = [];
   /** House cats of `decor_pet_house` tiles, by cell id (kept across redraws so a neighbour's change does not reset the cat). */
   private pets = new Map<string, { actor: PetActor; sprite: Phaser.GameObjects.Sprite; home: { x: number; y: number } }>();
+  /** Other pets built in a cell: atlas pets (`life`), or the old free cat, a still picture here. `home` = feet. */
+  private freePets = new Map<string, { kind: string; life?: LifePet; home: { x: number; y: number }; height: number }>();
+  /** Build mode: pets are the still pictures on their cells, so they can be selected and dragged. */
+  private building = false;
   /** Where the local player is: only the cells there are shown (undefined = not known yet, show everything). */
   private area?: Area;
   /** What redraws the props of a kind whose artwork was missing, by catalog kind (one each: redraws ask again and again). */
@@ -173,7 +181,10 @@ export class YardView {
     for (const key of scene.textures.getTextureKeys()) {
       if (key.startsWith("build-")) scene.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
-    scene.add.tileSprite(OUTDOOR.x, OUTDOOR.y, OUTDOOR.width, OUTDOOR.height, GRASS_KEY).setOrigin(0).setDepth(GROUND_DEPTH);
+    // Not one big TileSprite: that keeps a picture as large as the whole yard (27 MB, and wider than some phones allow).
+    for (let y = OUTDOOR.y; y < OUTDOOR.y + OUTDOOR.height; y += GRASS_PX) {
+      for (let x = OUTDOOR.x; x < OUTDOOR.x + OUTDOOR.width; x += GRASS_PX) scene.add.image(x, y, GRASS_KEY).setOrigin(0).setDepth(GROUND_DEPTH);
+    }
     this.drawShopLot();
     this.drawShopFront();
     this.drawRestaurantLot();
@@ -229,7 +240,8 @@ export class YardView {
     const r = cellRect(cx, cy);
     const shown = this.isShown({ x: r.left, y: r.top });
     view.floor?.setVisible(shown);
-    view.structure?.setVisible(shown);
+    // The still picture of a moving pet only shows when `update` says so (no flash of it in between).
+    view.structure?.setVisible(shown && !this.freePets.get(`${cx},${cy}`)?.life);
   }
 
   /** How many floors and structures are shown right now (test hook). */
@@ -260,10 +272,51 @@ export class YardView {
         p.sprite.setVisible(false);
         p.actor.zText.setVisible(false);
       }
-      p.sprite.setDepth(p.sprite.y);
-      p.actor.zText.setDepth(p.sprite.y + 1);
+      if (p.sprite.depth !== p.sprite.y) {
+        p.sprite.setDepth(p.sprite.y);
+        p.actor.zText.setDepth(p.sprite.y + 1);
+      }
       void pose;
     }
+    for (const [id, p] of this.freePets) {
+      if (!p.life) continue;
+      const { home } = p;
+      const box = areaOf(home) === "farm" ? FARM : YARD;
+      const bounds = {
+        minX: box.x + 8 - home.x,
+        maxX: box.x + box.width - 8 - home.x,
+        minY: box.y + 8 - home.y,
+        maxY: box.y + box.height - 2 - home.y,
+      };
+      const shown = this.isShown(home);
+      const still = this.building || !ensurePetAtlas(this.scene);
+      // They stop in front of the player's house, like the old cats above.
+      const limit = (to: { x: number; y: number }) => {
+        const stop = keepOutOfHouse(this.room.state.house, home, { x: home.x + to.x, y: home.y + to.y });
+        return { x: stop.x - home.x, y: stop.y - home.y };
+      };
+      p.life.update({ nowMs, home, bounds, limit, shown: shown && !still });
+      this.cells.get(id)?.structure?.setVisible(shown && still);
+    }
+  }
+
+  setBuilding(building: boolean) {
+    this.building = building;
+  }
+
+  /** Pets on screen that can be patted. */
+  petSpots(): PetSpot[] {
+    const out: PetSpot[] = [];
+    if (this.building) return out;
+    for (const [id, p] of this.pets) {
+      if (p.sprite.visible) out.push({ id: `tile:${id}`, x: p.sprite.x, y: p.sprite.y, height: p.sprite.displayHeight });
+    }
+    for (const [id, p] of this.freePets) {
+      if (!this.isShown(p.home)) continue;
+      const at = p.life?.pose ?? p.home;
+      out.push({ id: `tile:${id}`, x: at.x, y: at.y, height: p.life?.height ?? p.height });
+    }
+    return out;
   }
 
   /** Yard house cats as drawn right now (test hook `pets()`). */
@@ -273,7 +326,15 @@ export class YardView {
       const pose = p.actor.pose ?? { x: p.home.x, y: p.home.y, t: 0, moving: false, facing: "right" as const, mode: p.actor.mode };
       out.push({ id: `tile:${id}`, kind: "pet_house", homeX: p.home.x, homeY: p.home.y, ...pose, source: "tile" });
     }
+    for (const [id, { kind, life, home }] of this.freePets) {
+      if (life?.pose) out.push({ id: `tile:${id}`, kind, homeX: home.x, homeY: home.y, ...life.pose, source: "tile", drawn: life.visible });
+    }
     return out;
+  }
+
+  private removeFreePet(id: string) {
+    this.freePets.get(id)?.life?.destroy();
+    this.freePets.delete(id);
   }
 
   private removePet(id: string) {
@@ -287,6 +348,7 @@ export class YardView {
   destroy() {
     this.destroyed = true;
     for (const id of [...this.pets.keys()]) this.removePet(id);
+    for (const id of [...this.freePets.keys()]) this.removeFreePet(id);
     this.unsubscribers.forEach((off) => off());
     this.cells.clear();
   }
@@ -315,6 +377,7 @@ export class YardView {
     this.cells.delete(id);
     const petDef = getBuildTile(structureAt(this.tiles, cx, cy)?.kind);
     if (petDef?.decor !== "pet_house") this.removePet(id);
+    if (petDef?.decor !== this.freePets.get(id)?.kind) this.removeFreePet(id);
 
     const floor = floorAt(this.tiles, cx, cy);
     const structure = structureAt(this.tiles, cx, cy);
@@ -347,6 +410,7 @@ export class YardView {
         view.structure = this.scene.add.image(at.x, at.y + PROP_ART_DROP, tex.key).setOrigin(0.5, 1).setScale(tex.scale).setDepth(at.y);
         if (structure.decor && decorLight(structure.decor)) view.lightKind = structure.decor;
         if (structure.decor === "pet_house") this.syncPet(id, view.structure, structure.decor);
+        else if (structure.decor) this.syncFreePet(id, view.structure, structure.decor);
       } else if (structure.decor) {
         view.structure = this.placeholder(structure.decor, cx, cy);
         view.placeholder = true;
@@ -364,6 +428,20 @@ export class YardView {
     }
     this.cells.set(id, view);
     this.applyArea(view, cx, cy);
+  }
+
+  /** Keep track of a pet other than the house cat; its spot is the foot of its picture. */
+  private syncFreePet(id: string, img: Phaser.GameObjects.Image, kind: string) {
+    const def = getDecorationDef(kind);
+    if (!def?.pet) return;
+    const home = { x: img.x, y: img.y };
+    const existing = this.freePets.get(id);
+    if (existing) existing.home = home;
+    else {
+      const [cx, cy] = id.split(",").map(Number);
+      ensurePetAtlas(this.scene);
+      this.freePets.set(id, { kind, life: makeLifePet(this.scene, def, petSeedOf(petTileId(cx, cy))), home, height: img.displayHeight });
+    }
   }
 
   /** A box as big as the footprint, like in Decorate mode: a prop blocks the way, so it is never invisible. */
@@ -417,6 +495,7 @@ export class YardView {
       return;
     }
     if (!def?.pet?.house) return;
+    ensurePetAtlas(this.scene); // hearts
     const sprite = makePetSprite(this.scene, def);
     if (!sprite) return;
     const actor = new PetActor(this.scene, def.kind, def.pet as typeof def.pet & { house: NonNullable<typeof def.pet.house> }, petSeedOf(`tile:${id}`), sprite);
@@ -430,15 +509,20 @@ export class YardView {
     const g = this.scene.make.graphics({}, false);
 
     // Grass: soft green with a few darker / lighter tufts.
-    const rnd = noise(7);
-    g.fillStyle(0x93c56a).fillRect(0, 0, 96, 96);
-    for (let i = 0; i < 70; i++) {
-      g.fillStyle(rnd() < 0.6 ? 0x84b65c : 0xa4d27b).fillRect(Math.floor(rnd() * 96), Math.floor(rnd() * 96), 2, 3 + Math.floor(rnd() * 3));
+    // The 96 px pattern, repeated over the picture.
+    for (let ty = 0; ty < GRASS_PX; ty += 96) {
+      for (let tx = 0; tx < GRASS_PX; tx += 96) {
+        const rnd = noise(7);
+        g.fillStyle(0x93c56a).fillRect(tx, ty, 96, 96);
+        for (let i = 0; i < 70; i++) {
+          g.fillStyle(rnd() < 0.6 ? 0x84b65c : 0xa4d27b).fillRect(tx + Math.floor(rnd() * 96), ty + Math.floor(rnd() * 96), 2, 3 + Math.floor(rnd() * 3));
+        }
+        for (let i = 0; i < 3; i++) {
+          g.fillStyle(0xfff3b0).fillCircle(tx + rnd() * 96, ty + rnd() * 96, 1.5);
+        }
+      }
     }
-    for (let i = 0; i < 3; i++) {
-      g.fillStyle(0xfff3b0).fillCircle(rnd() * 96, rnd() * 96, 1.5);
-    }
-    g.generateTexture(GRASS_KEY, 96, 96);
+    g.generateTexture(GRASS_KEY, GRASS_PX, GRASS_PX);
 
     for (const def of BUILD_TILES) {
       if (def.shape !== "floor") continue;
@@ -477,6 +561,7 @@ export class YardView {
     g.fillStyle(0xd9c3a0, 0.55).fillRoundedRect(lot.left + 6, SHOP_BUILDING.bottom - 10, lot.right - lot.left - 12, lot.bottom - SHOP_BUILDING.bottom, 14);
     g.fillStyle(0xcbb08a).fillRect(SHOP_DOOR_X - 28, SHOP_BUILDING.bottom, 56, lot.bottom - SHOP_BUILDING.bottom);
     g.lineStyle(2, 0xb0916a, 0.7).strokeRoundedRect(lot.left + 6, SHOP_BUILDING.bottom - 10, lot.right - lot.left - 12, lot.bottom - SHOP_BUILDING.bottom, 14);
+    bake(g, "yard-shop-lot");
     this.sized(
       16,
       this.scene.add
@@ -507,6 +592,7 @@ export class YardView {
     for (let x = b.left - 4; x < b.right + 20; x += 28) g.lineBetween(x, top + 6, x, top + 144);
     for (let y = top + 24; y < top + 150; y += 28) g.lineBetween(b.left - 16, y, b.right + 16, y);
     g.lineStyle(2, 0xa39a87, 0.8).strokeRoundedRect(b.left - 20, top, b.right - b.left + 40, 150, 16);
+    bake(g, "yard-restaurant-lot");
     // Signpost on the shop's side pointing to the restaurant.
     this.sized(
       15,
@@ -580,6 +666,7 @@ export class YardView {
     // Sign on the roof.
     g.fillStyle(0x3d2c29).fillRoundedRect(door - 120, b.top + 22, 240, 46, 10);
     g.lineStyle(3, 0xd4a373).strokeRoundedRect(door - 120, b.top + 22, 240, 46, 10);
+    bake(g, "yard-restaurant-front");
     this.sized(
       24,
       this.scene.add
@@ -648,6 +735,7 @@ export class YardView {
     // Sign hanging from the beam.
     g.fillStyle(0x3d2c29).fillRoundedRect(door - 120, b.top + 34, 240, 42, 10);
     g.lineStyle(3, 0xd4a373).strokeRoundedRect(door - 120, b.top + 34, 240, 42, 10);
+    bake(g, "yard-pond-front");
     this.sized(
       22,
       this.scene.add
@@ -778,6 +866,7 @@ export class YardView {
       g.fillStyle(0xb5654a).fillRoundedRect(px - 9, b.bottom - 14, 18, 14, 3);
       this.scene.add.text(px, b.bottom - 16, plant, { fontSize: "14px" }).setOrigin(0.5).setDepth(b.bottom + 2);
     }
+    bake(g, "yard-farm-front");
   }
 
   private drawShopFront() {
@@ -828,6 +917,7 @@ export class YardView {
 
     // Sign on the roof.
     g.fillStyle(0x3d2c29).fillRoundedRect(SHOP_DOOR_X - 90, b.top + 22, 180, 40, 8);
+    bake(g, "yard-shop-front");
     this.sized(
       22,
       this.scene.add

@@ -43,6 +43,7 @@ import type { BobaShopState } from "@boba/shared/schema";
 import { FORCE_TOUCH_PARAM, ignoreDomPresses, isTouchDevice } from "./input/TouchControls";
 import { loadCustomCatalog } from "./customCatalog";
 import { AREA_EVENT, BUILD_MODE_EVENT, BUILD_TOOL_EVENT, DECORATE_MODE_EVENT, LOAD_PROGRESS_EVENT, PLAYER_PROFILE_EVENT, SCENE_READY_EVENT, ShopScene, type ShopSceneData } from "./scenes/ShopScene";
+import { forgetDrawnScene } from "./scenes/bake";
 import { BuildPanel, BUILD_ROTATE } from "./ui/BuildPanel";
 import { initForceLandscape, layoutRect, patchPhaserForRotation } from "./forceLandscape";
 import { DECOR_ROTATE, DecorPanel, PALETTE_DRAG_START } from "./ui/DecorPanel";
@@ -63,6 +64,7 @@ import { CarryButton } from "./ui/CarryButton";
 import { CradleButton } from "./ui/CradleButton";
 import { HugButton } from "./ui/HugButton";
 import { KissButton } from "./ui/KissButton";
+import { buildGraphicsPanel, showSlowHint, watchFrameRate } from "./ui/GraphicsPanel";
 import { FishGuide } from "./ui/FishGuide";
 import { FarmPanel } from "./ui/FarmPanel";
 import { SERVER_NOW_KEY } from "./scenes/FarmView";
@@ -140,6 +142,7 @@ let game: Phaser.Game | undefined;
 let currentRoom: Room<BobaShopState> | undefined;
 let ordersPanel: OrdersPanel | undefined;
 let shiftOverlay: ShiftOverlay | undefined;
+let stopFrameWatch: (() => void) | undefined;
 let fishingPanel: FishingPanel | undefined;
 /** The seven action buttons, plus the compact layout's grid toggle and stop button. */
 let actionMenu: ActionMenu | undefined;
@@ -668,7 +671,9 @@ for (const tab of genderTabs) {
 function startGame(room: Room<BobaShopState>) {
   currentRoom = room;
   // The closure reads `game` lazily: at call time the game has booted and the scene exists.
-  installTestHook(room, () => game?.scene.getScene("ShopScene") as ShopScene | undefined);
+  const slowHint = () => showSlowHint(gameWrap, openGraphics);
+  installTestHook(room, () => game?.scene.getScene("ShopScene") as ShopScene | undefined, slowHint);
+  if (!isTestMode) stopFrameWatch = watchFrameRate(() => !gameLoading.hidden, slowHint);
   clearTimeout(lobbyPollTimer);
   setUrl(room.roomId); // a refresh comes straight back into this room
   roomNameInput.value = "";
@@ -691,6 +696,9 @@ function startGame(room: Room<BobaShopState>) {
     },
     // Ask for the discrete GPU where there is one (laptops with two GPUs); no effect on the canvas size.
     render: { powerPreference: "high-performance" },
+    // The built-in effects (glow, blur...) are not used, and their buffers alone take over 50 MB of GPU memory.
+    disablePreFX: true,
+    disablePostFX: true,
     // Target 60 fps without a hard limit: Phaser's `limit` drops frames on 60 Hz displays
     // (the smoothed delta is compared with 16.67 ms and often falls just under it), which makes walking stutter.
     fps: { target: 60 },
@@ -883,8 +891,14 @@ function placeHud() {
 function stopGame() {
   otherProfile?.popup.destroy();
   otherProfile = undefined;
+  stopFrameWatch?.();
+  stopFrameWatch = undefined;
+  gameWrap.querySelector(".graphics-hint")?.remove();
   joinRequestPopup.hide(); // a pending join request can't be answered once we leave the room
+  // destroy() alone only tells DESTROY, and the scene cleans up (window listeners...) on SHUTDOWN.
+  game?.scene.stop("ShopScene");
   game?.destroy(true);
+  forgetDrawnScene();
   game = undefined;
   ordersPanel?.destroy();
   delete window.__GAME__;
@@ -939,6 +953,18 @@ inviteBtn.addEventListener("click", () => {
   openModal("🤝 Mời bạn vào phòng", invitePanel.root);
   inviteBtn.blur(); // keep Space / WASD for the game
 });
+
+/** Graphics levels: from the lobby, the room's menu (any time, also during a shift) and the slow-device line. */
+function openGraphics() {
+  openModal("🎨 Đồ hoạ", buildGraphicsPanel());
+}
+for (const id of ["graphics-btn", "lobby-graphics-btn"]) {
+  const btn = $<HTMLButtonElement>(id);
+  btn.addEventListener("click", () => {
+    openGraphics();
+    btn.blur(); // keep Space / WASD for the game
+  });
+}
 
 // ---------------------------------------------------------------- Modal (menu on phones, decoration shop)
 

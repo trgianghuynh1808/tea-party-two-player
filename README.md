@@ -403,7 +403,7 @@ Phones always play in landscape (`client/src/forceLandscape.ts`):
 
 The game area scales to fit the screen; the side panel shows the orders, and cooking guides (**?**) open as pop-ups.
 Small screens (height up to 560px or width up to 820px) get a compact layout:
-- The top of the side panel stays in view with four buttons: **☰ Menu** (invite, full screen, leave, room name),
+- The top of the side panel stays in view with four buttons: **☰ Menu** (invite, graphics, full screen, leave, room name),
   **🔨 Xây**, **💃 Cảm xúc** (a pop-up grid with Múa, Ăn vạ, Ngủ, Cõng, Bế, Ôm, Hôn; the last four only show when the
   other player is close enough) and **☀️ Mở ca** (opens and closes the shift card). While one of those actions runs, a
   red stop button sits above the action button.
@@ -412,6 +412,10 @@ Small screens (height up to 560px or width up to 820px) get a compact layout:
 - Texts and the action button on the canvas are sized for the screen (at least 11px, 14px on the button), so long
   names are shortened: the action button may show only **Lấy**, a machine **T.châu**.
 - Restaurant orders show pictures only (ingredient ➜ cooker); **?** spells the recipe out.
+**🎨 Đồ hoạ** (in ☰, a button in the side panel on big screens, and next to the name in the lobby) has four levels:
+Siêu nhẹ, Nhẹ, Bình thường and Đẹp. Every device starts at Bình thường; the choice applies at once, also during a shift,
+and is remembered on the device. Lighter levels only drop effects (rain, snow, lamp glows, moving plants), never
+anything needed to play. When the game stays slow, one small line suggests the menu; it never changes the level itself.
 In build mode one finger either builds or steers: the **🚶 Đi lại / 🔨 Xây tiếp** button (top right of the game)
 switches between dragging to build and the joystick. Picking a material switches back to building.
 At the pond, the action button casts / pulls the hook back (it does not reel). To reel a biting fish, press and
@@ -471,14 +475,18 @@ WebSocket from the same origin. Then either:
 - The **⟳** badge on a catalog card means the piece has artwork for all four sides and can be turned: press **R**
   (or the **⟳ Xoay** button) to rotate the piece you're placing or have selected. Pieces with a single image (rugs,
   most beds/chairs/cabinets, outdoor props, custom furniture from the portal) can't be turned and carry no badge.
-- **🐱 Thú cưng** (tab in the catalog): **Chuồng mèo Pochi** ($3500 at the default price scale) is a cage with the cat
-  Pochi living in it. While a player is within 150 px the cat roams within 80 px of the cage (never through it). After
-  20 s with nobody within 150 px it walks to its bed in front of the cage and sleeps (drawn standing, a bit darker,
-  with "z z"); a player coming within 90 px wakes it. Each player's screen runs this on its own from the players'
-  positions, so nothing is synced and two screens can differ slightly. While decorating the cat hides and the cage
-  can be selected and dragged. Pets never block placing furniture or players. The cat and cage also work when the
-  piece is dragged into the yard from the Build panel. (The old **Mèo Pochi** and **Chuồng thú cưng** pieces are no
-  longer sold; ones already placed keep working.) Art: Cat Pack - Pochi by ToffeeCraft (cut by
+- **🐱 Thú cưng** (tab in the catalog, prices at the default price scale): **Chó Corgi** ($4000), **Thỏ trắng** ($3000),
+  **Gấu trúc đỏ** ($6000), **Capybara** ($5000), **Chim cánh cụt** ($4500), **Tuần lộc** ($5000) and **Vịt con** ($2500).
+  They live in the tea shop, the restaurant, the yard or the garden: each one walks around within 80 px of its spot,
+  stands, sits and naps, and both players see it do the same things. While decorating or building it sits still on its
+  spot so it can be selected and dragged. Pets never block placing furniture or players. Art: drawn for this game
+  (`client/assets-src/pets/draw_pets.py`).
+- **Patting:** click or tap any pet, asleep or awake, and hearts rise over it on both screens. It is only for fun: no
+  money, no EXP. It doesn't work while decorating or building, and the action button always comes first.
+- The cat Pochi (**Chuồng mèo Pochi**, **Mèo Pochi**) and **Chuồng thú cưng** are no longer sold; the ones already placed
+  keep working and can be moved, sold and (the cats) patted. In its cage house Pochi roams within 80 px of the cage while
+  a player is within 150 px, sleeps in front of it after 20 s alone and wakes when a player comes within 90 px; each
+  screen runs this on its own, so two screens can differ slightly. Art: Cat Pack - Pochi by ToffeeCraft (cut by
   `client/assets-src/tools/cut_pet.py`; check the pack's licence before redistributing the art).
 - Christmas furniture (group **🎄 Noel**: two trees, fireplace, snowman, gift pile, reindeer chair, wreath, stockings,
   light string, rug) is only sold while the Noel event runs; the group appears and disappears live. Pieces you
@@ -489,7 +497,7 @@ WebSocket from the same origin. Then either:
   **⟳ Xoay** to turn it (only pieces with all four side artworks can turn), and **Esc** or a click on an empty cell
   to deselect. Both players can select / move /
   turn / sell; guests can still only build new pieces on empty cells (no replacing, no eraser). The panel starts
-  with no material picked. Furniture cards (every one-cell piece, including the cat house) are dragged straight from
+  with no material picked. Furniture cards (every one-cell piece, including pets) are dragged straight from
   the panel onto an empty yard cell (**R** turns the ghost, **Esc** or dropping off the grid cancels; a cell that already holds something is refused with a
   message, for the host too); floors / walls /
   fences / doors keep the pick-a-tool-then-drag-to-draw tools (press the selected tool again to unpick it). Walking

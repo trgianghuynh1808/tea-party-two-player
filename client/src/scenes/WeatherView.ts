@@ -11,8 +11,10 @@ import {
   type WeatherLook,
   type WeatherParticle,
 } from "@boba/shared";
+import { gfx, particleCount } from "../graphics";
 import { noelHidesParticles } from "../noel/noelRules";
 import { snowShare } from "../noel/pondSurface";
+import { ParticleLayer } from "./ParticleLayer";
 
 /** The weather as drawn right now (read for the e2e hook, see testHook.ts). */
 export interface WeatherRenderInfo {
@@ -57,12 +59,13 @@ function lerpColor(a: number, b: number, t: number): number {
 }
 
 /**
- * Global weather (T139): a screen-space colour overlay plus one Graphics with a fixed pool of particles
- * (petals, rain, sun rays, fireflies, leaves, snow). Purely visual. Indoors only a light tint is drawn.
+ * Global weather (T139): a screen-space colour overlay plus one ParticleLayer with a fixed pool of particles
+ * (petals, rain, sun rays, fireflies, leaves, snow). Purely visual, fewer on the
+ * lighter graphics levels (graphics.ts). Indoors only a light tint is drawn.
  */
 export class WeatherView {
   private readonly tintRect: Phaser.GameObjects.Rectangle;
-  private readonly gfx: Phaser.GameObjects.Graphics;
+  private readonly layer: ParticleLayer;
   private readonly pool: Particle[] = [];
 
   private slot: number | null = null;
@@ -75,15 +78,14 @@ export class WeatherView {
   private fade = 1;
   private clock = 0;
   private drawn = 0;
-  private cleared = true;
 
-  constructor(scene: Phaser.Scene) {
+  constructor(private readonly scene: Phaser.Scene) {
     this.tintRect = scene.add
       .rectangle(0, 0, WORLD_WIDTH, WORLD_HEIGHT, 0xffffff, 0)
       .setOrigin(0)
       .setScrollFactor(0)
       .setDepth(WEATHER_DEPTH);
-    this.gfx = scene.add.graphics().setScrollFactor(0).setDepth(WEATHER_DEPTH);
+    this.layer = new ParticleLayer(scene, WEATHER_DEPTH);
     for (let i = 0; i < WEATHER_MAX_PARTICLES; i++) this.pool.push({ x: 0, y: 0, vx: 0, vy: 0, phase: 0, size: 1 });
   }
 
@@ -204,24 +206,17 @@ export class WeatherView {
 
   private drawParticles(dt: number): void {
     const look = this.look;
-    const g = this.gfx;
-    const count = look && this.outdoor && look.particle !== "none" && !noelHidesParticles(look.particle) ? Math.min(look.density, this.pool.length) : 0;
-    if (count === 0) {
-      this.drawn = 0;
-      if (!this.cleared) {
-        g.clear();
-        this.cleared = true;
-      }
-      return;
-    }
-    this.cleared = false;
-    g.clear();
+    const g = this.layer;
+    const shown = look && this.outdoor && look.particle !== "none" && !noelHidesParticles(look.particle);
+    const wanted = !shown ? 0 : look.particle === "sun" ? Math.min(look.density, gfx().sunBeams) : particleCount(look.density, gfx());
+    const count = Math.min(wanted, this.pool.length);
     this.drawn = count;
+    g.begin();
+    if (count === 0) return g.end();
     const kind = look!.particle;
     const fade = this.fade;
     const t = this.clock;
 
-    if (kind === "rain") g.lineStyle(1, 0xcfe6f5, 0.55 * fade);
     for (let i = 0; i < count; i++) {
       const p = this.pool[i];
       switch (kind) {
@@ -230,7 +225,7 @@ export class WeatherView {
           p.y += p.vy * dt;
           if (p.y > WORLD_HEIGHT) this.respawn(p, kind, false);
           if (p.x < -10) p.x += WORLD_WIDTH + 20;
-          g.lineBetween(p.x, p.y, p.x + (p.vx / p.vy) * p.size, p.y - p.size);
+          g.line(p.x, p.y, p.x + (p.vx / p.vy) * p.size, p.y - p.size, 0xcfe6f5, 0.55 * fade);
           break;
         }
         case "petal": {
@@ -238,8 +233,7 @@ export class WeatherView {
           p.y += p.vy * dt;
           if (p.y > WORLD_HEIGHT + 6) this.respawn(p, kind, false);
           if (p.x > WORLD_WIDTH + 6) p.x -= WORLD_WIDTH + 12;
-          g.fillStyle(0xffb7cf, 0.85 * fade);
-          g.fillEllipse(p.x, p.y, p.size * 2, p.size * (1.1 + 0.5 * Math.sin(t * 3 + p.phase)));
+          g.dot(p.x, p.y, p.size * 2, p.size * (1.1 + 0.5 * Math.sin(t * 3 + p.phase)), 0xffb7cf, 0.85 * fade);
           break;
         }
         case "leaf": {
@@ -248,8 +242,8 @@ export class WeatherView {
           if (p.y > WORLD_HEIGHT + 6) this.respawn(p, kind, false);
           if (p.x < -6) p.x += WORLD_WIDTH + 12;
           if (p.x > WORLD_WIDTH + 6) p.x -= WORLD_WIDTH + 12;
-          g.fillStyle(i % 2 === 0 ? 0xd9722b : 0xb8481f, 0.9 * fade);
-          g.fillEllipse(p.x, p.y, p.size * 2.2, p.size * (1 + 0.6 * Math.abs(Math.sin(t * 2 + p.phase))));
+          const height = p.size * (1 + 0.6 * Math.abs(Math.sin(t * 2 + p.phase)));
+          g.dot(p.x, p.y, p.size * 2.2, height, i % 2 === 0 ? 0xd9722b : 0xb8481f, 0.9 * fade);
           break;
         }
         case "snow": {
@@ -258,10 +252,9 @@ export class WeatherView {
           if (p.y > WORLD_HEIGHT + 4) this.respawn(p, kind, false);
           if (p.x < -4) p.x += WORLD_WIDTH + 8;
           if (p.x > WORLD_WIDTH + 4) p.x -= WORLD_WIDTH + 8;
-          const share = snowShare(g.scene, p.y);
+          const share = snowShare(this.scene, p.y);
           if (share === 0) break;
-          g.fillStyle(0xffffff, 0.9 * fade * share);
-          g.fillCircle(p.x, p.y, p.size);
+          g.dot(p.x, p.y, p.size * 2, p.size * 2, 0xffffff, 0.9 * fade * share);
           break;
         }
         case "firefly": {
@@ -276,22 +269,20 @@ export class WeatherView {
           if (p.y < 0) p.y += WORLD_HEIGHT;
           if (p.y > WORLD_HEIGHT) p.y -= WORLD_HEIGHT;
           const glow = 0.45 + 0.55 * Math.sin(t * 2.2 + p.phase);
-          g.fillStyle(0xe6ff7a, 0.18 * glow * fade);
-          g.fillCircle(p.x, p.y, p.size * 3);
-          g.fillStyle(0xf6ffb0, (0.5 + 0.5 * glow) * fade);
-          g.fillCircle(p.x, p.y, p.size * 0.9);
+          g.dot(p.x, p.y, p.size * 6, p.size * 6, 0xe6ff7a, 0.18 * glow * fade);
+          g.dot(p.x, p.y, p.size * 1.8, p.size * 1.8, 0xf6ffb0, (0.5 + 0.5 * glow) * fade);
           break;
         }
         case "sun": {
           // Slanted light beams from the top edge, gently pulsing.
           const pulse = 0.5 + 0.5 * Math.sin(t * 0.8 + p.phase);
-          g.fillStyle(0xfff2a8, (0.05 + 0.05 * pulse) * fade);
-          g.fillTriangle(p.x, 0, p.x + p.size, 0, p.x - 140 + p.size, WORLD_HEIGHT);
+          g.beam(p.x, p.size, p.x - 140 + p.size, 0xfff2a8, (0.05 + 0.05 * pulse) * fade);
           break;
         }
         default:
           break;
       }
     }
+    g.end();
   }
 }

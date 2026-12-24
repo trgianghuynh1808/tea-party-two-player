@@ -1,16 +1,35 @@
 // Pet decorations (T3): the run strip of each pet kind is loaded once in preload; one looping run animation per kind
 // is created on first use. Roaming rules live in shared/src/pets.ts.
+// Newer pets share one atlas (PET_ATLAS) that only loads once a pet is around or about to be bought; LifePet draws
+// them. PetCare handles patting for every pet, old and new.
 
 import Phaser from "phaser";
+import type { Room } from "@colyseus/sdk";
 import {
   DECORATION_CATALOG,
+  Messages,
+  PET_ATLAS,
+  PET_PAT_MS,
+  ServerEvents,
+  getBuildTile,
+  getDecorationDef,
   initPetState,
+  petLifePose,
   stepPet,
   type DecorationDef,
+  type PatPetMessage,
+  type PetBounds,
   type PetDef,
+  type PetLifeMode,
   type PetMode,
+  type PetPattedEvent,
   type PetState,
 } from "@boba/shared";
+import type { BobaShopState } from "@boba/shared/schema";
+import { loadImages } from "../noelExtras/lazyImages";
+import { isTouchDevice } from "../input/TouchControls";
+import { BUILD_PALETTE_DRAG, type BuildPaletteDrag } from "../ui/BuildPanel";
+import { PALETTE_DRAG_START, PETS_CATALOG_OPEN, type PaletteDragStart } from "../ui/DecorPanel";
 
 export const petTextureKey = (kind: string) => `pet-${kind}`;
 export const petRunAnimKey = (kind: string) => `pet-run-${kind}`;
@@ -18,7 +37,7 @@ export const petRunAnimKey = (kind: string) => `pet-run-${kind}`;
 /** Load every pet run strip (a few small files; scene preload). */
 export function preloadPetTextures(scene: Phaser.Scene): void {
   for (const def of DECORATION_CATALOG) {
-    if (!def.pet) continue;
+    if (!def.pet || def.pet.life) continue;
     const key = petTextureKey(def.kind);
     if (!scene.textures.exists(key)) scene.load.spritesheet(key, def.pet.sheet, { frameWidth: def.pet.frameWidth, frameHeight: def.pet.frameHeight });
   }
@@ -41,7 +60,7 @@ export function ensurePetAnim(scene: Phaser.Scene, kind: string, pet: PetDef): s
 /** The roaming sprite of a pet piece, standing on the footprint bottom (feet at the last row), or undefined while its strip is not loaded. */
 export function makePetSprite(scene: Phaser.Scene, def: DecorationDef): Phaser.GameObjects.Sprite | undefined {
   const pet = def.pet;
-  if (!pet || !scene.textures.exists(petTextureKey(def.kind))) return undefined;
+  if (!pet || pet.life || !scene.textures.exists(petTextureKey(def.kind))) return undefined;
   ensurePetAnim(scene, def.kind, pet);
   const sprite = scene.add.sprite(0, def.height / 2, petTextureKey(def.kind), pet.idleFrame);
   return sprite.setOrigin(0.5, 1).setScale((def.imageHeight ?? pet.frameHeight) / pet.frameHeight);
@@ -182,5 +201,249 @@ export class PetActor {
 
   destroy(): void {
     this.zText.destroy();
+  }
+}
+
+// ---------------------------------------------------------------- Atlas pets
+
+const PET_ATLAS_KEY = "pets-atlas";
+/** Scenes that asked for the atlas already (loadImages retries by itself). */
+const atlasAsked = new WeakSet<Phaser.Scene>();
+
+/** Whether the pet atlas is in; if not, fetch it (safe to call every frame: it is asked for once). */
+export function ensurePetAtlas(scene: Phaser.Scene): boolean {
+  if (scene.textures.exists(PET_ATLAS_KEY)) return true;
+  if (atlasAsked.has(scene)) return false;
+  atlasAsked.add(scene);
+  const { sheet, frameWidth, frameHeight, margin, spacing } = PET_ATLAS;
+  loadImages(scene, [`${import.meta.env.BASE_URL}${sheet}`], ([image]) => {
+    if (scene.textures.exists(PET_ATLAS_KEY)) return;
+    scene.textures.addSpriteSheet(PET_ATLAS_KEY, image, { frameWidth, frameHeight, margin, spacing })?.setFilter(Phaser.Textures.FilterMode.NEAREST);
+  });
+  return false;
+}
+
+export interface LifePetFrame {
+  nowMs: number;
+  /** World position of the feet at home. */
+  home: { x: number; y: number };
+  /** Room around `home` the pet stays in. */
+  bounds: PetBounds;
+  /** Where a walk from home to `target` (px offsets from home) stops, for what stands in the way. */
+  limit?: (target: { x: number; y: number }) => { x: number; y: number };
+  /** false = not drawn: another place is on screen, or the still picture stands in for it (decorating, building). */
+  shown: boolean;
+}
+
+/** What a LifePet drew last frame (world coordinates of the feet). */
+export interface LifePetPose {
+  x: number;
+  y: number;
+  t: number;
+  moving: boolean;
+  facing: "left" | "right";
+  mode: PetLifeMode;
+  frame: number;
+}
+
+/** One atlas pet: a single sprite standing in the world, posed by petLifePose. Shadow and "z z" are in its frames. */
+export class LifePet {
+  private sprite?: Phaser.GameObjects.Sprite;
+  private drawnFrame = -1;
+  pose?: LifePetPose;
+
+  constructor(
+    private readonly scene: Phaser.Scene,
+    readonly kind: string,
+    private readonly pet: PetDef & { life: NonNullable<PetDef["life"]> },
+    private readonly seed: number,
+  ) {}
+
+  /** Drawn right now (false while hidden or while the atlas loads). */
+  get visible(): boolean {
+    return !!this.sprite?.visible;
+  }
+
+  /** Height of the pet as posed now, for its touch area and hearts. */
+  get height(): number {
+    return this.pose?.mode === "sleep" ? 24 : this.pet.life.tall;
+  }
+
+  update({ nowMs, home, bounds, limit, shown }: LifePetFrame): LifePetPose {
+    const p = petLifePose(this.seed, nowMs, this.pet, bounds, limit);
+    const frame = this.pet.life.row * PET_ATLAS.columns + p.column;
+    const pose = (this.pose = { x: home.x + p.dx, y: home.y + p.dy, t: nowMs, moving: p.moving, facing: p.facing, mode: p.mode, frame });
+    if (!shown || !ensurePetAtlas(this.scene)) {
+      if (this.sprite?.visible) this.sprite.setVisible(false);
+      return pose;
+    }
+    const sprite = (this.sprite ??= this.scene.add.sprite(0, 0, PET_ATLAS_KEY, frame).setOrigin(0.5, 1));
+    sprite.setPosition(pose.x, pose.y).setFlipX(p.flip);
+    if (!sprite.visible) sprite.setVisible(true);
+    if (sprite.depth !== pose.y) sprite.setDepth(pose.y);
+    if (frame !== this.drawnFrame) sprite.setFrame((this.drawnFrame = frame));
+    return pose;
+  }
+
+  destroy(): void {
+    this.sprite?.destroy();
+    this.sprite = undefined;
+  }
+}
+
+/** The LifePet of a catalog piece, or undefined for anything that isn't an atlas pet. */
+export function makeLifePet(scene: Phaser.Scene, def: DecorationDef | undefined, seed: number): LifePet | undefined {
+  const pet = def?.pet;
+  if (!pet?.life) return undefined;
+  ensurePetAtlas(scene);
+  return new LifePet(scene, def!.kind, pet as PetDef & { life: NonNullable<PetDef["life"]> }, seed);
+}
+
+// ---------------------------------------------------------------- Patting
+
+/** A pet on screen: where its feet are and how tall it is, whoever draws it. */
+export interface PetSpot {
+  /** Decoration id, or petTileId of its cell. */
+  id: string;
+  x: number;
+  y: number;
+  height: number;
+}
+
+const HEART_MS = 1100;
+/** Above everything standing on the floor, below the weather and the night tint. */
+const HEART_DEPTH = 9000;
+/** Touch area around the pet: half its width, and room added on every side (more for fingers). */
+const PET_HALF_WIDTH = 18;
+const PAT_MARGIN = isTouchDevice() ? 14 : 4;
+/** A press this short that hardly moved is a pat; anything else was meant for walking. */
+const TAP_MS = 450;
+const TAP_PX = 14;
+
+/**
+ * Patting pets with the mouse or a finger: hearts over the pet on both screens. Pets are not interactive objects, so
+ * they never take a press from anything: a press counts only if it hit no button, player or piece, and neither
+ * decorating nor building is on, both when it starts and when it ends.
+ */
+export class PetCare {
+  private readonly hearts = new Map<string, { image: Phaser.GameObjects.Image; since: number }>();
+  private press?: { pointerId: number; id: string; x: number; y: number };
+  private lastPat = -Infinity;
+  private readonly offPatted: () => void;
+
+  constructor(
+    private readonly scene: Phaser.Scene,
+    private readonly room: Room<BobaShopState>,
+    /** Every pet on screen now. */
+    private readonly spots: () => PetSpot[],
+    /** Whether presses are free for pets (no decorate or build mode). */
+    private readonly allowed: () => boolean,
+  ) {
+    scene.input.on(Phaser.Input.Events.POINTER_DOWN, this.onDown, this);
+    scene.input.on(Phaser.Input.Events.POINTER_UP, this.onUp, this);
+    scene.input.on(Phaser.Input.Events.POINTER_UP_OUTSIDE, this.onUpOutside, this);
+    window.addEventListener(PETS_CATALOG_OPEN, this.loadAtlas);
+    window.addEventListener(BUILD_PALETTE_DRAG, this.onBuildDrag);
+    scene.game.events.on(PALETTE_DRAG_START, this.onDecorDrag);
+    this.offPatted = room.onMessage(ServerEvents.PetPatted, (msg: PetPattedEvent) => this.showHeart(msg.id));
+    // Leaving the room destroys the game, which only tells DESTROY.
+    scene.events.once(Phaser.Scenes.Events.SHUTDOWN, this.destroy, this);
+    scene.events.once(Phaser.Scenes.Events.DESTROY, this.destroy, this);
+  }
+
+  /** Move the hearts with their pets. */
+  update(): void {
+    if (!this.hearts.size) return;
+    const now = performance.now();
+    const spots = this.spots();
+    for (const [id, heart] of this.hearts) {
+      const age = now - heart.since;
+      const spot = age < HEART_MS ? spots.find((s) => s.id === id) : undefined;
+      if (!spot) {
+        heart.image.destroy();
+        this.hearts.delete(id);
+        continue;
+      }
+      heart.image
+        .setPosition(spot.x, spot.y - spot.height + 8)
+        .setFrame(PET_ATLAS.heartRow * PET_ATLAS.columns + Math.floor((age / HEART_MS) * PET_ATLAS.heartFrames));
+    }
+  }
+
+  /** Ids of the pets with hearts over them (test hook). */
+  hearted(): string[] {
+    return [...this.hearts.keys()];
+  }
+
+  private destroy() {
+    this.scene.events.off(Phaser.Scenes.Events.SHUTDOWN, this.destroy, this);
+    this.scene.events.off(Phaser.Scenes.Events.DESTROY, this.destroy, this);
+    this.scene.input?.off(Phaser.Input.Events.POINTER_DOWN, this.onDown, this);
+    this.scene.input?.off(Phaser.Input.Events.POINTER_UP, this.onUp, this);
+    this.scene.input?.off(Phaser.Input.Events.POINTER_UP_OUTSIDE, this.onUpOutside, this);
+    window.removeEventListener(PETS_CATALOG_OPEN, this.loadAtlas);
+    window.removeEventListener(BUILD_PALETTE_DRAG, this.onBuildDrag);
+    this.scene.game.events.off(PALETTE_DRAG_START, this.onDecorDrag);
+    this.offPatted();
+    for (const { image } of this.hearts.values()) image.destroy();
+    this.hearts.clear();
+    this.press = undefined;
+    // The atlas goes with the room; the next one loads it again only if it has pets.
+    if (this.scene.textures?.exists(PET_ATLAS_KEY)) this.scene.textures.remove(PET_ATLAS_KEY);
+    atlasAsked.delete(this.scene);
+  }
+
+  private loadAtlas = () => void ensurePetAtlas(this.scene);
+  private onDecorDrag = (e: PaletteDragStart) => {
+    if (getDecorationDef(e.kind)?.pet) this.loadAtlas();
+  };
+  private onBuildDrag = (e: Event) => {
+    const kind = getBuildTile((e as CustomEvent<BuildPaletteDrag>).detail.tool)?.decor;
+    if (kind && getDecorationDef(kind)?.pet) this.loadAtlas();
+  };
+
+  private onDown(pointer: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[]) {
+    const second = this.press && this.press.pointerId !== pointer.id;
+    this.press = undefined;
+    if (second) return; // two fingers at once: neither of them is a pat
+    if (over.length || !this.allowed()) return;
+    const at = this.scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    let best: PetSpot | undefined;
+    for (const s of this.spots()) {
+      const inside =
+        Math.abs(at.x - s.x) <= PET_HALF_WIDTH + PAT_MARGIN && at.y <= s.y + PAT_MARGIN && at.y >= s.y - s.height - PAT_MARGIN;
+      if (inside && (!best || s.y > best.y)) best = s; // the one in front
+    }
+    if (best) this.press = { pointerId: pointer.id, id: best.id, x: pointer.x, y: pointer.y };
+  }
+
+  private onUpOutside() {
+    this.press = undefined;
+  }
+
+  private onUp(pointer: Phaser.Input.Pointer) {
+    const press = this.press;
+    if (!press || press.pointerId !== pointer.id) return;
+    this.press = undefined;
+    const tap = pointer.upTime - pointer.downTime <= TAP_MS && Math.hypot(pointer.x - press.x, pointer.y - press.y) <= TAP_PX;
+    if (!tap || !this.allowed()) return;
+    const now = performance.now();
+    if (now - this.lastPat < PET_PAT_MS) return;
+    this.lastPat = now;
+    this.showHeart(press.id);
+    // An older server would drop the connection over a message it doesn't know: the hearts stay on this screen.
+    if (this.room.state.petPats === true) this.room.send(Messages.PatPet, { id: press.id } satisfies PatPetMessage);
+  }
+
+  private showHeart(id: string) {
+    const spot = this.spots().find((s) => s.id === id);
+    if (!spot || !ensurePetAtlas(this.scene)) return; // the pet is not on this screen
+    const since = performance.now();
+    const old = this.hearts.get(id);
+    if (old) old.since = since;
+    else {
+      const image = this.scene.add.image(spot.x, spot.y - spot.height + 8, PET_ATLAS_KEY, PET_ATLAS.heartRow * PET_ATLAS.columns);
+      this.hearts.set(id, { image: image.setOrigin(0.5, 1).setDepth(HEART_DEPTH), since });
+    }
   }
 }

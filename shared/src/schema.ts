@@ -303,6 +303,9 @@ export class BobaShopState extends Schema {
   /** Noel gift boxes in the yard, by id. */
   @type({ map: GiftBox }) giftBoxes = new MapSchema<GiftBox>();
 
+  /** This server takes `pat_pet`. Missing on older ones, which disconnect whoever sends a message they don't know. */
+  @type("boolean") petPats: boolean = true;
+
   /** The host's house (keep last: clients and servers of different versions match fields by position). */
   @type(HouseState) house = new HouseState();
 }
