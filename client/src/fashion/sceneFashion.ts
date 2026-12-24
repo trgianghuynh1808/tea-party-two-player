@@ -59,7 +59,7 @@ function silhouette(scene: Phaser.Scene): string {
   ctx.fillStyle = "rgba(74, 50, 48, 0.4)";
   ctx.beginPath();
   ctx.ellipse(36, 35, 19, 18, 0, 0, Math.PI * 2);
-  ctx.roundRect(25, 51, 22, 24, 5);
+  ctx.rect(25, 51, 22, 24); // not roundRect: missing before Safari 16 / Chrome 99
   ctx.rect(28, 75, 6, 9);
   ctx.rect(38, 75, 6, 9);
   ctx.fill();
