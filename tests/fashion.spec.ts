@@ -210,7 +210,11 @@ test("actions: every action is drawn with the players' own clothes, on both scre
     }
 
     // Rain: umbrellas, and the names above them.
+    // The weather clock ran on since the start and may have reached the rain by itself: dry again first.
+    await send(host, "debug_weather", { slot: 0 });
     await standAt(host, guest, ids, YARD, 90);
+    const umbrella = () => host.evaluate((sid) => (window as unknown as { __GAME__: { umbrella(id: string): { visible: boolean } | null } }).__GAME__.umbrella(sid)?.visible, ids.host);
+    await expect.poll(umbrella).toBe(false);
     const dry = (await render(host, ids.host))!.nameY;
     await send(host, "debug_weather", { slot: 1 });
     await expect.poll(async () => (await render(host, ids.host))!.nameY).toBeLessThan(dry - 15);
