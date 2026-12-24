@@ -2,7 +2,7 @@
 // Shared by server (validation) and client (drag preview). Kept apart from decor.ts so it can use the
 // restaurant and world modules without an import cycle.
 
-import { WALL_SKIRTING, footprintOf, getDecorationDef, type PlacedDecoration } from "./decor";
+import { WALL_SKIRTING, footprintOf, getDecorationDef, type DecorationDef, type PlacedDecoration } from "./decor";
 import { STATIONS, WALL_BOTTOM, type StationDef } from "./menu";
 import { RESTAURANT_STATIONS } from "./restaurant";
 import { RESTAURANT, areaOf } from "./world";
@@ -72,13 +72,16 @@ export function canPlaceDecoration(
   others: Iterable<PlacedDecoration>,
   ignoreId?: string,
   rotation = 0,
+  /** Restoring a save: pieces that grew since count with the size they were placed with (`savedSize`). */
+  restoring = false,
 ): boolean {
+  const sizeOf = (d: DecorationDef, turned: number) => (restoring && d.savedSize) || footprintOf(d, turned);
   const def = getDecorationDef(kind);
   if (!def || !Number.isFinite(x) || !Number.isFinite(y)) return false;
   const place = decorRoomAt({ x, y });
   if (!place) return false;
 
-  const size = footprintOf(def, rotation);
+  const size = sizeOf(def, rotation);
   const r = rectOf(x, y, size.width, size.height);
   const area = def.layer === "wall" ? place.wall : place.floor;
   if (r.left < area.minX || r.top < area.minY || r.right > area.maxX || r.bottom > area.maxY) {
@@ -99,7 +102,7 @@ export function canPlaceDecoration(
     const od = getDecorationDef(o.kind);
     // Furniture may sit on a rug, but rugs don't stack and furniture doesn't stack.
     if (!od || od.layer !== def.layer) continue;
-    const os = footprintOf(od, o.rotation ?? 0);
+    const os = sizeOf(od, o.rotation ?? 0);
     if (overlaps(r, rectOf(o.x, o.y, os.width, os.height))) return false;
   }
   return true;

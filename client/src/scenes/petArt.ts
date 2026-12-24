@@ -1,7 +1,7 @@
 // Pet decorations (T3): the run strip of each pet kind is loaded once in preload; one looping run animation per kind
 // is created on first use. Roaming rules live in shared/src/pets.ts.
 // Newer pets share one atlas (PET_ATLAS) that only loads once a pet is around or about to be bought; LifePet draws
-// them. PetCare handles patting for every pet, old and new.
+// them, petHomeFrame is their home. PetCare handles patting for every pet, old and new.
 
 import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
@@ -13,9 +13,11 @@ import {
   ServerEvents,
   getBuildTile,
   getDecorationDef,
+  initPetLife,
   initPetState,
-  petLifePose,
+  petHomeAt,
   stepPet,
+  stepPetLife,
   type DecorationDef,
   type PatPetMessage,
   type PetBounds,
@@ -218,15 +220,36 @@ export function ensurePetAtlas(scene: Phaser.Scene): boolean {
   const { sheet, frameWidth, frameHeight, margin, spacing } = PET_ATLAS;
   loadImages(scene, [`${import.meta.env.BASE_URL}${sheet}`], ([image]) => {
     if (scene.textures.exists(PET_ATLAS_KEY)) return;
-    scene.textures.addSpriteSheet(PET_ATLAS_KEY, image, { frameWidth, frameHeight, margin, spacing })?.setFilter(Phaser.Textures.FilterMode.NEAREST);
+    const atlas = scene.textures.addSpriteSheet(PET_ATLAS_KEY, image, { frameWidth, frameHeight, margin, spacing });
+    atlas?.setFilter(Phaser.Textures.FilterMode.NEAREST);
+    for (let row = 0; row < PET_ATLAS.heartRow; row++) {
+      const { x, y } = petHomeAt(row);
+      atlas?.add(petHomeFrame(row), 0, x, y, PET_ATLAS.homeWidth, PET_ATLAS.homeHeight);
+    }
   });
   return false;
 }
 
+const petHomeFrame = (row: number) => `home-${row}`;
+
+/**
+ * The picture of an atlas pet's piece: the empty home while the pet walks about, or the catalog picture `stillKey`
+ * (home with the pet in front) while decorating, building or loading. Both are the same size.
+ */
+export function drawPetHome(img: Phaser.GameObjects.Image, row: number, stillKey: string, still: boolean): void {
+  const key = still ? stillKey : PET_ATLAS_KEY;
+  if (img.texture.key !== key) img.setTexture(key, still ? undefined : petHomeFrame(row));
+}
+
+/** Whether `img` shows an empty home right now (test hook). */
+export const isPetHome = (img: Phaser.GameObjects.Image | undefined): boolean => img?.texture?.key === PET_ATLAS_KEY;
+
 export interface LifePetFrame {
   nowMs: number;
-  /** World position of the feet at home. */
+  /** World position of the foot of the home's picture. */
   home: { x: number; y: number };
+  /** Every player's world position: the pet sleeps while nobody is near. */
+  players: readonly { x: number; y: number }[];
   /** Room around `home` the pet stays in. */
   bounds: PetBounds;
   /** false = not drawn: another place is on screen, or the still picture stands in for it (decorating, building). */
@@ -244,10 +267,12 @@ export interface LifePetPose {
   frame: number;
 }
 
-/** One atlas pet: a single sprite standing in the world, posed by petLifePose. Shadow and "z z" are in its frames. */
+/** One atlas pet: a single sprite standing in the world, posed by stepPetLife. Shadow and "z z" are in its frames. */
 export class LifePet {
   private sprite?: Phaser.GameObjects.Sprite;
   private drawnFrame = -1;
+  private readonly state = initPetLife();
+  private readonly sleepAfter = testPetSleepSeconds();
   pose?: LifePetPose;
 
   constructor(
@@ -267,8 +292,11 @@ export class LifePet {
     return this.pose?.mode === "sleep" ? 24 : this.pet.life.tall;
   }
 
-  update({ nowMs, home, bounds, shown }: LifePetFrame): LifePetPose {
-    const p = petLifePose(this.seed, nowMs, this.pet, bounds);
+  update({ nowMs, home, players, bounds, shown }: LifePetFrame): LifePetPose {
+    const at = this.state.at ?? { x: 0, y: 0 };
+    let nearest: number | null = null;
+    for (const q of players) nearest = Math.min(nearest ?? Infinity, Math.hypot(q.x - home.x - at.x, q.y - home.y - at.y));
+    const p = stepPetLife(this.state, this.seed, nowMs, nearest, this.pet, bounds, { sleepAfterSeconds: this.sleepAfter });
     const frame = this.pet.life.row * PET_ATLAS.columns + p.column;
     const pose = (this.pose = { x: home.x + p.dx, y: home.y + p.dy, t: nowMs, moving: p.moving, facing: p.facing, mode: p.mode, frame });
     if (!shown || !ensurePetAtlas(this.scene)) {

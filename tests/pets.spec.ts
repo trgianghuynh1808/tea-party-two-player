@@ -19,7 +19,7 @@ import {
   petTileId,
   tileKey,
 } from "@boba/shared";
-import { joinAsGuest, joinAsHost, openShopDecorate, shopFile, submitPlayerName, userFile, writeShopSave } from "./helpers";
+import { joinAsHost, openShopDecorate, shopFile, submitPlayerName, userFile, writeShopSave } from "./helpers";
 import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
 
 /**
@@ -30,6 +30,8 @@ import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
  * - T4: every kind can be patted, old ones from a save and sleeping ones too.
  * - T5: 640x360 phone: a tap pats; a tap on the action button, or a walk, never does.
  * - T6: decorating and building keep their presses.
+ * - T10: every pet has its home and walks around it (shop, yard; computer, phone; four graphics levels), sleeps on its
+ *   porch when nobody is near and wakes for a visitor; pets saved before they had homes are still there.
  * - T7: on a server without `petPats` (an older one) hearts stay on this screen and nothing is sent.
  * - T8: retired pieces can't be bought by message; those of a save move and sell.
  */
@@ -50,6 +52,7 @@ type Pet = {
   source: "tile" | "decor";
   frame?: number;
   drawn?: boolean;
+  home?: boolean;
 };
 type Piece = { id: string; kind: string; x: number; y: number };
 type Hook = {
@@ -128,7 +131,7 @@ async function pat(page: Page, id: string) {
         await page.waitForTimeout(60);
         return heartsOf(page);
       },
-      { message: `hearts over ${id}`, intervals: [600] },
+      { message: `hearts over ${id}`, intervals: [600], timeout: 30_000 }, // another pet may walk in front
     )
     .toContain(id);
 }
@@ -251,12 +254,24 @@ test("T2: every pet lives in the tea shop, the restaurant and the yard, and yard
   }
 });
 
+/** Enter as the host, with the pets falling asleep after `seconds` alone. */
+async function joinWithSleep(page: Page, name: string, seconds: number) {
+  await page.goto(`/?test=1&petSleepSeconds=${seconds}`);
+  await submitPlayerName(page, name);
+  await page.locator("#create-btn").click();
+  await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+  await hideBoard(page);
+}
+
 async function twoPlayers(browser: Browser, hostName: string, guestName: string) {
   const host = await (await browser.newContext({ baseURL: TEST_CLIENT_URL })).newPage();
   const guest = await (await browser.newContext({ baseURL: TEST_CLIENT_URL })).newPage();
-  await joinAsHost(host, hostName);
-  await hideBoard(host);
-  await joinAsGuest(guest, await host.evaluate(() => (window as unknown as W).__GAME__.room.roomId), guestName);
+  // Awake all along, however slow the machine.
+  await joinWithSleep(host, hostName, 3600);
+  const roomId = await host.evaluate(() => (window as unknown as W).__GAME__.room.roomId);
+  await guest.goto(`/?test=1&petSleepSeconds=3600&room=${encodeURIComponent(roomId)}`);
+  await submitPlayerName(guest, guestName);
+  await guest.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
   await hideBoard(guest);
   for (const [p, dx] of [[host, -60], [guest, 60]] as const) {
     await send(p, "debug_warp", { x: SHOP_ENTRY_SPAWN.x + dx, y: SHOP_ENTRY_SPAWN.y });
@@ -332,11 +347,7 @@ test("T4: every kind can be patted, the old cats of a save and sleeping pets too
   const tiles = Object.fromEntries(OLD_KINDS.map((k, i) => [tileKey(cells[i].cx, cells[i].cy, "structure"), `decor_${k}`]));
   try {
     await writeShopSave(name, { version: 1, money: 70, decorations: all.map((kind, i) => ({ kind, ...at[i], rotation: 0 })), tiles });
-    await page.goto("/?test=1&petSleepSeconds=1");
-    await submitPlayerName(page, name);
-    await page.locator("#create-btn").click();
-    await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
-    await hideBoard(page);
+    await joinWithSleep(page, name, 1);
     // The old pieces are all still there.
     await expect.poll(async () => (await piecesOf(page)).map((d) => d.kind)).toEqual(all);
     await send(page, "debug_warp", SHOP_ENTRY_SPAWN);
@@ -368,6 +379,7 @@ test("T4: every kind can be patted, the old cats of a save and sleeping pets too
     await pat(page, tileHouse);
     const r = cellRect(cells[1].cx, cells[1].cy);
     const cat = await screenOf(page, (r.left + r.right) / 2, r.bottom - 14);
+    await heartsGone(page); // a pat right after the last one would be dropped (PET_PAT_MS)
     await page.mouse.click(cat.x, cat.y);
     await expect.poll(() => heartsOf(page)).toContain(petTileId(cells[1].cx, cells[1].cy));
     expect(await moneyOf(page)).toBe(70);
@@ -395,11 +407,11 @@ test("T5: on a 640x360 phone a tap pats a pet, and the action button and walking
         { kind: "pet_duckling", ...under!, rotation: 0 },
       ],
     });
-    await joinAsHost(page, name);
-    await hideBoard(page);
+    // Nobody near them: they lie in front of their homes, where they were put.
+    await joinWithSleep(page, name, 1);
     await send(page, "debug_warp", SHOP_ENTRY_SPAWN);
     await areaIs(page, "shop");
-    await expect.poll(async () => (await petsOf(page)).filter((p) => p.drawn).length).toBe(2);
+    await expect.poll(async () => (await petsOf(page)).filter((p) => p.drawn && p.mode === "sleep").length, { timeout: 30_000 }).toBe(2);
     const [rabbit, duck] = await petsOf(page);
     await page.evaluate(() => {
       const w = window as unknown as W & { sent: string[] };
@@ -432,11 +444,11 @@ test("T5: on a 640x360 phone a tap pats a pet, and the action button and walking
     await expect
       .poll(async () => {
         const p = await now(duck.id);
-        return Math.hypot(p.x - BUTTON.x, p.y - 12 - BUTTON.y);
+        return Math.hypot(p.x - BUTTON.x, p.y - 28 - BUTTON.y);
       }, { timeout: 60_000 })
       .toBeLessThan(35);
     const d = await now(duck.id);
-    const onBoth = await screenOf(page, d.x, d.y - 12);
+    const onBoth = await screenOf(page, d.x, d.y - 28); // the top of its touch area
     await page.touchscreen.tap(onBoth.x, onBoth.y);
     await expect.poll(() => sent("interact")).toBe(1);
     expect(await sent("pat_pet")).toBe(pats);
@@ -595,6 +607,97 @@ test("T8: retired pieces are refused by message in both modes, and those of a sa
     await expect.poll(async () => (await tiles())[key(free)]).toBeUndefined();
     expect(await moneyOf(page)).toBeGreaterThan(5000);
   } finally {
+    await cleanup(name);
+  }
+});
+
+test("T10: every pet walks around its own home, on every device and graphics level, and sleeps in front of it when left alone", async ({ browser }) => {
+  test.setTimeout(400_000);
+  const at = spots(0, KINDS.length);
+  const cells = yardCells(KINDS.length);
+  /** Every pet's way over `ms`. */
+  const watch = (page: Page, source: string, ms: number) =>
+    page.evaluate(
+      async ([source, ms]) => {
+        const seen: Record<string, { path: number; moving: number; samples: number; home: boolean; drawn: boolean; inHome: number; last?: Pet }> = {};
+        for (const end = Date.now() + (ms as number); Date.now() < end; await new Promise((done) => setTimeout(done, 100))) {
+          for (const p of (window as unknown as W).__GAME__.pets()) {
+            if (p.source !== source) continue;
+            const s = (seen[p.kind] ??= { path: 0, moving: 0, samples: 0, home: true, drawn: true, inHome: 0 });
+            if (s.last) s.path += Math.hypot(p.x - s.last.x, p.y - s.last.y);
+            s.last = p;
+            s.samples++;
+            s.moving += Number(p.mode === "walk");
+            s.home &&= !!p.home;
+            s.drawn &&= !!p.drawn;
+            // A decoration's spot is the middle of its 44x30 floor, a cell's the foot of the picture.
+            const foot = p.homeY + (source === "decor" ? 15 : 0);
+            s.inHome += Number(Math.abs(p.x - p.homeX) < 21 && p.y < foot - 1 && p.y > foot - 29);
+          }
+        }
+        return seen;
+      },
+      [source, ms] as const,
+    );
+  for (const [device, options, levels] of [
+    ["computer", {}, ["high", "normal"]],
+    ["phone", { viewport: { width: 640, height: 360 }, hasTouch: true, isMobile: true }, ["low", "ultra"]],
+  ] as const) {
+    const name = uniqueUser("t10");
+    const context = await browser.newContext({ baseURL: TEST_CLIENT_URL, ...options });
+    const page = await context.newPage();
+    try {
+      // As saved before pets had homes: nothing but the kind and the spot.
+      await writeShopSave(name, {
+        version: 1,
+        money: 0,
+        decorations: KINDS.map((kind, i) => ({ kind, ...at[i], rotation: 0 })),
+        tiles: Object.fromEntries(KINDS.map((kind, i) => [tileKey(cells[i].cx, cells[i].cy, "structure"), `decor_${kind}`])),
+      });
+      await joinWithSleep(page, name, 3600);
+      expect((await piecesOf(page)).map(({ kind, x, y }) => ({ kind, x, y }))).toEqual(KINDS.map((kind, i) => ({ kind, ...at[i] })));
+      const c = cellRect(cells[3].cx, cells[3].cy);
+      for (const level of levels) {
+        await page.evaluate((level) => {
+          for (const s of ["#graphics-btn", `.graphics-level[data-level=${level}]`, "#modal-close"]) document.querySelector<HTMLElement>(s)!.click();
+        }, level);
+        for (const [source, area, spawn] of [
+          ["decor", "shop", SHOP_ENTRY_SPAWN],
+          ["tile", "yard", { x: c.left, y: c.bottom + 40 }],
+        ] as const) {
+          await send(page, "debug_warp", spawn);
+          await areaIs(page, area);
+          await expect.poll(async () => (await petsOf(page)).filter((p) => p.source === source && p.drawn && p.home).length).toBe(KINDS.length);
+          const seen = await watch(page, source, 8000);
+          for (const kind of KINDS) {
+            const where = `${kind}, ${area}, ${device} ${level}: ${JSON.stringify(seen[kind])}`;
+            expect(seen[kind].path, where).toBeGreaterThanOrEqual(30);
+            expect(seen[kind].home && seen[kind].drawn, where).toBe(true);
+            expect(seen[kind].inHome, where).toBe(0);
+          }
+        }
+      }
+    } finally {
+      await context.close();
+      await cleanup(name);
+    }
+  }
+
+  // Alone they go to bed; whoever comes close wakes them.
+  const name = uniqueUser("t10s");
+  const page = await (await browser.newContext({ baseURL: TEST_CLIENT_URL })).newPage();
+  try {
+    await writeShopSave(name, { version: 1, money: 0, decorations: [{ kind: "pet_corgi", ...at[0], rotation: 0 }] });
+    await joinWithSleep(page, name, 2);
+    await send(page, "debug_warp", { x: at[0].x + 300, y: at[0].y });
+    await areaIs(page, "shop");
+    await expect.poll(async () => (await petsOf(page))[0].mode, { timeout: 20_000 }).toBe("sleep");
+    const [asleep] = await petsOf(page);
+    expect([asleep.x, asleep.y]).toEqual([at[0].x, at[0].y + 15 + 8]);
+    await send(page, "debug_warp", { x: asleep.x + 50, y: asleep.y });
+    await expect.poll(async () => (await petsOf(page))[0].mode, { timeout: 15_000 }).toBe("walk");
+  } finally {
+    await page.context().close();
     await cleanup(name);
   }
 });

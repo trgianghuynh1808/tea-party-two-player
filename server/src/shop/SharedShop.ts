@@ -902,14 +902,14 @@ export class SharedShop {
       const room = DECOR_ROOMS.find((r) => r.area === "restaurant");
       if (def && room && areaOf({ x, y }) === "restaurant") {
         const { floor } = room;
-        const size = footprintOf(def, rotation);
+        const size = def.savedSize ?? footprintOf(def, rotation);
         x = Math.min(Math.max(x, floor.minX + size.width / 2), floor.maxX - size.width / 2);
         y = Math.min(Math.max(y, floor.minY + size.height / 2), floor.maxY - size.height / 2);
       }
-      for (let step = 0; step < RESTORE_NUDGE_STEPS && !canPlaceDecoration(d.kind, x, y, this.pieces, undefined, rotation); step++) {
+      for (let step = 0; step < RESTORE_NUDGE_STEPS && !canPlaceDecoration(d.kind, x, y, this.pieces, undefined, rotation, true); step++) {
         y += DECOR_GRID;
       }
-      if (canPlaceDecoration(d.kind, x, y, this.pieces, undefined, rotation)) this.place(d.kind, x, y, rotation);
+      if (canPlaceDecoration(d.kind, x, y, this.pieces, undefined, rotation, true)) this.place(d.kind, x, y, rotation);
       else dropped++;
     }
     if (dropped) console.warn(`[SharedShop] ${this.shopId}: ${dropped} decoration(s) no longer fit and were dropped`);

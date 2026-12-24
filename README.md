@@ -463,10 +463,12 @@ WebSocket from the same origin. Then either:
   most beds/chairs/cabinets, outdoor props, custom furniture from the portal) can't be turned and carry no badge.
 - **🐱 Thú cưng** (tab in the catalog, prices at the default price scale): **Chó Corgi** ($4000), **Thỏ trắng** ($3000),
   **Gấu trúc đỏ** ($6000), **Capybara** ($5000), **Chim cánh cụt** ($4500), **Tuần lộc** ($5000) and **Vịt con** ($2500).
-  They live in the tea shop, the restaurant, the yard or the garden: each one walks around within 80 px of its spot,
-  stands, sits and naps, and both players see it do the same things. While decorating or building it sits still on its
-  spot so it can be selected and dragged. Pets never block placing furniture or players. Art: drawn for this game
-  (`client/assets-src/pets/draw_pets.py`).
+  Each one comes with its own little home, included in the price; the two are one piece to move or sell, and pets
+  bought earlier have a home now too. They live in the tea shop, the restaurant, the yard or the garden: while somebody
+  is near, a pet strolls around its home (within 80 px) with short rests; left alone for 20 seconds it goes to sleep in
+  front of it, and wakes up when a player comes close. Both players see it do nearly the same things. While decorating
+  or building it sits at its home so the piece can be selected and dragged. Indoors the home takes up floor like other
+  furniture; players walk past pets and homes freely. Art: drawn for this game (`client/assets-src/pets/`).
 - **Patting:** click or tap any pet, asleep or awake, and hearts rise over it on both screens. It is only for fun: no
   money, no EXP. It doesn't work while decorating or building, and the action button always comes first.
 - The cat Pochi (**Chuồng mèo Pochi**, **Mèo Pochi**) and **Chuồng thú cưng** are no longer sold; the ones already placed

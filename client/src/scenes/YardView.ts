@@ -42,7 +42,7 @@ import {
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { decorTextureKey, ensureDecorTextures, type DrawnPiece, type PetRenderInfo } from "./DecorController";
-import { PetActor, ensurePetAtlas, makeLifePet, makePetSprite, type LifePet, type PetSpot } from "./petArt";
+import { PetActor, drawPetHome, ensurePetAtlas, isPetHome, makeLifePet, makePetSprite, type LifePet, type PetSpot } from "./petArt";
 import { petSeedOf, petTileId } from "@boba/shared";
 import type { LightSource } from "./LightView";
 import { bake } from "./bake";
@@ -155,9 +155,9 @@ export class YardView {
   private unsubscribers: (() => void)[] = [];
   /** House cats of `decor_pet_house` tiles, by cell id (kept across redraws so a neighbour's change does not reset the cat). */
   private pets = new Map<string, { actor: PetActor; sprite: Phaser.GameObjects.Sprite; home: { x: number; y: number } }>();
-  /** Other pets built in a cell: atlas pets (`life`), or the old free cat, a still picture here. `home` = feet. */
+  /** Other pets built in a cell: atlas pets (`life`), or the old free cat, a still picture here. `home` = foot of the picture. */
   private freePets = new Map<string, { kind: string; life?: LifePet; home: { x: number; y: number }; height: number }>();
-  /** Build mode: pets are the still pictures on their cells, so they can be selected and dragged. */
+  /** Build mode: pets are still, in the pictures on their cells, so they can be selected and dragged. */
   private building = false;
   /** Where the local player is: only the cells there are shown (undefined = not known yet, show everything). */
   private area?: Area;
@@ -239,8 +239,7 @@ export class YardView {
     const r = cellRect(cx, cy);
     const shown = this.isShown({ x: r.left, y: r.top });
     view.floor?.setVisible(shown);
-    // The still picture of a moving pet only shows when `update` says so (no flash of it in between).
-    view.structure?.setVisible(shown && !this.freePets.get(`${cx},${cy}`)?.life);
+    view.structure?.setVisible(shown);
   }
 
   /** How many floors and structures are shown right now (test hook). */
@@ -287,10 +286,17 @@ export class YardView {
         maxY: box.y + box.height - 2 - home.y,
       };
       const shown = this.isShown(home);
-      const still = this.building || !ensurePetAtlas(this.scene);
-      p.life.update({ nowMs, home, bounds, shown: shown && !still });
-      this.cells.get(id)?.structure?.setVisible(shown && still);
+      p.life.update({ nowMs, home, players, bounds, shown: shown && !this.building });
+      this.drawHome(id);
     }
+  }
+
+  /** The home of an atlas pet: with the pet in the picture while building or while the atlas loads, else empty. */
+  private drawHome(id: string) {
+    const pet = this.freePets.get(id);
+    const view = this.cells.get(id);
+    if (!pet?.life || !view?.structure || view.placeholder) return;
+    drawPetHome(view.structure, getDecorationDef(pet.kind)!.pet!.life!.row, decorTextureKey(pet.kind), this.building || !ensurePetAtlas(this.scene));
   }
 
   setBuilding(building: boolean) {
@@ -320,7 +326,8 @@ export class YardView {
       out.push({ id: `tile:${id}`, kind: "pet_house", homeX: p.home.x, homeY: p.home.y, ...pose, source: "tile" });
     }
     for (const [id, { kind, life, home }] of this.freePets) {
-      if (life?.pose) out.push({ id: `tile:${id}`, kind, homeX: home.x, homeY: home.y, ...life.pose, source: "tile", drawn: life.visible });
+      const img = this.cells.get(id)?.structure;
+      if (life?.pose) out.push({ id: `tile:${id}`, kind, homeX: home.x, homeY: home.y, ...life.pose, source: "tile", drawn: life.visible, home: !!img?.visible && isPetHome(img) });
     }
     return out;
   }
@@ -421,6 +428,7 @@ export class YardView {
     }
     this.cells.set(id, view);
     this.applyArea(view, cx, cy);
+    this.drawHome(id); // no flash of the still picture before the next update
   }
 
   /** Keep track of a pet other than the house cat; its spot is the foot of its picture. */
