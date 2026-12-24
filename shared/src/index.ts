@@ -90,13 +90,13 @@ export const Messages = {
   Tantrum: "tantrum",
   /** Toggle the sender's sleep (T132). */
   Sleep: "sleep",
-  /** Toggle the sender carrying the other player on the back, or put them down (only potion_boy with bat_girl; T135). */
+  /** Toggle the sender carrying the other player on the back, or put them down (T135). */
   Carry: "carry",
-  /** Toggle the sender holding the other player in the arms (potion_boy always holds bat_girl), or put them down (T138). */
+  /** Toggle the sender holding the other player in the arms, or put them down (T138). */
   Cradle: "cradle",
-  /** Toggle hugging the other player, or let go (only potion_boy with bat_girl; any move of either lets go; T136). */
+  /** Toggle hugging the other player, or let go (any move of either lets go; T136). */
   Hug: "hug",
-  /** Toggle kissing the other player, or stop (only potion_boy with bat_girl; any move of either stops it; T137). */
+  /** Toggle kissing the other player, or stop (any move of either stops it; T137). */
   Kiss: "kiss",
   /** Pat a pet: PatPetMessage. Hearts only, nothing is earned or saved. */
   PatPet: "pat_pet",
