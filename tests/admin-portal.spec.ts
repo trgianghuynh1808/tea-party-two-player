@@ -62,7 +62,7 @@ const PLANT_PRICE = getDecorationDef("plant")!.price;
 
 /** Yard-tile fixtures for T6/T7: the wood floor and a bed prop (any decor_* tile if the bed is renamed). */
 const FLOOR_TILE = getBuildTile("floor_wood")!;
-const PROP_TILE = getBuildTile("decor_bed_red") ?? BUILD_TILES.find((t) => t.kind.startsWith("decor_"))!;
+const PROP_TILE = getBuildTile("decor_bed_red_2") ?? BUILD_TILES.find((t) => t.kind.startsWith("decor_"))!;
 
 /** The first `count` yard cells (row-major from the origin) that allow building (canBuildCell). */
 function buildableCells(count: number): { cx: number; cy: number }[] {
