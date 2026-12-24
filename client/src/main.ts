@@ -161,7 +161,7 @@ let currentArea: Area = "shop";
 /** Rooms with furniture: "Xây" decorates there. */
 const isDecorArea = (area: Area) => area === "shop" || area === "restaurant" || area === "house";
 /** Places without orders to look at: the side panel shows something else (or nothing) instead. */
-const hidesOrders = (area: Area) => area === "pond" || area === "farm" || area === "house";
+const hidesOrders = (area: Area) => area === "pond" || area === "farm" || area === "house" || area === "livestock";
 let buildPanel: BuildPanel | undefined;
 let building = false;
 /** Last build tool picked ("" = none; the panel is rebuilt for every room). */
@@ -534,7 +534,7 @@ function tryRejoinFromUrl() {
 }
 
 function joinOptions(roomName?: string): JoinOptions {
-  return { username: username!, deviceId, roomName, eventGifts: true };
+  return { username: username!, deviceId, roomName, eventGifts: true, livestock: true };
 }
 
 function describeError(err: unknown): string {

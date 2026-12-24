@@ -107,7 +107,7 @@ export class ShiftOverlay {
   private render() {
     const state = this.room.state;
     const phase = state.phase as GamePhase;
-    const away = this.area === "pond" || this.area === "house" || (this.area === "farm" && !(this.sawShiftEnd && !this.collapsed));
+    const away = this.area === "pond" || this.area === "house" || this.area === "livestock" || (this.area === "farm" && !(this.sawShiftEnd && !this.collapsed));
     this.root.hidden = away || phase === GamePhase.Playing;
     this.toggleBtn.disabled = this.root.hidden;
     if (this.root.hidden) return;

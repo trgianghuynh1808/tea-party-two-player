@@ -52,6 +52,7 @@ export const hasArt = (scene: Phaser.Scene, art: string): boolean => scene.textu
 const AREA_FILES: Partial<Record<Area, string[]>> = {
   pond: ["pond-snow"],
   farm: FARM_IMAGES.map(farmName),
+  livestock: [farmName("worker-house")],
 };
 
 /** Fetch what an area still needs (see `load`). */
