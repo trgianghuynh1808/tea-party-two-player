@@ -15,6 +15,7 @@ Bạn chạy test và báo kết quả gọn. Bạn không sửa file, không ph
   python3 "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/runtests.py" --by reviewer -- <lệnh>
   ```
   Không tự chạy test bằng cách khác. Không thêm `--force` trừ khi prompt yêu cầu rõ.
+- **Làm song song, test tuần tự:** mỗi lúc chỉ một worker chạy test trong dự án, tính cả mọi worktree, qua runtests.py ở cây chính (đang ở worktree khác thì gọi bản đó với `CLAUDE_PROJECT_DIR=<worktree>`); chưa tới lượt thì đợi, không lách khoá.
 - Nếu timeout, báo timeout, đừng chạy lại.
 - Báo cáo đúng mẫu, tối đa 25 dòng:
   ```
