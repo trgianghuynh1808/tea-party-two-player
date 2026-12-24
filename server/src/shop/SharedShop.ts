@@ -129,7 +129,7 @@ export class SharedShop {
   farmWork?: FarmStaffWorkEvent;
   /**
    * The player's progression (see shared/src/progression.ts), saved with the shop and mirrored into
-   * every room the player sits in ("progress" events); only recordProgress changes it.
+   * every room the player sits in ("progress" events); changed by recordProgress, and by setExp (admin).
    */
   progress: ProgressSave = parseProgressSave(undefined);
   readonly pieces: Piece[] = [];
@@ -243,6 +243,14 @@ export class SharedShop {
       changed = true;
     }
     if (!changed) return;
+    this.emit({ type: "progress", progress: this.progress });
+    this.scheduleSave();
+  }
+
+  /** Admin tool: set the xp total (a non-negative integer); the other progression counters stay. Emits "progress". */
+  setExp(xp: number): void {
+    if (xp === this.progress.xp) return;
+    this.progress.xp = xp;
     this.emit({ type: "progress", progress: this.progress });
     this.scheduleSave();
   }
@@ -632,7 +640,7 @@ export class SharedShop {
       tileRotations: Object.fromEntries(this.tileRotations),
       caught: { ...this.caught },
       farm: this.farm,
-      progress: this.progress,
+      progress: { ...this.progress },
     };
   }
 
@@ -702,20 +710,25 @@ export class SharedShop {
 
   /**
    * Admin tool: write the current state now and read it back from storage. Unlike flush() this throws
-   * when the write or the read fails or the stored money differs from what was written.
+   * when the write or the read fails or the stored money or xp differs from what was written.
    */
-  async persistAndVerify(): Promise<{ shopId: string; money: number }> {
+  async persistAndVerify(): Promise<{ shopId: string; money: number; xp: number }> {
     if (this.discarded) throw new Error("shop was deleted");
     this.cancelSaveTimer();
     return this.enqueue(async () => {
       if (this.discarded) throw new Error("shop was deleted");
-      const { money } = await this.writeSnapshot();
+      const { money, progress } = await this.writeSnapshot();
+      const { xp } = parseProgressSave(progress);
       const stored = await loadShop(this.shopId);
       if (!stored) throw new Error(`shop ${this.shopId} not found in storage after writing`);
       if (stored.money !== money) {
         throw new Error(`storage holds $${stored.money} for ${this.shopId}, expected $${money}`);
       }
-      return { shopId: this.shopId, money };
+      const storedXp = parseProgressSave(stored.progress).xp;
+      if (storedXp !== xp) {
+        throw new Error(`storage holds ${storedXp} xp for ${this.shopId}, expected ${xp}`);
+      }
+      return { shopId: this.shopId, money, xp };
     });
   }
 

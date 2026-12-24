@@ -473,6 +473,9 @@ WebSocket from the same origin. Then either:
   - `PATCH /admin/users/<name>/money` with `{"set": 300000}` or `{"delta": -50}`: writes the shop to storage right away, reads
     it back and compares the money, then answers `{ok, money, applied, shopId, storage}` (`storage` = backend name, e.g.
     "Upstash Redis"). A failed write or read-back mismatch answers HTTP 500 with a message, never `ok: true`.
+  - `PATCH /admin/users/<name>/level` with `{"set": 5}` (integer, 1 to 999): sets the EXP total to the minimum of that level, so
+    the EXP inside the level restarts at 0 (also when setting the current level); money and the other stats stay. Written,
+    read back and compared like the money, then answers `{ok, level, xp, shopId, storage}`. Players in a room see it right away.
 - If the save can't be read (storage down), rooms can't be opened ("Không tải được quán") until it can, so an
   empty shop never overwrites the real save.
 - Catalog and placement rules: `shared/src/decor.ts`.

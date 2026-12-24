@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { BUILD_TILES, emptyFarmSave, YARD_COLS, YARD_ROWS, canBuildCell, getBuildTile, getDecorationDef, tileKey } from "@boba/shared";
+import { BUILD_TILES, emptyFarmSave, YARD_COLS, YARD_ROWS, canBuildCell, getBuildTile, getDecorationDef, minExpForLevel, tileKey } from "@boba/shared";
 import { joinAsHost, shopFile, shopIdOf, submitPlayerName, writeShopSave } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
 
@@ -13,6 +13,8 @@ import { TEST_SERVER_URL } from "./ports";
  *   (token, confirm, 404/409, the storage endpoint removed) and the portal row's Xoá button.
  * - T6/T7 cover the yard-tile admin (task .agents/tasks/2026-11-22-admin-tiles.md): the tiles API
  *   rules (kinds/all, refund, 400) and the portal's tile column + tile card with delete-all.
+ * - T11/T12 cover setting a user's level: the API rules, and the portal with the player in a room.
+ * - T13 covers scrolling: a detail view opens at the top, messages stay on screen, ghost hover is readable.
  * playwright.config.ts starts the server with ADMIN_TOKEN set, so these tests need a server
  * started by Playwright: a dev server without the token would answer 404 instead of 401.
  */
@@ -139,12 +141,12 @@ test("T2: portal page — a wrong token shows the error, the user row lists thei
   await page.click("#loginBtn");
   await expect(page.locator("#msg")).toContainText("Sai token");
 
-  // Right token: the user appears with 1 restaurant piece (column 4: name / money / shop pieces / restaurant pieces).
+  // Right token: the user appears with 1 restaurant piece (column 5: name / money / level / shop pieces / restaurant pieces).
   await page.fill("#tokenInput", ADMIN_TOKEN);
   await page.click("#loginBtn");
   const row = page.locator("#usersBody tr", { hasText: user });
   await expect(row).toHaveCount(1);
-  await expect(row.locator("td").nth(3)).toHaveText("1");
+  await expect(row.locator("td").nth(4)).toHaveText("1");
 
   // Detail view: deleting the user's restaurant pieces refunds the full price into the wallet.
   await row.click();
@@ -298,10 +300,10 @@ test("T7: portal tiles — the users list shows the tile count, the detail card 
   await page.fill("#tokenInput", ADMIN_TOKEN);
   await page.click("#loginBtn");
 
-  // The users list: column 5 (Ô xây) shows their tile count.
+  // The users list: column 6 (Ô xây) shows their tile count.
   const row = page.locator("#usersBody tr", { hasText: user });
   await expect(row).toHaveCount(1);
-  await expect(row.locator("td").nth(4)).toHaveText("3");
+  await expect(row.locator("td").nth(5)).toHaveText("3");
 
   // Detail view: the yard-tiles card groups the two wood-floor cells into one "Sàn gỗ" row.
   await row.click();
@@ -444,4 +446,176 @@ test("T10: admin money set reaches the in-room player, the shop file and a new r
   await expect.poll(() => myMoney(page2)).toBe(500);
   await checkAdminMoney(page2, request, user2);
   await ctx2.close();
+});
+
+test("T11: admin level API — 401/400/404, setting a level up or down stores its minimum xp and leaves everything else alone", async ({ request }) => {
+  const user = uniqueUser();
+  const url = `${SERVER}/admin/users/${encodeURIComponent(user)}`;
+  const stats = { shopShifts: 3, restaurantShifts: 2, fishingSessions: 4, harvests: 6, earnedMoney: 777 };
+  const put = await request.put(`${url}/shop`, { headers: AUTH, data: { money: 250, decorations: [], progress: { xp: 60, ...stats } } });
+  expect(put.status()).toBe(200);
+
+  expect((await request.patch(`${url}/level`, { data: { set: 5 } })).status()).toBe(401);
+  for (const data of [{}, { set: 0 }, { set: -1 }, { set: 1000 }, { set: 2.5 }, { set: "5" }, { set: null }, { delta: 1 }]) {
+    expect((await request.patch(`${url}/level`, { headers: AUTH, data })).status(), JSON.stringify(data)).toBe(400);
+  }
+  expect((await request.patch(`${SERVER}/admin/users/${uniqueUser()}/level`, { headers: AUTH, data: { set: 5 } })).status()).toBe(404);
+  // Refused requests changed nothing: 60 xp is still level 2 with 10 inside it.
+  expect(await decorationsOf(request, user)).toMatchObject({ level: 2, xp: 60, into: 10, needed: 100 });
+
+  // Up, down, and the current level again (after which the xp bar is still empty).
+  for (const level of [5, 2, 2, 999, 1]) {
+    const xp = minExpForLevel(level);
+    const patch = await request.patch(`${url}/level`, { headers: AUTH, data: { set: level } });
+    expect(patch.status()).toBe(200);
+    expect(await patch.json()).toMatchObject({ ok: true, level, xp, shopId: shopIdOf(user), storage: expect.any(String) });
+    // The write is awaited before the answer; money and the other stats stay.
+    const save = JSON.parse(await readFile(shopFile(user), "utf8"));
+    expect(save.money).toBe(250);
+    expect(save.progress).toEqual({ xp, ...stats });
+    expect(await decorationsOf(request, user)).toMatchObject({ money: 250, level, xp, into: 0 });
+    const list = (await (await request.get(`${SERVER}/admin/users`, { headers: AUTH })).json()) as { name: string }[];
+    expect(list.find((u) => u.name === user)).toMatchObject({ money: 250, level, xp });
+  }
+});
+
+/** The local player's xp as the client sees it (window.__GAME__.state mirrors Player.xp). */
+async function myXp(page: Page): Promise<number | undefined> {
+  return page.evaluate(() => {
+    const g = (window as unknown as { __GAME__?: { room: { sessionId: string }; state: { players: { get(id: string): { xp: number } | undefined } } } }).__GAME__;
+    return g?.state.players.get(g.room.sessionId)?.xp;
+  });
+}
+
+test("T12: portal level — setting it on the page updates the detail view, the list and the in-room player, and survives a new room", async ({ page, browser }) => {
+  const user = uniqueUser();
+  await joinAsHost(page, user);
+  expect(await myXp(page)).toBe(0);
+
+  const adminContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    const admin = await adminContext.newPage();
+    await admin.goto(`${SERVER}/portal`);
+    await admin.fill("#tokenInput", ADMIN_TOKEN);
+    await admin.click("#loginBtn");
+    const row = admin.locator("#usersBody tr", { hasText: user });
+    await expect(row.locator("td").nth(2)).toHaveText("1");
+    await row.click();
+    await expect(admin.locator("#detailLevel")).toHaveText("1 (0/50 EXP)");
+
+    // Out of range (or empty): an error, nothing sent.
+    for (const bad of ["", "0", "1000"]) {
+      await admin.fill("#setLevelInput", bad);
+      await admin.click("#setLevelBtn");
+      await expect(admin.locator("#msg")).toHaveText("Level phải là số nguyên từ 1 đến 999.");
+    }
+    await expect(admin.locator("#detailLevel")).toHaveText("1 (0/50 EXP)");
+
+    await admin.fill("#setLevelInput", "7");
+    await admin.click("#setLevelBtn");
+    await expect(admin.locator("#msg")).toContainText(`Đã đặt level của ${user}: 7`);
+    await expect(admin.locator("#detailLevel")).toHaveText("7 (0/350 EXP)");
+
+    // The player in the room sees it without rejoining.
+    await expect.poll(() => myXp(page), { timeout: 5000 }).toBe(minExpForLevel(7));
+
+    await admin.click("#backBtn");
+    await expect(row.locator("td").nth(2)).toHaveText("7");
+  } finally {
+    await adminContext.close();
+  }
+
+  // Leave, then open a brand-new room as the same user.
+  await page.locator("#leave-btn").click();
+  await page.locator("#lobby-main").waitFor();
+  await page.locator("#create-btn").click();
+  await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+  await expect.poll(() => myXp(page), { timeout: 5000 }).toBe(minExpForLevel(7));
+});
+
+/** WCAG contrast ratio between an element's computed text and background colours. */
+async function contrastOf(page: Page, selector: string): Promise<number> {
+  return page.locator(selector).evaluate((el) => {
+    const luminance = (color: string) => {
+      const [r, g, b] = color.match(/\d+(\.\d+)?/g)!.slice(0, 3).map((part) => {
+        const c = Number(part) / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const style = getComputedStyle(el);
+    const [low, high] = [luminance(style.color), luminance(style.backgroundColor)].sort((a, b) => a - b);
+    return (high + 0.05) / (low + 0.05);
+  });
+}
+
+test("T13: portal scrolling — a detail opens at the top, messages stay in view while scrolled, ghost hover is readable", async ({ browser, request }) => {
+  // Filler users make the list longer than the window; the target owns enough for a long detail view.
+  const prefix = uniqueUser();
+  for (let i = 0; i < 15; i++) {
+    const res = await request.put(`${SERVER}/admin/users/${prefix.slice(3)}-${i}/shop`, { headers: AUTH, data: { money: 0, decorations: [] } });
+    expect(res.status()).toBe(200);
+  }
+  const user = uniqueUser();
+  const decorations = [300, 400, 500].flatMap((y) => [1500, 1600, 1700, 1800, 1900].map((x) => ({ kind: "plant", x, y })));
+  const cells = buildableCells(BUILD_TILES.length);
+  const tiles = Object.fromEntries(
+    BUILD_TILES.map((t, i) => [tileKey(cells[i].cx, cells[i].cy, t.shape === "floor" ? "floor" : "structure"), t.kind]),
+  );
+  const put = await request.put(`${SERVER}/admin/users/${encodeURIComponent(user)}/shop`, {
+    headers: AUTH,
+    data: { money: 100, decorations, tiles },
+  });
+  expect(put.status()).toBe(200);
+  expect((await decorationsOf(request, user)).pieces.length).toBeGreaterThanOrEqual(10);
+
+  const context = await browser.newContext({ viewport: { width: 1280, height: 420 } });
+  try {
+    const page = await context.newPage();
+    // The storage order of users is arbitrary: put the target last, so it is opened from the bottom of the list.
+    await page.route(`${SERVER}/admin/users`, async (route) => {
+      const response = await route.fetch();
+      const rows = (await response.json()) as { name: string }[];
+      rows.sort((a, b) => Number(a.name === user) - Number(b.name === user));
+      await route.fulfill({ response, json: rows });
+    });
+    await page.goto(`${SERVER}/portal`);
+    await page.fill("#tokenInput", ADMIN_TOKEN);
+    await page.click("#loginBtn");
+    const row = page.locator("#usersBody tr").last();
+    await expect(row).toContainText(user);
+    const scrollY = () => page.evaluate(() => window.scrollY);
+    const scrollToBottom = () => page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await scrollToBottom();
+    expect(await scrollY()).toBeGreaterThan(0);
+
+    await row.click();
+    await expect(page.locator("#detailTitle")).toHaveText(`User: ${user}`);
+    await expect(page.getByRole("heading", { name: "Sửa tiền và level" })).toBeInViewport({ ratio: 1 });
+    await expect(page.locator("#msg")).toBeHidden();
+
+    // A wrong level while scrolled down. dispatchEvent: a real click would scroll back up to the button.
+    await page.fill("#setLevelInput", "0");
+    await scrollToBottom();
+    await page.locator("#setLevelBtn").dispatchEvent("click");
+    await expect(page.locator("#msg")).toContainText("Level phải là số nguyên");
+    await expect(page.locator("#msg")).toBeInViewport({ ratio: 1 });
+    expect(await scrollY()).toBeGreaterThan(0);
+
+    // Deleting one piece reloads the detail: the message is on screen and the page does not jump to the top.
+    await page.locator("#restaurantPiecesBody input[type=checkbox]").last().check();
+    await page.click("#removeSelectedBtn");
+    await expect(page.locator("#msg")).toContainText("Đã xoá 1 món");
+    await expect(page.locator("#restaurantPiecesBody tr")).toHaveCount((await decorationsOf(request, user)).pieces.length);
+    await expect(page.locator("#msg")).toBeInViewport({ ratio: 1 });
+    expect(await scrollY()).toBeGreaterThan(0);
+
+    // Hovered ghost buttons keep readable text (WCAG AA).
+    for (const selector of ["#logoutBtn", "#backBtn"]) {
+      await page.hover(selector);
+      expect(await contrastOf(page, selector), selector).toBeGreaterThanOrEqual(4.5);
+    }
+  } finally {
+    await context.close();
+  }
 });
