@@ -5,6 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#1e1b2e" />
     <title>Nhà Ngọc và Giang</title>
+    <script>
+      // The game's script can't be fetched or breaks before the lobby is ready: say so and offer to reload.
+      // Listens here and not on the script tag, which the build replaces.
+      addEventListener("error", function (e) {
+        var failed = (e.target && e.target.tagName === "SCRIPT") || (e.filename && e.filename.indexOf(location.origin) === 0);
+        if (!failed) return;
+        function show() {
+          var form = document.getElementById("name-form");
+          if (!form || !form.onsubmit) return; // main.ts is up
+          document.getElementById("lobby-error").textContent = "Không tải được trò chơi. Kiểm tra mạng rồi tải lại trang nhé.";
+          document.getElementById("reload-btn").hidden = false;
+          var button = document.getElementById("lookup-name-btn");
+          button.textContent = "Tiếp tục";
+          button.disabled = true;
+        }
+        if (document.readyState === "loading") addEventListener("DOMContentLoaded", show);
+        else show();
+      }, true);
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
@@ -68,6 +87,7 @@
       </div>
 
       <p id="lobby-error" class="error" role="alert"></p>
+      <button id="reload-btn" class="btn primary" type="button" hidden onclick="location.reload()">Tải lại trang</button>
       <a href="https://github.com/trgianghuynh1808/tea-party-two-player/blob/main/CREDITS.md" target="_blank" rel="noopener" style="display: block; margin-top: 4px; text-align: center; font-size: 11px; color: #8a7a76">Nguồn hình</a>
     </section>
 

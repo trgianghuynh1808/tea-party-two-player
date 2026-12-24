@@ -1,11 +1,13 @@
 import { rm } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { userFile } from "./helpers";
+import { submitPlayerName, userFile } from "./helpers";
 
 /**
  * The name form before the game's script runs (slow phones):
  * - T1: a press on "Tiếp tục", or Enter, keeps the page and the name, and goes through by itself once the script is there.
  * - T2: the same with an unusable name: the usual message, and the name can be corrected.
+ * - T3: pressed with an empty field by somebody this browser knows: in with the remembered name.
+ * - T4: the script can't be loaded: a message and a button that reloads the page.
  */
 
 /** Open the lobby with main.ts held back; the returned function lets it load. */
@@ -61,4 +63,36 @@ test("T2: an unusable name pressed early gets the usual message and can be corre
   } finally {
     await rm(userFile(name), { force: true });
   }
+});
+
+test("T3: an early press with an empty field goes in with the remembered name", async ({ page }) => {
+  const name = `early-r-${Date.now().toString(36)}`;
+  try {
+    await page.goto("/?test=1");
+    await submitPlayerName(page, name);
+    await expect(page.locator("#lobby-main")).toBeVisible();
+    const release = await openSlowly(page);
+    await expect(page.locator("#username-input")).toHaveValue("");
+    await page.locator("#lookup-name-btn").click();
+    release();
+    await expect(page.locator("#lobby-main")).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator("#hello-name")).toContainText(name);
+    await expect(page.locator("#lobby-error")).toHaveText("");
+  } finally {
+    await rm(userFile(name), { force: true });
+  }
+});
+
+test("T4: when the script can't be loaded the page says so, and its button loads it again", async ({ page }) => {
+  await page.route(/\/src\/main\.ts/, (route) => route.abort());
+  await page.goto("/?test=1");
+  await expect(page.locator("#lobby-error")).toContainText("Không tải được trò chơi");
+  await expect(page.locator("#lookup-name-btn")).toBeDisabled();
+  await page.unroute(/\/src\/main\.ts/);
+  await page.locator("#reload-btn").click();
+  await expect(page.locator("#lookup-name-btn")).toBeEnabled({ timeout: 30_000 });
+  await expect(page.locator("#reload-btn")).toBeHidden();
+  await page.locator("#username-input").fill("!!");
+  await page.locator("#lookup-name-btn").click();
+  await expect(page.locator("#lobby-error")).toContainText("Tên dài");
 });
