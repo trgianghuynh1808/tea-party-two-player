@@ -184,6 +184,8 @@ Add or change drinks, ingredients and machines in `shared/src/menu.ts`; shift le
 
 Menu, ingredients, cooking methods and the kitchen layout live in `shared/src/restaurant.ts`. Food art is cut
 from `client/assets-src/sheets/food/` by `client/assets-src/tools/cut_food.py` (boxes in `food_cuts.json`).
+The rooms, building fronts, stations and tables of the shop and the restaurant are drawn by
+`python3 client/assets-src/shop-art/build_shop_art.py` (needs Pillow; sources in [CREDITS.md](CREDITS.md)).
 Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used by the server to apply actions and by the client to preview them.
 
 ### Fishing pond

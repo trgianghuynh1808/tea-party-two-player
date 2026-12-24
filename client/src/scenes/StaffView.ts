@@ -4,14 +4,13 @@ import { EMPTY_CUP, INGREDIENTS, PROCESSES, isProcess, type CharacterDef, type I
 import type { BobaShopState } from "@boba/shared/schema";
 import { wearNoelHat } from "../noel/noelHats";
 import { CupView } from "./CupView";
+import { sceneArt } from "./sceneArt";
 import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, characterKey } from "./characterArt";
 
-/** Picture of a machine's ingredient for the thought bubble (the station icons in ShopScene). */
+/** Picture of an ingredient for the thought bubble. */
 export interface StaffBubbleIcon {
-  /** Loaded texture key (PNG artwork), or ... */
-  textureKey?: string;
-  /** ... an emoji shown as text. */
-  emoji?: string;
+  /** Its name in sceneArt.ts. */
+  art: string;
   /** On-screen height in pixels. */
   height: number;
 }
@@ -59,7 +58,7 @@ const BUBBLE_SCALE = 0.6;
  * thought bubble beside it (to the right, to the left near the right edge of the view) showing what it is about to
  * fetch or do (`want`). Visible to both players.
  * - "tea" (`state.staff`): an empty cup, an ingredient, or the finished drink it carries to serve.
- * - "chef" (`state.chef`): a glass, a food crate, a machine (emoji + name), or the drink it carries to serve.
+ * - "chef" (`state.chef`): a glass, a food crate, a machine (picture + name), or the drink it carries to serve.
  */
 export class StaffView {
   private readonly staff: BobaShopState["staff"];
@@ -72,7 +71,6 @@ export class StaffView {
   private readonly tailRight: Phaser.GameObjects.Graphics;
   private readonly tailLeft: Phaser.GameObjects.Graphics;
   private readonly bubbleImage: Phaser.GameObjects.Image;
-  private readonly bubbleEmoji: Phaser.GameObjects.Text;
   private readonly bubbleDot: Phaser.GameObjects.Arc;
   private readonly bubbleText: Phaser.GameObjects.Text;
   private bubbleWant = "";
@@ -125,13 +123,12 @@ export class StaffView {
     this.tailRight = makeTail(1).setVisible(false);
     this.bubbleCup = new CupView(scene, 0, BUBBLE_CENTER_Y + BUBBLE_CUP_HEIGHT / 2, BUBBLE_CUP_HEIGHT);
     this.bubbleImage = scene.add.image(0, BUBBLE_CENTER_Y, "__MISSING").setVisible(false);
-    this.bubbleEmoji = scene.add.text(0, BUBBLE_CENTER_Y, "", { fontFamily: "sans-serif", fontSize: "30px" }).setOrigin(0.5).setVisible(false);
     this.bubbleDot = scene.add.circle(0, BUBBLE_CENTER_Y, 12, 0xffffff).setStrokeStyle(2, 0x3d2c29).setVisible(false);
     this.bubbleText = scene.add
       .text(0, BUBBLE_CENTER_Y, "", { fontFamily: "sans-serif", fontSize: "12px", fontStyle: "bold", color: "#3d2c29" })
       .setOrigin(0.5)
       .setVisible(false);
-    this.bubble = scene.add.container(0, 0, [cloud, this.tailLeft, this.tailRight, this.bubbleCup, this.bubbleImage, this.bubbleEmoji, this.bubbleDot, this.bubbleText]);
+    this.bubble = scene.add.container(0, 0, [cloud, this.tailLeft, this.tailRight, this.bubbleCup, this.bubbleImage, this.bubbleDot, this.bubbleText]);
     this.bubble.setDepth(BUBBLE_DEPTH).setScale(BUBBLE_SCALE).setVisible(false);
   }
 
@@ -193,11 +190,9 @@ export class StaffView {
 
     this.bubbleCup.setVisible(false);
     this.bubbleImage.setVisible(false);
-    this.bubbleEmoji.setVisible(false);
     this.bubbleDot.setVisible(false);
     this.bubbleText.setVisible(false);
     const cy = BUBBLE_CENTER_Y;
-    this.bubbleEmoji.setFontSize(30).setPosition(0, cy);
     if (this.mode === "chef") {
       this.updateChefBubble(want, held);
       return;
@@ -214,11 +209,8 @@ export class StaffView {
       return;
     }
     const icon = this.iconFor(want);
-    if (icon?.textureKey && this.scene.textures.exists(icon.textureKey)) {
-      this.bubbleImage.setTexture(icon.textureKey);
-      this.bubbleImage.setScale(icon.height / this.bubbleImage.height).setPosition(0, cy).setVisible(true);
-    } else if (icon?.emoji) {
-      this.bubbleEmoji.setText(icon.emoji).setVisible(true);
+    if (icon) {
+      this.showArt(icon.art, icon.height, cy);
     } else if (want in INGREDIENTS) {
       // No icon: a coloured dot with the ingredient's short name.
       const def = INGREDIENTS[want as IngredientId];
@@ -227,7 +219,15 @@ export class StaffView {
     }
   }
 
-  /** Chef bubble: "glass", "food:<id>" (a cup item), "process:<id>" (machine emoji + name) or "serve" (carried drink). */
+  /** A picture of sceneArt.ts in the bubble (nothing while it is missing). */
+  private showArt(name: string, height: number, y: number) {
+    const art = sceneArt(this.scene, name);
+    if (!art) return;
+    this.bubbleImage.setTexture(art[0], art[1]);
+    this.bubbleImage.setScale(height / this.bubbleImage.height).setPosition(0, y).setVisible(true);
+  }
+
+  /** Chef bubble: "glass", "food:<id>" (a cup item), "process:<id>" (machine picture + name) or "serve" (carried drink). */
   private updateChefBubble(want: string, held: string) {
     const cy = BUBBLE_CENTER_Y;
     if (want === "serve") {
@@ -239,7 +239,7 @@ export class StaffView {
     if (want.startsWith("process:")) {
       const id = want.slice("process:".length);
       if (!isProcess(id)) return;
-      this.bubbleEmoji.setFontSize(24).setText(PROCESSES[id].icon).setPosition(0, cy - 8).setVisible(true);
+      this.showArt(`mark-${id}`, 28, cy - 8);
       this.bubbleText.setText(PROCESSES[id].station).setPosition(0, cy + 14).setVisible(true);
       return;
     }

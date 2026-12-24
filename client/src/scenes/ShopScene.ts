@@ -18,8 +18,6 @@ import {
   PROCESSES,
   RESTAURANT,
   ServerEvents,
-  WALL_BOTTOM,
-  WALL_SKIRTING,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   directionFromInput,
@@ -114,11 +112,10 @@ import { preloadPetTextures } from "./petArt";
 import type { PetRenderInfo } from "./DecorController";
 import { UMBRELLA_PLACEMENT, UMBRELLA_TEXTURE_KEY, UMBRELLA_WIDTH_PX, preloadUmbrellaTexture, type UmbrellaMode } from "./umbrellaArt";
 import { FARM_TOOL_LONG_EDGE_PX, FARM_TOOL_SECONDS, farmToolTextureKey, preloadFarmToolTextures } from "./farmToolArt";
-import { RestaurantView, ensureTileTexture } from "./RestaurantView";
-import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
-import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
+import { RestaurantView, addExitMat } from "./RestaurantView";
+import { addSceneArt, cutSceneArt, isSceneArt, preloadSceneArt } from "./sceneArt";
+import { STATION_ART_RISE, counterArt, tableArt, type StationBodyInfo } from "./stationArt";
 import { BuildController } from "./BuildController";
-import { bake } from "./bake";
 import { cullOffscreen } from "./offscreen";
 import { REMOTE_INTERP_DELAY_MS, positionAt, pushSample, type PositionSample } from "./remoteMotion";
 import { NoelView } from "../noel/NoelView";
@@ -340,97 +337,11 @@ const FARM_TOOL_PLACEMENT: Record<string, { x: number; y: number; flip: boolean 
 };
 
 
-/**
- * Stations drawn with an image instead of a coloured rectangle (client/public/assets/stations/).
- * The image is scaled to the station height and centred, keeping its aspect ratio.
- */
-const STATION_TEXTURES: Partial<Record<string, string>> = {
-  cup_shelf: "assets/stations/cup_shelf.png",
-  cup_shelf_2: "assets/stations/cup_shelf.png",
-  black_tea: "assets/stations/black_tea.png",
-  green_tea: "assets/stations/green_tea.png",
-  milk: "assets/stations/milk.png",
-  pearl: "assets/stations/pearl.png",
-  cheese_foam: "assets/stations/cheese_foam.png",
-  passion: "assets/stations/passion.png",
-  trash: "assets/stations/trash.png",
-};
-/**
- * Counters are drawn as 9-slice images so any station size keeps crisp corners and the same
- * front-face thickness: only the flat table top in the middle is stretched.
- * Insets are in source pixels; SLICE_SCALE maps source pixels to screen pixels.
- */
-const SLICE_SCALE = 58 / 123; // a 58 px table shows the small counter art at its natural height
-/**
- * Look of the counters. "art" = checkered tablecloth images, "counter" = the previous wooden counters (9-slice).
- * Switch back by setting a style to "counter" (all images are kept in assets/stations/).
- */
-const COUNTER_STYLE = "art" as "art" | "counter"; // "Bàn": round checkered tables
-const DELIVERY_STYLE = "art" as "art" | "counter"; // "Giao hàng": checkered market stall
-/**
- * Checkered art drawn to fit the station box (aspect kept). `topCentre` = where cups stand on the table top,
- * as a fraction of the image height.
- */
-const FITTED_ART: Partial<Record<StationType, { url: string; topCentre: number }>> = {
-  ...(COUNTER_STYLE === "art" && { [StationType.Counter]: { url: "assets/stations/table_checkered.png", topCentre: 0.25 } }),
-  ...(DELIVERY_STYLE === "art" && { [StationType.DeliveryCounter]: { url: "assets/stations/stall_checkered.png", topCentre: 0.45 } }),
-};
-const fittedArtKey = (type: string) => `station-art-${type}`;
-
-const SLICED_STATIONS: Partial<Record<StationType, { url: string; left: number; right: number; top: number; bottom: number }>> = {
-  ...(COUNTER_STYLE === "counter" && {
-    [StationType.Counter]: { url: "assets/stations/counter.png", left: 12, right: 12, top: 12, bottom: 37 },
-  }),
-  ...(DELIVERY_STYLE === "counter" && {
-    [StationType.DeliveryCounter]: { url: "assets/stations/counter_long.png", left: 12, right: 16, top: 12, bottom: 35 },
-  }),
-};
-const slicedTextureKey = (type: string) => `station-sliced-${type}`;
-
-
-/** Ingredient icons drawn on top of a station so it reads at a glance (height in screen px). */
-interface StationIcon {
-  height: number;
-  /** PNG artwork (client/public/assets/). */
-  url?: string;
-  /** Emoji shown as text instead of artwork (nothing to load). */
-  emoji?: string;
-}
-const STATION_ICONS: Partial<Record<string, StationIcon>> = {
-  cup_shelf: { url: "assets/cups/empty.png", height: 40 },
-  cup_shelf_2: { url: "assets/cups/empty.png", height: 40 },
-  black_tea: { url: "assets/items/icons/tea_leaves.png", height: 36 },
-  milk: { url: "assets/items/icons/milk_carton.png", height: 42 },
-  green_tea: { url: "assets/items/icons/tea_leaves.png", height: 36 },
-  pearl: { url: "assets/items/icons/coffee_beans.png", height: 36 },
-  cheese_foam: { url: "assets/items/icons/whipped_cream.png", height: 36 },
-  passion: { url: "assets/items/icons/passion_seeds.png", height: 32 },
-  orange: { emoji: "🍊", height: 34 },
-  watermelon: { emoji: "🍉", height: 34 },
-  lemon: { emoji: "🍋", height: 34 },
-};
-const stationIconKey = (id: string) => `station-icon-${id}`;
-/** Picture of an ingredient for the staff thought bubble (same art as its machine's icon). */
+/** Picture of an ingredient for the staff thought bubble (the one on its machine), as high as it is shown there. */
+const BUBBLE_ICON_PX = 36;
 const staffBubbleIcon = (id: string): StaffBubbleIcon | undefined => {
-  const icon = STATION_ICONS[id];
-  if (!icon) return undefined;
-  return icon.url ? { textureKey: stationIconKey(id), height: icon.height } : { emoji: icon.emoji, height: icon.height };
-};
-
-const FLOOR_TEXTURE = "floor-wood";
-
-/** Back wall look (drawn, no texture): striped wallpaper, crown moulding, skirting board, shadow on the floor. */
-const WALL_DEPTH = -900; // above the floor, below wall art (DecorController) and everything on the floor
-const WALL = {
-  paper: 0xf6e7d2,
-  stripe: 0xefdcc2,
-  stripeWidth: 14,
-  stripeGap: 34,
-  moulding: 0xb98b64,
-  mouldingHeight: 5,
-  skirting: 0x9c7457,
-  skirtingTop: 0xc29a78,
-  shadowHeight: 12,
+  const art = id === "green_tea" ? "ingredient-black_tea" : `ingredient-${id}`; // both teas show the same leaves
+  return isSceneArt(art) ? { art, height: BUBBLE_ICON_PX } : undefined;
 };
 
 /** On-screen cup heights: sitting on a station / carried above the head. */
@@ -439,12 +350,11 @@ const HELD_CUP_HEIGHT = 26;
 /** Restaurant stations: smaller items so the station art stays visible around them. */
 const KITCHEN_STATION_ITEM_HEIGHT = 22;
 /** Progress bar inset from the station's visible edges (images have a thicker dark border). */
-const BAR_INSET = { rect: { x: 6, bottom: 8 }, image: { x: 9, bottom: 11 } };
-const stationTextureKey = (id: string) => `station-${id}`;
+const BAR_INSET = { x: 9, bottom: 11 };
 
 interface StationView {
   def: StationDef;
-  rect: Phaser.GameObjects.Rectangle | Phaser.GameObjects.Image | Phaser.GameObjects.NineSlice;
+  body: Phaser.GameObjects.Image | Phaser.GameObjects.Rectangle;
   itemCup: CupView;
   progressBar: Phaser.GameObjects.Rectangle;
   /** Progress bar length at 100%: fits inside the visible station (an image may be narrower than def.width). */
@@ -460,7 +370,7 @@ export class ShopScene extends Phaser.Scene {
   /** Station label texts by id; counters have no label, so they never get an entry. */
   private readonly stationLabels = new Map<string, Phaser.GameObjects.Text>();
   /** Doormats at the bottom edge of the shop and the restaurant, grown to hold their label (see fitExitMats). */
-  private exitMats: { mat: Phaser.GameObjects.Rectangle; width: number; label: Phaser.GameObjects.Text; bottom: number }[] = [];
+  private exitMats: { mat: Phaser.GameObjects.Image; width: number; label: Phaser.GameObjects.Text; bottom: number }[] = [];
   /** Texts sized with `fs` (design size in `px`), resized with the canvas; `bottom` = lowest world y they may reach. */
   private readonly sizedTexts = new Map<Phaser.GameObjects.Text, { px: number; y: number; bottom?: number }>();
   private decor?: DecorController;
@@ -555,19 +465,7 @@ export class ShopScene extends Phaser.Scene {
       frameWidth: CHEF_CHARACTER.frameWidth,
       frameHeight: CHEF_CHARACTER.frameHeight,
     });
-    for (const [id, url] of Object.entries(STATION_TEXTURES)) {
-      if (url) this.load.image(stationTextureKey(id), url);
-    }
-    for (const [type, art] of Object.entries(FITTED_ART)) {
-      if (art) this.load.image(fittedArtKey(type), art.url);
-    }
-    for (const [type, slice] of Object.entries(SLICED_STATIONS)) {
-      if (slice) this.load.image(slicedTextureKey(type), slice.url);
-    }
-    for (const [id, icon] of Object.entries(STATION_ICONS)) {
-      if (icon?.url) this.load.image(stationIconKey(id), icon.url);
-    }
-    this.load.image(FLOOR_TEXTURE, "assets/floor/wood.jpg");
+    preloadSceneArt(this);
     preloadCupTextures(this);
     // Only the furniture the room shows now; the rest of the catalog loads in the background after create() (T146).
     preloadDecorTextures(this, usedDecorKinds(this.room!.state));
@@ -619,27 +517,18 @@ export class ShopScene extends Phaser.Scene {
     for (const action of FARM_TOOL_ACTIONS) this.textures.get(farmToolTextureKey(action)).setFilter(Phaser.Textures.FilterMode.NEAREST);
     this.textures.get(UMBRELLA_TEXTURE_KEY).setFilter(Phaser.Textures.FilterMode.NEAREST);
 
-    this.drawFloor();
-    this.drawWall();
-    this.exitMats = [];
-    this.drawExit();
-    makeKitchenStationTextures(this);
-    makeTeaStationTextures(this);
+    cutSceneArt(this);
+    this.drawRoom();
     // It creates its texts through this callback, in order: pair them up so they follow the canvas size too.
     const restaurantPx: number[] = [];
     const drawnBefore = this.children.length;
-    new RestaurantView(this, (px) => (restaurantPx.push(px), fs(px)), FLOOR_TEXTURE);
+    const restaurant = new RestaurantView(this, (px) => (restaurantPx.push(px), fs(px)));
+    const restaurantBottom = RESTAURANT.y + RESTAURANT.height;
     this.children.list
       .slice(drawnBefore)
       .filter((o): o is Phaser.GameObjects.Text => o instanceof Phaser.GameObjects.Text)
-      .forEach((text, i) => {
-        const bottom = RESTAURANT.y + RESTAURANT.height;
-        this.sized(restaurantPx[i], text, bottom);
-        const mat = this.children.list.find(
-          (o): o is Phaser.GameObjects.Rectangle => o instanceof Phaser.GameObjects.Rectangle && o.x === text.x && o.y === text.y,
-        );
-        if (mat) this.exitMats.push({ mat, width: mat.width, label: text, bottom });
-      });
+      .forEach((text, i) => this.sized(restaurantPx[i], text, restaurantBottom));
+    this.exitMats.push({ ...restaurant.exitMat, width: restaurant.exitMat.mat.displayWidth, bottom: restaurantBottom });
     this.createStations();
     this.createHud();
     this.tableHighlight = this.add.rectangle(0, 0, 1, 1).setStrokeStyle(3, 0xffd166).setVisible(false);
@@ -1060,43 +949,12 @@ export class ShopScene extends Phaser.Scene {
 
   // ---------------------------------------------------------------- Views
 
-  /** Wood floor art, pre-cropped to the world size (client/assets-src/floor/build_floor.py). */
-  private drawFloor() {
-    this.add.image(0, 0, FLOOR_TEXTURE).setOrigin(0).setDisplaySize(WORLD_WIDTH, WORLD_HEIGHT).setDepth(-1000);
-    // Checkered strip along the back counters (like the restaurant's tiled edge), added after the wood
-    // floor so it sits on top; a thin brown border line closes it off at the bottom edge.
-    this.add.tileSprite(0, WALL_BOTTOM, WORLD_WIDTH, 95, ensureTileTexture(this)).setOrigin(0).setDepth(-1000);
-    this.add.rectangle(0, WALL_BOTTOM + 91, WORLD_WIDTH, 4, 0x8d5a3b, 0.6).setOrigin(0).setDepth(-1000);
-  }
-
-  /** Back wall strip at the top of the shop (y 0..WALL_BOTTOM): paintings hang on it, machines stand against it. */
-  private drawWall() {
-    const g = this.add.graphics().setDepth(WALL_DEPTH);
-    const paperBottom = WALL_BOTTOM - WALL_SKIRTING;
-    g.fillStyle(WALL.paper).fillRect(0, 0, WORLD_WIDTH, paperBottom);
-    g.fillStyle(WALL.stripe);
-    for (let x = WALL.stripeGap / 2; x < WORLD_WIDTH; x += WALL.stripeGap) g.fillRect(x, 0, WALL.stripeWidth, paperBottom);
-    g.fillStyle(WALL.moulding).fillRect(0, 0, WORLD_WIDTH, WALL.mouldingHeight);
-    g.fillStyle(WALL.skirting).fillRect(0, paperBottom, WORLD_WIDTH, WALL_SKIRTING);
-    g.fillStyle(WALL.skirtingTop).fillRect(0, paperBottom, WORLD_WIDTH, 3);
-    bake(g, "shop-wall");
-    // Soft contact shadow where the wall meets the floor.
-    const shadow = this.add.graphics().setDepth(WALL_DEPTH);
-    shadow.fillGradientStyle(0x3d2c29, 0x3d2c29, 0x3d2c29, 0x3d2c29, 0.28, 0.28, 0, 0);
-    shadow.fillRect(0, WALL_BOTTOM, WORLD_WIDTH, WALL.shadowHeight);
-  }
-
-  /** Doormat at the bottom of the shop floor: stepping on it goes out to the yard. */
-  private drawExit() {
-    const z = SHOP_EXIT_ZONE;
-    const cx = (z.left + z.right) / 2;
-    const mat = this.add.rectangle(cx, WORLD_HEIGHT - 10, z.right - z.left, 20, 0xe76f51).setStrokeStyle(2, 0x9a4432).setDepth(-890);
-    const label = this.add
-      .text(cx, WORLD_HEIGHT - 10, "⬇ Ra sân", { fontFamily: "sans-serif", fontSize: fs(11), fontStyle: "bold", color: "#fdf6ec" })
-      .setOrigin(0.5)
-      .setDepth(-889);
-    this.sized(11, label, WORLD_HEIGHT);
-    this.exitMats.push({ mat, width: mat.width, label, bottom: WORLD_HEIGHT });
+  /** The shop's floor and back wall (one picture; paintings hang on the wall, machines stand against it) and its doormat out to the yard. */
+  private drawRoom() {
+    addSceneArt(this, 0, 0, "room-shop", 0xe8cda6).setOrigin(0).setDepth(-1000);
+    const exit = addExitMat(this, (SHOP_EXIT_ZONE.left + SHOP_EXIT_ZONE.right) / 2, WORLD_HEIGHT, fs(11));
+    this.sized(11, exit.label, WORLD_HEIGHT);
+    this.exitMats = [{ ...exit, width: exit.mat.displayWidth, bottom: WORLD_HEIGHT }];
   }
 
   /** Phones: the enlarged "Ra sân" is bigger than the doormat, so the mat grows around it. */
@@ -1104,7 +962,7 @@ export class ShopScene extends Phaser.Scene {
     if (!COMPACT.matches || !isTouchDevice()) return;
     for (const { mat, width, label, bottom } of this.exitMats) {
       const height = Math.max(20, label.height + 8);
-      mat.setSize(Math.max(width, label.width + 14), height).setOrigin(0.5).setY(bottom - height / 2);
+      mat.setDisplaySize(Math.max(width, label.width + 14), height).setY(bottom - height / 2);
       label.setY(mat.y);
     }
   }
@@ -1194,30 +1052,14 @@ export class ShopScene extends Phaser.Scene {
         .rectangle(def.x, def.y, def.width + 12, def.height + 12)
         .setStrokeStyle(3, 0xffd166)
         .setVisible(false);
-      const rect = this.createStationBody(def);
-      const iconDef = STATION_ICONS[def.id];
-      if (iconDef) {
-        // Under any cup placed there (same depth, created earlier). On the new wooden counters the icon
-        // moves to the plain front face, capped at 22px so it covers no equipment on top.
-        const tea = teaStationTexture(def);
-        const capped = tea ? Math.min(iconDef.height, 22) : iconDef.height;
-        const iconY = tea ? def.y + def.height / 2 - 14 : def.y;
-        if (iconDef.emoji) {
-          this.add
-            .text(def.x, iconY, iconDef.emoji, { fontSize: `${capped}px` })
-            .setOrigin(0.5)
-            .setDepth(def.y + def.height / 2);
-        } else {
-          const icon = this.add.image(def.x, iconY, stationIconKey(def.id));
-          icon.setScale(capped / icon.height).setDepth(def.y + def.height / 2);
-        }
-      }
+      const body = this.createStationBody(def);
+      const counter = counterArt(def);
       this.addKitchenIcons(def);
       const timed = isTimed(def) ? ` ⏱${stationSeconds(def)}s` : "";
       const crate = def.type === StationType.Crate;
       // Empty counters ("Bàn") need no label: the art says it all.
       if (def.type !== StationType.Counter) {
-        const labelTop = def.y - def.height / 2 - (kitchenStationTexture(def) && !crate ? KITCHEN_ART_RISE : 0);
+        const labelTop = def.y - def.height / 2 - (counter && !crate ? STATION_ART_RISE : 0);
         // Phones: fitStationLabel sizes the text, which grows upwards from just over the station.
         const touch = isTouchDevice();
         this.stationLabels.set(
@@ -1239,19 +1081,17 @@ export class ShopScene extends Phaser.Scene {
         );
       }
       // Cups stand on the table top, not on the counter's front face.
-      const slice = SLICED_STATIONS[def.type];
-      const topSurfaceBottom = kitchenStationTexture(def)
+      const table = tableArt(def);
+      const topSurfaceBottom = counter
         ? def.y - 6 // on the counter top / in the pan
-        : slice
-        ? def.y + def.height / 2 - slice.bottom * SLICE_SCALE
-        : FITTED_ART[def.type]
-          ? def.y - def.height / 2 + def.height * FITTED_ART[def.type]!.topCentre + 8
+        : table
+          ? def.y - def.height / 2 + def.height * table.topCentre + 8
           : Infinity;
       // Restaurant stations: smaller items so the station itself stays visible.
-      const itemHeight = kitchenStationTexture(def) || def.id.startsWith("r_counter_") ? KITCHEN_STATION_ITEM_HEIGHT : STATION_CUP_HEIGHT;
+      const itemHeight = counter || def.id.startsWith("r_counter_") ? KITCHEN_STATION_ITEM_HEIGHT : STATION_CUP_HEIGHT;
       const itemCup = new CupView(this, def.x, Math.min(def.y + itemHeight / 2, topSurfaceBottom), itemHeight);
-      const inset = rect instanceof Phaser.GameObjects.Image ? BAR_INSET.image : BAR_INSET.rect;
-      const visibleWidth = rect.displayWidth;
+      const inset = BAR_INSET;
+      const visibleWidth = body.displayWidth;
       const progressMaxWidth = visibleWidth - inset.x * 2;
       const progressBar = this.add
         .rectangle(def.x - visibleWidth / 2 + inset.x, def.y + def.height / 2 - inset.bottom, 0, 6, 0x2a9d8f)
@@ -1267,11 +1107,22 @@ export class ShopScene extends Phaser.Scene {
         .setOrigin(0.5)
         .setVisible(false);
 
-      for (const o of [highlight, rect, itemCup, progressBar]) o.setDepth(def.y + def.height / 2);
+      for (const o of [highlight, body, itemCup, progressBar]) o.setDepth(def.y + def.height / 2);
       this.sized(11, readyLabel);
       readyLabel.setDepth(9000); // above players standing in front of the machine
-      this.stations.set(def.id, { def, rect, itemCup, progressBar, progressMaxWidth, highlight, readyLabel });
+      this.stations.set(def.id, { def, body, itemCup, progressBar, progressMaxWidth, highlight, readyLabel });
     }
+  }
+
+  /** Every station's body as drawn: `art` is undefined while it is a plain box (test hook). */
+  stationBodies(): StationBodyInfo[] {
+    return [...this.stations.values()].map(({ def, body }) => ({
+      id: def.id,
+      art: body instanceof Phaser.GameObjects.Image && body.texture.key !== "__WHITE" ? body.frame.name : undefined,
+      visible: body.visible && body.alpha === 1,
+      width: body.displayWidth,
+      height: body.displayHeight,
+    }));
   }
 
   /** Label text of every station currently showing one, so tests can assert counters' "Bàn" is gone. */
@@ -1435,7 +1286,7 @@ export class ShopScene extends Phaser.Scene {
       icon.setScale(Math.min(42 / icon.width, 36 / icon.height));
     }
     if (def.type === StationType.Shelf && def.container) {
-      const top = def.y - def.height / 2 - KITCHEN_ART_RISE + 18;
+      const top = def.y - def.height / 2 - STATION_ART_RISE + 18;
       const glass = def.container === "glass";
       for (let i = 0; i < 3; i++) {
         const x = glass ? def.x + (i - 1) * 20 : def.x;
@@ -1447,29 +1298,15 @@ export class ShopScene extends Phaser.Scene {
     }
   }
 
-  /** Station artwork: 9-slice counter, plain image, or a coloured rectangle as fallback. */
+  /** Station artwork at its own size (a coloured box while that is missing). */
   private createStationBody(def: StationDef) {
-    const kitchen = kitchenStationTexture(def);
-    if (kitchen) {
-      // Drawn at 1:1, standing on the bottom of the station box (and rising above it).
-      return this.add.image(def.x, def.y + def.height / 2 + (def.type === StationType.Crate ? 2 : 0), kitchen).setOrigin(0.5, 1);
+    const counter = counterArt(def);
+    if (counter) {
+      // Standing on the bottom of the station box, rising above it.
+      return addSceneArt(this, def.x, def.y + def.height / 2 + (def.type === StationType.Crate ? 2 : 0), counter, def.color).setOrigin(0.5, 1);
     }
-    if (def.type === StationType.Trash) {
-      const key = stationTextureKey("trash");
-      return this.add.image(def.x, def.y, key).setScale(def.height / this.textures.getFrame(key).height);
-    }
-    if (FITTED_ART[def.type]) {
-      const img = this.add.image(def.x, def.y, fittedArtKey(def.type));
-      return img.setScale(Math.min(def.width / img.width, def.height / img.height));
-    }
-    const slice = SLICED_STATIONS[def.type];
-    if (slice) {
-      return this.add
-        .nineslice(def.x, def.y, slicedTextureKey(def.type), undefined, def.width / SLICE_SCALE, def.height / SLICE_SCALE, slice.left, slice.right, slice.top, slice.bottom)
-        .setScale(SLICE_SCALE);
-    }
-    const key = stationTextureKey(def.id);
-    if (STATION_TEXTURES[def.id]) return this.add.image(def.x, def.y, key).setScale(def.height / this.textures.getFrame(key).height);
+    const table = def.type === StationType.Trash ? "trash" : tableArt(def)?.art;
+    if (table) return addSceneArt(this, def.x, def.y, table, def.color);
     return this.add.rectangle(def.x, def.y, def.width, def.height, def.color).setStrokeStyle(2, 0x3d2c29);
   }
 

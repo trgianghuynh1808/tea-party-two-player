@@ -112,10 +112,10 @@ export const NOEL_LAYOUT: Record<Area, NoelLayout> = {
       { art: "pine-snow", x: -1850, y: 1372 },
     ],
     hung: [
-      { art: "wreath", x: 110, y: 1146, depth: onFront(SHOP_BUILDING) },
-      { art: "wreath", x: 370, y: 1146, depth: onFront(SHOP_BUILDING) },
-      { art: "wreath", x: -790, y: 1190, depth: onFront(RESTAURANT_BUILDING) },
-      { art: "wreath", x: -450, y: 1190, depth: onFront(RESTAURANT_BUILDING) },
+      { art: "wreath", x: 124, y: 1146, depth: onFront(SHOP_BUILDING) },
+      { art: "wreath", x: 356, y: 1146, depth: onFront(SHOP_BUILDING) },
+      { art: "wreath", x: -776, y: 1190, depth: onFront(RESTAURANT_BUILDING) },
+      { art: "wreath", x: -464, y: 1190, depth: onFront(RESTAURANT_BUILDING) },
     ],
     strings: [
       { art: "lights", x: 24, y: 1124, count: 6, depth: onFront(SHOP_BUILDING) },
