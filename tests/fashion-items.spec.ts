@@ -50,6 +50,7 @@ import { OWN_ADMIN_TOKEN, startOwnClient, startOwnServer, type OwnServer } from 
  *   pose, as either person of every pair; and crosswise (hats x hair, outfits and skirts x backs, tops x bottoms).
  * - buy: through the wardrobe: price, paid once, worn, seen by both players from 4 sides, taken off, there after a reload.
  * - actions: every item on two players while they stand, dance, sit, carry each other, fish...: the pixels on both screens.
+ * - slow downloads: clothes changed again before the last ones arrived.
  * - Noel: sold while the event is on only; what was bought stays.
  * - phone: finding, trying, turning, buying and being short of money by touch.
  * A failure lists the items it is about. Pictures for the owner go to .claude/screenshots/fashion-tung-mon-*.png.
@@ -794,6 +795,64 @@ test("actions: every item while fishing and holding a cup, on both screens", asy
     wrong.push(...(await everyItemWhile(p, "holding a cup", inside, ALONE, { behind: cup, covers: true, keep: { only: /^hold_down_1$/, up: takeCups } })));
     await closeUp(guest, ids.host, "cam-ly");
     expect(wrong).toEqual([]);
+  });
+});
+
+test("slow downloads: changing clothes again while the last ones are still loading never stops the game", async ({ browser }) => {
+  test.setTimeout(240_000);
+  await withPair(browser, { owned: EVERYTHING }, async (p) => {
+    const { host, guest, ids } = p;
+    const slow = new Map<string, number>();
+    for (const page of [host, guest])
+      await page.route(/assets\/fashion\/items\//, async (route) => {
+        const id = /items\/(\w+?)-[fm]/.exec(route.request().url())?.[1] ?? "";
+        await new Promise((r) => setTimeout(r, slow.get(id) ?? 0));
+        await route.continue().catch(() => undefined);
+      });
+    const alive = async () => {
+      for (const page of [host, guest]) {
+        const updates = () => page.evaluate(() => (window as unknown as { __GAME__: { frameStats(): { updates: number } } }).__GAME__.frameStats().updates);
+        const before = await updates();
+        await expect.poll(updates, { message: "the game still runs", timeout: 5000 }).toBeGreaterThan(before + 5);
+      }
+      expect(p.problems).toEqual([]);
+    };
+    /**
+     * `first` is late: default clothes stand in for it. Before it arrives `second` (later still) is put on; then the
+     * picture with the default clothes is replaced by the one with `first`, while the players still show it.
+     */
+    const twice = async (first: string, second: string, third: string) => {
+      slow.set(first, 4000).set(second, 9000).set(third, 9000);
+      const late = host.waitForResponse((r) => r.url().includes(`items/${first}-`));
+      await ask(host, { action: "wear", look: lookOf(HOST_BASE, first) });
+      await host.waitForTimeout(3700);
+      await ask(host, { action: "wear", look: lookOf(HOST_BASE, second) });
+      await late;
+      await ask(host, { action: "wear", look: lookOf(HOST_BASE, third) });
+      for (let i = 0; i < 6; i++) {
+        await host.waitForTimeout(500);
+        await alive();
+      }
+    };
+    await warpBoth(p, FLOOR, 60);
+    await twice("kimono", "gau", "vest");
+    for (const page of [host, guest]) await seesLook(page, ids.host, lookOf(HOST_BASE, "vest"));
+    for (const [kind, items] of [["carry", ["ba_ba", "ao_mua", "the_thao"]], ["cradle", ["phu_thuy", "barista", "dam_dau"]]] as const) {
+      await warpBoth(p, FLOOR, 60);
+      await guest.locator(`#${kind}-btn`).click();
+      await bothSee(p, ids.guest, new RegExp(`^${kind}_`));
+      await twice(items[0], items[1], items[2]);
+      const veil = await daylight(p, true);
+      for (const page of [host, guest])
+        await expect(async () => {
+          const [shot] = await shots(page, [ids.guest]);
+          const want = paintPair(kind, defaultLook(GUEST_BASE), lookOf(HOST_BASE, items[2]), Number(shot!.pose.split("_")[1]));
+          expect(wrongItems(compare(shot!, want, veil))).toEqual([]);
+        }).toPass({ timeout: 20_000 });
+      await guest.locator(`#${kind}-btn`).click();
+      for (const id of Object.values(ids)) await bothSee(p, id, /^walk_/);
+    }
+    await alive();
   });
 });
 

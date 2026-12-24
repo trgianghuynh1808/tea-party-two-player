@@ -128,7 +128,8 @@ class Entry {
 export class SheetHandle {
   private shown: Entry | null = null;
   private wanted: Entry | null = null;
-  private listener: ((s: FashionSheet) => void) | null = null;
+  /** Listening to `shown` as well as `wanted`: a better sheet for the old clothes frees the one on screen. */
+  private readonly listeners = new Map<Entry, (s: FashionSheet) => void>();
   private released = false;
 
   constructor(
@@ -141,34 +142,45 @@ export class SheetHandle {
     if (this.released || entry === this.wanted) return;
     this.leaveWanted();
     this.wanted = entry;
-    this.listener = (sheet) => {
-      if (this.released || this.wanted !== entry) return;
-      const before = this.shown;
-      this.shown = entry;
-      this.onSheet(sheet);
-      if (before && before !== entry) this.owner.drop(before);
-    };
-    entry.listeners.add(this.listener);
-    if (entry !== this.shown) this.owner.keep(entry);
-    if (entry.sheet) {
-      const { listener } = this;
-      queueMicrotask(() => entry.sheet && listener(entry.sheet));
+    if (entry !== this.shown) {
+      this.listen(entry);
+      this.owner.keep(entry);
     }
+    const listener = this.listeners.get(entry)!;
+    if (entry.sheet) queueMicrotask(() => entry.sheet && listener(entry.sheet));
   }
 
   release() {
     if (this.released) return;
     this.leaveWanted();
-    if (this.shown) this.owner.drop(this.shown);
+    if (this.shown) this.leave(this.shown);
     this.shown = null;
     this.released = true;
   }
 
   private leaveWanted() {
     if (!this.wanted) return;
-    if (this.listener) this.wanted.listeners.delete(this.listener);
-    if (this.wanted !== this.shown) this.owner.drop(this.wanted);
+    if (this.wanted !== this.shown) this.leave(this.wanted);
     this.wanted = null;
+  }
+
+  private listen(entry: Entry) {
+    const listener = (sheet: FashionSheet) => {
+      if (this.listeners.get(entry) !== listener) return;
+      if (entry !== this.wanted) return this.onSheet(sheet);
+      const before = this.shown;
+      this.shown = entry;
+      this.onSheet(sheet);
+      if (before && before !== entry) this.leave(before);
+    };
+    this.listeners.set(entry, listener);
+    entry.listeners.add(listener);
+  }
+
+  private leave(entry: Entry) {
+    entry.listeners.delete(this.listeners.get(entry)!);
+    this.listeners.delete(entry);
+    this.owner.drop(entry);
   }
 }
 
@@ -329,8 +341,8 @@ export class FashionComposer {
       const sheet = await e.build();
       if (e.refs === 0) return this.free(sheet);
       const before = e.sheet;
-      // Still the same gaps: keep the sheet that is on screen.
-      if (before && sheet.missing.length && sheet.missing.join() === before.missing.join()) this.free(sheet);
+      // Still the same gaps, or only the plain figure now: keep the sheet that is on screen.
+      if (before && ((sheet.standIn && !before.standIn) || (sheet.missing.length && sheet.missing.join() === before.missing.join()))) this.free(sheet);
       else {
         e.sheet = sheet;
         for (const l of [...e.listeners]) l(sheet);
