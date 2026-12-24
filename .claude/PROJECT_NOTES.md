@@ -7,9 +7,10 @@
 - Commit: Conventional Commits, tiếng Anh. Commit merge vào `main`: `Ship: <mô tả ngắn>`.
 
 ## Test
-- **Làm song song, test tuần tự (người dùng chốt 24/12/2026).** Nhiều worker được viết code cùng lúc, kể cả ở nhiều worktree, nhưng mỗi lúc chỉ MỘT worker chạy test trong dự án, tính cả mọi worktree. Worker khác cần test thì xếp hàng đợi; trong lúc đợi làm việc không cần test (code, đọc diff, tài liệu, xem ảnh). Áp dụng cho mọi agent: coder, worker, reviewer, review-runner, agent đo hiệu năng.
-- Mọi test đều chạy qua `/home/administrator/Documents/tea-party-two-player/.claude/hooks/runtests.py` (bản ở cây chính, đặt `CLAUDE_PROJECT_DIR=<worktree>`), để mọi worktree dùng chung một khoá hàng đợi (`.git/runtests.lock`; bản cũ trong worktree khác không thấy khoá này). Không gọi thẳng `npx playwright test`, không lách khoá bằng cổng riêng.
-- Mỗi lượt test nên dưới khoảng 20 phút; danh sách dài thì chia lượt để worker khác được chen vào. Planner không giao hai agent cùng chạy test_full một lúc.
+- **Làm song song, test xếp hàng (người dùng chốt 24/12/2026).** Nhiều worker được viết code cùng lúc, kể cả ở nhiều worktree, nhưng tối đa 2 lượt test cùng lúc trong dự án, tính cả mọi worktree; một worktree chỉ một lượt. Worker khác cần test thì xếp hàng đợi; trong lúc đợi làm việc không cần test (code, đọc diff, tài liệu, xem ảnh). Áp dụng cho mọi agent: coder, worker, reviewer, review-runner, agent đo hiệu năng.
+- Đo hiệu năng và bài nhạy thời gian (walk-smooth, fishing T30) thì nên chạy một mình: đặt `RUNTESTS_SLOTS=1` trước lệnh runtests.py, lượt đó đợi mọi lượt khác xong và không cho lượt nào chen vào.
+- Mọi test đều chạy qua `/home/administrator/Documents/tea-party-two-player/.claude/hooks/runtests.py` (bản ở cây chính, đặt `CLAUDE_PROJECT_DIR=<worktree>`), để mọi worktree dùng chung một hàng đợi (các khoá `.git/runtests*.lock`; bản cũ trong worktree khác không theo đúng hàng đợi này). Không gọi thẳng `npx playwright test`, không lách khoá bằng cổng riêng.
+- Mỗi lượt test nên dưới khoảng 20 phút; danh sách dài thì chia lượt để worker khác được chen vào. Planner không giao hai agent chạy test trong cùng một worktree.
 - test_fast: `npm run test:unit` (logic thuần) hoặc `npx playwright test tests/<file>.spec.ts -g "<tên>"` (cần trình duyệt)
 - test_full: `npm run typecheck && npm run test:unit`, cộng các spec Playwright của đúng tính năng vừa sửa.
 - KHÔNG chạy cả bộ e2e (`npx playwright test` không kèm file).

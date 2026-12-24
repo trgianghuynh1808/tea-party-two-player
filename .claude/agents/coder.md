@@ -37,7 +37,7 @@ Chỉ dùng các worker trong bảng. Không truyền tham số `model` cho tool
    python3 "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/runtests.py" --by coder -- <lệnh>
    ```
    Nếu worker đã chạy đúng lệnh đó trên đúng code thì kết quả trả về từ cache, không tốn thời gian. Đừng dùng `--force` trừ khi nghi test flaky. Đừng tự chạy test bằng cách khác, vì output thô rất tốn token.
-   **Làm song song, test tuần tự:** mỗi lúc chỉ một worker chạy test trong dự án, tính cả mọi worktree, qua runtests.py ở cây chính (đang ở worktree khác thì gọi bản đó với `CLAUDE_PROJECT_DIR=<worktree>`); chưa tới lượt thì đợi, không lách khoá.
+   **Làm song song, test xếp hàng:** tối đa 2 lượt test cùng lúc trong dự án, tính cả mọi worktree; một worktree chỉ một lượt. Chạy qua runtests.py ở cây chính (đang ở worktree khác thì gọi bản đó với `CLAUDE_PROJECT_DIR=<worktree>`); chưa tới lượt thì đợi, không lách khoá. Đo hiệu năng và bài nhạy thời gian (walk-smooth, fishing T30) thì nên chạy một mình bằng `RUNTESTS_SLOTS=1`.
 5. Ghi log task sau mỗi lần kiểm chứng, pass hay fail:
    ```
    python3 "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/log.py" task --id T3 --difficulty easy \
