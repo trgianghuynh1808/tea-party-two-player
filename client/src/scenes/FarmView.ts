@@ -26,7 +26,7 @@ import {
 } from "@boba/shared";
 import type { BobaShopState, FarmBird, FarmPlot, FarmWorker } from "@boba/shared/schema";
 import { isTouchDevice } from "../input/TouchControls";
-import { FARM_SOIL_TILLED_KEY, farmArtKey, farmArtUrl, farmPestArtKey } from "./farmArt";
+import { FARM_ART_DIR, FARM_SOIL_TILLED_KEY, farmArtKey, farmArtUrl, farmPestArtKey } from "./farmArt";
 import { FARM_BIRD_TEXTURE_KEY, farmBirdTextureKey } from "./farmBirdArt";
 import { WORKER_STEP_MS, workerFrameIndex, workerTextureKey, type WorkerFacing } from "./farmWorkerArt";
 import { FARM_TOOL_LONG_EDGE_PX, farmToolTextureKey } from "./farmToolArt";
@@ -35,7 +35,7 @@ import { FARM_TOOL_LONG_EDGE_PX, farmToolTextureKey } from "./farmToolArt";
 export const SERVER_NOW_KEY = "serverNow";
 
 const GROUND_DEPTH = -1000;
-/** Static scenery drawn on top of the ground but under everything interactive. */
+/** The worker house and the nest: on top of the ground and the lands but under everything interactive. */
 const HOME_DEPTH = -900;
 const SOIL_DEPTH = -960;
 /** Labels, plants and marks lie flat on the ground: players always draw on top of them. */
@@ -61,6 +61,30 @@ const PLANT_FALLBACK_PX = 28;
 const plantFallback = (phase: FarmCropPhase | "") => (phase === "ripe" ? "🌾" : phase === "mature" ? "🌿" : "🌱");
 const ART_RETRY_S = 2;
 const ART_RETRY_MAX_S = 30;
+
+/** The scenery pictures (1x, positions fixed by client/assets-src/tools/build_farm_country.py). */
+const SCENE_ART = [
+  "background",
+  "worker-house",
+  "bird-nest",
+  "land-owned-0",
+  "land-owned-1",
+  "land-owned-2",
+  "land-owned-3",
+  "land-wild-0",
+  "land-wild-1",
+] as const;
+type SceneArt = (typeof SCENE_ART)[number];
+const sceneArtKey = (art: SceneArt) => `farm-scene-${art}`;
+const sceneArtUrl = (art: SceneArt) => `${FARM_ART_DIR}/scene/${art}.png`;
+const landArt = (land: number, owned: boolean) => (owned ? `land-owned-${land}` : `land-wild-${land % 2}`) as SceneArt;
+
+/** Load the garden scenery (call from the scene's preload); FarmView fetches again what failed. */
+export function preloadFarmSceneTextures(scene: Phaser.Scene): void {
+  for (const art of SCENE_ART) {
+    if (!scene.textures.exists(sceneArtKey(art))) scene.load.image(sceneArtKey(art), sceneArtUrl(art));
+  }
+}
 
 const BIRD_FLAP_FRAMES = [0, 1, 2, 3, 2, 1];
 const BIRD_FRAME_MS = 100;
@@ -100,9 +124,13 @@ function setTextColorIfChanged(text: Phaser.GameObjects.Text, color: string): vo
   if (text.style.color !== color) text.setColor(color);
 }
 
-interface LandView {
-  frame: Phaser.GameObjects.Rectangle;
-  soil: Phaser.GameObjects.Rectangle;
+/** One scenery picture, with plain shapes standing in for it while it is missing. */
+interface SceneryView {
+  image: Phaser.GameObjects.Image;
+  fallback: Phaser.GameObjects.Rectangle[];
+}
+
+interface LandView extends SceneryView {
   /** "Ô N" under the land's bottom-left corner. */
   tag: Phaser.GameObjects.Text;
   /** Price (unbought) or "đã mua" under the bottom-right corner. */
@@ -110,7 +138,7 @@ interface LandView {
 }
 
 interface PlotView {
-  /** Soil patch of one plot, only shown for owned plots. */
+  /** Flat soil colour of an owned plot, only shown while the land's or the tilled soil's picture is missing. */
   soil: Phaser.GameObjects.Rectangle;
   /** Repeating tilled-soil tile over the soil, only shown for owned tilled / planted plots. */
   soilTile?: Phaser.GameObjects.Image;
@@ -191,11 +219,12 @@ const WORKER_ROUTES = Array.from({ length: FARM_PLOT_COUNT }, (_, plotId) => {
 });
 
 /**
- * The garden's interior, a fixed 960×600 view next to the others: fenced grass with four lands of six
- * pots (crop by phase, pest mark, water drop and a thin progress bar each) and the exit mat. Everything is
- * drawn from state.farm every frame — labelled placeholder art (task file: khối màu có nhãn).
+ * The garden's interior, a fixed 960×600 view next to the others: a background picture (grass, paths, fence,
+ * exit deck) with the worker house, the nest and four lands of six plots on it (crop by phase, pest mark,
+ * water drop and a thin progress bar each). Everything is drawn from state.farm every frame.
  */
 export class FarmView {
+  private readonly scenery: { art: SceneArt; view: SceneryView }[] = [];
   private readonly lands: LandView[] = [];
   private readonly plots: PlotView[] = [];
   private readonly disposables: Phaser.GameObjects.GameObject[] = [];
@@ -204,7 +233,7 @@ export class FarmView {
   /** Bird sprites, keyed by the bird's index in state.farm.birds (only birds mid-trip are visible). */
   private readonly birds = new Map<number, BirdView>();
   private time = 0;
-  /** Crop pictures being fetched again: tries so far and when (in `time`) the next one is due. */
+  /** Crop and scenery pictures being fetched again: tries so far and when (in `time`) the next one is due. */
   private readonly artRetries = new Map<string, { tries: number; nextAt: number }>();
   private readonly serverNow: () => number;
 
@@ -215,10 +244,8 @@ export class FarmView {
     private readonly sized: (px: number, text: Phaser.GameObjects.Text) => void,
   ) {
     this.serverNow = (scene.registry.get(SERVER_NOW_KEY) as (() => number) | undefined) ?? Date.now;
-    this.drawGround();
-    this.drawWorkerHome();
-    this.drawBirdNest();
-    this.drawExit();
+    this.createScenery();
+    this.createExitLabel();
     for (let l = 0; l < FARM_LAND_COUNT; l++) this.lands.push(this.createLandView(l));
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.plots.push(this.createPlotView(i));
   }
@@ -237,6 +264,7 @@ export class FarmView {
     this.time += dt;
     const farm = this.room.state.farm;
     const now = this.serverNow();
+    for (const { art, view } of this.scenery) this.showSceneArt(view, art);
     for (let l = 0; l < FARM_LAND_COUNT; l++) this.renderLand(l, farm.plots[l * 6]);
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.renderPlot(i, farm.plots[i], now);
     this.renderWorkers(farm.workers, now);
@@ -452,113 +480,61 @@ export class FarmView {
     }
     this.workers.clear();
     // Land and plot objects are all in `disposables`, destroyed above.
+    this.scenery.length = 0;
     this.lands.length = 0;
     this.plots.length = 0;
   }
 
   // ---------------------------------------------------------------- Static scenery
 
-  /** Fenced lawn with mowing stripes. */
-  private drawGround() {
-    const g = this.scene.add.graphics().setDepth(GROUND_DEPTH);
-    g.fillStyle(0x93c56a).fillRect(FARM.x, FARM.y, FARM.width, FARM.height);
-    for (let y = FARM.y; y < FARM.y + FARM.height; y += 44) g.fillStyle(0x84b65c, 0.4).fillRect(FARM.x, y, FARM.width, 22);
-    g.lineStyle(4, 0x6d4c41, 0.9).strokeRect(FARM.x + 8, FARM.y + 8, FARM.width - 16, FARM.height - 16);
-    for (const [px, py] of [
-      [FARM.x + 6, FARM.y + 6],
-      [FARM.x + FARM.width - 12, FARM.y + 6],
-      [FARM.x + 6, FARM.y + FARM.height - 12],
-      [FARM.x + FARM.width - 12, FARM.y + FARM.height - 12],
-    ] as const) {
-      g.fillStyle(0x8d5a3b).fillRect(px, py, 6, 10);
+  private createSceneryView(x: number, y: number, depth: number, fallback: Phaser.GameObjects.Rectangle[]): SceneryView {
+    for (const shape of fallback) shape.setDepth(depth);
+    const image = this.scene.add.image(x, y, "__DEFAULT").setDepth(depth).setVisible(false);
+    this.disposables.push(image, ...fallback);
+    return { image, fallback };
+  }
+
+  /** Show a scenery picture, or its stand-in shapes while it is missing (then it is fetched again). */
+  private showSceneArt({ image, fallback }: SceneryView, art: SceneArt): boolean {
+    const key = sceneArtKey(art);
+    const loaded = this.scene.textures.exists(key);
+    if (!loaded) {
+      this.retryArt(key, sceneArtUrl(art));
+    } else if (image.texture.key !== key) {
+      this.scene.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
+      image.setTexture(key);
     }
-    this.disposables.push(g);
+    image.setVisible(loaded);
+    for (const shape of fallback) shape.setVisible(!loaded);
+    return loaded;
   }
 
   /**
-   * The workers' little wooden house on the left of the garden, facing the open lawn in front of the
-   * plots. Purely decorative for now: anchored by the door's foot on FARM_WORKER_HOME so T85 can walk
-   * workers in and out of the same spot. No collision or interaction (see task file).
+   * The background, the workers' house (its door foot on FARM_WORKER_HOME) and the birds' nest (its mouth on
+   * FARM_BIRD_NEST). Purely decorative: no collision or interaction.
    */
-  private drawWorkerHome() {
-    const g = this.scene.add.graphics().setDepth(HOME_DEPTH);
-    const doorX = FARM_WORKER_HOME.x;
-    const doorY = FARM_WORKER_HOME.y;
-
-    const wall = 0x9c7457;
-    const roof = 0x8d5a3b;
-    const edge = 0x3d2c29;
-    const doorFill = 0x6d4c41;
-
-    // Walls: the body of the house, its bottom edge flush with the door foot.
-    const left = doorX - 48;
-    const right = doorX + 48;
-    const wallTop = doorY - 70;
-    g.fillStyle(wall).fillRect(left, wallTop, right - left, doorY - wallTop);
-    g.lineStyle(3, edge).strokeRect(left, wallTop, right - left, doorY - wallTop);
-
-    // Stepped roof: three tiers shrinking upward with a dark overhang edge.
-    const tiers = [
-      { x: doorX - 56, y: wallTop - 8, w: 112 },
-      { x: doorX - 50, y: wallTop - 16, w: 100 },
-      { x: doorX - 44, y: wallTop - 24, w: 88 },
-    ] as const;
-    for (const t of tiers) {
-      g.fillStyle(roof).fillRect(t.x, t.y, t.w, 8);
-      g.lineStyle(2, edge).strokeRect(t.x, t.y, t.w, 8);
-    }
-
-    // The door, centred on the shared anchor with its foot on doorY.
-    const doorW = 26;
-    const doorH = 40;
-    g.fillStyle(doorFill).fillRect(doorX - doorW / 2, doorY - doorH, doorW, doorH);
-    g.lineStyle(2, edge).strokeRect(doorX - doorW / 2, doorY - doorH, doorW, doorH);
-    g.fillStyle(0xe8c25a).fillCircle(doorX + doorW / 2 - 5, doorY - doorH / 2, 2.5);
-
-    this.disposables.push(g);
-  }
-
-  /**
-   * The birds' nest on the top-right corner of the garden, across the plots from the worker house: a
-   * wooden post topped by a straw nest with a few eggs. Anchored on FARM_BIRD_NEST (the nest's mouth),
-   * where the birds take off and land. Drawn under the bird sprites, with no collision or interaction.
-   */
-  private drawBirdNest() {
-    const g = this.scene.add.graphics().setDepth(HOME_DEPTH);
-    const cx = FARM_BIRD_NEST.x;
-    const cy = FARM_BIRD_NEST.y;
-    const edge = 0x3d2c29;
-    const wood = 0x8d6e63;
-    const straw = 0xc9a45c;
-    const strawDark = 0x9a7b3a;
-
-    // Post: from a small mound on the ground up to the underside of the nest.
-    const footY = FARM.y + 140;
-    g.fillStyle(0x5f8f4a).fillEllipse(cx, footY, 40, 10);
-    g.fillStyle(wood).fillRect(cx - 5, cy + 6, 10, footY - cy - 6);
-    g.lineStyle(2, edge).strokeRect(cx - 5, cy + 6, 10, footY - cy - 6);
-    // A short side branch with a leaf.
-    g.lineStyle(4, wood).lineBetween(cx - 4, cy + 22, cx - 18, cy + 14);
-    g.fillStyle(0x7cb342).fillEllipse(cx - 20, cy + 12, 10, 6);
-
-    // Nest: a straw bowl whose rim sits on the take-off point.
-    g.fillStyle(strawDark).fillEllipse(cx, cy + 6, 46, 20);
-    g.fillStyle(straw).fillEllipse(cx, cy + 3, 42, 14);
-    g.lineStyle(2, edge).strokeEllipse(cx, cy + 3, 42, 14);
-    g.fillStyle(0xf5efe0).fillEllipse(cx - 8, cy + 1, 8, 6).fillEllipse(cx + 2, cy, 8, 6).fillEllipse(cx + 11, cy + 2, 8, 6);
-    g.lineStyle(1, edge).strokeEllipse(cx - 8, cy + 1, 8, 6).strokeEllipse(cx + 2, cy, 8, 6).strokeEllipse(cx + 11, cy + 2, 8, 6);
-    // Straw ends sticking out of the rim.
-    g.lineStyle(2, strawDark).lineBetween(cx - 22, cy + 6, cx - 28, cy + 8).lineBetween(cx + 22, cy + 6, cx + 28, cy + 9);
-    this.disposables.push(g);
-  }
-
-  /** The exit mat on the bottom-left (doorAt picks it up, same as every other interior). */
-  private drawExit() {
+  private createScenery() {
+    const { add } = this.scene;
+    const home = FARM_WORKER_HOME;
+    const nest = FARM_BIRD_NEST;
     const mat = FARM_EXIT_ZONE;
-    const rect = this.scene.add
-      .rectangle((mat.left + mat.right) / 2, (mat.top + mat.bottom) / 2 + 2, mat.right - mat.left, mat.bottom - mat.top - 4, 0x2a9d8f)
-      .setStrokeStyle(2, 0x1f6f66)
-      .setDepth(TAG_DEPTH);
+    const ground = this.createSceneryView(FARM.x, FARM.y, GROUND_DEPTH, [
+      add.rectangle(FARM.x, FARM.y, FARM.width, FARM.height, 0x5e9c2b).setOrigin(0),
+      add.rectangle(mat.left, mat.top, mat.right - mat.left, mat.bottom - mat.top, 0x8d5a3b).setOrigin(0),
+    ]);
+    const house = this.createSceneryView(home.x - 64, home.y - 130, HOME_DEPTH, [
+      add.rectangle(home.x, home.y, 96, 70, 0x9c7457).setOrigin(0.5, 1),
+      add.rectangle(home.x, home.y, 26, 40, 0x6d4c41).setOrigin(0.5, 1),
+    ]);
+    const nestView = this.createSceneryView(nest.x, nest.y, HOME_DEPTH, [add.rectangle(nest.x, nest.y, 42, 18, 0xc9a45c)]);
+    ground.image.setOrigin(0);
+    house.image.setOrigin(0);
+    this.scenery.push({ art: "background", view: ground }, { art: "worker-house", view: house }, { art: "bird-nest", view: nestView });
+  }
+
+  /** The label of the exit deck on the bottom-left (doorAt picks the deck up, same as every other interior). */
+  private createExitLabel() {
+    const mat = FARM_EXIT_ZONE;
     const label = this.scene.add
       .text(mat.right + 12, (mat.top + mat.bottom) / 2, "⬅ Ra về", {
         fontFamily: "sans-serif",
@@ -570,10 +546,10 @@ export class FarmView {
       })
       .setOrigin(0, 0.5)
       .setDepth(TAG_DEPTH);
-    // Phones: the bigger label stands above the mat, clear of the bottom-left land's label.
+    // Phones: the bigger label stands above the deck, clear of the bottom-left land's label.
     if (isTouchDevice()) label.setPosition(mat.left, mat.top - 4).setOrigin(0, 1);
     this.sized(13, label);
-    this.disposables.push(rect, label);
+    this.disposables.push(label);
   }
 
   // ---------------------------------------------------------------- Plots (fixed objects, updated per frame)
@@ -584,8 +560,7 @@ export class FarmView {
       this.disposables.push(obj);
       return obj;
     };
-    const frame = add(this.scene.add.rectangle(at.x, at.y, FARM_LAND_W, FARM_LAND_H).setStrokeStyle(3, 0x3d2c29).setDepth(SOIL_DEPTH));
-    const soil = add(this.scene.add.rectangle(at.x, at.y, FARM_LAND_W - 6, FARM_LAND_H - 6, 0x9c7457).setDepth(SOIL_DEPTH));
+    const scenery = this.createSceneryView(at.x, at.y, SOIL_DEPTH, [this.scene.add.rectangle(at.x, at.y, FARM_LAND_W, FARM_LAND_H)]);
     const tag = add(
       this.scene.add
         .text(at.x - FARM_LAND_W / 2 + 2, at.y + LABEL_TOP_Y, `Ô ${land + 1}`, {
@@ -613,17 +588,16 @@ export class FarmView {
     );
     this.sized(11, tag);
     this.sized(10, state);
-    return { frame, soil, tag, state };
+    return { ...scenery, tag, state };
   }
 
   /** A land is bought as a whole: its first plot (id land * 6) tells whether it is owned. */
   private renderLand(land: number, first: FarmPlot | undefined) {
     const v = this.lands[land];
     const owned = !!first?.owned;
-    v.soil.setFillStyle(owned ? 0x9c7457 : 0xb5ad9c, owned ? 1 : 0.45);
-    v.frame.setStrokeStyle(3, owned ? 0x3d2c29 : 0x8a7a76, owned ? 1 : 0.5);
+    if (!this.showSceneArt(v, landArt(land, owned))) v.fallback[0].setFillStyle(owned ? 0x9c7457 : 0x3f7a35);
     v.state.setText(owned ? "Đã mua" : `— $${FARM_LAND_PRICES[land] ?? "?"}`);
-    setTextColorIfChanged(v.state, owned ? "#3d2c29" : "#8a7a76");
+    setTextColorIfChanged(v.state, owned ? "#3d2c29" : "#5d4a45");
   }
 
   private createPlotView(i: number): PlotView {
@@ -671,7 +645,7 @@ export class FarmView {
     return { soil, soilTile, plantImage, plantFallback, pest, drop, barBg, bar };
   }
 
-  /** Load a crop picture that failed to load, now and then with growing pauses until it arrives. */
+  /** Load a picture that failed to load, now and then with growing pauses until it arrives. */
   private retryArt(key: string, url: string) {
     const retry = this.artRetries.get(key) ?? { tries: 0, nextAt: 0 };
     if (this.time < retry.nextAt) return;
@@ -688,13 +662,15 @@ export class FarmView {
       for (const obj of [v.soil, v.soilTile, v.plantImage, v.plantFallback, v.pest, v.drop, v.barBg, v.bar]) obj?.setVisible(false);
       return;
     }
-    v.soil.setVisible(true);
 
-    // Soil: tilled soil is darker than bare soil.
+    // Bare soil is part of the land's picture and tilled soil has its own; the flat colour (darker once
+    // tilled) stands in for whichever is missing.
+    const tilled = plot.tilled || !!plot.cropSpecies;
+    v.soil.setVisible(tilled ? !v.soilTile : !this.lands[farmLandOf(i)].image.visible);
     if (plot.cropSpecies) v.soil.setFillStyle(0x6d4c41, 1);
     else if (plot.tilled) v.soil.setFillStyle(0x7d5641, 1);
     else v.soil.setFillStyle(0x9c7457, 1);
-    v.soilTile?.setVisible(plot.tilled || !!plot.cropSpecies);
+    v.soilTile?.setVisible(tilled);
 
     // The plant picture, bottom-anchored over the tilled soil: young while seed / sprout, then
     // mature, then ripe. "sown" (waiting for water) also shows the young plant; no crop = soil only.

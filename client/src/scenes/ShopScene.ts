@@ -105,7 +105,7 @@ import { PondView, preloadPondTextures } from "./PondView";
 import { LightView, type LightRenderInfo } from "./LightView";
 import { WeatherView, type WeatherRenderInfo } from "./WeatherView";
 import { StaffView, type StaffBubbleIcon, type StaffRenderInfo } from "./StaffView";
-import { FarmView, type BirdRenderInfo, type BirdTripRenderInfo, type WorkerRenderInfo } from "./FarmView";
+import { FarmView, preloadFarmSceneTextures, type BirdRenderInfo, type BirdTripRenderInfo, type WorkerRenderInfo } from "./FarmView";
 import { preloadFarmTextures } from "./farmArt";
 import { preloadFarmBirdTexture } from "./farmBirdArt";
 import { preloadFarmWorkerTextures } from "./farmWorkerArt";
@@ -151,6 +151,8 @@ const MIN_TOUCH_CSS = 40;
 let displayScale = 1;
 /** World px that show as at least `css` px on this phone; 0 on desktop, where sizes stay as designed. */
 const atLeast = (css: number) => (isTouchDevice() ? Math.ceil(css / displayScale) : 0);
+/** Thin light outline that keeps dark texts without a tag readable on dark ground (grass, roofs, night). */
+const TEXT_OUTLINE = "#fdf6ec";
 const fontPx = (px: number) => Math.max(Math.round(px * FONT_SCALE), atLeast(MIN_TEXT_CSS));
 const fs = (px: number) => `${fontPx(px)}px`;
 
@@ -574,6 +576,7 @@ export class ShopScene extends Phaser.Scene {
     preloadBuildTextures(this);
     preloadPondTextures(this);
     preloadFarmTextures(this);
+    preloadFarmSceneTextures(this);
     preloadFarmToolTextures(this);
     preloadUmbrellaTexture(this);
     preloadPetTextures(this);
@@ -1452,7 +1455,9 @@ export class ShopScene extends Phaser.Scene {
 
   private createHud() {
     this.moneyText = this.add
-      .text(16, 12, "💰 $0", { fontFamily: "sans-serif", fontSize: "22px", color: "#3d2c29", fontStyle: "bold" })
+      // 2px up-left of (16, 12): the outline pushes the glyphs in by half its width.
+      .text(14, 10, "💰 $0", { fontFamily: "sans-serif", fontSize: "22px", color: "#3d2c29", fontStyle: "bold" })
+      .setStroke(TEXT_OUTLINE, 4)
       .setDepth(10000).setScrollFactor(0);
     this.statusText = this.add
       .text(16, WORLD_HEIGHT - 52, "Đang kết nối...", {
@@ -1533,6 +1538,7 @@ export class ShopScene extends Phaser.Scene {
         fontStyle: "bold",
         color: isLocal ? "#3d2c29" : "#457b9d",
       })
+      .setStroke(TEXT_OUTLINE, 3)
       .setOrigin(0.5);
     const heldCup = new CupView(this, 0, HEAD_Y - 18, HELD_CUP_HEIGHT);
     const heldLabel = this.add
