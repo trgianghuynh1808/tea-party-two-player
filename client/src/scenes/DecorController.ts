@@ -26,6 +26,7 @@ import {
   type Area,
 } from "@boba/shared";
 import type { BobaShopState, Decoration } from "@boba/shared/schema";
+import { gfx } from "../graphics";
 import type { LightSource } from "./LightView";
 import type { PaletteDragStart } from "../ui/DecorPanel";
 import { ensurePetAnim, ensurePetAtlas, makeLifePet, makePetSprite, petRunAnimKey, PetActor, type LifePet, type PetSpot } from "./petArt";
@@ -259,6 +260,7 @@ function buildBreeze(scene: Phaser.Scene, width: number, ventY: number, alpha: n
       duration: BREEZE_MS,
       delay: (i * BREEZE_MS) / BREEZE_STROKES,
       repeat: -1,
+      onUpdate: () => g.setVisible(gfx().breeze),
     });
     g.once(Phaser.GameObjects.Events.DESTROY, () => scene.tweens.killTweensOf(g));
     objects.push(g);

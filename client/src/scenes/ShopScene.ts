@@ -118,11 +118,15 @@ import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
 import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
 import { BuildController } from "./BuildController";
+import { bake } from "./bake";
+import { cullOffscreen } from "./offscreen";
+import { REMOTE_INTERP_DELAY_MS, positionAt, pushSample, type PositionSample } from "./remoteMotion";
 import { NoelView } from "../noel/NoelView";
 import { GiftBoxes } from "../noel/GiftBoxes";
 import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, carryKey, cradleKey, sitKey, sleepKey, tantrumKey, hugKey, kissKey } from "./characterArt";
 
 import type { BobaShopState, Player } from "@boba/shared/schema";
+import { Ticker, countDrawing, countRedraws, graphicsStats, type GraphicsStats } from "../graphics";
 
 const PLAYER_COLORS = [0xe76f51, 0x457b9d];
 
@@ -217,20 +221,8 @@ const SLEEPER_HEAD_CENTER_SHARE = 0.2;
 /** Sitting on a chair: the seat hides the lower body (share of the body height kept, from the top). */
 const SITTER_VISIBLE_SHARE = 0.7;
 
-/**
- * Remote players are drawn this far in the past so there are always two snapshots to interpolate between,
- * which hides uneven packet arrival on high-latency connections.
- */
-const REMOTE_INTERP_DELAY_MS = 120;
-
 export interface ShopSceneData {
   room: Room<BobaShopState>;
-}
-
-interface PositionSample {
-  t: number;
-  x: number;
-  y: number;
 }
 
 interface PlayerView {
@@ -509,6 +501,9 @@ export class ShopScene extends Phaser.Scene {
   private touch?: TouchControls;
   private actionHint!: Phaser.GameObjects.Text;
   private lastActionKey = "";
+  private readonly spotsTick = new Ticker();
+  private beds: ReturnType<typeof bedSpots> = [];
+  private seats: ReturnType<typeof seatSpots> = [];
   private highlightedStationId?: string;
   /** Last Reel { holding } we sent (the pond sends it only when the hold changes). */
   private lastReelHeld = false;
@@ -595,6 +590,11 @@ export class ShopScene extends Phaser.Scene {
   create() {
     this.highlightedStationId = undefined;
     installTextRedrawCounter();
+    cullOffscreen(this);
+    if (isTestMode) {
+      countDrawing(this);
+      countRedraws(Phaser.GameObjects.Graphics.prototype);
+    }
     // Pixel-art sprites: nearest-neighbour scaling for these textures only (text stays smooth).
     for (const c of [...CHARACTERS, STAFF_CHARACTER, CHEF_CHARACTER]) {
       if (this.textures.exists(characterKey(c.id))) this.textures.get(characterKey(c.id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
@@ -907,7 +907,7 @@ export class ShopScene extends Phaser.Scene {
       if (view.seatId && this.placeSitter(view, dt)) continue;
       // Local player is moved directly in handleInput(); remote players follow the snapshot buffer.
       if (!view.isLocal) this.interpolateRemote(view, renderAt);
-      c.setDepth(c.y);
+      if (c.depth !== c.y) c.setDepth(c.y); // setting it sorts the whole scene again
       this.animateWalk(view, dt);
       this.updateFarmTool(view);
     }
@@ -1088,9 +1088,11 @@ export class ShopScene extends Phaser.Scene {
     g.fillStyle(WALL.moulding).fillRect(0, 0, WORLD_WIDTH, WALL.mouldingHeight);
     g.fillStyle(WALL.skirting).fillRect(0, paperBottom, WORLD_WIDTH, WALL_SKIRTING);
     g.fillStyle(WALL.skirtingTop).fillRect(0, paperBottom, WORLD_WIDTH, 3);
+    bake(g, "shop-wall");
     // Soft contact shadow where the wall meets the floor.
-    g.fillGradientStyle(0x3d2c29, 0x3d2c29, 0x3d2c29, 0x3d2c29, 0.28, 0.28, 0, 0);
-    g.fillRect(0, WALL_BOTTOM, WORLD_WIDTH, WALL.shadowHeight);
+    const shadow = this.add.graphics().setDepth(WALL_DEPTH);
+    shadow.fillGradientStyle(0x3d2c29, 0x3d2c29, 0x3d2c29, 0x3d2c29, 0.28, 0.28, 0, 0);
+    shadow.fillRect(0, WALL_BOTTOM, WORLD_WIDTH, WALL.shadowHeight);
   }
 
   /** Doormat at the bottom of the shop floor: stepping on it goes out to the yard. */
@@ -1417,6 +1419,11 @@ export class ShopScene extends Phaser.Scene {
   textureStats(): { total: number; loaded: number; pending: boolean } {
     const keys = allDecorTextureKeys();
     return { total: keys.length, loaded: keys.filter((k) => this.textures.exists(k)).length, pending: this.decorLoadPending };
+  }
+
+  /** What the last frame cost and the graphics level in use (test hook). */
+  graphicsStats(): GraphicsStats {
+    return graphicsStats(this);
   }
 
   /** Current area and map-view call counts for the e2e performance sampler. */
@@ -1883,23 +1890,12 @@ export class ShopScene extends Phaser.Scene {
       view.container.setPosition(player.x, player.y);
       return;
     }
-    const last = view.samples[view.samples.length - 1];
-    if (!last || last.x !== player.x || last.y !== player.y) view.samples.push({ t: now, x: player.x, y: player.y });
+    pushSample(view.samples, now, player.x, player.y);
   }
 
   private interpolateRemote(view: PlayerView, renderAt: number) {
-    const samples = view.samples;
-    // Drop snapshots that are fully behind the render time, keeping one to interpolate from.
-    while (samples.length >= 2 && samples[1].t <= renderAt) samples.shift();
-    const a = samples[0];
-    if (!a) return;
-    const b = samples[1];
-    if (!b || renderAt <= a.t) {
-      view.container.setPosition(a.x, a.y);
-      return;
-    }
-    const k = (renderAt - a.t) / (b.t - a.t);
-    view.container.setPosition(Phaser.Math.Linear(a.x, b.x, k), Phaser.Math.Linear(a.y, b.y, k));
+    const at = positionAt(view.samples, renderAt);
+    if (at) view.container.setPosition(at.x, at.y);
   }
 
   private animateWalk(view: PlayerView, dt: number) {
@@ -2358,11 +2354,14 @@ export class ShopScene extends Phaser.Scene {
     }
 
     const tables = state?.orders && state.decorations ? tablesWaiting(state.decorations, state.orders) : [];
-    const beds = state?.decorations ? bedSpots(state.decorations, state.tiles?.entries()) : [];
+    // Beds and seats go through every built cell: often enough for the outline, not on every frame.
+    if (this.spotsTick.due(this.game.loop.delta / 1000, 10)) {
+      this.beds = state?.decorations ? bedSpots(state.decorations, state.tiles?.entries()) : [];
+      this.seats = state?.decorations ? seatSpots(state.decorations, state.tiles?.entries(), this.tileRotations) : [];
+    }
+    const { beds } = this;
     // Indoor seats are locked during a shift: no outline, no sit hint (isPlayerSeatEnabled). Yard prop seats stay open.
-    const seats = state?.decorations
-      ? seatSpots(state.decorations, state.tiles?.entries(), this.tileRotations).filter((s) => isPlayerSeatEnabled(s, state.phase))
-      : [];
+    const seats = state ? this.seats.filter((s) => isPlayerSeatEnabled(s, state.phase)) : [];
     // In bed or on a chair the action key only gets up: nothing to highlight.
     const target =
       local && !local.bedId && !local.seatId ? findInteractTarget(local.container, tables, beds, this.localDirection, seats) : undefined;

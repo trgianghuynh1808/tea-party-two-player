@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { decorLight, weatherOfSlot, type DecorLight } from "@boba/shared";
+import { Ticker, gfx } from "../graphics";
 
 /** One lamp piece as DecorController reports it (world position of the lamp head). */
 export interface LightSource {
@@ -25,6 +26,8 @@ const LIGHT_DEPTH = 9501;
 /** Seconds the glow takes to fade in/out, same as the weather blend. */
 const FADE_SECONDS = 3;
 const FLICKER = 0.03;
+/** Looks for lamps per second: at night a dragged lamp takes its glow along, by day nothing shows. */
+const SYNC_FPS = { night: 20, day: 4 };
 const TEXTURE_KEY = "light-glow";
 const TEXTURE_SIZE = 128;
 
@@ -47,7 +50,10 @@ export class LightView {
   private readonly glows = new Map<string, Glow>();
   private night = 0;
   private nightInit = false;
+  /** Every glow was put out: nothing to update until the next night. */
+  private dark = false;
   private clock = 0;
+  private readonly lookForLamps = new Ticker();
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -78,12 +84,15 @@ export class LightView {
       const step = dt / FADE_SECONDS;
       this.night = target > this.night ? Math.min(target, this.night + step) : Math.max(target, this.night - step);
     }
-    this.sync();
+    const { lampGlow } = gfx();
+    if (this.lookForLamps.due(dt, this.night > 0 ? SYNC_FPS.night : SYNC_FPS.day)) this.sync();
+    if (this.night === 0 && this.dark) return;
+    this.dark = this.night === 0;
     for (const g of this.glows.values()) {
       const flicker = 1 + FLICKER * Math.sin(this.clock * 5 + g.phase) * Math.sin(this.clock * 2.3 + g.phase * 1.7);
       g.alpha = this.night > 0 ? g.strength * this.night * flicker : 0;
-      g.image.setAlpha(g.alpha).setVisible(g.alpha > 0);
-      g.core.setAlpha(g.alpha * 0.6).setVisible(g.alpha > 0);
+      g.image.setAlpha(g.alpha).setVisible(g.alpha > 0 && lampGlow > 0);
+      g.core.setAlpha(g.alpha * 0.6).setVisible(g.alpha > 0 && lampGlow > 1);
     }
   }
 

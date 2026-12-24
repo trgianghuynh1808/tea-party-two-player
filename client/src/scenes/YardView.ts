@@ -45,6 +45,7 @@ import { decorTextureKey, ensureDecorTextures, type DrawnPiece, type PetRenderIn
 import { PetActor, ensurePetAtlas, makeLifePet, makePetSprite, type LifePet, type PetSpot } from "./petArt";
 import { petSeedOf, petTileId } from "@boba/shared";
 import type { LightSource } from "./LightView";
+import { bake } from "./bake";
 
 const GROUND_DEPTH = -1000;
 const FLOOR_DEPTH = -900;
@@ -109,6 +110,9 @@ function pieceName(tiles: TileGetter, def: BuildTileDef, cx: number, cy: number)
   const doorSouth = def.shape === "wall" && structureAt(tiles, cx, cy + 1)?.shape === "door";
   return `${def.kind}_${mask}${doorSouth ? "d" : ""}`;
 }
+
+/** The grass is drawn with copies of one picture this wide and high (a multiple of the 96 px pattern). */
+const GRASS_PX = 480;
 
 /** Deterministic noise so the drawn textures look the same for everyone. */
 function noise(seed: number) {
@@ -176,7 +180,10 @@ export class YardView {
     for (const key of scene.textures.getTextureKeys()) {
       if (key.startsWith("build-")) scene.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
-    scene.add.tileSprite(OUTDOOR.x, OUTDOOR.y, OUTDOOR.width, OUTDOOR.height, GRASS_KEY).setOrigin(0).setDepth(GROUND_DEPTH);
+    // Not one big TileSprite: that keeps a picture as large as the whole yard (27 MB, and wider than some phones allow).
+    for (let y = OUTDOOR.y; y < OUTDOOR.y + OUTDOOR.height; y += GRASS_PX) {
+      for (let x = OUTDOOR.x; x < OUTDOOR.x + OUTDOOR.width; x += GRASS_PX) scene.add.image(x, y, GRASS_KEY).setOrigin(0).setDepth(GROUND_DEPTH);
+    }
     this.drawShopLot();
     this.drawShopFront();
     this.drawRestaurantLot();
@@ -263,8 +270,10 @@ export class YardView {
         p.sprite.setVisible(false);
         p.actor.zText.setVisible(false);
       }
-      p.sprite.setDepth(p.sprite.y);
-      p.actor.zText.setDepth(p.sprite.y + 1);
+      if (p.sprite.depth !== p.sprite.y) {
+        p.sprite.setDepth(p.sprite.y);
+        p.actor.zText.setDepth(p.sprite.y + 1);
+      }
       void pose;
     }
     for (const [id, p] of this.freePets) {
@@ -493,15 +502,20 @@ export class YardView {
     const g = this.scene.make.graphics({}, false);
 
     // Grass: soft green with a few darker / lighter tufts.
-    const rnd = noise(7);
-    g.fillStyle(0x93c56a).fillRect(0, 0, 96, 96);
-    for (let i = 0; i < 70; i++) {
-      g.fillStyle(rnd() < 0.6 ? 0x84b65c : 0xa4d27b).fillRect(Math.floor(rnd() * 96), Math.floor(rnd() * 96), 2, 3 + Math.floor(rnd() * 3));
+    // The 96 px pattern, repeated over the picture.
+    for (let ty = 0; ty < GRASS_PX; ty += 96) {
+      for (let tx = 0; tx < GRASS_PX; tx += 96) {
+        const rnd = noise(7);
+        g.fillStyle(0x93c56a).fillRect(tx, ty, 96, 96);
+        for (let i = 0; i < 70; i++) {
+          g.fillStyle(rnd() < 0.6 ? 0x84b65c : 0xa4d27b).fillRect(tx + Math.floor(rnd() * 96), ty + Math.floor(rnd() * 96), 2, 3 + Math.floor(rnd() * 3));
+        }
+        for (let i = 0; i < 3; i++) {
+          g.fillStyle(0xfff3b0).fillCircle(tx + rnd() * 96, ty + rnd() * 96, 1.5);
+        }
+      }
     }
-    for (let i = 0; i < 3; i++) {
-      g.fillStyle(0xfff3b0).fillCircle(rnd() * 96, rnd() * 96, 1.5);
-    }
-    g.generateTexture(GRASS_KEY, 96, 96);
+    g.generateTexture(GRASS_KEY, GRASS_PX, GRASS_PX);
 
     for (const def of BUILD_TILES) {
       if (def.shape !== "floor") continue;
@@ -540,6 +554,7 @@ export class YardView {
     g.fillStyle(0xd9c3a0, 0.55).fillRoundedRect(lot.left + 6, SHOP_BUILDING.bottom - 10, lot.right - lot.left - 12, lot.bottom - SHOP_BUILDING.bottom, 14);
     g.fillStyle(0xcbb08a).fillRect(SHOP_DOOR_X - 28, SHOP_BUILDING.bottom, 56, lot.bottom - SHOP_BUILDING.bottom);
     g.lineStyle(2, 0xb0916a, 0.7).strokeRoundedRect(lot.left + 6, SHOP_BUILDING.bottom - 10, lot.right - lot.left - 12, lot.bottom - SHOP_BUILDING.bottom, 14);
+    bake(g, "yard-shop-lot");
     this.sized(
       16,
       this.scene.add
@@ -570,6 +585,7 @@ export class YardView {
     for (let x = b.left - 4; x < b.right + 20; x += 28) g.lineBetween(x, top + 6, x, top + 144);
     for (let y = top + 24; y < top + 150; y += 28) g.lineBetween(b.left - 16, y, b.right + 16, y);
     g.lineStyle(2, 0xa39a87, 0.8).strokeRoundedRect(b.left - 20, top, b.right - b.left + 40, 150, 16);
+    bake(g, "yard-restaurant-lot");
     // Signpost on the shop's side pointing to the restaurant.
     this.sized(
       15,
@@ -643,6 +659,7 @@ export class YardView {
     // Sign on the roof.
     g.fillStyle(0x3d2c29).fillRoundedRect(door - 120, b.top + 22, 240, 46, 10);
     g.lineStyle(3, 0xd4a373).strokeRoundedRect(door - 120, b.top + 22, 240, 46, 10);
+    bake(g, "yard-restaurant-front");
     this.sized(
       24,
       this.scene.add
@@ -711,6 +728,7 @@ export class YardView {
     // Sign hanging from the beam.
     g.fillStyle(0x3d2c29).fillRoundedRect(door - 120, b.top + 34, 240, 42, 10);
     g.lineStyle(3, 0xd4a373).strokeRoundedRect(door - 120, b.top + 34, 240, 42, 10);
+    bake(g, "yard-pond-front");
     this.sized(
       22,
       this.scene.add
@@ -841,6 +859,7 @@ export class YardView {
       g.fillStyle(0xb5654a).fillRoundedRect(px - 9, b.bottom - 14, 18, 14, 3);
       this.scene.add.text(px, b.bottom - 16, plant, { fontSize: "14px" }).setOrigin(0.5).setDepth(b.bottom + 2);
     }
+    bake(g, "yard-farm-front");
   }
 
   private drawShopFront() {
@@ -891,6 +910,7 @@ export class YardView {
 
     // Sign on the roof.
     g.fillStyle(0x3d2c29).fillRoundedRect(SHOP_DOOR_X - 90, b.top + 22, 180, 40, 8);
+    bake(g, "yard-shop-front");
     this.sized(
       22,
       this.scene.add
