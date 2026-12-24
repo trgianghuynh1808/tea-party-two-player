@@ -35,7 +35,7 @@ import type { BobaShopState } from "@boba/shared/schema";
 import { FORCE_TOUCH_PARAM, ignoreDomPresses, isTouchDevice } from "./input/TouchControls";
 import { loadCustomCatalog } from "./customCatalog";
 import { AREA_EVENT, BUILD_MODE_EVENT, BUILD_TOOL_EVENT, DECORATE_MODE_EVENT, LOAD_PROGRESS_EVENT, PLAYER_PROFILE_EVENT, SCENE_READY_EVENT, ShopScene, type ShopSceneData } from "./scenes/ShopScene";
-import { forgetDrawnScene } from "./scenes/bake";
+import { forgetDrawnScene } from "./scenes/drawnScene";
 import { BuildPanel, BUILD_ROTATE } from "./ui/BuildPanel";
 import { initForceLandscape, layoutRect, patchPhaserForRotation } from "./forceLandscape";
 import { DECOR_ROTATE, DecorPanel, PALETTE_DRAG_START } from "./ui/DecorPanel";
@@ -772,6 +772,7 @@ function startGame(room: Room<BobaShopState>) {
     fishGuide?.setArea(next);
     farmPanel?.setArea(next);
     profilePanel?.setArea(next);
+    weatherHud?.setArea(next);
     buildPanel?.setArea(next);
     decorPanel?.setArea(next);
     // At the pond the fish & rod guide replaces the orders; in the garden the farm panel does.
@@ -1155,7 +1156,14 @@ initForceLandscape();
 
 showLobby();
 const rememberedName = normalizeUsername(localStorage.getItem(USERNAME_KEY));
-if (rememberedName) {
+nameForm.onsubmit = null; // index.html's stand-in; the listener above has taken over
+const pressedEarly = "early" in nameForm.dataset;
+delete nameForm.dataset.early;
+if (pressedEarly) lookupBtn.textContent = "Tiếp tục";
+if (pressedEarly && (usernameInput.value.trim() || !rememberedName)) {
+  // "Tiếp tục" was pressed while this script was loading: do it now, with the name as typed.
+  nameForm.dispatchEvent(new Event("submit", { cancelable: true }));
+} else if (rememberedName) {
   usernameInput.value = rememberedName;
   void requestProfile(rememberedName);
 }

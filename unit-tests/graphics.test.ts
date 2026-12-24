@@ -16,6 +16,7 @@ import {
   type GraphicsConfig,
 } from "../client/src/graphics.ts";
 import { DEFAULT_COMPOSER_LIMITS } from "../client/src/fashion/composer.ts";
+import { watchFrameRate } from "../client/src/ui/GraphicsPanel.ts";
 
 /** Feed `seconds` of frames at `fps`; how many times the line was asked for. */
 const feed = (watch: SlowFrameWatch, seconds: number, fps: number, busy = false) => {
@@ -29,6 +30,49 @@ test("every device starts at Bình thường, a stored choice wins, nonsense doe
   assert.equal(graphicsLevel(), "normal");
   for (const stored of [null, undefined, "", "vip", "toString", "__proto__"]) assert.equal(parseLevel(stored), "normal");
   for (const { id } of GRAPHICS_MENU) assert.equal(parseLevel(id), id);
+});
+
+test("a stored level is read on browsers without Object.hasOwn", () => {
+  const own = Object.getOwnPropertyDescriptor(Object, "hasOwn")!;
+  Reflect.deleteProperty(Object, "hasOwn");
+  try {
+    assert.equal(parseLevel("low"), "low");
+    assert.equal(parseLevel("toString"), "normal");
+  } finally {
+    Object.defineProperty(Object, "hasOwn", own);
+  }
+});
+
+test("with sessionStorage blocked the slow-device line still shows, once per visit", () => {
+  let next: ((now: number) => void) | undefined;
+  const stubs: Record<string, PropertyDescriptor> = {
+    sessionStorage: { get: () => { throw new Error("SecurityError"); } },
+    document: { value: { hidden: false } },
+    requestAnimationFrame: { value: (cb: (now: number) => void) => ((next = cb), 1) },
+    cancelAnimationFrame: { value: () => (next = undefined) },
+  };
+  const before = Object.keys(stubs).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, stub] of Object.entries(stubs)) Object.defineProperty(globalThis, key, { ...stub, configurable: true });
+  try {
+    let told = 0;
+    // Two rooms in one visit, 20 slow seconds each.
+    for (let room = 0; room < 2; room++) {
+      next = undefined;
+      const stop = watchFrameRate(() => false, () => (told += 1));
+      for (let now = 50; now <= 20_000 && next; now += 50) {
+        const step: (now: number) => void = next;
+        next = undefined;
+        step(now);
+      }
+      stop();
+      assert.equal(told, 1);
+    }
+  } finally {
+    for (const [key, own] of before) {
+      if (own) Object.defineProperty(globalThis, key, own);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
 });
 
 test("the menu lists the four levels from light to heavy, and no number shrinks on the way up", () => {

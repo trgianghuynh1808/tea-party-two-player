@@ -3,13 +3,10 @@ import type { Room } from "@colyseus/sdk";
 import {
   BUILD_TILE,
   HOUSE,
-  HOUSE_EAVES,
-  HOUSE_ROOF_RISE,
   HOUSE_WALL_BOTTOM,
   HOUSE_ZOOM,
   OUTDOOR,
   PLAYER_RADIUS,
-  WALL_SKIRTING,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   YARD,
@@ -33,12 +30,14 @@ import {
   type Rect,
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
-import { bake } from "./bake";
+import { loadImages } from "../noelExtras/lazyImages";
+import { FEET_Y } from "./characterArt";
+import { addSceneArt } from "./sceneArt";
 import { HOUSE_PLACING, type HousePlaceRequest, type HousePlacing } from "../ui/BuildPanel";
 
 const FLOOR_DEPTH = -1000;
 const WALL_DEPTH = -900;
-/** Doormat and hint in the yard: above the built floors, below everybody. */
+/** Doormat in the yard: above the built floors, below everybody. */
 const MAT_DEPTH = -898;
 const GHOST_DEPTH = 14990;
 const OK_COLOR = 0x2a9d8f;
@@ -51,13 +50,14 @@ const MOVING_ALPHA = 0.35;
 
 const textureKey = (url: string) => `house:${url}`;
 
-/** Texture key of `url`, or undefined while it loads (then `onReady` runs once it is there). */
+/** Texture key of `url`, or undefined while it loads (then `onReady` runs once it is there; a failed one is fetched again). */
 function ensureImage(scene: Phaser.Scene, url: string, onReady: () => void): string | undefined {
   const key = textureKey(url);
   if (scene.textures.exists(key)) return key;
-  scene.load.once(`filecomplete-image-${key}`, onReady);
-  scene.load.image(key, url);
-  if (!scene.load.isLoading()) scene.load.start();
+  loadImages(scene, [`${import.meta.env.BASE_URL}${url}`], ([image]) => {
+    if (!scene.textures.exists(key)) scene.textures.addImage(key, image);
+    onReady();
+  });
   return undefined;
 }
 
@@ -97,12 +97,17 @@ export class ZoomedView {
   constructor(private readonly scene: Phaser.Scene) {
     const { width, height } = scene.scale;
     this.hud = scene.cameras.add(0, 0, width, height, false, "hud").setVisible(false);
-    // After everything of this frame was created and moved, right before it is drawn.
-    scene.events.on(Phaser.Scenes.Events.POST_UPDATE, this.split, this);
+    // After everything of this frame was created and moved (some views do that in POST_UPDATE), right before it is drawn.
+    scene.events.on(Phaser.Scenes.Events.PRE_RENDER, this.split, this);
+    scene.events.once(Phaser.Scenes.Events.SHUTDOWN, this.destroy, this);
+    scene.events.once(Phaser.Scenes.Events.DESTROY, this.destroy, this);
   }
 
-  destroy() {
-    this.scene.events.off(Phaser.Scenes.Events.POST_UPDATE, this.split, this);
+  private destroy() {
+    const { events } = this.scene;
+    events.off(Phaser.Scenes.Events.PRE_RENDER, this.split, this);
+    events.off(Phaser.Scenes.Events.SHUTDOWN, this.destroy, this);
+    events.off(Phaser.Scenes.Events.DESTROY, this.destroy, this);
   }
 
   setZoom(zoom: number) {
@@ -132,36 +137,24 @@ function drawHouse(scene: Phaser.Scene, box: Phaser.GameObjects.Container, def: 
     });
     if (key) return void box.add(scene.add.image(w / 2 + dx, dy, key).setOrigin(0.5, 1).setDisplaySize(width, height));
   }
-  // Placeholder (no picture, or still loading): wall, roof, windows and the door.
-  const g = scene.add.graphics();
-  const wall = Math.round(h * 0.55);
-  g.fillStyle(def.color).fillRect(0, -wall, w, wall);
-  g.fillStyle(0x3d2c29, 0.25).fillRect(0, -8, w, 8);
-  g.lineStyle(2, 0x3d2c29).strokeRect(1, -wall, w - 2, wall - 1);
-  const roof = [
-    { x: 24, y: -h - HOUSE_ROOF_RISE },
-    { x: w - 24, y: -h - HOUSE_ROOF_RISE },
-    { x: w + HOUSE_EAVES, y: -wall + 8 },
-    { x: -HOUSE_EAVES, y: -wall + 8 },
-  ];
-  g.fillStyle(def.roof).fillPoints(roof, true);
-  g.lineStyle(2, 0x3d2c29).strokePoints(roof, true, true);
-  const doorH = Math.min(64, wall - 14);
-  g.fillStyle(0x6d4c41).fillRect(def.doorX - 20, -doorH - 4, 40, doorH + 4);
-  g.fillStyle(0xffe8b0).fillRect(def.doorX - 15, -doorH, 30, doorH);
-  for (let x = 24; x <= w - 24; x += 56) {
-    if (Math.abs(x - def.doorX) < 40) continue;
-    g.fillStyle(0x6d4c41).fillRect(x - 15, -wall + 16, 30, 30);
-    g.fillStyle(0xbfe6f7).fillRect(x - 12, -wall + 19, 24, 24);
+  // No picture, or still loading: a timber frame over the whole footprint, with the door where it will be.
+  const piece = (x: number, y: number, name: string, color: number) => box.add(addSceneArt(scene, x, y, name, color).setOrigin(0, 1));
+  for (let cx = 0; cx < def.w; cx++) {
+    for (let cy = 0; cy < def.h; cy++) piece(cx * BUILD_TILE, -cy * BUILD_TILE, "house-frame-wall", def.color);
+    piece(cx * BUILD_TILE, -h, "house-frame-roof", def.roof);
   }
-  box.add(g);
+  piece(def.doorX - 20, 0, "house-frame-door", 0x6d4c41);
 }
 
 // ---------------------------------------------------------------- The house in the yard and its room
 
 /** Strip under the room (world px): the view is 600 / HOUSE_ZOOM high, the room HOUSE.height. */
 const FRONT_EDGE = WORLD_HEIGHT / HOUSE_ZOOM - HOUSE.height;
-const FRONT_COLOR = 0x5e4238;
+const FRONT_COLOR = 0x774a31;
+/** A person in a tall hat, from the feet. */
+const TALLEST_PERSON_PX = 84;
+/** Bottom of the hint above the door, from the front wall: over the name (large on phones) of somebody standing at the wall. */
+const HINT_RISE = PLAYER_RADIUS + FEET_Y - TALLEST_PERSON_PX - 8 - 18;
 /** What the camera shows inside: exactly one view. */
 export const HOUSE_VIEW_BOX = { x: HOUSE.x, y: HOUSE.y, width: HOUSE.width, height: HOUSE.height + FRONT_EDGE };
 
@@ -188,7 +181,7 @@ export interface HouseRenderInfo {
  */
 export class HouseView {
   private readonly outside: Phaser.GameObjects.Container;
-  private readonly mat: Phaser.GameObjects.Rectangle;
+  private readonly mat: Phaser.GameObjects.Image;
   private readonly hint: Phaser.GameObjects.Text;
   private roomArt: Phaser.GameObjects.GameObject[] = [];
   private area?: Area;
@@ -205,7 +198,7 @@ export class HouseView {
     sized: (px: number, text: Phaser.GameObjects.Text) => void,
   ) {
     this.outside = scene.add.container(0, 0).setVisible(false);
-    this.mat = scene.add.rectangle(0, 0, 52, 24, 0xe76f51).setStrokeStyle(2, 0x9a4432).setDepth(MAT_DEPTH).setVisible(false);
+    this.mat = addSceneArt(scene, 0, 0, "mat-shop", 0xcc5847).setDepth(MAT_DEPTH).setVisible(false);
     this.hint = scene.add
       .text(0, 0, "Bước lên thảm để vào nhà", {
         fontFamily: "sans-serif",
@@ -214,10 +207,9 @@ export class HouseView {
         backgroundColor: "#fdf6ecd9",
         padding: { x: 4, y: 1 },
       })
-      .setOrigin(0.5, 0)
+      .setOrigin(0.5, 1)
       .setAlign("center")
       .setWordWrapWidth(220)
-      .setDepth(MAT_DEPTH + 1)
       .setVisible(false);
     sized(12, this.hint);
     window.addEventListener(HOUSE_PLACING, this.onPlacing);
@@ -311,7 +303,7 @@ export class HouseView {
       if (this.outside.getData("kind") !== def.id) drawHouse(this.scene, this.outside, def);
       const x = (door.enter.left + door.enter.right) / 2;
       this.mat.setPosition(x, (door.enter.top + door.enter.bottom) / 2 + 2);
-      this.hint.setPosition(x, door.enter.bottom + 5);
+      this.hint.setPosition(x, rect.bottom + HINT_RISE).setDepth(rect.bottom + 0.6);
       // Sold: the room keeps its last look for the moment people need to get out.
       if (this.interior !== def.id) this.drawRoom(def);
     }
@@ -340,31 +332,17 @@ export class HouseView {
     };
     const floorTop = y + HOUSE_WALL_BOTTOM;
     if (!picture(look.floorImage, floorTop, height - HOUSE_WALL_BOTTOM, FLOOR_DEPTH)) {
-      const g = scene.add.graphics().setDepth(FLOOR_DEPTH);
-      g.fillStyle(look.floor).fillRect(x, floorTop, width, height - HOUSE_WALL_BOTTOM);
-      g.fillStyle(look.floorAccent, 0.7);
-      for (let py = floorTop, row = 0; py < y + height; py += 30, row++) {
-        g.fillRect(x, py, width, 2);
-        for (let px = x + 60 + (row % 3) * 70; px < x + width; px += 210) g.fillRect(px, py, 2, Math.min(30, y + height - py));
-      }
-      this.roomArt.push(bake(g, `house-floor-${def.id}`));
+      this.roomArt.push(scene.add.rectangle(x, floorTop, width, height - HOUSE_WALL_BOTTOM, look.floor).setOrigin(0).setDepth(FLOOR_DEPTH));
     }
-    const wall = scene.add.graphics().setDepth(WALL_DEPTH + 1);
-    const hasArt = picture(look.wallImage, y, HOUSE_WALL_BOTTOM, WALL_DEPTH);
-    if (!hasArt) {
-      const paper = HOUSE_WALL_BOTTOM - WALL_SKIRTING;
-      wall.fillStyle(look.wall).fillRect(x, y, width, paper);
-      wall.fillStyle(look.wallAccent);
-      for (let px = x + 12; px < x + width; px += 34) wall.fillRect(px, y, 8, paper);
-      wall.fillStyle(0x9c7457).fillRect(x, y, width, 6).fillRect(x, y + paper, width, WALL_SKIRTING);
+    if (!picture(look.wallImage, y, HOUSE_WALL_BOTTOM, WALL_DEPTH)) {
+      this.roomArt.push(scene.add.rectangle(x, y, width, HOUSE_WALL_BOTTOM, look.wall).setOrigin(0).setDepth(WALL_DEPTH));
     }
-    // The view is a little taller than the room: the front wall's top edge fills the rest.
-    wall.fillStyle(FRONT_COLOR).fillRect(x, y + height, width, FRONT_EDGE).fillStyle(0x3d2c29, 0.45).fillRect(x, y + height, width, 2);
-    this.roomArt.push(bake(wall, `house-wall-${def.id}-${hasArt ? "art" : "plain"}`));
-    // On its own: bake() can't take gradients.
+    // Soft shadow where the wall meets the floor.
     const shadow = scene.add.graphics().setDepth(WALL_DEPTH + 1);
     shadow.fillGradientStyle(0x3d2c29, 0x3d2c29, 0x3d2c29, 0x3d2c29, 0.28, 0.28, 0, 0).fillRect(x, floorTop, width, 8);
     this.roomArt.push(shadow);
+    // The view is a little taller than the room: the front wall's top edge fills the rest.
+    this.roomArt.push(addSceneArt(scene, x, y + height, "house-front", FRONT_COLOR).setOrigin(0).setDepth(WALL_DEPTH + 1));
   }
 
   info(): Omit<HouseRenderInfo, "placing"> {
@@ -377,34 +355,6 @@ export class HouseView {
     for (const copy of this.names.values()) copy.destroy();
     this.names.clear();
   }
-}
-
-/**
- * Keep a cat that lives at `home` out of the house: on its way from `home` to `p` it stops at the wall it would
- * walk through (10 px early, about half its width).
- */
-export function keepOutOfHouse(house: BobaShopState["house"], home: { x: number; y: number }, p: { x: number; y: number }): { x: number; y: number } {
-  const r = houseRect(house);
-  if (!r) return p;
-  const pad = 10;
-  const dx = p.x - home.x;
-  const dy = p.y - home.y;
-  let enter = 0;
-  let leave = 1;
-  for (const [from, d, lo, hi] of [
-    [home.x, dx, r.left - pad, r.right + pad],
-    [home.y, dy, r.top - pad, r.bottom + pad],
-  ]) {
-    if (d === 0) {
-      if (from <= lo || from >= hi) return p;
-      continue;
-    }
-    const a = (lo - from) / d;
-    const b = (hi - from) / d;
-    enter = Math.max(enter, Math.min(a, b));
-    leave = Math.min(leave, Math.max(a, b));
-  }
-  return enter < leave ? { x: home.x + dx * enter, y: home.y + dy * enter } : p;
 }
 
 // ---------------------------------------------------------------- Picking a spot

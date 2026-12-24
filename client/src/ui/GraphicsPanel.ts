@@ -33,6 +33,25 @@ export function buildGraphicsPanel(): HTMLElement {
 const HINT_MS = 20_000;
 /** Once per visit (a reload keeps it), see `watchFrameRate`. */
 const HINT_KEY = "boba-graphics-hint";
+/** Remembers it too when the browser blocks sessionStorage (then a reload forgets). */
+let hintUsed = false;
+
+function wasHintUsed(): boolean {
+  try {
+    return hintUsed || sessionStorage.getItem(HINT_KEY) !== null;
+  } catch {
+    return hintUsed;
+  }
+}
+
+function markHintUsed(): void {
+  hintUsed = true;
+  try {
+    sessionStorage.setItem(HINT_KEY, "1");
+  } catch {
+    // Kept in memory only.
+  }
+}
 
 /** One small line under the top row, clear of the joystick, the action button and the pond's controls; a press opens the menu. */
 export function showSlowHint(parent: HTMLElement, open: () => void): void {
@@ -55,14 +74,14 @@ export function showSlowHint(parent: HTMLElement, open: () => void): void {
  * Never changes the level. Returns the stop function.
  */
 export function watchFrameRate(busy: () => boolean, onSlow: () => void): () => void {
-  if (sessionStorage.getItem(HINT_KEY)) return () => {};
+  if (wasHintUsed()) return () => {};
   const watch = new SlowFrameWatch();
   let last = 0;
   let frame = requestAnimationFrame(function step(now) {
     const slow = last > 0 && watch.frame(now - last, busy() || document.hidden);
     last = now;
     if (slow) {
-      sessionStorage.setItem(HINT_KEY, "1");
+      markHintUsed();
       // Nothing left to turn off on the lightest level.
       if (graphicsLevel() !== "ultra") onSlow();
       return;

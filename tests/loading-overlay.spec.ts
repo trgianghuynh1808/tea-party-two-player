@@ -72,8 +72,8 @@ function freeSpot(kind: string, others: PlacedState[], rotation: number): { x: n
 
 test("T1: the loading overlay shows while the scene loads and hides once it is ready", async ({ page }) => {
   const name = uniqueUser();
-  // Delay one floor texture so the preload takes long enough to observe the overlay.
-  await page.route("**/assets/floor/wood.jpg", async (route) => {
+  // Delay one scenery texture so the preload takes long enough to observe the overlay.
+  await page.route("**/assets/scene/rooms.png*", async (route) => {
     await new Promise((s) => setTimeout(s, 1500));
     await route.continue();
   });

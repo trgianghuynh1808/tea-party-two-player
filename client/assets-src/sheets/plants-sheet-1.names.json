@@ -1,12 +1,10 @@
 {
   "decor/plants/bonsai_red.png": [0],
   "decor/plants/fern_paw_stand.png": [2],
-  "decor/wall/hanging_fern.png": [3],
   "decor/plants/banana_plant.png": [5],
   "decor/plants/plant_tall_stand.png": [6],
   "decor/plants/cactus_tall.png": [7],
   "decor/plants/plant_diamond_pot.png": [10],
   "decor/plants/fiddle_leaf.png": [11],
-  "decor/plants/cactus_flower.png": [12],
-  "decor/wall/hanging_pothos.png": [14]
+  "decor/plants/cactus_flower.png": [12]
 }

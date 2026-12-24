@@ -7,7 +7,7 @@ import type { Wardrobe } from "./fashion";
 import type { EventGiftClaims, EventId } from "./events";
 import { NOEL_ACTIVE, hasNoelPart, type GiftBoxDay } from "./noelExtras";
 import { scaled } from "./pricing";
-import { PET_ROAM_RADIUS, PET_SPEED, atlasPet, type PetDef } from "./pets";
+import { PET_ATLAS, PET_ROAM_RADIUS, PET_SPEED, atlasPet, type PetDef } from "./pets";
 
 
 export type DecorationLayer =
@@ -68,6 +68,8 @@ export interface DecorationDef {
   sitLift?: number;
   /** Retired pieces are no longer sold (hidden from the Decorate and Build palettes) but saved ones still draw. */
   retired?: boolean;
+  /** Smaller footprint the piece had before: saves are restored with it, so a piece that grew is never pushed away or dropped. */
+  savedSize?: { width: number; height: number };
   /** Seasonal piece: only sold while this event runs (see eventSaleOpen). Placed ones stay and can be moved and sold any time. */
   event?: EventId;
   /** Pet decorations: the artwork it runs around with (T1, see pets.ts); `image` is the idle picture on the spot. */
@@ -135,6 +137,12 @@ const decor = (
   image: `assets/decor/${image}.png`,
   imageHeight,
   rotation,
+});
+
+/** A pet and its home, one piece as big as Pochi's cage. It used to be the pet alone, hence `savedSize`. */
+const petWithHome = (kind: string, label: string, price: number, color: number): DecorationDef => ({
+  ...decor(kind, label, price, `pets/${kind}`, 44, 30, PET_ATLAS.homeHeight, color),
+  savedSize: { width: 28, height: 16 },
 });
 
 /** Rugs fill their footprint, so give it the artwork's aspect ratio. */
@@ -235,15 +243,10 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     decor("fern_paw_stand", "Dương xỉ kệ chân mèo", 70, "plants/fern_paw_stand", 34, 24, 46, 0x2a9d8f),
     decor("plant_diamond_pot", "Cây chậu hoa văn", 50, "plants/plant_diamond_pot", 26, 22, 46, 0x2a9d8f),
     decor("cactus_flower", "Xương rồng ra hoa", 55, "plants/cactus_flower", 26, 22, 52, 0x7cb342),
-    decor("snake_plant_ball", "Lưỡi hổ chậu bóng", 80, "plants/snake_plant_ball", 30, 24, 70, 0xf4a261),
     decor("plant_tall_stand", "Cây kệ chân cao", 90, "plants/plant_tall_stand", 30, 22, 80, 0xe9c46a),
     decor("fiddle_leaf", "Cây bàng Singapore", 110, "plants/fiddle_leaf", 32, 26, 84, 0x2a9d8f),
     decor("cactus_tall", "Xương rồng cao", 100, "plants/cactus_tall", 30, 24, 92, 0x2a9d8f),
     decor("banana_plant", "Cây chuối cảnh", 120, "plants/banana_plant", 30, 24, 96, 0x7cb342),
-    // Cut from the bedroom scenes by client/assets-src/tools/cut_bedroom.py.
-    // Hanging plants (plants-sheet-1.png): hang on the wall.
-    wallArt("hanging_fern", "Dương xỉ treo", 70, "hanging_fern", 71, 92, 0x2a9d8f),
-    wallArt("hanging_pothos", "Trầu bà treo", 65, "hanging_pothos", 44, 96, 0x2a9d8f),
     decor("plant_snake_grey", "Lưỡi hổ chậu xám", 70, "furniture/plant_snake_grey", 20, 16, 48, 0x4a8a3a), // T125, cut_cream_set.py
   ]),
   // Christmas set (T28), drawn by client/assets-src/noel-extras/draw_noel_furniture.py at one art pixel = one world
@@ -284,11 +287,7 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     // Cut from the req-5 white sheet (client/assets-src/sheets/seating-sheet-2.jpg) by cut_seating.py.
     { ...decor("chair_pink", "Ghế hồng", 40, "furniture/chair_pink", 22, 20, 46), role: "seat" },
     { ...decor("chair_ladder", "Ghế thang trắng", 40, "furniture/chair_ladder", 22, 20, 42), role: "seat" },
-    // T33: dining_table_pink + bench_white from the req-3 pink kitchen scene (cut_bedroom.py),
-    // table_gingham + chair_farm + bench_farm from the req-2 farm sheet (cut_farm.py).
-    // The cloth and posts are drawn wider than the footprint on purpose; 67 fits the artwork down to the post feet.
-    decor("dining_table_pink", "Bàn ăn khăn sọc hồng", 120, "furniture/dining_table_pink", 60, 30, 67),
-    { ...decor("bench_white", "Ghế dài trắng", 60, "furniture/bench_white", 56, 20, 23), role: "seat" },
+    // T33: table_gingham + chair_farm + bench_farm from the req-2 farm sheet (cut_farm.py).
     decor("table_gingham", "Bàn khăn caro", 90, "furniture/table_gingham", 44, 26, 62),
     { ...decor("chair_farm", "Ghế gỗ nông trại", 40, "furniture/chair_farm", 22, 20, 46), role: "seat" },
     { ...decor("bench_farm", "Ghế băng gỗ", 50, "furniture/bench_farm", 40, 20, 30), role: "seat" },
@@ -318,17 +317,7 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     decor("cream_coat_rack", "Cây treo mũ", 60, "furniture/cream_coat_rack", 22, 14, 69, 0xe8dcc4),
   ]),
   ...inCategory("bedroom", [
-    // Cut from client/assets-src/sheets/bedroom-original.png by client/assets-src/tools/cut_bedroom.py.
-    bed(decor("bed_red", "Giường chăn đỏ", 150, "bedroom/bed", 44, 56, 91, 0xb4202a), 0.5, 0.3),
-    decor("nightstand_lamp", "Tủ đầu giường có đèn", 90, "bedroom/nightstand_lamp", 50, 26, 84, 0xb07a66),
-    decor("desk_book", "Bàn học có sách", 100, "bedroom/desk_book", 60, 26, 65, 0xb07a66),
-    decor("wardrobe", "Tủ quần áo", 140, "bedroom/wardrobe", 54, 26, 86, 0x8a4b3d),
-    // bedroom-2-original.png
-    decor("grandfather_clock", "Đồng hồ quả lắc", 130, "bedroom/grandfather_clock", 40, 20, 90, 0x7a4a2a),
-    decor("chest", "Rương gỗ", 60, "bedroom/chest", 46, 24, 44, 0xa0673a),
-    decor("stove", "Lò sưởi gang", 110, "bedroom/stove", 44, 24, 60, 0x555a66),
-    // bedroom-3-original.png
-    decor("desk_typewriter", "Bàn máy đánh chữ", 120, "bedroom/desk_typewriter", 104, 26, 64, 0x8a3e1c),
+    // Cut from client/assets-src/sheets/bedroom-3-original.png by client/assets-src/tools/cut_bedroom.py.
     decor("nightstand_teal_lamp", "Tủ đầu giường đèn xanh", 90, "bedroom/nightstand_teal_lamp", 58, 24, 64, 0x8a3e1c),
     bed(decor("bed_red_2", "Giường chăn đỏ thẫm", 150, "bedroom/bed_red_2", 50, 70, 100, 0xa82410), 0.5, 0.22),
     decor("chest_small", "Rương nhỏ", 35, "bedroom/chest_small", 30, 20, 32, 0x7a3a1e),
@@ -362,7 +351,6 @@ export const DECORATION_CATALOG: DecorationDef[] = [
   ...inCategory("lighting", [
     decor("lamp", "Lồng đèn đỏ", 75, "red_lantern_lit", 30, 26, 56, 0xf4a261),
     decor("lantern_lit", "Đèn bão (sáng)", 85, "lantern_gold_lit", 26, 22, 48, 0xffd166),
-    decor("floor_lamp_blue", "Đèn cây chụp xanh", 70, "bedroom/floor_lamp_blue", 24, 16, 80, 0x7ec8f0),
     // Cut from client/assets-src/sheets/furniture/ by client/assets-src/tools/cut_furniture.py (front-facing pieces only).
     decor("lamp_arc_brass", "Đèn sàn cong đồng", 70, "furniture/lamp_arc_brass", 20, 16, 110, 0xb08968),
   ]),
@@ -370,14 +358,7 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     // Furniture can stand on them.
     // Kind "rug" kept for old saves (it used to be a woven rug).
     rug("rug", "Thảm bánh mì", 120, "rug_bread", 0xf1dcc4, 150, 56),
-    rug("rug_lavender", "Thảm oải hương", 70, "rug_lavender", 0xc3a6e6, 176, 54),
-    rug("rug_red", "Thảm đỏ", 70, "rug_red", 0xe8616e, 160, 60),
-    rug("rug_yellow_check", "Thảm caro vàng", 90, "rug_yellow_check", 0xfbeaa8, 160, 60),
     rug("rug_jute", "Thảm cói tròn", 100, "rug_jute", 0xc8956a, 162, 58),
-    rug("rug_lily_pad", "Thảm lá sen", 110, "rug_lily_pad", 0x4fbf83, 158, 62),
-    rug("rug_monstera", "Thảm lá monstera", 120, "rug_monstera", 0x7ccb85, 142, 68),
-    rug("rug_meadow", "Thảm đồng cỏ hoa", 130, "rug_meadow", 0xa6d07a, 158, 60),
-    rug("rug_pineapple", "Thảm quả dứa", 140, "rug_pineapple", 0xf2c45a, 184, 52),
     rug("rug_bear_brown", "Thảm gấu nâu", 150, "rug_bear_brown", 0xb08463, 146, 66),
     rug("rug_bear_white", "Thảm gấu trắng", 150, "rug_bear_white", 0xf1e6d6, 158, 60),
     rug("rug_tiger", "Thảm hổ con", 160, "rug_tiger", 0xe8b04a, 146, 66),
@@ -394,15 +375,12 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     wallArt("art_vase", "Tranh bình hoa", 55, "art_vase", 54, 69),
     wallArt("art_sunset", "Tranh hoàng hôn", 55, "art_sunset", 51, 70),
     wallArt("art_grid", "Tranh ô màu", 70, "art_grid", 60, 82),
-    wallArt("art_night", "Tranh trời đêm", 80, "art_night", 68, 84),
     wallArt("art_sunflowers", "Tranh đồng hướng dương", 120, "art_sunflowers", 122, 72),
     wallArt("art_orange", "Tranh quả cam", 40, "art_orange", 50, 58),
     wallArt("art_apple", "Tranh quả táo", 35, "art_apple", 43, 49),
     wallArt("art_heart", "Tranh trái tim", 30, "art_heart", 40, 48),
     wallArt("photo_cat", "Khung ảnh mèo", 25, "photo_cat", 33, 36),
     wallArt("photo_dog", "Khung ảnh cún", 25, "photo_dog", 36, 40),
-    wallArt("calendar_board", "Bảng lịch ghim giấy", 70, "calendar_board", 90, 71),
-    wallArt("tapestry", "Thảm treo tường", 90, "tapestry", 56, 86),
     wallArt("window_wood", "Cửa sổ khung gỗ", 60, "window_wood", 50, 50, 0x5c2e22),
     wallArt("window_curtain_green", "Cửa sổ rèm xanh lá", 70, "window_curtain_green", 61, 56, 0x2bbf8a),
     wallArt("window_curtain_teal", "Cửa sổ lớn rèm xanh", 110, "window_curtain_teal", 112, 56, 0x2f5f55),
@@ -420,7 +398,6 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     decor("bath_toilet_front", "Bồn cầu", 75, "bathroom/toilet_front", 30, 24, 74, 0xf2f2f2),
     decor("bath_cabinet_bottles", "Tủ chai lọ", 110, "bathroom/cabinet_bottles", 44, 24, 100, 0xb26c24),
     decor("bath_trash_can", "Thùng rác", 35, "bathroom/trash_can", 20, 16, 46, 0x52555a),
-    wallArt("bath_hook_rack", "Giá móc", 40, "bathroom/hook_rack", 46, 48, 0xcb6e28),
     wallArt("bath_mirror_framed", "Gương khung gỗ", 70, "bathroom/mirror_framed", 38, 52, 0xb26c24),
     wallArt("bath_wall_lamp", "Đèn tường đôi", 60, "bathroom/wall_lamp", 52, 38, 0xffd166),
     wallArt("bath_towel_rail", "Thanh treo khăn", 45, "bathroom/towel_rail", 72, 38, 0xcb6e28),
@@ -441,22 +418,16 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     viewsDecor("fridge_kitchen", "Tủ lạnh", 180, 30, 24, 66, 0xe5e2dd, "kitchen"),
     viewsDecor("washer_kitchen", "Máy giặt cửa tròn", 150, 28, 24, 46, 0xe5e2dd, "kitchen"),
     // T32: cut from the req-2 kitchen scene by cut_bedroom.py — one front-facing artwork each.
-    decor("counter_drawers", "Tủ bếp ngăn kéo", 120, "kitchen/counter_drawers", 90, 26, 60),
-    decor("stove_kitchen", "Bếp gas", 130, "kitchen/stove_kitchen", 38, 24, 56),
-    decor("counter_sink", "Bồn rửa + tủ bếp", 140, "kitchen/counter_sink", 94, 26, 60),
     decor("fridge_grey", "Tủ lạnh xám", 170, "kitchen/fridge_grey", 36, 24, 70),
     // T33: cut from the req-1 restaurant steel scene and the req-3 pink kitchen scene
     // by cut_bedroom.py — one front-facing artwork each.
     decor("grill_range", "Bếp nướng nhà hàng", 150, "kitchen/grill_range", 56, 24, 56),
     decor("prep_table_veg", "Bàn sơ chế rau", 110, "kitchen/prep_table_veg", 52, 24, 56),
     decor("prep_table_tomato", "Bàn sơ chế cà chua", 110, "kitchen/prep_table_tomato", 52, 24, 56),
-    decor("dish_washer_steel", "Máy rửa chén inox", 160, "kitchen/dish_washer_steel", 36, 24, 70),
     decor("sink_steel", "Bồn rửa inox", 120, "kitchen/sink_steel", 30, 22, 52),
     decor("fridge_white", "Tủ lạnh trắng hai cánh", 170, "kitchen/fridge_white", 40, 24, 70),
     decor("range_white", "Bếp lò trắng", 130, "kitchen/range_white", 44, 24, 52),
-    decor("counter_cream", "Tủ bếp kem", 100, "kitchen/counter_cream", 56, 24, 52),
     decor("dish_shelf", "Kệ chén gỗ", 110, "kitchen/dish_shelf", 56, 26, 74),
-    decor("kitchen_island", "Đảo bếp có bồn", 160, "kitchen/kitchen_island", 80, 28, 87),
   ]),
   ...inCategory("pets", [
     // T1: art cut by cut_pet.py from the Cat Pack - Pochi sheets. Pochi roams around its spot (petPose).
@@ -491,14 +462,14 @@ export const DECORATION_CATALOG: DecorationDef[] = [
         house: { sleep: { dx: 0, dy: 24 }, foot: { x: -22, y: -15, w: 44, h: 30 } },
       },
     },
-    // Drawn by client/assets-src/pets/draw_pets.py: rows of one atlas; the images are the sitting pets.
-    { ...decor("pet_corgi", "Chó Corgi", 400, "pets/pet_corgi", 28, 16, 36, 0xf3a04e), pet: atlasPet(0, 36, 32, 8) },
-    { ...decor("pet_rabbit", "Thỏ trắng", 300, "pets/pet_rabbit", 28, 16, 42, 0xf7e6d3), pet: atlasPet(1, 42, 34, 8) },
-    { ...decor("pet_red_panda", "Gấu trúc đỏ", 600, "pets/pet_red_panda", 28, 16, 34, 0xdc6f3a), pet: atlasPet(2, 35, 28, 7) },
-    { ...decor("pet_capybara", "Capybara", 500, "pets/pet_capybara", 28, 16, 36, 0xd8a36c), pet: atlasPet(3, 37, 20, 5) },
-    { ...decor("pet_penguin", "Chim cánh cụt", 450, "pets/pet_penguin", 28, 16, 31, 0x566a99), pet: atlasPet(4, 33, 20, 6) },
-    { ...decor("pet_reindeer", "Tuần lộc", 500, "pets/pet_reindeer", 28, 16, 39, 0xc4854f), pet: atlasPet(5, 41, 28, 7) },
-    { ...decor("pet_duckling", "Vịt con", 250, "pets/pet_duckling", 28, 16, 31, 0xffe066), pet: atlasPet(6, 33, 22, 7) },
+    // Drawn by client/assets-src/pets/draw_pets.py: rows of one atlas; the images are the pets at their homes, which come with them.
+    { ...petWithHome("pet_corgi", "Chó Corgi", 400, 0xf3a04e), pet: atlasPet(0, 36, 32, 8) },
+    { ...petWithHome("pet_rabbit", "Thỏ trắng", 300, 0xf7e6d3), pet: atlasPet(1, 42, 34, 8) },
+    { ...petWithHome("pet_red_panda", "Gấu trúc đỏ", 600, 0xdc6f3a), pet: atlasPet(2, 35, 28, 7) },
+    { ...petWithHome("pet_capybara", "Capybara", 500, 0xd8a36c), pet: atlasPet(3, 37, 20, 5) },
+    { ...petWithHome("pet_penguin", "Chim cánh cụt", 450, 0x566a99), pet: atlasPet(4, 33, 20, 6) },
+    { ...petWithHome("pet_reindeer", "Tuần lộc", 500, 0xc4854f), pet: atlasPet(5, 41, 28, 7) },
+    { ...petWithHome("pet_duckling", "Vịt con", 250, 0xffe066), pet: atlasPet(6, 33, 22, 7) },
   ]),
 ];
 

@@ -10,6 +10,7 @@ import type { DrawnPiece, PetRenderInfo } from "./scenes/DecorController";
 import type { LightRenderInfo } from "./scenes/LightView";
 import type { PondRenderInfo, PondRodInfo } from "./scenes/PondView";
 import type { WeatherRenderInfo } from "./scenes/WeatherView";
+import type { StationBodyInfo } from "./scenes/stationArt";
 import type { HouseRenderInfo } from "./scenes/HouseView";
 
 /**
@@ -62,6 +63,7 @@ export const TEST_MODE_PARAM = "test";
 type StationLabelScene = {
   canvasUiInfo(): CanvasUiInfo | null;
   stationLabelTexts(): string[];
+  stationBodies(): StationBodyInfo[];
   /** ShopScene declares only part of what PondView returns; the hook below gives them their full types. */
   pondRodInfo(sessionId: string): Pick<PondRodInfo, "visible" | "lineColor"> | null;
   pondRenderInfo(sessionId: string): { hookY: number | null; fish: { id: string; x: number }[]; biteFx: number } | null;
@@ -115,6 +117,8 @@ export type GameTestHook = {
   tileRotations(): Record<string, number>;
   /** Label text of every station currently showing one; [] until the scene has booted. */
   stationLabels(): string[];
+  /** Every station as drawn: its picture (undefined = a plain box) and size. */
+  stationBodies(): StationBodyInfo[];
   /** A player's rod as drawn here at the pond (default: the local player's): whether it is held out, its line
    *  colour and its picture; null off-pond. */
   pondRod(sessionId?: string): PondRodInfo | null;
@@ -135,7 +139,7 @@ export type GameTestHook = {
   weatherRender(): WeatherRenderInfo | null;
   /** Every lamp glow as drawn (kind, head x/y, alpha, radius, colour), alpha 0 by day; [] without a scene. */
   lights(): LightRenderInfo[];
-  /** Every pet as drawn (id, kind, home and current x/y, t = clock used, moving, facing, mode = roam/go_sleep/sleep/wake or walk/stand/sit/sleep for atlas pets (with `frame`, `drawn`), source = "tile" for yard Build pieces or "decor"); [] without a scene. */
+  /** Every pet as drawn (id, kind, home and current x/y, t = clock used, moving, facing, mode = roam/go_sleep/sleep/wake or walk/stand/sit/sleep for atlas pets (with `frame`, `drawn`, `home` = its empty home is drawn), source = "tile" for yard Build pieces or "decor"); [] without a scene. */
   pets(): PetRenderInfo[];
   /** The player's house as drawn (picture box, opacity, look of the room) and the spot being picked for it; null without a scene. */
   house(): HouseRenderInfo | null;
@@ -195,6 +199,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     tiles: () => Object.fromEntries(room.state.tiles ?? []),
     tileRotations: () => Object.fromEntries(room.state.tileRotations ?? []),
     stationLabels: () => getShopScene()?.stationLabelTexts() ?? [],
+    stationBodies: () => getShopScene()?.stationBodies() ?? [],
     pondRod: (sessionId = room.sessionId) => (getShopScene()?.pondRodInfo(sessionId) ?? null) as PondRodInfo | null,
     pondRender: () => (getShopScene()?.pondRenderInfo(room.sessionId) ?? null) as PondRenderInfo | null,
     farmTool: (sessionId) => getShopScene()?.farmToolInfo(sessionId) ?? null,

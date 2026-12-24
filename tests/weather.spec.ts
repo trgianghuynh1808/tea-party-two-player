@@ -221,7 +221,7 @@ test("LIGHT T1: lamps glow only at night and a sold lamp loses its glow", async 
       return g ? Array.from(g.state.decorations, (d) => ({ id: d.id, kind: d.kind, x: d.x, y: d.y, rotation: d.rotation })) : [];
     });
   const pieces: Placed[] = [];
-  for (const kind of ["lamp", "floor_lamp_blue"]) {
+  for (const kind of ["lamp", "lamp_arc_brass"]) {
     expect(getDecorationDef(kind)).toBeDefined();
     const spot = freeSpot(kind, pieces);
     await send(page, "buy_decoration", { kind, x: spot.x, y: spot.y });
@@ -286,7 +286,7 @@ test("LIGHT T2: lamps placed with Build also glow at night", async ({ page, requ
   expect(cells).toHaveLength(2);
   const [a, b] = cells;
   await send(page, "build_tiles", { tool: "decor_lamp", x0: a.cx, y0: a.cy, x1: a.cx, y1: a.cy, rotation: 0 });
-  await send(page, "build_tiles", { tool: "decor_floor_lamp_blue", x0: b.cx, y0: b.cy, x1: b.cx, y1: b.cy, rotation: 0 });
+  await send(page, "build_tiles", { tool: "decor_lamp_arc_brass", x0: b.cx, y0: b.cy, x1: b.cx, y1: b.cy, rotation: 0 });
 
   // Stand just below the lamps so the camera shows them.
   const pa = propAnchor(a.cx, a.cy);
@@ -343,7 +343,7 @@ test("LIGHT T2: lamps placed with Build also glow at night", async ({ page, requ
     expect(l.color).toBe(DECOR_LIGHTS[l.kind].color);
   }
   expect(night.find((l) => l.kind === "lamp")!.radius).toBe(100);
-  expect(night.find((l) => l.kind === "floor_lamp_blue")!.radius).toBe(125);
+  expect(night.find((l) => l.kind === "lamp_arc_brass")!.radius).toBe(135);
   const nightBrightness = await glowBrightness(page, lamp.x, lamp.y, 14, await camOffset());
   const nightControl = await glowBrightness(page, ctl.x, ctl.y, 14, await camOffset());
   expect(nightBrightness / dayBrightness).toBeGreaterThan(nightControl / dayControl + 0.03);

@@ -5,6 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#1e1b2e" />
     <title>Nhà Ngọc và Giang</title>
+    <script>
+      // The game's script can't be fetched or breaks before the lobby is ready: say so and offer to reload.
+      // Listens here and not on the script tag, which the build replaces.
+      addEventListener("error", function (e) {
+        var failed = (e.target && e.target.tagName === "SCRIPT") || (e.filename && e.filename.indexOf(location.origin) === 0);
+        if (!failed) return;
+        function show() {
+          var form = document.getElementById("name-form");
+          if (!form || !form.onsubmit) return; // main.ts is up
+          document.getElementById("lobby-error").textContent = "Không tải được trò chơi. Kiểm tra mạng rồi tải lại trang nhé.";
+          document.getElementById("reload-btn").hidden = false;
+          var button = document.getElementById("lookup-name-btn");
+          button.textContent = "Tiếp tục";
+          button.disabled = true;
+        }
+        if (document.readyState === "loading") addEventListener("DOMContentLoaded", show);
+        else show();
+      }, true);
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
@@ -14,7 +33,9 @@
       <p class="subtitle">Quán chung của cả nhóm · mỗi phòng tối đa 2 người</p>
 
       <!-- Step 1: username (remembered by the browser) -->
-      <form id="name-form" class="name-form" novalidate>
+      <!-- Pressed before main.ts runs (slow phones): the browser must not send the form itself, which reloads the page and
+           loses the name. The press is remembered and main.ts carries it out. -->
+      <form id="name-form" class="name-form" novalidate onsubmit="this.dataset.early = '1'; this.querySelector('button').textContent = 'Đang tải…'; return false">
         <label for="username-input">Tên của bạn</label>
         <input id="username-input" type="text" autocomplete="nickname" spellcheck="false" placeholder="vd: Giang" />
         <button id="lookup-name-btn" class="btn primary" type="submit">Tiếp tục</button>
@@ -41,6 +62,7 @@
       </div>
 
       <p id="lobby-error" class="error" role="alert"></p>
+      <button id="reload-btn" class="btn primary" type="button" hidden onclick="location.reload()">Tải lại trang</button>
       <a href="https://github.com/trgianghuynh1808/tea-party-two-player/blob/main/CREDITS.md" target="_blank" rel="noopener" style="display: block; margin-top: 4px; text-align: center; font-size: 11px; color: #8a7a76">Nguồn hình</a>
     </section>
 

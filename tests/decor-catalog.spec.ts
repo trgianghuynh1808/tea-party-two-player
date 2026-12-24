@@ -27,7 +27,7 @@ test("T1: bed_pink is gone from the catalog, its art file is deleted, and other 
   expect(getDecorationDef("bed_pink")).toBeUndefined();
   expect(DECORATION_CATALOG.some((d) => d.kind === "bed_pink")).toBe(false);
   expect(existsSync("client/public/assets/decor/bedroom/bed_pink.png")).toBe(false);
-  expect(getDecorationDef("bed_red")).toBeDefined();
+  expect(getDecorationDef("bed_red_2")).toBeDefined();
 });
 
 const REMOVED_ITEMS: { kind: string; image: string }[] = [
@@ -76,6 +76,38 @@ const REMOVED_ITEMS: { kind: string; image: string }[] = [
   { kind: "piano_grand", image: "gadgets/piano_grand.png" },
   { kind: "vanity_piano_gold", image: "gadgets/vanity_piano_gold.png" },
   { kind: "tv_stand_wood", image: "gadgets/tv_stand_wood.png" },
+  // T35: 31 pieces that did not match the art style.
+  { kind: "snake_plant_ball", image: "plants/snake_plant_ball.png" },
+  { kind: "hanging_fern", image: "wall/hanging_fern.png" },
+  { kind: "hanging_pothos", image: "wall/hanging_pothos.png" },
+  { kind: "dining_table_pink", image: "furniture/dining_table_pink.png" },
+  { kind: "bench_white", image: "furniture/bench_white.png" },
+  { kind: "bed_red", image: "bedroom/bed.png" },
+  { kind: "nightstand_lamp", image: "bedroom/nightstand_lamp.png" },
+  { kind: "desk_book", image: "bedroom/desk_book.png" },
+  { kind: "wardrobe", image: "bedroom/wardrobe.png" },
+  { kind: "grandfather_clock", image: "bedroom/grandfather_clock.png" },
+  { kind: "chest", image: "bedroom/chest.png" },
+  { kind: "stove", image: "bedroom/stove.png" },
+  { kind: "desk_typewriter", image: "bedroom/desk_typewriter.png" },
+  { kind: "floor_lamp_blue", image: "bedroom/floor_lamp_blue.png" },
+  { kind: "rug_lavender", image: "rug_lavender.png" },
+  { kind: "rug_red", image: "rug_red.png" },
+  { kind: "rug_yellow_check", image: "rug_yellow_check.png" },
+  { kind: "rug_lily_pad", image: "rug_lily_pad.png" },
+  { kind: "rug_monstera", image: "rug_monstera.png" },
+  { kind: "rug_meadow", image: "rug_meadow.png" },
+  { kind: "rug_pineapple", image: "rug_pineapple.png" },
+  { kind: "art_night", image: "wall/art_night.png" },
+  { kind: "calendar_board", image: "wall/calendar_board.png" },
+  { kind: "tapestry", image: "wall/tapestry.png" },
+  { kind: "bath_hook_rack", image: "bathroom/hook_rack.png" },
+  { kind: "counter_drawers", image: "kitchen/counter_drawers.png" },
+  { kind: "stove_kitchen", image: "kitchen/stove_kitchen.png" },
+  { kind: "counter_sink", image: "kitchen/counter_sink.png" },
+  { kind: "dish_washer_steel", image: "kitchen/dish_washer_steel.png" },
+  { kind: "counter_cream", image: "kitchen/counter_cream.png" },
+  { kind: "kitchen_island", image: "kitchen/kitchen_island.png" },
 ];
 
 test("T2: the 51 removed items are gone from the catalog and disk, kept neighbours remain", () => {
@@ -294,7 +326,7 @@ test("bathroom-2 T1: the 6 new items are in the bathroom category, with art on d
   }
   for (const kind of ["bath_toilet_front"])
     expect(getDecorationDef(kind), kind).toBeDefined();
-  expect(DECORATION_CATALOG.filter((d) => d.category === "bathroom")).toHaveLength(15);
+  expect(DECORATION_CATALOG.filter((d) => d.category === "bathroom")).toHaveLength(14);
 });
 
 const BATHROOM_WALL_IMAGES = [
@@ -354,16 +386,16 @@ test("bathroom-3 T1: the 5 T124 fixtures are in the bathroom category, with tran
     expect(solid, `${kind} has opaque pixels`).toBe(true);
   }
   expect(kinds.size, "kinds are distinct").toBe(BATHROOM_T124_KINDS.length);
-  expect(DECORATION_CATALOG.filter((d) => d.category === "bathroom")).toHaveLength(15);
+  expect(DECORATION_CATALOG.filter((d) => d.category === "bathroom")).toHaveLength(14);
 });
 
 // ---------------------------------------------------------------- 🍳 kitchen set
 
 const KITCHEN_KINDS = ["fridge_kitchen", "washer_kitchen"];
 
-test("kitchen T1: the kitchen category has its 2 four-view items plus 14 one-view T32/T33 pieces, with alpha art on disk", () => {
+test("kitchen T1: the kitchen category has its 2 four-view items plus 8 one-view T32/T33 pieces, with alpha art on disk", () => {
   expect(DECORATION_CATEGORIES.some((c) => c.id === "kitchen" && c.title.includes("Nhà bếp"))).toBe(true);
-  expect(DECORATION_CATALOG.filter((d) => d.category === "kitchen")).toHaveLength(16);
+  expect(DECORATION_CATALOG.filter((d) => d.category === "kitchen")).toHaveLength(10);
   for (const kind of KITCHEN_KINDS) {
     const def = getDecorationDef(kind);
     expect(def, kind).toBeDefined();
@@ -420,13 +452,10 @@ const T32_ITEMS: { kind: string; category: string; seat?: true }[] = [
   { kind: "sofa_cream", category: "living", seat: true },
   { kind: "chair_pink", category: "seating", seat: true },
   { kind: "chair_ladder", category: "seating", seat: true },
-  { kind: "counter_drawers", category: "kitchen" },
-  { kind: "stove_kitchen", category: "kitchen" },
-  { kind: "counter_sink", category: "kitchen" },
   { kind: "fridge_grey", category: "kitchen" },
 ];
 
-test("T32 T1: the 13 remaining pieces are in the catalog with art on disk, right category, seats marked, and no kind duplicated", () => {
+test("T32 T1: the 10 remaining pieces are in the catalog with art on disk, right category, seats marked, and no kind duplicated", () => {
   for (const { kind, category, seat } of T32_ITEMS) {
     const def = getDecorationDef(kind);
     expect(def, kind).toBeDefined();
@@ -444,7 +473,7 @@ test("T32 T2: every new piece's cut-out art has a transparent corner and solid p
   for (const { kind } of T32_ITEMS) {
     const def = getDecorationDef(kind)!;
     const { width, height, alphaAt } = decodePng(`client/public/${def.image}`);
-    // Rectangular full-box cuts (stove, fridge) keep a faint anti-aliased edge, so "transparent" is the tool's alpha < 32 cutoff.
+    // Rectangular full-box cuts (the fridge) keep a faint anti-aliased edge, so "transparent" is the tool's alpha < 32 cutoff.
     expect(
       [alphaAt(0, 0), alphaAt(width - 1, 0), alphaAt(0, height - 1), alphaAt(width - 1, height - 1)].some((a) => a < 32),
       `${kind} transparent corner`,
@@ -461,15 +490,10 @@ const T33_ITEMS: { kind: string; category: string; seat?: true }[] = [
   { kind: "grill_range", category: "kitchen" },
   { kind: "prep_table_veg", category: "kitchen" },
   { kind: "prep_table_tomato", category: "kitchen" },
-  { kind: "dish_washer_steel", category: "kitchen" },
   { kind: "sink_steel", category: "kitchen" },
   { kind: "fridge_white", category: "kitchen" },
   { kind: "range_white", category: "kitchen" },
-  { kind: "counter_cream", category: "kitchen" },
   { kind: "dish_shelf", category: "kitchen" },
-  { kind: "kitchen_island", category: "kitchen" },
-  { kind: "dining_table_pink", category: "seating" },
-  { kind: "bench_white", category: "seating", seat: true },
   { kind: "table_gingham", category: "seating" },
   { kind: "chair_farm", category: "seating", seat: true },
   { kind: "bench_farm", category: "seating", seat: true },
@@ -481,7 +505,7 @@ const T33_ITEMS: { kind: string; category: string; seat?: true }[] = [
   { kind: "bed_gingham", category: "bedroom" },
 ];
 
-test("T33 T1: the 21 remaining pieces are in the catalog with art on disk, right category, seats marked, and no kind duplicated", () => {
+test("T33 T1: the 16 remaining pieces are in the catalog with art on disk, right category, seats marked, and no kind duplicated", () => {
   for (const { kind, category, seat } of T33_ITEMS) {
     const def = getDecorationDef(kind);
     expect(def, kind).toBeDefined();
@@ -641,7 +665,7 @@ test("only-4-views T1: only pieces with all 4 view images can rotate (decorate +
 
   // Build mode follows the same rule: one-image furniture/props can't turn, 4-view furniture can.
   expect(buildRotationCount(getBuildTile("pine_s")!)).toBe(1);
-  expect(buildRotationCount(getBuildTile("decor_bed_red")!)).toBe(1);
+  expect(buildRotationCount(getBuildTile("decor_bed_red_2")!)).toBe(1);
   expect(buildRotationCount(getBuildTile("decor_sofa_lilac")!)).toBe(4);
 
   // A custom piece sent with an old "flip" rotation loads as "none" (not rejected, never turns).
@@ -673,16 +697,16 @@ test("only-4-views T2: the server clamps a one-image piece to facing 0 but keeps
     expect(patch.status()).toBe(200);
 
     // Both buys ask for rotation 1: the bed has one image, the sofa has all 4 views.
-    const bed = decorSpot("bed_red", []);
-    await buyDecoration(page, bed.x, bed.y, "bed_red", 1);
-    const sofa = decorSpot("sofa_lilac", [{ id: "bed", kind: "bed_red", x: bed.x, y: bed.y, rotation: 0 }], 1);
+    const bed = decorSpot("bed_red_2", []);
+    await buyDecoration(page, bed.x, bed.y, "bed_red_2", 1);
+    const sofa = decorSpot("sofa_lilac", [{ id: "bed", kind: "bed_red_2", x: bed.x, y: bed.y, rotation: 0 }], 1);
     await buyDecoration(page, sofa.x, sofa.y, "sofa_lilac", 1);
 
     await expect.poll(async () => (await decorationsOf(page)).length).toBe(2);
     await expect
       .poll(async () => {
         const pieces = await decorationsOf(page);
-        const bedPiece = pieces.find((d) => d.kind === "bed_red");
+        const bedPiece = pieces.find((d) => d.kind === "bed_red_2");
         const sofaPiece = pieces.find((d) => d.kind === "sofa_lilac");
         return bedPiece && sofaPiece ? [bedPiece.rotation, sofaPiece.rotation] : [];
       })
@@ -709,7 +733,7 @@ test("only-4-views T3: only 4-view pieces show the ⟳ badge in the decorate and
       ]),
     ),
   )) as Record<string, boolean>;
-  expect(decorBadges["Giường chăn đỏ"]).toBe(false);
+  expect(decorBadges["Giường chăn đỏ thẫm"]).toBe(false);
   expect(decorBadges["Đôn gỗ"]).toBe(false);
   expect(decorBadges["Thảm bánh mì"]).toBe(false);
   expect(decorBadges["Sofa tím oải hương"]).toBe(true);
@@ -773,7 +797,8 @@ test("PET T1: a pet cat roams by petPose, stands still while decorating, and the
     await page.locator("#build-btn").click();
     const def = getDecorationDef("pet_cat_pochi")!;
     const pet = def.pet!;
-    let checked = 0;
+    const { floor } = DECOR_ROOMS[0];
+    const inside = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
     for (let i = 0; i < 6; i++) {
       await page.waitForTimeout(500);
       const [p] = await petsOf(page);
@@ -781,12 +806,11 @@ test("PET T1: a pet cat roams by petPose, stands still while decorating, and the
       expect(Math.abs(p.x - p.homeX)).toBeLessThanOrEqual(pet.roamRadius + 1);
       expect(Math.abs(p.y - p.homeY)).toBeLessThanOrEqual(pet.roamRadius + 1);
       const pose = petPose(petSeedOf(p.id), p.t, pet);
-      const wantX = p.homeX + pose.dx;
-      const wantY = p.homeY + pose.dy;
-      // The client clamps the feet to the floor; only compare when the pose lies inside the clamp.
-      if (Math.abs(p.x - wantX) <= 3 && Math.abs(p.y - wantY) <= 3) checked++;
+      // The client keeps the feet on the floor: it may stand at the edge for as long as its target lies outside.
+      const feet = def.height / 2;
+      expect(Math.abs(p.x - inside(p.homeX + pose.dx, floor.minX, floor.maxX))).toBeLessThanOrEqual(3);
+      expect(Math.abs(p.y - (inside(p.homeY + feet + pose.dy, floor.minY, floor.maxY) - feet))).toBeLessThanOrEqual(3);
     }
-    expect(checked).toBeGreaterThan(0);
   } finally {
     await rm(shopFile(name), { force: true });
     await rm(userFile(name), { force: true });
@@ -832,14 +856,14 @@ test("pet house T1: a pet_house in the shop roams, sleeps when nobody is near an
     await expect.poll(async () => (await petsOf(page))[0]?.mode).toBe("roam");
     expect((await petsOf(page))[0].source).toBe("decor");
 
-    // Everybody far away (the yard, > 150 px): the cat walks to its bed in front of the cage and sleeps.
+    // Everybody far away (out in the yard): the cat walks to its bed in front of the cage and sleeps.
     await warpTo(page, 700, 1200);
     await expect.poll(async () => (await petsOf(page))[0]?.mode, { timeout: 20_000 }).toBe("sleep");
     const [asleep] = await petsOf(page);
     expect(Math.abs(asleep.x - asleep.homeX)).toBeLessThanOrEqual(3);
     expect(asleep.y).toBeGreaterThan(asleep.homeY + 10); // below (in front of) the cage footprint centre
 
-    // A player comes within 90 px: the cat wakes up.
+    // A player comes back into the shop: the cat wakes up.
     await warpTo(page, asleep.x, asleep.y + 40);
     await expect.poll(async () => (await petsOf(page))[0]?.mode).not.toBe("sleep");
   } finally {

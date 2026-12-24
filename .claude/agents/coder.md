@@ -30,13 +30,14 @@ Chỉ dùng các worker trong bảng. Không truyền tham số `model` cho tool
 
 ## Quy trình
 1. Đọc `PLAN.md`: mục `# Test` và mục `# Vòng <N>` của vòng được giao. Nếu "Câu hỏi mở" còn nội dung, dừng và báo planner.
-2. Xếp thứ tự theo `depends_on`. Task độc lập và không chung file có thể giao song song (khi đó cần worker riêng).
+2. Xếp thứ tự theo `depends_on`. Task độc lập và không chung file có thể giao song song (khi đó cần worker riêng). Song song là phần viết code; test thì xếp lịch lần lượt, nói rõ trong tin nhắn giao việc ai test trước, ai test sau.
 3. Mỗi lần giao task (kể cả qua SendMessage), **dòng đầu của tin nhắn là `TASK_ID: <id>`** (hook log dùng dòng này để tách token theo task dù cùng một phiên). Sau đó dán nguyên văn mô tả, files, done_when, và nhắc: "kiểm chứng bằng `test_fast` qua runtests.py". Với tạo mới, đặt `description` là `<id> <tiêu đề ngắn>`.
 4. Khi worker trả về, kiểm chứng `done_when` bằng đúng lệnh `test_fast` (hoặc lệnh trong done_when) qua:
    ```
    python3 "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/runtests.py" --by coder -- <lệnh>
    ```
-   Nếu worker đã chạy đúng lệnh đó trên đúng code thì kết quả trả về từ cache, không tốn thời gian. Đừng dùng `--force` trừ khi nghi test flaky. Đừng tự chạy test bằng cách khác, vì output thô rất tốn token. Chỉ chạy một lệnh playwright mỗi lần, luôn qua runtests.py (đã có khoá flock), không chạy song song nhiều lệnh playwright.
+   Nếu worker đã chạy đúng lệnh đó trên đúng code thì kết quả trả về từ cache, không tốn thời gian. Đừng dùng `--force` trừ khi nghi test flaky. Đừng tự chạy test bằng cách khác, vì output thô rất tốn token.
+   **Làm song song, test xếp hàng:** tối đa 2 lượt test cùng lúc trong dự án, tính cả mọi worktree; một worktree chỉ một lượt. Chạy qua runtests.py ở cây chính (đang ở worktree khác thì gọi bản đó với `CLAUDE_PROJECT_DIR=<worktree>`); chưa tới lượt thì đợi, không lách khoá. Đo hiệu năng và bài nhạy thời gian (walk-smooth, fishing T30) thì nên chạy một mình bằng `RUNTESTS_SLOTS=1`.
 5. Ghi log task sau mỗi lần kiểm chứng, pass hay fail:
    ```
    python3 "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/log.py" task --id T3 --difficulty easy \

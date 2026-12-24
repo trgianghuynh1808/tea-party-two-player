@@ -3,6 +3,7 @@
 // world.ts), one room shared by every kind; only its floor / wall look differs. Its furniture is ordinary decorations
 // standing in the HOUSE box, so it stays in the save when the house is moved, swapped or sold.
 
+import type { PetRect } from "./pets";
 import { scaled } from "./pricing";
 import {
   BUILD_REFUND_RATE,
@@ -300,6 +301,12 @@ export function houseRect(house: HouseLike): Rect | undefined {
   if (!house || !def) return undefined;
   const { left, top } = cellRect(house.cx, house.cy);
   return { left, top, right: left + def.w * BUILD_TILE, bottom: top + def.h * BUILD_TILE };
+}
+
+/** The house as a box that pets living at `home` walk around, in px from there (PetBounds.walls). */
+export function houseWalls(house: HouseLike, home: { x: number; y: number }): PetRect[] | undefined {
+  const r = houseRect(house);
+  return r && [{ x: r.left - home.x, y: r.top - home.y, w: r.right - r.left, h: r.bottom - r.top }];
 }
 
 /** Drawing without a picture: how far the roof rises above the footprint, and its eaves (px). */

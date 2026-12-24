@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { graphicsBox, mayShow } from "../client/src/scenes/offscreen.ts";
+import { mayShow } from "../client/src/scenes/offscreen.ts";
 
 const VIEW = { x: 1000, y: 1000, right: 1960, bottom: 1600 };
 type Fake = Record<string, unknown>;
@@ -48,11 +48,13 @@ test("containers reach as far as their visible children", () => {
 
 test("drawings: the box holds rectangles, arcs, paths and line widths, wherever the object is", () => {
   const commands = [6, 4, 0xffffff, 1, 3, 10, 20, 100, 50, 1, 0, 200, 40, 30, 0, 6.28, 0, 0, 5, -5, 0, 4, 60, 90, 9];
-  assert.deepEqual(graphicsBox({ commandBuffer: commands } as never), { x: -9, y: -4, width: 243, height: 98 });
+  // From -9 to 234 across and from -4 to 94 down; 32 px outside the view still count as seen.
+  for (const [x, y, seen] of [[733, 1300, false], [734, 1300, true], [2001, 1300, true], [2002, 1300, false]] as const) assert.equal(shows(drawing(commands, x, y)), seen, `x ${x}`);
+  for (const [x, y, seen] of [[1500, 873, false], [1500, 874, true], [1500, 1636, true], [1500, 1637, false]] as const) assert.equal(shows(drawing(commands, x, y)), seen, `y ${y}`);
   assert.equal(shows(drawing(commands, 700, 1300)), false);
   assert.equal(shows(drawing(commands, 800, 1300)), true);
   assert.equal(shows(drawing([16, 900, 0, ...commands], 700, 1300)), true); // moves its own origin: drawn
-  assert.equal(graphicsBox({ commandBuffer: [] } as never), undefined);
+  assert.equal(shows(drawing([], 0, 0)), true); // empty: not measurable, drawn
 });
 
 test("dressed characters: alone, mirrored as a pair, lying in bed", () => {

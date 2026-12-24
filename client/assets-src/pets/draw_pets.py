@@ -4,7 +4,8 @@ Run: python3 client/assets-src/pets/draw_pets.py   (Pillow only)
 - public/assets/decor/pets/pets.png: one row per pet in PETS order, columns in ORDER, then a row with the heart
   frames. 48x44 cells, 1 px margin, 2 px spacing. Shadow and "z z" are part of the frames. The numbers are mirrored
   by PET_ATLAS / PET_COLUMNS in shared/src/pets.ts: change both together.
-- public/assets/decor/pets/<kind>.png: the sitting pet, for the catalogs and while decorating or building.
+  Below the hearts: the empty homes (draw_homes.py), 60x60 each, see petHomeAt.
+- public/assets/decor/pets/<kind>.png: the pet sitting in front of its home, for the catalogs and while decorating or building.
 Native frames have the feet on y=41. Ramp = [light, base, shade, dark, line].
 """
 import math, os
@@ -483,14 +484,16 @@ def heart_frames():
         out.append(im)
     return out
 if __name__=='__main__':
+    from draw_homes import S,home
     out=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','..','public','assets','decor','pets')
     cell=lambda c,r:(MARGIN+c*(W+SPACING),MARGIN+r*(H+SPACING))
-    atlas=Image.new('RGBA',(2*MARGIN+len(ORDER)*(W+SPACING)-SPACING,2*MARGIN+(len(PETS)+1)*(H+SPACING)-SPACING))
+    homes=MARGIN+(len(PETS)+1)*(H+SPACING)
+    atlas=Image.new('RGBA',(2*MARGIN+len(ORDER)*(W+SPACING)-SPACING,homes+S+MARGIN))
     for r,(kind,cls) in enumerate(PETS):
         f=frames(cls)
         for c,n in enumerate(ORDER): atlas.paste(f[n],cell(c,r))
-        l,t,rt,_=f['sit0'].getbbox();half=max(24-l,rt-24)
-        f['sit0'].crop((24-half,t,24+half,H)).save(f'{out}/{kind}.png',optimize=True)
+        house=home(kind);atlas.paste(house,(MARGIN+r*(S+SPACING),homes))
+        house.alpha_composite(f['sit0'],((S-W)//2,S-H));house.save(f'{out}/{kind}.png',optimize=True)
     for c,im in enumerate(heart_frames()): atlas.paste(im,cell(c,len(PETS)))
     atlas.save(f'{out}/pets.png',optimize=True)
     print('atlas',atlas.size,{k:Image.open(f'{out}/{k}.png').size for k,_ in PETS})
