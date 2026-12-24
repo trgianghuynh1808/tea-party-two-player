@@ -12,7 +12,7 @@ let userSeq = 0;
 const uniqueUser = (tag: string) => `p-${tag}-${Date.now().toString(36)}-${userSeq++}`;
 
 type FrameStats = { updates: number; slowFrames: number };
-type PlayerRender = { x: number; y: number; frame: number; moving: boolean };
+type PlayerRender = { x: number; y: number; pose: string; moving: boolean };
 type GameHook = {
   room: { roomId: string; sessionId: string };
   send(type: string, payload?: unknown): void;

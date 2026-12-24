@@ -1,0 +1,577 @@
+/* Wardrobe, character creation and the turning character preview (WardrobePanel, CharacterCreator, LookPreview).
+ * Sizes come from container queries on .fashion-layer, not media queries: a phone held upright is turned with CSS
+ * (forceLandscape.ts), so the viewport's width and height are swapped there while the container's are right. */
+
+.fashion-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 55; /* above the game HUD and the shared modal, below an invite or a join request */
+  container: fashion / size;
+  background: rgba(30, 27, 46, 0.72);
+  color: #3d2c29;
+  font-size: 14px;
+  text-align: left;
+  outline: none;
+}
+
+.fw-card {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template: "head head" auto "stage main" minmax(0, 1fr) / 228px minmax(0, 1fr);
+  overflow: hidden;
+  background: #f6efe6;
+}
+
+.fw-creator {
+  grid-template: "head head" auto "stage main" minmax(0, 1fr) "stage foot" auto / 228px minmax(0, 1fr);
+}
+
+.fw-head {
+  grid-area: head;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px max(6px, env(safe-area-inset-right)) 4px max(14px, env(safe-area-inset-left));
+  border-bottom: 1.5px solid #e2d5c3;
+}
+
+.fw-head h2 {
+  margin: 0;
+  font-size: 18px;
+  white-space: nowrap;
+}
+
+.fw-money {
+  margin-left: auto;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #fff;
+  color: #8a5a00;
+  font-size: 15px;
+}
+
+.fw-user {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: #6b5b57;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fw-close {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font-size: 18px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* ---------------------------------------------------------------- Preview */
+
+.look-preview {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 12px;
+  background: radial-gradient(ellipse 34% 5% at 50% 95%, rgba(61, 44, 41, 0.28) 98%, transparent), linear-gradient(#dff0ee, #f3e3cf);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.look-preview.dragging {
+  cursor: grabbing;
+}
+
+.look-preview canvas {
+  flex: none;
+  image-rendering: pixelated;
+}
+
+.look-preview.loading canvas {
+  visibility: hidden;
+}
+
+.fw-stage {
+  grid-area: stage;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  padding: 8px 0 8px max(8px, env(safe-area-inset-left));
+  text-align: center;
+}
+
+.fw-stage .look-preview {
+  flex: 1;
+  min-height: 0;
+}
+
+.fw-tip {
+  margin: 0;
+  color: #6b5b57;
+  font-size: 12px;
+}
+
+.fw-char-name {
+  font-size: 16px;
+}
+
+.fw-trying {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+
+/* ---------------------------------------------------------------- Shop side */
+
+.fw-shop {
+  grid-area: main;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.fw-tabs {
+  position: relative; /* offsetLeft of the tabs is measured from here */
+  display: flex;
+  flex: none;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 8px;
+  scrollbar-width: none;
+}
+
+.fw-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.fw-tab {
+  flex: none;
+  min-height: 38px;
+  padding: 0 13px;
+  border: 1.5px solid #d8cbb9;
+  border-radius: 999px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fw-tab.active {
+  border-color: #b3533b;
+  background: #e76f51;
+  color: #fff;
+}
+
+.fw-grid {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(auto-fill, minmax(98px, 1fr));
+  gap: 8px;
+  align-content: start;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 8px 10px;
+}
+
+.fw-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 4px;
+  border: 2px solid #e2d5c3;
+  border-radius: 12px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.25;
+  text-align: center;
+  cursor: pointer;
+}
+
+.fw-item.selected {
+  border-color: #e76f51;
+  background: #fff3ec;
+}
+
+.fw-pic {
+  display: block;
+  image-rendering: pixelated;
+}
+
+.fw-pic.broken {
+  opacity: 0.4;
+  background: repeating-linear-gradient(45deg, #e2d5c3 0 6px, transparent 6px 12px);
+}
+
+.fw-item .fw-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.fw-price {
+  color: #8a5a00;
+  font-weight: 700;
+}
+
+.fw-item.owned .fw-price {
+  color: #3f7355;
+}
+
+.fw-rarity {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #d9e8f7;
+  color: #24507c;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.fw-item.hiem .fw-rarity {
+  background: #f3dcf7;
+  color: #7a2a8c;
+}
+
+.fw-event {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #b3261e;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.fw-dot {
+  width: 40px;
+  height: 40px;
+  border: 2px solid rgba(61, 44, 41, 0.35);
+  border-radius: 50%;
+}
+
+.fw-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 6px max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) 10px;
+  border-top: 1.5px solid #e2d5c3;
+  background: #fffaf3;
+}
+
+.fw-hint {
+  margin: 0;
+  color: #6b5b57;
+}
+
+.fw-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.fw-info strong {
+  font-size: 15px;
+}
+
+.fw-info .short {
+  color: #b3261e;
+  font-weight: 600;
+}
+
+.fw-btn {
+  min-height: 42px;
+  padding: 0 16px;
+  border: 2px solid #3d2c29;
+  border-radius: 10px;
+  background: #fff;
+  color: #3d2c29;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.fw-btn.primary {
+  border-color: #b3533b;
+  background: #d95f41;
+  color: #fff;
+}
+
+.fw-btn.small {
+  min-height: 34px;
+  padding: 0 10px;
+  border-width: 1.5px;
+  font-size: 13px;
+}
+
+.fw-btn:disabled {
+  border-color: #c9baa6;
+  background: #e6dacb;
+  color: #6b5b57;
+  cursor: default;
+}
+
+.fashion-layer button:focus-visible,
+.look-preview:focus-visible {
+  outline: 3px solid #2a7f9e;
+  outline-offset: -1px;
+}
+
+/* Over the tabs, clear of the action bar and the cards being tapped. */
+.fw-toast {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  max-width: calc(100% - 16px);
+  margin: 0;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: #2f6b4c;
+  color: #fff;
+  font-weight: 600;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.fw-toast.bad {
+  background: #b3261e;
+}
+
+/* Outfits */
+
+.fw-grid.outfits {
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+}
+
+.fw-outfit {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border: 2px solid #e2d5c3;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.fw-outfit .fw-pic.empty {
+  border: 2px dashed #d8cbb9;
+  border-radius: 10px;
+}
+
+.fw-outfit-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.fw-outfit-actions .fw-btn {
+  padding: 0 6px;
+  font-size: 13px;
+}
+
+/* ---------------------------------------------------------------- Character creation */
+
+.fw-options {
+  grid-area: main;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px max(10px, env(safe-area-inset-right)) 12px 10px;
+}
+
+.fw-options h3 {
+  margin: 12px 0 6px;
+  font-size: 15px;
+}
+
+.fw-options > h3:first-child {
+  margin-top: 0;
+}
+
+.fw-note {
+  margin: 0 0 4px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #fff3d6;
+  line-height: 1.4;
+}
+
+.fw-choices {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.fw-choices .fw-pic {
+  max-width: 100%;
+}
+
+.fw-swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(62px, 1fr));
+  gap: 6px;
+  align-items: start;
+}
+
+.fw-swatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 2px;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.fw-swatch .fw-dot {
+  width: 32px;
+  height: 32px;
+}
+
+.fw-swatch.selected {
+  border-color: #e76f51;
+  background: #fff3ec;
+}
+
+.fw-foot {
+  grid-area: foot;
+  padding: 6px max(10px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) 10px;
+  border-top: 1.5px solid #e2d5c3;
+  background: #fffaf3;
+}
+
+.fw-foot .fw-btn {
+  width: 100%;
+}
+
+.fw-error {
+  margin: 0 0 6px;
+  color: #b3261e;
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------- Shapes */
+
+/* Upright and narrow: the character on top, choices below. */
+@container fashion (max-aspect-ratio: 1/1) {
+  .fw-card {
+    grid-template: "head" auto "stage" clamp(192px, 36cqh, 290px) "main" minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  .fw-creator {
+    grid-template: "head" auto "stage" clamp(192px, 36cqh, 290px) "main" minmax(0, 1fr) "foot" auto / minmax(0, 1fr);
+  }
+
+  .fw-stage {
+    padding: 8px 8px 0;
+  }
+
+  .fw-creator .fw-char-name {
+    position: absolute;
+    top: 16px;
+    left: 20px;
+  }
+}
+
+/* Small screens: words lie over the empty top of the picture, so the character is as large as it can be. */
+@container fashion (max-width: 899px) or (max-height: 559px) {
+  .fw-stage {
+    position: relative;
+  }
+
+  .fw-wardrobe .fw-tip {
+    display: none;
+  }
+
+  .fw-trying {
+    position: absolute;
+    top: 12px;
+    right: 6px;
+    left: max(14px, calc(env(safe-area-inset-left) + 6px));
+    padding: 3px 3px 3px 9px;
+    border-radius: 10px;
+    background: rgba(255, 250, 243, 0.92);
+  }
+}
+
+@container fashion (max-aspect-ratio: 1/1) and (max-width: 899px) {
+  .fw-creator .fw-tip {
+    position: absolute;
+    top: 18px;
+    right: 20px;
+  }
+
+  .fw-trying {
+    right: 14px;
+  }
+}
+
+/* Room to spare: a centred window. */
+@container fashion (min-width: 900px) and (min-height: 560px) {
+  .fw-card {
+    inset: 0;
+    width: 940px;
+    max-width: calc(100% - 32px);
+    height: 640px;
+    max-height: calc(100% - 32px);
+    margin: auto;
+    grid-template-columns: 380px minmax(0, 1fr);
+    border-radius: 16px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  }
+
+  .fw-grid {
+    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  }
+
+  /* A mouse can't swipe a row of tabs. */
+  .fw-tabs {
+    flex-wrap: wrap;
+  }
+
+  .fw-tab {
+    min-height: 34px;
+  }
+}

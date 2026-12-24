@@ -2,6 +2,7 @@
 
 import type { FarmSave } from "./farm";
 import type { ProgressSave } from "./progression";
+import type { Wardrobe } from "./fashion";
 import { scaled } from "./pricing";
 import { PET_ROAM_RADIUS, PET_SPEED, type PetDef } from "./pets";
 
@@ -510,6 +511,8 @@ export interface ShopSave {
   money: number;
   /** Fishing rod level 1..5 (missing in saves from before the pond: read back as level 1). */
   rodLevel?: number;
+  /** The player's character and clothes (missing in saves from before fashion = not created yet, see sanitizeWardrobe). */
+  wardrobe?: Wardrobe;
   decorations: { kind: string; x: number; y: number; rotation?: number }[];
   /** Yard buildings: tileKey(cx, cy) -> tile kind (missing in saves from before the yard existed). */
   tiles?: Record<string, string>;

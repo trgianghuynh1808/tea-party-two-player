@@ -3,15 +3,9 @@ import { Room, ServerError, type Client, type Deferred } from "colyseus";
 import type { MapSchema } from "@colyseus/schema";
 import {
   ALL_STATIONS,
-  canDance,
-  canTantrum,
-  canSleep,
-  canCarryPair,
   canCradlePair,
   CRADLE_CARRIER_ID,
   CARRY_REACH,
-  canHugPair,
-  canKissPair,
   HUG_GAP,
   HUG_REACH,
   KISS_GAP,
@@ -25,6 +19,10 @@ import {
   EMPTY_CUP,
   EMPTY_HAND,
   encodeCaught,
+  encodeLook,
+  shownLook,
+  FASHION,
+  FASHION_RESULT,
   FAST_SERVICE_TIP,
   FISH_COUNT,
   FISH_SECONDS,
@@ -159,6 +157,8 @@ import {
   type PositionMessage,
   type RoomMetadata,
 } from "@boba/shared";
+import { handleFashionMessage } from "../fashion/actions.js";
+import { legacyCharacterFor } from "../fashion/players.js";
 import { StaffBot } from "../shop/StaffBot.js";
 import { ChefBot } from "../shop/ChefBot.js";
 import { BobaShopState, Decoration, FarmBird, FarmPlot, FarmWorker, Fish, Order, Player, Station } from "@boba/shared/schema";
@@ -383,6 +383,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     position: (client: Client, payload: PositionMessage) => {
       this.handlePosition(client, payload);
     },
+    [FASHION]: (client: Client, payload: unknown) => {
+      const key = this.sessionNames.get(client.sessionId);
+      if (key) client.send(FASHION_RESULT, handleFashionMessage(shopOf(key), payload));
+    },
     interact: (client: Client) => {
       this.handleInteract(client);
     },
@@ -595,6 +599,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const shop = shopOf(key);
     player.money = shop.money;
     player.rodLevel = shop.rodLevel;
+    player.look = encodeLook(shownLook(shop.wardrobe, player.gender));
     player.caughtLog = encodeCaught(shop.caught);
     // Progression mirrors per player too (kept correct after reconnects and room changes).
     this.mirrorProgress(player, shop.progress);
@@ -886,7 +891,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const user = await loadUser(key).catch(() => {
       throw new ServerError(JoinError.SHOP_UNAVAILABLE, "Không tải được hồ sơ, thử lại sau nhé");
     });
-    const character = getCharacter(user?.characterId);
+    const character =
+      getCharacter(user?.characterId) ??
+      (await legacyCharacterFor(user).catch(() => {
+        throw new ServerError(JoinError.SHOP_UNAVAILABLE, "Không tải được hồ sơ, thử lại sau nhé");
+      }));
     if (!character) throw new ServerError(JoinError.CHARACTER_REQUIRED, "Hãy xác nhận nhân vật trước khi vào phòng");
     return character;
   }
@@ -918,6 +927,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
         if (!player) continue;
         if (event.type === "money") player.money = event.money;
         else if (event.type === "rodLevel") player.rodLevel = event.level;
+        else if (event.type === "wardrobe") player.look = encodeLook(shownLook(event.wardrobe, player.gender));
         else if (event.type === "caught") player.caughtLog = event.log;
         else if (event.type === "progress") this.mirrorProgress(player, event.progress);
       }
@@ -2233,10 +2243,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     return this.state.fishPhase === "fishing" && areaOf(player) === "pond";
   }
 
-  /** Toggle dancing. Refused for characters without a dance sheet and while lying, sitting or fishing. */
+  /** Toggle dancing. Every character can. Refused while lying, sitting or fishing. */
   private handleDance(client: Client) {
     const player = this.state.players.get(client.sessionId);
-    if (!player || !canDance(player.character)) return;
+    if (!player) return;
     if (player.carrying || player.carriedBy || player.hugWith || player.kissWith) return;
     if (player.bedId || player.seatId || player.hookState) return;
     if (!player.dancing && this.fishingAtPond(player)) return;
@@ -2247,10 +2257,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     }
   }
 
-  /** Toggle the tantrum. Same refusals as handleDance, but for characters without a tantrum sheet. */
+  /** Toggle the tantrum. Same refusals as handleDance. */
   private handleTantrum(client: Client) {
     const player = this.state.players.get(client.sessionId);
-    if (!player || !canTantrum(player.character)) return;
+    if (!player) return;
     if (player.carrying || player.carriedBy || player.hugWith || player.kissWith) return;
     if (player.bedId || player.seatId || player.hookState) return;
     if (!player.tantrum && this.fishingAtPond(player)) return;
@@ -2261,10 +2271,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     }
   }
 
-  /** Toggle sleeping. Same refusals as handleTantrum, but for characters without a sleep sheet. */
+  /** Toggle sleeping. Same refusals as handleDance. */
   private handleSleep(client: Client) {
     const player = this.state.players.get(client.sessionId);
-    if (!player || !canSleep(player.character)) return;
+    if (!player) return;
     if (player.carrying || player.carriedBy || player.hugWith || player.kissWith) return;
     if (player.bedId || player.seatId || player.hookState) return;
     if (!player.sleeping && this.fishingAtPond(player)) return;
@@ -2286,16 +2296,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (player.bedId || player.seatId || player.hookState) return fail("Không cõng được lúc này");
     if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return fail("Không cõng được lúc này");
     let target: { id: string; other: Player } | undefined;
-    let wrongPair = false;
     for (const [id, other] of this.state.players) {
       if (id === client.sessionId) continue;
-      if (!canCarryPair(player.character, other.character)) {
-        wrongPair = true;
-        continue;
-      }
       target = { id, other };
     }
-    if (!target) return fail(wrongPair ? "Chỉ cõng được cặp Cậu bé pha thuốc và Cô bé dơi" : "Không có ai để cõng");
+    if (!target) return fail("Không có ai để cõng");
     const other = target.other;
     if (!other.online) return fail("Người kia đang offline");
     if (areaOf(other) !== areaOf(player) || Math.hypot(other.x - player.x, other.y - player.y) > CARRY_REACH) {
@@ -2313,8 +2318,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   /**
-   * Toggle holding in the arms (T138). Only potion_boy with bat_girl: either of the two may press it, potion_boy is
-   * always the one who holds. A press while carrying or carried (any kind) puts the other player down.
+   * Toggle holding in the arms (T138): the one who presses it holds the other (see oldPair for the exception). A press while carrying or carried (any kind) puts the other player down.
    */
   private handleCradle(client: Client) {
     const player = this.state.players.get(client.sessionId);
@@ -2326,16 +2330,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (player.bedId || player.seatId || player.hookState) return fail("Không bế được lúc này");
     if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return fail("Không bế được lúc này");
     let target: { id: string; other: Player } | undefined;
-    let wrongPair = false;
     for (const [id, other] of this.state.players) {
       if (id === client.sessionId) continue;
-      if (!canCradlePair(player.character, other.character)) {
-        wrongPair = true;
-        continue;
-      }
       target = { id, other };
     }
-    if (!target) return fail(wrongPair ? "Chỉ bế được cặp Cậu bé pha thuốc và Cô bé dơi" : "Không có ai để bế");
+    if (!target) return fail("Không có ai để bế");
     const other = target.other;
     if (!other.online) return fail("Người kia đang offline");
     if (areaOf(other) !== areaOf(player) || Math.hypot(other.x - player.x, other.y - player.y) > CARRY_REACH) {
@@ -2345,7 +2344,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       return fail("Người kia đang bận");
     }
     if (this.state.fishPhase === "fishing" && areaOf(other) === "pond") return fail("Người kia đang bận");
-    const carrierIsSender = player.character === CRADLE_CARRIER_ID;
+    // Whoever presses it holds. Clients from before fashion can only draw potion_boy holding bat_girl.
+    const created = [client.sessionId, target.id].every((id) => shopOf(this.sessionNames.get(id)!).wardrobe.created);
+    const oldPair = !created && canCradlePair(player.character, other.character);
+    const carrierIsSender = !oldPair || player.character === CRADLE_CARRIER_ID;
     const carrierId = carrierIsSender ? client.sessionId : target.id;
     const riderId = carrierIsSender ? target.id : client.sessionId;
     const carrier = carrierIsSender ? player : other;
@@ -2411,16 +2413,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (player.bedId || player.seatId || player.hookState) return fail("Không ôm được lúc này");
     if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return fail("Không ôm được lúc này");
     let target: { id: string; other: Player } | undefined;
-    let wrongPair = false;
     for (const [id, other] of this.state.players) {
       if (id === client.sessionId) continue;
-      if (!canHugPair(player.character, other.character)) {
-        wrongPair = true;
-        continue;
-      }
       target = { id, other };
     }
-    if (!target) return fail(wrongPair ? "Chỉ ôm được cặp Cậu bé pha thuốc và Cô bé dơi" : "Không có ai để ôm");
+    if (!target) return fail("Không có ai để ôm");
     const other = target.other;
     if (!other.online) return fail("Người kia đang offline");
     if (areaOf(other) !== areaOf(player) || Math.hypot(other.x - player.x, other.y - player.y) > HUG_REACH) {
@@ -2467,16 +2464,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (player.bedId || player.seatId || player.hookState) return fail("Không hôn được lúc này");
     if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return fail("Không hôn được lúc này");
     let target: { id: string; other: Player } | undefined;
-    let wrongPair = false;
     for (const [id, other] of this.state.players) {
       if (id === client.sessionId) continue;
-      if (!canKissPair(player.character, other.character)) {
-        wrongPair = true;
-        continue;
-      }
       target = { id, other };
     }
-    if (!target) return fail(wrongPair ? "Chỉ hôn được cặp Cậu bé pha thuốc và Cô bé dơi" : "Không có ai để hôn");
+    if (!target) return fail("Không có ai để hôn");
     const other = target.other;
     if (!other.online) return fail("Người kia đang offline");
     if (areaOf(other) !== areaOf(player) || Math.hypot(other.x - player.x, other.y - player.y) > KISS_REACH) {

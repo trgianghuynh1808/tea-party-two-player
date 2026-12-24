@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { expect, test, type Browser, type CDPSession, type Page } from "@playwright/test";
 import { FARM_ENTRY_SPAWN, POND_ENTRY_SPAWN, RESTAURANT_ENTRY_SPAWN, SHOP_ENTRY_SPAWN, WORLD_HEIGHT, WORLD_WIDTH, YARD_SPAWN, stationsAt } from "@boba/shared";
-import { joinAsHost, shopFile, userFile } from "./helpers";
+import { joinAsHost, shopFile, submitPlayerName, userFile } from "./helpers";
 import { TEST_CLIENT_URL } from "./ports";
 
 /**
@@ -127,16 +127,7 @@ async function expectReachable(page: Page, selector: string) {
   expect(bad, selector).toEqual([]);
 }
 
-async function pickCharacter(page: Page, user: string, tab: "female" | "male", name: string) {
-  await page.locator("#username-input").fill(user);
-  await page.locator("#name-form button[type=submit]").click();
-  await page.locator("#character-step").waitFor();
-  await page.locator(`[data-gender="${tab}"]`).click();
-  await page.locator("#char-picker .char-option", { hasText: name }).click();
-  await page.locator("#confirm-character-btn").click();
-}
-
-/** Host on a phone (Cô bé dơi: all seven actions) and a guest (Cậu bé pha thuốc) in the same room. */
+/** Host on a phone (all seven actions) and a guest in the same room. */
 async function twoPlayers(browser: Browser, viewport: { width: number; height: number }, body: (host: Page, guest: Page, cdp: CDPSession) => Promise<void>) {
   const phone = await browser.newContext({ baseURL: TEST_CLIENT_URL, viewport, hasTouch: true, isMobile: true });
   const other = await browser.newContext({ baseURL: TEST_CLIENT_URL });
@@ -151,13 +142,13 @@ async function twoPlayers(browser: Browser, viewport: { width: number; height: n
       };
     });
     await host.goto("/?test=1");
-    await pickCharacter(host, users[0], "female", "Cô bé dơi");
+    await submitPlayerName(host, users[0], "Linh");
     await host.locator("#create-btn").click();
     await ready(host);
     const roomId = await host.evaluate(() => (window as TestWindow).__GAME__!.room.roomId);
     const guest = await other.newPage();
     await guest.goto(`/?test=1&room=${encodeURIComponent(roomId)}`);
-    await pickCharacter(guest, users[1], "male", "Cậu bé pha thuốc"); // then joins straight from the link
+    await submitPlayerName(guest, users[1], "Khoa"); // then joins straight from the link
     await ready(guest);
     await expect(host.locator("#player-count")).toHaveText("2/2");
     await body(host, guest, await phone.newCDPSession(host));

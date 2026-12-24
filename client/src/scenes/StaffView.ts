@@ -1,9 +1,12 @@
 import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
-import { EMPTY_CUP, INGREDIENTS, PROCESSES, isProcess, type CharacterDef, type IngredientId } from "@boba/shared";
+import { EMPTY_CUP, INGREDIENTS, PROCESSES, isProcess, type IngredientId } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { CupView } from "./CupView";
-import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, characterKey } from "./characterArt";
+import { CHEF_LOOK, STAFF_LOOK, npcHat, withNpcHat } from "../fashion/npcLooks";
+import { FashionPerson, walkPose } from "../fashion/sceneFashion";
+import { FEET_Y, HEAD_Y } from "./characterArt";
+import type { Look } from "../../../shared/src/fashion";
 
 /** Picture of a machine's ingredient for the thought bubble (the station icons in ShopScene). */
 export interface StaffBubbleIcon {
@@ -20,7 +23,8 @@ export interface StaffRenderInfo {
   x: number;
   y: number;
   textureKey: string;
-  frame: number;
+  /** The pose drawn, e.g. "walk_left_0"; "__BASE" while the uniform is still loading. */
+  frame: string;
   bubbleVisible: boolean;
   bubbleWant: string;
   bubbleScale: number;
@@ -37,7 +41,11 @@ export type StaffViewMode = "tea" | "chef";
 const SNAP_DISTANCE = 200;
 /** Exponential smoothing rate toward the synced position (per second). */
 const SMOOTHING = 12;
-const HELD_CUP_HEIGHT = 26;
+const HELD_CUP_HEIGHT = 20;
+/** The bottom of the cup is this far below the hands: held around its top, clear of the face. */
+const CUP_BELOW_HANDS = 12;
+/** Hands before the uniform is loaded. */
+const HAND_FALLBACK = [0, -21] as const;
 const BUBBLE_CUP_HEIGHT = 30;
 const BUBBLE_DEPTH = 9000;
 const BUBBLE_W = 84;
@@ -62,9 +70,10 @@ const BUBBLE_SCALE = 0.6;
  */
 export class StaffView {
   private readonly staff: BobaShopState["staff"];
-  private readonly character: CharacterDef;
+  private readonly look: Look;
   private readonly container: Phaser.GameObjects.Container;
-  private readonly sprite: Phaser.GameObjects.Sprite;
+  private readonly person: FashionPerson;
+  private hat = npcHat();
   private readonly heldCup: CupView;
   private readonly bubble: Phaser.GameObjects.Container;
   private readonly bubbleCup: CupView;
@@ -82,26 +91,21 @@ export class StaffView {
   private lastX = 0;
   private lastY = 0;
   private walkPhase = 0;
-  private direction = "down";
+  private cupBehind = false;
 
   constructor(
     private readonly scene: Phaser.Scene,
     room: Room<BobaShopState>,
     private readonly mode: StaffViewMode,
-    character: CharacterDef,
     private readonly iconFor: (ingredient: string) => StaffBubbleIcon | undefined,
   ) {
     this.staff = mode === "chef" ? room.state.chef : room.state.staff;
-    this.character = character;
-    const key = characterKey(character.id);
-    const hasArt = scene.textures.exists(key);
+    this.look = mode === "chef" ? CHEF_LOOK : STAFF_LOOK;
     const shadow = scene.add.ellipse(0, FEET_Y, 44, 16, 0x6d4c41, 0.35);
-    this.sprite = scene.add
-      .sprite(0, FEET_Y, hasArt ? key : "__MISSING", hasArt ? character.standColumn : undefined)
-      .setOrigin(0.5, character.feetRow / character.frameHeight)
-      .setScale(CHARACTER_BODY_PX / character.bodyHeight);
-    this.heldCup = new CupView(scene, 0, HEAD_Y - 18, HELD_CUP_HEIGHT);
-    this.container = scene.add.container(this.staff?.x ?? 0, this.staff?.y ?? 0, [shadow, this.sprite, this.heldCup]);
+    this.person = new FashionPerson(scene, withNpcHat(this.look, this.hat), "guest");
+    this.person.sprite.setY(FEET_Y);
+    this.heldCup = new CupView(scene, 0, 0, HELD_CUP_HEIGHT);
+    this.container = scene.add.container(this.staff?.x ?? 0, this.staff?.y ?? 0, [shadow, this.person.sprite, this.heldCup]);
 
     // Thought bubble: its own container on top of everything so furniture and players never hide it.
     const cloud = scene.add.graphics();
@@ -155,16 +159,18 @@ export class StaffView {
     this.lastX = c.x;
     this.lastY = c.y;
     this.walkPhase = moving ? this.walkPhase + dt : 0;
-    this.direction = staff.direction in DIRECTION_ROW ? staff.direction : "down";
-    if (this.scene.textures.exists(characterKey(this.character.id))) {
-      const column = moving ? WALK_COLUMNS[Math.floor(this.walkPhase * WALK_FPS) % WALK_COLUMNS.length] : this.character.standColumn;
-      this.sprite.setFrame(DIRECTION_ROW[this.direction] * this.character.columns + column);
+    this.person.setPose(walkPose(staff.direction, this.walkPhase, staff.held !== ""));
+    const hat = npcHat();
+    if (hat !== this.hat) {
+      this.hat = hat;
+      this.person.setLook(withNpcHat(this.look, hat));
     }
 
     if (staff.held !== this.shownHeld) {
       this.shownHeld = staff.held;
       this.heldCup.setItem(staff.held);
     }
+    this.placeHeldCup(staff.direction === "up");
     this.updateBubble(staff.want, staff.held);
     if (this.bubble.visible) {
       // Right of the head by default; flip to the left when the bubble would cross the right edge of the view.
@@ -175,6 +181,16 @@ export class StaffView {
       this.tailRight.setVisible(this.side === -1);
       this.bubble.setPosition(c.x + this.side * BUBBLE_OFFSET_X, c.y + HEAD_Y + BUBBLE_OFFSET_Y);
     }
+  }
+
+  /** The cup stands in the hands; seen from behind, the body hides the lower part of it. */
+  private placeHeldCup(behind: boolean) {
+    const [x, y] = this.person.hand ?? HAND_FALLBACK;
+    this.heldCup.setPosition(x, FEET_Y + y + CUP_BELOW_HANDS);
+    if (behind === this.cupBehind) return;
+    this.cupBehind = behind;
+    if (behind) this.container.moveBelow<Phaser.GameObjects.GameObject>(this.heldCup, this.person.sprite);
+    else this.container.moveAbove<Phaser.GameObjects.GameObject>(this.heldCup, this.person.sprite);
   }
 
   private updateBubble(want: string, held: string) {
@@ -250,8 +266,8 @@ export class StaffView {
     return {
       x: this.container.x,
       y: this.container.y,
-      textureKey: this.sprite.texture.key,
-      frame: Number(this.sprite.frame.name),
+      textureKey: this.person.sprite.texture.key,
+      frame: String(this.person.sprite.frame.name),
       bubbleVisible: this.bubble.visible,
       bubbleWant: this.bubbleWant,
       bubbleScale: this.bubble.scaleX,

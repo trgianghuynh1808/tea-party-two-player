@@ -2,6 +2,8 @@ import type { Room } from "@colyseus/sdk";
 import { Messages, type Area, type FarmToolAction } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import type { BirdRenderInfo, BirdTripRenderInfo } from "./scenes/FarmView";
+import type { BodyInfo } from "./fashion/playerView";
+import type { GuestRenderInfo } from "./scenes/CustomerController";
 import type { StaffRenderInfo } from "./scenes/StaffView";
 import type { PetRenderInfo } from "./scenes/DecorController";
 import type { LightRenderInfo } from "./scenes/LightView";
@@ -20,10 +22,9 @@ export type MapFrameStats = {
   objects: number;
 };
 
-/** How a player's sprite is drawn: feet position, current frame index, whether the walking pose is shown and the
- *  key of the texture in use (`char-<id>` walking, `char-dance-<id>` dancing, `char-tantrum-<id>` in a tantrum, `char-sleep-<id>` asleep, `char-carry-<id>` carrying the other player on the back, `char-cradle` holding the other player in the arms (on the carrier's view), `char-hug` hugging (only on the hug anchor, the smaller sessionId of the pair; the other view keeps `char-<id>` but is hidden), `char-kiss` kissing (same, only on the kiss anchor), `char-sit-<id>` sitting).
- *  `cropHeight`: height in texture px of the crop a seat applied to the sprite (cropSitter); `null` when a seat sets no crop. */
-export type PlayerRenderInfo = { x: number; y: number; frame: number; moving: boolean; textureKey: string; cropHeight: number | null };
+/** How a player is drawn: position, whether they walk, the figure (see BodyInfo; a carrier's or a hugging pair's `pose` is
+ *  "carry_1", "hug_0"... on the one who draws both) and the y of the name from the player's position. */
+export type PlayerRenderInfo = { x: number; y: number; moving: boolean; nameY: number } & BodyInfo;
 
 /** A canvas text as drawn, in world px. */
 type TextBox = { text: string; left: number; right: number; top: number; bottom: number };
@@ -70,6 +71,7 @@ type StationLabelScene = {
   lightRenderInfo(): LightRenderInfo[];
   petRenderInfo(): PetRenderInfo[];
   chefRenderInfo(): StaffRenderInfo | null;
+  guestRenderInfo(): GuestRenderInfo[];
   farmBirdRenderInfo(): BirdRenderInfo | null;
   farmBirdsRenderInfo(): BirdTripRenderInfo[];
   mapFrameStats(): MapFrameStats | null;
@@ -133,6 +135,8 @@ export type GameTestHook = {
   staffRender(): StaffRenderInfo | null;
   /** The restaurant chef NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
   chefRender(): StaffRenderInfo | null;
+  /** Every customer sitting or walking in, as drawn: order, look, pose, feet x/y, `ready` = dressed; [] without a scene. */
+  guests(): GuestRenderInfo[];
   /** The primary bird's live sprite, or null when it is not visible in the garden. */
   farmBird(): BirdRenderInfo | null;
   /** Visible bird sprites and their targets, primary first. Empty outside the garden or between trips. */
@@ -184,6 +188,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     pets: () => getShopScene()?.petRenderInfo() ?? [],
     staffRender: () => getShopScene()?.staffRenderInfo() ?? null,
     chefRender: () => getShopScene()?.chefRenderInfo() ?? null,
+    guests: () => getShopScene()?.guestRenderInfo() ?? [],
     farmBird: () => getShopScene()?.farmBirdRenderInfo() ?? null,
     farmBirds: () => getShopScene()?.farmBirdsRenderInfo() ?? [],
     mapFrameStats: () => getShopScene()?.mapFrameStats() ?? null,

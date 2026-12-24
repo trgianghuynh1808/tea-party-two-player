@@ -114,3 +114,8 @@ The mermaid and the merman do not come from these packs.
 - Source: https://opengameart.org/content/sea-world-pack
 - Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (attribution not required, given anyway)
 - Used for: two weeds (`weed-leaf.png`, `weed-fern.png`).
+
+## Not third-party: fashion
+
+Every picture in `client/public/assets/fashion/` (characters, hair, clothes, shoes, hats and accessories) is drawn from
+scratch by this project's own scripts in `client/assets-src/fashion/tools/`. No third-party art is used or read.

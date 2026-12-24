@@ -121,13 +121,13 @@ test("T4: staff is present and shows a thought bubble", async ({ page }) => {
   test.setTimeout(90_000);
   await joinAsHost(page, `staff-vis-${Date.now()}`);
 
-  await page.waitForFunction(() => (window as unknown as Win).__GAME__?.staffRender() != null, undefined, { timeout: 15_000 });
+  await page.waitForFunction(() => (window as unknown as Win).__GAME__?.staffRender()?.textureKey.startsWith("fashion-"), undefined, { timeout: 15_000 });
   const before = await page.evaluate(() => {
     const g = (window as unknown as Win).__GAME__!;
     return { render: g.staffRender(), staff: { x: g.state.staff.x, y: g.state.staff.y } };
   });
   expect(before.render).not.toBeNull();
-  expect(before.render!.textureKey).toBe("char-staff");
+  expect(before.render!.textureKey).toMatch(/^fashion-/);
   expect(before.render!.x).toBeGreaterThanOrEqual(0);
   expect(before.render!.x).toBeLessThanOrEqual(960);
   expect(before.render!.y).toBeGreaterThanOrEqual(0);

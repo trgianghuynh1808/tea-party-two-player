@@ -148,7 +148,7 @@ async function startShift(page: Page, venue: "shop" | "restaurant") {
 for (const size of SIZES) {
   const tag = `${size.width}x${size.height}`;
   test.describe(tag, () => {
-    test("T1: the character picker shows its confirm button at once", async ({ browser }) => {
+    test("T1: the character creator shows its confirm button at once", async ({ browser }) => {
       await onPhone(
         browser,
         size,
@@ -156,13 +156,13 @@ for (const size of SIZES) {
           await page.goto("/?test=1");
           await page.locator("#username-input").fill(user);
           await page.locator("#name-form button[type=submit]").tap();
-          await page.locator("#character-step").waitFor();
-          await expect(page.locator("#char-picker .char-option").first()).toBeVisible();
+          const creator = page.locator(".fw-creator");
+          await expect(creator.locator(".fw-item").first()).toBeVisible();
           await page.screenshot({ path: `.agents/screenshots/t5-${tag}-picker.png` });
-          expect(await outOfReach(page, "#confirm-character-btn, #character-back-btn")).toEqual([]);
-          await page.locator("#char-picker .char-option").last().tap();
-          expect(await outOfReach(page, "#confirm-character-btn")).toEqual([]);
-          await page.locator("#confirm-character-btn").tap();
+          expect(await outOfReach(page, ".fw-creator .fw-foot .primary, .fw-creator .fw-close")).toEqual([]);
+          await creator.locator(".fw-item", { hasText: "Tuấn" }).tap();
+          expect(await outOfReach(page, ".fw-creator .fw-foot .primary")).toEqual([]);
+          await creator.locator(".fw-foot .primary").tap();
           await expect(page.locator("#lobby-main")).toBeVisible();
         },
         false,

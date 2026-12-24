@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { getCharacter } from "@boba/shared";
+import { getCharacter, sanitizeWardrobe } from "@boba/shared";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -303,6 +303,8 @@ export function parseShopSave(data: unknown): ShopSave {
     money: Math.max(0, Math.floor(money + refund)),
     // Old saves have no rod: the starting rod (level 1). Clamped to the levels that exist.
     rodLevel: Number.isFinite(save.rodLevel) ? Math.min(5, Math.max(1, Math.floor(save.rodLevel!))) : 1,
+    // Old saves have no wardrobe: no character created yet.
+    wardrobe: sanitizeWardrobe(save.wardrobe),
     decorations: (Array.isArray(save.decorations) ? save.decorations : [])
       .filter((d) => d && getDecorationDef(d.kind) && Number.isFinite(d.x) && Number.isFinite(d.y))
       .map(({ kind, x, y, rotation }) => ({ kind, x, y, rotation: Number.isFinite(rotation) ? rotation : 0 })),
@@ -326,6 +328,8 @@ export function mergeShopSave(data: unknown, current: ShopSave): ShopSave {
   const given = isRecord(data) ? data : {};
   const merged: Record<string, unknown> = { ...current };
   for (const field of ["money", "rodLevel"]) if (Number.isFinite(given[field])) merged[field] = given[field];
+  // A backup from before the character was created keeps the current one (and its gift stays taken).
+  if (isRecord(given.wardrobe) && given.wardrobe.created === true) merged.wardrobe = given.wardrobe;
   if (Array.isArray(given.decorations)) merged.decorations = given.decorations;
   if (isRecord(given.tiles)) merged.tileRotations = {};
   for (const field of ["tiles", "tileRotations", "caught", "farm"]) if (isRecord(given[field])) merged[field] = given[field];

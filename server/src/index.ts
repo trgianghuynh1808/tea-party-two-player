@@ -21,6 +21,7 @@ import {
 import { BobaShopRoom } from "./rooms/BobaShopRoom.js";
 import { PresenceRoom } from "./rooms/PresenceRoom.js";
 import { registerAdminRoutes } from "./admin.js";
+import { registerFashionRoutes } from "./fashion/players.js";
 import { flushAllShops } from "./shop/SharedShop.js";
 import { loadCustomCatalog, registerCustomDecorRoutes } from "./customDecor.js";
 import { confirmUserCharacter, loadUser, storageName } from "./persistence/ShopStore.js";
@@ -106,6 +107,7 @@ const server = defineServer({
         res.sendStatus(503);
       }
     });
+    registerFashionRoutes(app);
     registerAdminRoutes(app);
     // Public custom-furniture catalog + artwork PNGs (fetched by the client on page load).
     registerCustomDecorRoutes(app);

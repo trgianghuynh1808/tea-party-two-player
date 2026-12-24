@@ -60,6 +60,9 @@ export * from "./fishing";
 export * from "./farm";
 /** Player progression: EXP, level and lifetime stats (T81). */
 export * from "./progression";
+/** Clothes, hair and character creation: rules, catalog, messages. */
+export * from "./fashion";
+export * from "./fashionNet";
 import { RESTAURANT_STATIONS } from "./restaurant";
 import type { Venue } from "./venues";
 

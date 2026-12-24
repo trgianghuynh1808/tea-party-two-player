@@ -94,6 +94,12 @@ export class Player extends Schema {
   @type("number") fishingSessions: number = 0;
   @type("number") harvests: number = 0;
   @type("number") earnedMoney: number = 0;
+
+  /**
+   * How the player looks (see encodeLook / decodeLook), mirrored from their own wardrobe. Never empty on a server that
+   * knows fashion. `gender` / `character` above stay for older clients. Keep new fields last.
+   */
+  @type("string") look: string = "";
 }
 
 export class Station extends Schema {

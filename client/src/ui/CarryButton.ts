@@ -1,5 +1,5 @@
 import type { Room } from "@colyseus/sdk";
-import { CARRY_REACH, Messages, canCarry, canCarryPair } from "@boba/shared";
+import { CARRY_REACH, Messages } from "@boba/shared";
 import type { BobaShopState, Player } from "@boba/shared/schema";
 import { ActionButton, within } from "./ActionButton";
 
@@ -13,7 +13,7 @@ export function cradling(players: BobaShopState["players"], me: Player): boolean
 export const putDownLabel = (me: Player) => (me.carrying ? "⬇ Thả xuống" : me.carriedBy ? "⬇ Xuống" : undefined);
 
 /**
- * "🫂 Cõng" (#carry-btn), only for characters with a carry sheet (canCarry). Whoever presses it is the carrier; either
+ * "🫂 Cõng" (#carry-btn). Whoever presses it is the carrier; either
  * player ends it. Hidden during a cradle (the "🤲 Bế" button owns that), a hug or a kiss.
  */
 export class CarryButton extends ActionButton {
@@ -22,7 +22,7 @@ export class CarryButton extends ActionButton {
   }
 
   protected available(me: Player) {
-    return canCarry(me.character) && !me.hugWith && !me.kissWith && !cradling(this.room.state.players, me);
+    return !me.hugWith && !me.kissWith && !cradling(this.room.state.players, me);
   }
 
   protected stopLabel(me: Player) {
@@ -30,6 +30,6 @@ export class CarryButton extends ActionButton {
   }
 
   protected override partnerNear(me: Player, other: Player) {
-    return canCarryPair(me.character, other.character) && within(me, other, CARRY_REACH);
+    return within(me, other, CARRY_REACH);
   }
 }
