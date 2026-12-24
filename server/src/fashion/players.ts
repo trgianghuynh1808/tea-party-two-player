@@ -10,7 +10,7 @@ import {
   type PlayerFashionResponse,
   type Wardrobe,
 } from "@boba/shared";
-import { confirmUserCharacter, loadUser, type UserRecord } from "../persistence/ShopStore.js";
+import { confirmUserCharacter, loadShop, loadUser, userIdOf, type UserRecord } from "../persistence/ShopStore.js";
 import { openShop, type SharedShop } from "../shop/SharedShop.js";
 import { createPlayerCharacter } from "./actions.js";
 
@@ -52,11 +52,13 @@ export function registerFashionRoutes(app: Application): void {
   app.get(PLAYER_FASHION_PATH, async (req, res) => {
     const name = normalizeUsername(req.query.username);
     if (!name) return res.sendStatus(400);
+    const key = usernameKey(name);
     try {
-      const user = await loadUser(usernameKey(name));
-      // A name nobody used yet: don't create a record just for looking.
-      if (!user) return res.json({ created: false, returning: false } satisfies PlayerFashionResponse);
-      res.json(describe(user, await openShop(user.name, user.key, false)));
+      const user = await loadUser(key);
+      // A name nobody used yet: don't create a record just for looking. Shops are older than user records, though:
+      // someone who last played back then has only a shop, and is a returning player like creating will say.
+      if (!user && !(await loadShop(userIdOf(key)))) return res.json({ created: false, returning: false } satisfies PlayerFashionResponse);
+      res.json(describe(user, await openShop(user?.name ?? name, key, false)));
     } catch (err) {
       console.error("[fashion] can't read a player", err);
       res.sendStatus(503);

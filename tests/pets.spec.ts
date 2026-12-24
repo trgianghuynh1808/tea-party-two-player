@@ -368,6 +368,7 @@ test("T4: every kind can be patted, the old cats of a save and sleeping pets too
     await pat(page, tileHouse);
     const r = cellRect(cells[1].cx, cells[1].cy);
     const cat = await screenOf(page, (r.left + r.right) / 2, r.bottom - 14);
+    await heartsGone(page); // a pat right after the last one would be dropped (PET_PAT_MS)
     await page.mouse.click(cat.x, cat.y);
     await expect.poll(() => heartsOf(page)).toContain(petTileId(cells[1].cx, cells[1].cy));
     expect(await moneyOf(page)).toBe(70);

@@ -130,6 +130,17 @@ test("old player: asked again until done, one gift, everything else identical in
   assert.equal((await read("users", name)).characterId, "maid");
 });
 
+test("a shop saved before user records existed: a returning player, not stuck in the creator", async () => {
+  const name = "Rất cũ";
+  await mkdir(path.join(data, "shops"), { recursive: true });
+  await writeFile(file("shops", name), JSON.stringify({ version: 1, money: 321, decorations: [] }));
+  assert.deepEqual(await status(name), { created: false, returning: true });
+  const res = await create(name, defaultLook("mai"), "ao_dai_trang");
+  assert.equal(res.ok, true);
+  const saved = await until("saved", async () => { const s = await read("shops", name); return s?.wardrobe?.created ? s : null; });
+  assert.equal(saved.money, 321);
+});
+
 test("new player: no record from looking, no gift, can join without an old character", async () => {
   const name = "Moi Hai";
   assert.deepEqual(await status(name), { created: false, returning: false });

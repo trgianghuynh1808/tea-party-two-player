@@ -204,10 +204,7 @@ export class FashionComposer {
 
   acquire(look: Look, poses: PoseSet, onSheet: (s: FashionSheet) => void): LookHandle {
     const handle = new SheetHandle(this, onSheet);
-    const setLook = (next: Look) => {
-      const copy = structuredClone(next);
-      handle.want(this.entry(`${poses}:${lookKey(copy)}`, () => this.composeLook(copy, poses)));
-    };
+    const setLook = (next: Look) => handle.want(this.lookEntry(structuredClone(next), poses));
     setLook(look);
     return { setLook, release: () => handle.release() };
   }
@@ -215,9 +212,18 @@ export class FashionComposer {
   /** Both people of a carry / cradle / hug / kiss in one sheet; frames are `<kind>_<n>`. `a` carries or cradles. */
   acquirePair(kind: PairKind, a: Look, b: Look, onSheet: (s: FashionSheet) => void): { release(): void } {
     const handle = new SheetHandle(this, onSheet);
-    const [ca, cb] = [structuredClone(a), structuredClone(b)];
-    handle.want(this.entry(`${kind}:${lookKey(ca)}+${lookKey(cb)}`, () => this.composePair(kind, ca, cb)));
+    handle.want(this.pairEntry(kind, structuredClone(a), structuredClone(b)));
     return handle;
+  }
+
+  // Entries outlive whoever asked for them. Their build functions are made here, away from the handles: a closure keeps
+  // everything in its scope, and a handle leads to a sprite and through it to the whole game of a room left long ago.
+  private lookEntry(look: Look, poses: PoseSet): Entry {
+    return this.entry(`${poses}:${lookKey(look)}`, () => this.composeLook(look, poses));
+  }
+
+  private pairEntry(kind: PairKind, a: Look, b: Look): Entry {
+    return this.entry(`${kind}:${lookKey(a)}+${lookKey(b)}`, () => this.composePair(kind, a, b));
   }
 
   /** Draw one pose of a look, without building a sheet (cards, saved outfits). Feet at (x, y), whole scale. */
