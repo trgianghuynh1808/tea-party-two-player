@@ -23,7 +23,7 @@ export interface FrameBox {
   oy: number;
   /** Where something is held, relative to the feet (already mirrored in `right` frames). */
   hand?: [number, number];
-  /** Highest drawn px of the head (hair and hat, not wings), relative to the feet: names and umbrellas go above it. */
+  /** Highest drawn px of the head (hair and hat, not wings; the hearts of a kiss too), relative to the feet: names and umbrellas go above it. */
   top?: number;
 }
 export interface FashionSheet {
@@ -44,7 +44,8 @@ export interface FashionSheet {
 export const WALK_CYCLE: readonly number[] = [0, 1, 2, 1];
 
 const SETS: Record<Exclude<PoseSet, "full">, RegExp> = { walk: /^walk_/, guest: /^(walk|hold|sit)_/ };
-const LAYER_ORDER = ["than", "toc", "ao", "quan", "bo", "giay", "mu", "kinh", "co", "lung", "duoi"];
+/** `fx` = effects of a pair (the heart of a kiss), not worn by anybody. */
+const LAYER_ORDER = ["than", "toc", "ao", "quan", "bo", "giay", "mu", "kinh", "co", "lung", "duoi", "fx"];
 /** z from which `zhead` applies in pairs (the head and everything on it). */
 const HEAD_Z = 18;
 
@@ -475,23 +476,24 @@ export class FashionComposer {
       const atlas = file && (await this.assets.atlas(file).catch(() => null));
       if (atlas) effects.set(fx!, atlas); // decoration only: the pair is drawn without it
     }
+    const layersIn = ({ who, fx }: PairPass): Layer[] => {
+      if (!fx) return (who === "b" ? rb : ra).layers;
+      const atlas = effects.get(fx);
+      return atlas ? [{ id: fx, atlas }] : [];
+    };
     const anchor = def.passes.find((p) => p.who === "a") ?? def.passes[0];
     // Hug and kiss stand side by side: anchored between the two. Carry and cradle: at the feet of the one walking.
     const sides = def.passes.filter((p) => p.who).map((p) => p.ox);
     const ox = Math.round((Math.min(...sides) + Math.max(...sides)) / 2);
     const cells = frameNumbers(def.frames).map((f) => {
-      const tops = def.passes.map((p) => (p.fx ? 0 : p.oy - anchor.oy + this.topOf(m, (p.who === "b" ? rb : ra).layers, p.pose.replace("{f}", f))));
+      const tops = def.passes.map((p) => (p.oy - anchor.oy + this.topOf(m, layersIn(p), p.pose.replace("{f}", f))));
       return { name: `${kind}_${f}`, from: f, w: def.w, h: def.h, ox, oy: anchor.oy, top: Math.min(...tops) };
     });
     return this.draw(cells, [...ra.missing, ...rb.missing], late, (ctx, cell) => {
       const groups = new Map<number, Drawn[]>();
       for (const pass of def.passes) {
         const pose = pass.pose.replace("{f}", cell.from);
-        const fx = pass.fx ? effects.get(pass.fx) : undefined;
-        if (pass.fx && !fx) continue;
-        const boxes = fx
-          ? this.pieces(m, a, [{ id: pass.fx!, atlas: fx }], pose)
-          : this.pieces(m, pass.who === "b" ? b : a, (pass.who === "b" ? rb : ra).layers, pose);
+        const boxes = this.pieces(m, pass.who === "b" ? b : a, layersIn(pass), pose);
         const list = groups.get(pass.group ?? 0) ?? [];
         groups.set(pass.group ?? 0, list);
         for (const d of boxes) {

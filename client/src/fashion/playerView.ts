@@ -22,8 +22,8 @@ const HANDS: readonly [number, number] = [0, -21];
  */
 const BED_HEAD = { x: 14, y: -11 };
 const BED_CUT_X = 46;
-/** Half a head: from the pillow point up to the top of the hair. */
-const BED_HEAD_TOP = -20;
+/** How much lower the top of the head (or hat) is than when standing: the same art, turned upright around the pillow. */
+const BED_LOWER = 32;
 
 /** Seats that hide the legs (bath tub): height of a seated figure and the row of its feet in the frame. */
 const SIT_HEIGHT = 62;
@@ -171,8 +171,8 @@ export class PlayerBody {
   /** Top of the head (or hat) in the container; steady while the pose moves. */
   get top(): number {
     if (this.pair?.sprite) return FEET_Y + (this.pair.sheet?.frames[`${this.pair.kind}_0`]?.top ?? HEAD_TOP);
-    if (this.action === "bed") return BED_HEAD_TOP;
     const { person } = this;
+    if (this.action === "bed") return FEET_Y + BED_LOWER + (person.top("walk_down_1") ?? HEAD_TOP);
     const top =
       this.action === "dance"
         ? Math.min(...[0, 1, 2, 3, 4, 5].map((n) => person.top(`dance_${n}`) ?? HEAD_TOP))
