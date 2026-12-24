@@ -81,7 +81,7 @@ const HOME = { kind: housesForSale()[0].id, cx: 25, cy: 14 };
 const inside = (x: number, y: number) => ({ x: HOUSE.x + x, y: HOUSE.y + y });
 const FURNITURE = [
   { kind: "chair", ...inside(120, 200), rotation: 0 },
-  { kind: "bed_red", ...inside(480, 200), rotation: 0 },
+  { kind: "bed_red_2", ...inside(480, 200), rotation: 0 },
 ];
 /** Two tables with chairs in each venue, so shifts have customers to seat. */
 const seating = (left: number) =>
@@ -215,7 +215,7 @@ test("T1: in the house: names, drink, chair, bed, wardrobe, profiles and pairs f
 
     // Chair and bed.
     const placed = await host.evaluate(() => [...(window as unknown as Win).__GAME__.state.decorations].map(({ id, kind, x, y }) => ({ id, kind, x, y })));
-    for (const [kind, field, drawn, leave] of [["chair", "seatId", "sit_down", "leave_seat"], ["bed_red", "bedId", "sleep_0", "leave_bed"]] as const) {
+    for (const [kind, field, drawn, leave] of [["chair", "seatId", "sit_down", "leave_seat"], ["bed_red_2", "bedId", "sleep_0", "leave_bed"]] as const) {
       const d = placed.find((o) => o.kind === kind)!;
       expect(d, kind).toBeTruthy();
       await expect(async () => {

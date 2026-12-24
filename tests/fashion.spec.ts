@@ -241,7 +241,7 @@ test("furniture: sitting on chairs, sofas and in the tub, and sleeping in a bed"
     { id: "d2", kind: "chair_pink", x: 330, y: 340, rotation: 0 },
     { id: "d3", kind: "sofa_lilac", x: 480, y: 340, rotation: 0 },
     { id: "d4", kind: "bath_tub_water", x: 660, y: 340, rotation: 0 },
-    { id: "d5", kind: "bed_red", x: 200, y: 470, rotation: 0 },
+    { id: "d5", kind: "bed_red_2", x: 200, y: 470, rotation: 0 },
     { id: "d6", kind: "bed_plaid", x: 330, y: 470, rotation: 0 },
   ];
   await registerUser(name);
