@@ -252,6 +252,8 @@ export interface BuildTileDef {
   category?: DecorationCategory;
   /** Retired piece: no longer on sale (hidden from the build panel) but saved tiles still draw and sell. */
   retired?: boolean;
+  /** Furniture props: only sold while this event runs (see DecorationDef.event). */
+  event?: DecorationDef["event"];
   /** Props that block movement: size (world px) of the blocked box at the foot of the prop (trunk, base...). */
   block?: { w: number; h: number };
 }
@@ -274,6 +276,7 @@ export function decorProp(d: DecorationDef): BuildTileDef {
     decor: d.kind,
     category: d.category,
     ...(d.retired ? { retired: true } : {}),
+    ...(d.event ? { event: d.event } : {}),
     // The floor footprint blocks players, capped to the cell.
     block: { w: Math.min(d.width, BUILD_TILE - 4), h: Math.min(d.height, 16) },
   };

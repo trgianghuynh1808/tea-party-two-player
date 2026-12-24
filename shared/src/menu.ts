@@ -6,6 +6,8 @@
 // - Machines refuse a step that does not lead to any drink on the menu,
 //   so a cup can never end up in an impossible state (use the trash bin to restart).
 
+import type { EventId } from "./events";
+
 // ---------------------------------------------------------------- Ingredients
 
 export type IngredientId =
@@ -44,11 +46,15 @@ export interface MenuItem {
   id: string;
   name: string;
   price: number;
+  /** Only ordered while this event's special menu is on; the recipe itself always works (see venueMenu). */
+  event?: EventId;
 }
 
 export interface DrinkDef extends MenuItem {
   steps: IngredientId[]; // ordered recipe
   color: number; // cup color when finished
+  /** Artwork of the finished drink under client/public/; without it the cup is composed from its contents. */
+  image?: string;
 }
 
 export const DRINKS: DrinkDef[] = [
@@ -63,6 +69,9 @@ export const DRINKS: DrinkDef[] = [
   { id: "lemonade", name: "Nước chanh", price: 18, steps: ["lemon"], color: 0xcddc39 },
   { id: "orange_lemon", name: "Cam chanh", price: 26, steps: ["orange", "lemon"], color: 0xffb74d },
   { id: "watermelon_milk", name: "Dưa hấu sữa", price: 28, steps: ["watermelon", "milk"], color: 0xf8bbd0 },
+  // Noel
+  { id: "ginger_cinnamon_tea", name: "Trà gừng quế", price: 30, steps: ["black_tea", "passion"], color: 0xce7020, image: "assets/items/noel/ginger_cinnamon_tea.png", event: "noel" },
+  { id: "hot_cocoa", name: "Cacao nóng", price: 38, steps: ["milk", "pearl", "cheese_foam"], color: 0x6d3b26, image: "assets/items/noel/hot_cocoa.png", event: "noel" },
 ];
 
 export const getDrink = (id: string) => DRINKS.find((d) => d.id === id);

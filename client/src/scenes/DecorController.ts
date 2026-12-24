@@ -1,3 +1,4 @@
+import { IMAGE_RETRY_MS } from "../noelExtras/lazyImages";
 import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
 import {
@@ -54,9 +55,12 @@ function decorArt(def: DecorationDef): { image: [string, string][]; views: [stri
   };
 }
 
-/** Every decor texture key of the catalog (single images and per-facing views). */
+/** Pieces every player gets the artwork of; seasonal ones are only loaded when a piece is placed or dragged (ensureDecorTextures). */
+const backgroundCatalog = () => DECORATION_CATALOG.filter((def) => !def.event);
+
+/** Every decor texture key the background load brings (single images and per-facing views). */
 export function allDecorTextureKeys(): string[] {
-  return DECORATION_CATALOG.flatMap((def) => {
+  return backgroundCatalog().flatMap((def) => {
     const art = decorArt(def);
     return [...art.image, ...art.views].map(([key]) => key);
   });
@@ -106,14 +110,14 @@ function loadDecorFiles(scene: Phaser.Scene, files: [string, string][], done: ()
 }
 
 /**
- * Background load of every catalog artwork that is not loaded yet (call after `create()`): single images
+ * Background load of every catalog artwork that is not loaded yet, seasonal pieces aside (call after `create()`): single images
  * first, then the per-facing views. `onDone(finished)` runs after each lot so the scene can redraw
  * (`finished` is true after the last lot).
  */
 export function loadRemainingDecorTextures(scene: Phaser.Scene, onDone: (finished: boolean) => void) {
   const images: [string, string][] = [];
   const views: [string, string][] = [];
-  for (const def of DECORATION_CATALOG) {
+  for (const def of backgroundCatalog()) {
     const art = decorArt(def);
     images.push(...art.image);
     views.push(...art.views);
@@ -124,12 +128,38 @@ export function loadRemainingDecorTextures(scene: Phaser.Scene, onDone: (finishe
   });
 }
 
-/** Load one kind's artwork now (it was not in the first load); `onDone` runs when it is available. */
+/** Kinds being fetched or given up on (their waiting callers), so that asking again and again costs no request. */
+const artRequests = new WeakMap<Phaser.Textures.TextureManager, Map<string, Set<() => void>>>();
+
+/**
+ * Load one kind's artwork now (it was not in the first load); `onDone` runs when it is available, and after every
+ * failed try. A few tries with growing pauses, then the kind keeps its placeholder for as long as the room is open.
+ */
 export function ensureDecorTextures(scene: Phaser.Scene, kind: string, onDone: () => void) {
   const def = getDecorationDef(kind);
   if (!def) return;
   const art = decorArt(def);
-  loadDecorFiles(scene, [...art.image, ...art.views], onDone);
+  const files = [...art.image, ...art.views];
+  const { textures } = scene;
+  const complete = () => files.every(([key]) => textures.exists(key));
+  if (complete()) return onDone();
+  let requests = artRequests.get(textures);
+  if (!requests) artRequests.set(textures, (requests = new Map()));
+  const running = requests.get(kind);
+  if (running) {
+    running.add(onDone);
+    return;
+  }
+  const waiting = new Set([onDone]);
+  requests.set(kind, waiting);
+  const fetchFiles = (attempt: number) =>
+    loadDecorFiles(scene, files, () => {
+      const finished = complete();
+      if (finished) requests.delete(kind);
+      else if (attempt < IMAGE_RETRY_MS.length) scene.time.delayedCall(IMAGE_RETRY_MS[attempt], () => fetchFiles(attempt + 1));
+      for (const done of [...waiting]) done();
+    });
+  fetchFiles(0);
 }
 
 /** Texture key a piece turned to `rotation` is drawn with, or undefined while its artwork is not loaded. */
@@ -255,6 +285,16 @@ interface DecorView {
   petInfo?: { x: number; y: number; t: number; moving: boolean; facing: "left" | "right"; mode: string };
   /** Pet houses: the cat's state machine and drawing (created on the first update, after the sprite is in the container). */
   actor?: PetActor;
+}
+
+/** One piece of furniture as drawn right now (test hook `furniture()`). */
+export interface DrawnPiece {
+  kind: string;
+  x: number;
+  y: number;
+  /** undefined = a placeholder: its artwork is not there. */
+  textureKey?: string;
+  visible: boolean;
 }
 
 /** One pet as drawn right now (test hook `pets()`). */
@@ -514,6 +554,11 @@ export class DecorController {
 
   private applyArea(view: DecorView) {
     view.container.setVisible(!this.area || areaOf(view.state) === this.area);
+  }
+
+  /** Every placed piece as drawn: the texture of its artwork, undefined while it is a placeholder (test hook). */
+  drawnPieces(): DrawnPiece[] {
+    return [...this.views.values()].map(({ def, container, artKey }) => ({ kind: def.kind, x: container.x, y: container.y, textureKey: artKey, visible: container.visible }));
   }
 
   /** How many placed pieces are shown right now (test hook). */

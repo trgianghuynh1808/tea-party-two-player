@@ -2,6 +2,7 @@
 // Each has its own menu, pace and star goals; everything else (orders, customers, combo, pay) is shared.
 
 import { DRINKS, cupContents, describeItem, getDrink, isCup, makeCup, matchDrink, type MenuItem } from "./menu";
+import { NOEL_SPECIAL_MENU, hasNoelPart } from "./noelExtras";
 import { describeKitchenItem, dishItem, dishesAvailable, getDish, isKitchenItem, matchDish } from "./restaurant";
 
 export type Venue = "shop" | "restaurant";
@@ -66,9 +67,14 @@ export const venueOrderDuration = (venue: string, progress: number) => {
   return lerp(v.durationStart, v.durationEnd, progress);
 };
 
-/** What customers may order at this point of a shift. */
-export function venueMenu(venue: string, progress = 1): MenuItem[] {
-  return venue === "restaurant" ? dishesAvailable(progress) : DRINKS;
+/**
+ * What customers may order at this point of a shift. Event items need their special menu on (`noelParts`: synced
+ * NOEL_* bits). Only ordering depends on it: recipes and getMenuItem always know every item, so an order taken
+ * before the menu was switched off can still be made, served and paid.
+ */
+export function venueMenu(venue: string, progress = 1, noelParts = 0): MenuItem[] {
+  const menu: MenuItem[] = venue === "restaurant" ? dishesAvailable(progress) : DRINKS;
+  return menu.filter((item) => !item.event || hasNoelPart(noelParts, NOEL_SPECIAL_MENU));
 }
 
 /** A drink or a dish, by id. */
