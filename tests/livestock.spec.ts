@@ -1,6 +1,9 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { LIVESTOCK, LIVESTOCK_ENTER_ZONE, LIVESTOCK_ENTRY_SPAWN, LIVESTOCK_EXIT_ZONE, LIVESTOCK_GATE, LIVESTOCK_YARD_SPAWN, emptyLivestockSave, encodeLivestockSave } from "@boba/shared";
 import type { LivestockRenderInfo } from "../client/src/scenes/LivestockView";
+import noelAtlas from "../client/src/noel/atlas.json" with { type: "json" };
+import { NOEL_LAYOUT } from "../client/src/noel/noelLayout";
+import { PEN_PLANS } from "../client/src/scenes/livestockMotion";
 import { joinAsGuest, joinAsHost, writeShopSave } from "./helpers";
 import { fullLivestock, makeAnimal } from "./livestockSave";
 
@@ -16,6 +19,7 @@ import { fullLivestock, makeAnimal } from "./livestockSave";
  * - T8: carrying, dancing, hugging and jumping between places in the farm; no lamp glow at "Siêu nhẹ".
  * - T9: farm and panel together on phones: a tapped animal opens on its card, a sale in the panel starts the truck, and
  *   the panel covers neither the farm nor the action button.
+ * - T10: the signs in the street around the gate are clear of each other and of the Noel pieces, on phones too.
  */
 
 type Hook = {
@@ -28,6 +32,7 @@ type Hook = {
   livestock(): LivestockRenderInfo | null;
   mapFrameStats(): { area: string } | null;
   worldToScreen(x: number, y: number): { x: number; y: number } | null;
+  canvasUi(): { signs: { text: string; left: number; right: number; top: number; bottom: number }[]; button: { x: number; y: number; radius: number } | null } | null;
   lights(): { kind: string; alpha: number }[];
 };
 type Win = { __GAME__?: Hook; __OPENED__?: unknown[] };
@@ -353,6 +358,11 @@ for (const viewport of [{ width: 640, height: 360 }, { width: 360, height: 800 }
     const covered: number[] = [];
     for (const v of herd) if (!(await at(v.x, v.y - 8)).free) covered.push(v.id);
     expect(covered, "animals under a panel or a button").toEqual([]);
+    // The action button is drawn on the canvas: no place where an animal stops lies under it (46 x 28 px of a grown pig).
+    const button = (await page.evaluate(() => (window as Win).__GAME__!.canvasUi()!.button))!;
+    const under = (p: { x: number; y: number }) => Math.abs(p.x - button.x) < button.radius + 23 && p.y > button.y - button.radius && p.y - 28 < button.y + button.radius;
+    for (const plan of Object.values(PEN_PLANS)) expect([...plan.spots, ...plan.beds, ...plan.service].filter(under)).toEqual([]);
+    expect(herd.filter(under).map((v) => v.id)).toEqual([]);
 
     const cow = herd.find((v) => v.id === 22)!;
     const spot = await at(cow.x, cow.y - 8);
@@ -368,6 +378,30 @@ for (const viewport of [{ width: 640, height: 360 }, { width: 360, height: 800 }
     await page.waitForTimeout(3000);
     await page.screenshot({ path: `.agents/screenshots/t40-${size}-sold.png` });
     await expect.poll(async () => (await farm(page)).truck.phase, { timeout: 40_000 }).toBe("idle");
+    await close(page);
+  });
+}
+
+for (const viewport of [{ width: 640, height: 360 }, { width: 1280, height: 800 }]) {
+  test(`T10: signs around the gate at ${viewport.width}x${viewport.height}`, async ({ browser }) => {
+    const phone = viewport.width < 1000;
+    const page = await (await browser.newContext({ viewport, isMobile: phone, hasTouch: phone })).newPage();
+    await joinAsHost(page, user("lss"), "Linh");
+    await ready(page);
+    const all = () => page.evaluate(() => (window as Win).__GAME__!.canvasUi()!.signs);
+    await expect.poll(async () => (await all()).some((s) => s.text === "Bước lên thảm để vào trại")).toBe(true);
+    // Under the buildings, from the pond's gate to the garden's: the hints and the signposts.
+    const signs = (await all()).filter((s) => s.top > LIVESTOCK_GATE.bottom && s.left > -1800 && s.right < 0);
+    expect(signs.map((s) => s.text)).toEqual(expect.arrayContaining(["⬅ 🎣 Khu câu cá", "⬅ 🐄 Trại chăn nuôi", "Bước lên thảm để vào nhà hàng"]));
+    type Box = { left: number; right: number; top: number; bottom: number };
+    const over = (p: Box, q: Box) => p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom;
+    const pictures = noelAtlas.pictures as unknown as Record<string, number[]>;
+    const pieces = NOEL_LAYOUT.yard.standing.map(({ art, x, y, scale = 1 }) => {
+      const width = (art === "tree" ? 96 : pictures[art][2]) * scale;
+      return { text: `${art} ${x}`, left: x - width / 2, right: x + width / 2, top: y - pictures[art][3] * scale, bottom: y };
+    });
+    const clashes = signs.flatMap((s, i) => [...signs.slice(i + 1), ...pieces].filter((o) => over(s, o)).map((o) => `${s.text} x ${o.text}`));
+    expect(clashes).toEqual([]);
     await close(page);
   });
 }

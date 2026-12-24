@@ -42,7 +42,7 @@ import {
 } from "@boba/shared";
 import { layoutRect } from "../forceLandscape";
 import { ART_AGE, ART_KIND, LIVESTOCK_SHEETS, animalRect, animalSet, propRect, type PropFrame } from "../scenes/livestockArt";
-import { alertText, animalBlock, animalName, careText, duration, growth, money, outOfFeed, sellHint, shortOf, stageText, statusText, workLine, workLines } from "./livestockView";
+import { alertText, animalBlock, animalName, careText, duration, growth, money, outOfFeed, sellHint, shortAlert, shortOf, stageText, statusText, workLine, workLines } from "./livestockView";
 import "./livestockPanel.css";
 
 /** Window event that opens the panel while the player is in the farm (a tap on an animal, a worker, the mill...). */
@@ -162,6 +162,8 @@ interface KeepDraft {
  * The livestock farm's sidebar panel ("Trại chăn nuôi"), shown while the local player is in the farm. The title button
  * folds it, LIVESTOCK_OPEN_EVENT on `window` unfolds it, on one animal's card if asked. Always on top: the four steps
  * (barn, worker, young, mill and crops) and a box for each step that lacks something; both lead to where it is solved.
+ * On a phone, once there are a barn, a worker and an animal ("compact"), one line stands for all of that: what is
+ * missing, else the workers' latest news; the kinds to choose from fold into a button next to it.
  * - Con vật: one card per animal; selling asks once more.
  * - Cửa hàng: barns, workers, young, mill.
  * - Kho: products (sell all), the mill, feed and how much of each crop the mill must leave.
@@ -198,12 +200,15 @@ export class LivestockPanel {
   private readonly tabs = new Map<LivestockPage, HTMLButtonElement>();
   private readonly pages: Record<LivestockPage, HTMLElement>;
   private readonly steps = new Map<string, HTMLButtonElement>();
-  private readonly alerts = new Map<string, { box: HTMLButtonElement; text: HTMLElement }>();
+  private readonly alerts = new Map<string, { box: HTMLButtonElement; text: HTMLElement; short: HTMLElement }>();
   private readonly guestNote = el("p", "ls-note");
   private readonly awayBox = el("div", "ls-away");
   private readonly awayList = el("ul");
   private readonly awayFeed = el("p", "ls-away-feed");
   private readonly log = el("p", "ls-log");
+  /** Phones: the one line while nothing is missing, and the button that unfolds the kinds. */
+  private readonly calm = el("p", "ls-calm");
+  private readonly pick = button("ls-pick");
   private readonly filters = new Map<string, HTMLButtonElement>();
   private readonly filterRow = el("div", "ls-filters");
   private readonly cards = new Map<number, Card>();
@@ -241,6 +246,12 @@ export class LivestockPanel {
     this.guestNote.id = "livestock-guest";
     this.awayBox.id = "livestock-away";
     this.awayBox.hidden = true;
+    this.calm.id = "livestock-calm";
+    this.pick.id = "livestock-pick";
+    this.pick.addEventListener("click", () => {
+      this.filterRow.classList.toggle("open");
+      this.render();
+    });
     this.log.id = "livestock-log";
     this.log.hidden = true;
 
@@ -441,6 +452,8 @@ export class LivestockPanel {
     const list = el("div", "ls-steps");
     list.id = "livestock-steps";
     const boxes = el("div", "ls-alerts");
+    const line = el("div", "ls-now");
+    line.append(boxes, this.calm, this.pick);
     // Names and order come from the rules. The room's state is not here yet.
     livestockSteps(emptyLivestockSave(), {}).forEach(({ id, label }, i) => {
       const step = button("ls-step");
@@ -452,13 +465,14 @@ export class LivestockPanel {
 
       const box = button("ls-alert");
       box.dataset.step = id;
-      const text = el("span");
-      box.append(el("strong", "", `Bước ${i + 1}: ${label}`), text);
+      const text = el("span", "ls-full");
+      const short = el("span", "ls-short");
+      box.append(el("strong", "", `Bước ${i + 1}: ${label}`), text, short);
       box.addEventListener("click", () => this.goToStep(id));
-      this.alerts.set(id, { box, text });
+      this.alerts.set(id, { box, text, short });
       boxes.append(box);
     });
-    return [list, boxes];
+    return [list, line];
   }
 
   private buildAnimals() {
@@ -469,6 +483,7 @@ export class LivestockPanel {
       chip.dataset.barn = barn;
       chip.addEventListener("click", () => {
         this.filter = barn;
+        this.filterRow.classList.remove("open");
         this.render();
       });
       this.filters.set(barn, chip);
@@ -680,7 +695,9 @@ export class LivestockPanel {
     }
     setHidden(this.guestNote, host);
     setText(this.guestNote, `Bạn là khách: xem được mọi thứ, còn mua bán là của ${this.room.state.hostName || "chủ trại"}.`);
+    this.root.classList.toggle("compact", save.barns.length > 0 && save.workers.length > 0 && save.animals.length > 0);
     this.renderSteps(steps);
+    if (this.page !== "animals") setHidden(this.pick, true);
     if (this.page === "animals") this.renderAnimals(save, host, now);
     else if (this.page === "shop") this.renderShop(save, host, wallet);
     else this.renderStore(save, steps, host, now);
@@ -695,10 +712,15 @@ export class LivestockPanel {
       step.classList.toggle("locked", locked);
       const title = `${label}: ${done ? "xong" : locked ? "chờ bước trước" : "còn thiếu"}`;
       if (step.title !== title) step.title = title;
-      const { box, text } = this.alerts.get(id)!;
+      const { box, text, short } = this.alerts.get(id)!;
       setHidden(box, locked || !alerts.length);
-      if (alerts.length) setText(text, alertText(alerts));
+      if (alerts.length) {
+        setText(text, alertText(alerts));
+        setText(short, shortAlert(alerts));
+      }
     }
+    setHidden(this.calm, steps.some((s) => s.alerts.length > 0));
+    setText(this.calm, this.log.hidden ? "✓ Đủ 4 bước, trại đang chạy" : this.log.textContent!);
     const hungry = outOfFeed(steps);
     setHidden(this.awayFeed, !hungry.length);
     if (hungry.length) setText(this.awayFeed, `⚠️ Hết cám: ${hungry.map((s) => s.name.toLocaleLowerCase("vi")).join(", ")}`);
@@ -711,7 +733,12 @@ export class LivestockPanel {
       counts.set(barn, (counts.get(barn) ?? 0) + 1);
     }
     if (!counts.has(this.filter)) this.filter = "";
-    setHidden(this.filterRow, counts.size < 3); // one barn only: nothing to choose
+    const choose = counts.size > 2; // one barn only: nothing to choose
+    setHidden(this.filterRow, !choose);
+    setHidden(this.pick, !choose);
+    setText(this.pick, this.filter ? FILTERS.find((f) => f.barn === this.filter)!.label : "Lọc");
+    const unfolded = String(this.filterRow.classList.contains("open"));
+    if (this.pick.getAttribute("aria-expanded") !== unfolded) this.pick.setAttribute("aria-expanded", unfolded);
     for (const { barn, label } of FILTERS) {
       const chip = this.filters.get(barn)!;
       setHidden(chip, !counts.has(barn));

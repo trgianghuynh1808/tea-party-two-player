@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { emptyLivestockSave, emptyLivestockWork, getLivestockAnimal, livestockSteps, type LivestockAnimal, type LivestockSpecies } from "../shared/src/index.ts";
-import { alertText, animalBlock, duration, feedCropsInStore, growth, outOfFeed, sellAllWarning, sellHint, statusText, workLine, workLines } from "../client/src/ui/livestockView.ts";
+import { alertText, animalBlock, duration, feedCropsInStore, growth, outOfFeed, sellAllWarning, sellHint, shortAlert, statusText, workLine, workLines } from "../client/src/ui/livestockView.ts";
 
 const NOW = 1_000_000_000;
 const animal = (species: LivestockSpecies, more: Partial<LivestockAnimal> = {}): LivestockAnimal => ({
@@ -65,4 +65,12 @@ test("many missing crops are one sentence", () => {
   const no = (crop: string) => ({ code: "no_crop" as const, crop, text: `Hết ${crop}` });
   assert.equal(alertText([no("corn")]), "Hết corn");
   assert.equal(alertText([{ code: "no_mill", text: "Chưa có máy xay" }, no("corn"), no("carrot")]), "Chưa có máy xay. Hết nông sản làm cám cho gà, dê");
+});
+
+test("the one line of a phone says the most urgent thing in a few words", () => {
+  const crop = (code: "no_crop" | "crop_kept", id: string) => ({ code, crop: id, text: id });
+  assert.equal(shortAlert([crop("no_crop", "corn"), crop("crop_kept", "carrot"), crop("no_crop", "sugarcane")]), "Hết cám: gà, bò");
+  assert.equal(shortAlert([crop("crop_kept", "carrot")]), "Giữ nhiều quá: dê");
+  assert.equal(shortAlert([{ code: "no_mill", text: "" }, crop("no_crop", "corn")]), "Chưa có máy xay");
+  assert.equal(shortAlert([{ code: "too_few_workers", text: "" }]), "Thiếu nhân viên");
 });

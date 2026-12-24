@@ -29,6 +29,8 @@ import { TEST_CLIENT_URL } from "./ports";
  * - T5: a guest sees everything and has nothing to trade with; the server's refusal is shown in words.
  * - T6: work done while away is kept until the farm is entered, with EXP and who is out of feed.
  * - T7: the garden's "Bán hết" warns about crops the animals eat and takes a second tap.
+ * - T9: a running farm: on phones one line for the steps and a button for the kinds; the first card is whole without
+ *   scrolling at every size.
  * - T8: texts >= 12px, touch targets >= 40px high, nothing wider than the panel.
  */
 
@@ -283,9 +285,20 @@ for (const size of SIZES) {
         // Nothing here feeds or collects.
         await expect(page.locator("#livestock-panel button", { hasText: /cho ăn|thu hoạch|nhặt/i })).toHaveCount(0);
 
-        await press(page.locator('.ls-filter[data-barn="sty"]'));
+        const pickKind = async (barn: string) => {
+          if (phone) await press(page.locator("#livestock-pick"));
+          await press(page.locator(`.ls-filter[data-barn="${barn}"]`));
+          if (phone) await expect(page.locator(".ls-filters")).toBeHidden();
+        };
+        if (phone) {
+          await press(page.locator("#livestock-pick"));
+          await checkLayout(page, "kinds unfolded");
+          await press(page.locator("#livestock-pick"));
+        }
+        await pickKind("sty");
         await expect(page.locator(".ls-card:visible")).toHaveCount(2);
-        await press(page.locator('.ls-filter[data-barn=""]'));
+        if (phone) await expect(page.locator("#livestock-pick")).toHaveText("Heo");
+        await pickKind("");
 
         await pressTwice(page, card(2).locator(".ls-sell"));
         await page.waitForTimeout(450); // the second tap must not have answered the question
@@ -478,6 +491,47 @@ for (const size of SIZES) {
         await press(sell);
         await expect.poll(corn).toBe(0);
         await expect(page.locator("#farm-sell-warn")).toBeHidden();
+      });
+    });
+
+    test("T9: a running farm shows its first animal without scrolling", async ({ browser }) => {
+      const inView = (page: Page) =>
+        page.locator(".ls-card").first().evaluate((card) => {
+          const { left, right, top, bottom } = card.getBoundingClientRect();
+          const middle = [(left + right) / 2, (top + bottom) / 2];
+          // All four edges (the page may be turned), so nothing of it is cut off or covered.
+          const edges = [[left + 6, middle[1]], [right - 6, middle[1]], [middle[0], top + 6], [middle[0], bottom - 6]];
+          return card.closest(".side-panel")!.scrollTop === 0 && edges.every(([x, y]) => card.contains(document.elementFromPoint(x, y)));
+        });
+      const line = (page: Page) => page.locator(".ls-now");
+      const all = { corn: 500, wheat: 500, carrot: 500, lettuce: 500, potato: 500, sugarcane: 500 };
+      await play(browser, size, saveOf(zoo()), async (page) => {
+        await enter(page);
+        await expect(page.locator(".ls-card")).toHaveCount(8);
+        await expect.poll(() => inView(page)).toBe(true);
+        await shot(page, "running-short");
+        await expect(page.locator(".ls-steps")).toBeVisible({ visible: !phone });
+        if (phone) {
+          await expect(page.locator(".ls-alert:visible")).toHaveCount(1);
+          expect((await line(page).evaluate((el) => (el as HTMLElement).offsetHeight))).toBe(40);
+          await expect(page.locator(".ls-alert:visible .ls-short")).toHaveText("Hết cám: gà, vịt, dê, cừu, heo, bò");
+          await press(page.locator(".ls-alert:visible"));
+          await expect(tab(page, "store")).toHaveClass(/selected/);
+        }
+      });
+      await play(browser, size, saveOf({ ...zoo(), feed: all }), async (page) => {
+        await enter(page);
+        await expect.poll(() => inView(page)).toBe(true);
+        if (phone) await expect(page.locator("#livestock-calm")).toBeVisible();
+        await checkLayout(page, "running");
+        await shot(page, "running");
+        // The guest reads who may trade below the cards.
+        const roomId = await page.evaluate(() => (window as TestWindow).__GAME__!.room.roomId);
+        await play(browser, size, undefined, async (guest) => {
+          await enter(guest);
+          await expect.poll(() => inView(guest)).toBe(true);
+          await expect(guest.locator("#livestock-guest")).toBeVisible();
+        }, (guest, user) => joinAsGuest(guest, roomId, user));
       });
     });
   });

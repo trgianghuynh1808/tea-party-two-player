@@ -97,6 +97,17 @@ export function alertText(alerts: LivestockStep["alerts"]): string {
   ].join(". ");
 }
 
+/** The same for the one line of a phone: a few words, the place it leads to tells the rest. */
+export function shortAlert(alerts: LivestockStep["alerts"]): string {
+  const has = (code: string) => alerts.some((a) => a.code === code);
+  if (has("no_mill")) return "Chưa có máy xay";
+  if (has("too_few_workers")) return "Thiếu nhân viên";
+  const eaters = (code: string) => LIVESTOCK_ANIMALS.filter((def) => alerts.some((a) => a.code === code && a.crop === def.crop)).map((def) => lower(def.name)).join(", ");
+  if (has("no_crop")) return `Hết cám: ${eaters("no_crop")}`;
+  if (has("crop_kept")) return `Giữ nhiều quá: ${eaters("crop_kept")}`;
+  return alertText(alerts);
+}
+
 /** Crops in the garden's warehouse that the farm's animals eat. */
 export function feedCropsInStore(species: Iterable<string>, vegetables: (crop: string) => number): { crop: string; count: number; def: LivestockSpeciesDef }[] {
   const owned = new Set(species);

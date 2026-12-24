@@ -133,6 +133,8 @@ interface RotationGetter {
 
 /** Door hints wrap past this width (world px): one line at their design size, two on phones, clear of the signposts. */
 const DOOR_HINT_WIDTH = 220;
+/** Middle of a signpost under its gate's foot: below the second line of the hint next to it. */
+const SIGNPOST_BELOW = 114;
 
 /**
  * The yard outside the shop: grass, the shop's front (with its door), and the host's buildings (tiles synced in
@@ -624,7 +626,7 @@ export class YardView {
     );
 
     // Signpost on the street, between this gate and the livestock farm's.
-    this.addSignpost(b.right + 6, b.bottom + 72, "⬅ 🎣 Khu câu cá");
+    this.addSignpost(b.right + 6, b.bottom + SIGNPOST_BELOW, "⬅ 🎣 Khu câu cá");
 
     // Lanterns hanging from the posts.
     for (const px of [b.left + 47, b.right - 47] as const) {
@@ -699,7 +701,7 @@ export class YardView {
         .setWordWrapWidth(DOOR_HINT_WIDTH)
         .setDepth(FLOOR_DEPTH + 3),
     );
-    this.addSignpost(b.right + 6, b.bottom + 72, "⬅ 🐄 Trại chăn nuôi");
+    this.addSignpost(b.right + 6, b.bottom + SIGNPOST_BELOW, "⬅ 🐄 Trại chăn nuôi");
   }
 
   /** A name with an arrow beside the street, starting at `x`. */

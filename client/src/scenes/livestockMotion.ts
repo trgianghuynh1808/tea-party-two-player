@@ -81,9 +81,10 @@ export const PEN_PLANS: Record<LivestockBarnId, PenPlan> = {
     gate: at(736, 400),
     outside: at(736, PATH_Y),
     solid: [box(562, 380, 701, 480), box(714, 442, 770, 456), box(878, 412, 924, 426)],
-    spots: [at(612, 518), at(668, 542), at(726, 522), at(776, 552), at(800, 422), at(848, 448), at(908, 474), at(896, 552), at(834, 502)],
-    beds: [at(706, 506), at(662, 532), at(752, 538), at(830, 506)],
-    service: [at(640, 518), at(704, 544), at(764, 526), at(892, 550)],
+    // Nobody stops at the bottom right: a phone's action button lies over it (and over most of the mud).
+    spots: [at(612, 518), at(668, 542), at(726, 522), at(776, 552), at(788, 508), at(800, 422), at(848, 420), at(622, 558)],
+    beds: [at(706, 506), at(662, 532), at(752, 538), at(612, 512)],
+    service: [at(640, 518), at(704, 544), at(764, 526), at(716, 498)],
     sweep: at(632, 506),
   },
 };
