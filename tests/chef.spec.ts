@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { getDish, isChefDish } from "@boba/shared";
+import { getVenue } from "@boba/shared";
 import { joinAsHost, startRestaurantShift } from "./helpers";
 
 type ChefRender = {
@@ -14,8 +14,8 @@ type ChefRender = {
   bubbleDy: number;
 } | null;
 
-/** Menu ids of the drinks the chef cooks (container "glass"). */
-const GLASS_DISH_IDS = ["orange_juice", "black_coffee", "latte"].filter((id) => isChefDish(getDish(id)));
+/** A dish the chef never makes. */
+const PLAYER_DISH = "salad";
 
 type ChefState = { x: number; y: number; want: string; held: string; direction: string };
 type Win = {
@@ -64,7 +64,16 @@ test("T1: chef makes a latte end to end and serves it for the shift earnings", a
   await page.waitForFunction(() => ((window as unknown as Win).__GAME__?.state.phase ?? "") === "playing", undefined, {
     timeout: 20_000,
   });
-  await page.evaluate(() => (window as unknown as Win).__GAME__!.send("debug_order", { drinks: ["latte"] }));
+  // Dishes only players can cook take every customer place of the shift, so nobody else comes in: with random customers,
+  // 1 run in 7 had another glass drink ordered and the chef was rightly still busy when the last check gave up.
+  await page.evaluate(
+    ({ places, dish }) => {
+      const g = (window as unknown as Win).__GAME__!;
+      for (let i = 0; i < places; i++) g.send("debug_order", { drinks: [dish] });
+      g.send("debug_order", { drinks: ["latte"] });
+    },
+    { places: getVenue("restaurant").maxOrders, dish: PLAYER_DISH },
+  );
 
   await page.waitForFunction(() => ((window as unknown as Win).__GAME__?.state.servedCount ?? 0) >= 1, undefined, {
     timeout: 70_000,
@@ -81,19 +90,17 @@ test("T1: chef makes a latte end to end and serves it for the shift earnings", a
   const earned = await page.evaluate(() => (window as unknown as Win).__GAME__!.state.shiftEarnings);
   expect(earned).toBeGreaterThanOrEqual(20);
 
-  // Back to idle once no glass drink is still waiting (random customers may add more glass orders meanwhile).
+  // Back to idle with only the players' dishes left, and it leaves those alone.
   await page.waitForFunction(
-    (glass) => {
-      const s = (window as unknown as Win).__GAME__?.state;
-      if (!s) return false;
-      const glassPending = s.orders.some((o) =>
-        o.drinks.split(",").some((id, i) => glass.includes(id) && (o.servedMask & (1 << i)) === 0),
-      );
-      return !glassPending && s.chef.want === "" && s.chef.held === "";
+    () => {
+      const chef = (window as unknown as Win).__GAME__?.state.chef;
+      return chef?.want === "" && chef.held === "";
     },
-    GLASS_DISH_IDS,
+    undefined,
     { timeout: 30_000 },
   );
+  const left = await page.evaluate(() => (window as unknown as Win).__GAME__!.state.orders.map((o) => o.drinks));
+  expect(left).toEqual(Array(getVenue("restaurant").maxOrders).fill(PLAYER_DISH));
   const end = await page.evaluate(() => (window as unknown as Win).__GAME__!.state.chef);
   expect(end.held).toBe("");
   expect(end.want).toBe("");
