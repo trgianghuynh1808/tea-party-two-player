@@ -30,6 +30,8 @@ import { FARM_ART_DIR, FARM_SOIL_TILLED_KEY, farmArtKey, farmArtUrl, farmPestArt
 import { FARM_BIRD_TEXTURE_KEY, farmBirdTextureKey } from "./farmBirdArt";
 import { WORKER_STEP_MS, workerFrameIndex, workerTextureKey, type WorkerFacing } from "./farmWorkerArt";
 import { FARM_TOOL_LONG_EDGE_PX, farmToolTextureKey } from "./farmToolArt";
+import { noelFarmArt, noelWorkerFacing } from "../noel/farmSnow";
+import { wearNoelHat } from "../noel/noelHats";
 
 /** Game registry key of the server clock (() => ms, set by main.ts): the garden's deadlines are absolute server times. */
 export const SERVER_NOW_KEY = "serverNow";
@@ -373,6 +375,7 @@ export class FarmView {
 
   private createWorkerView(): WorkerView {
     const sprite = this.scene.add.sprite(0, 0, "__DEFAULT").setOrigin(0.5, 1).setVisible(false);
+    wearNoelHat(sprite, noelWorkerFacing);
     const tool = this.scene.add.image(0, 0, "__DEFAULT").setOrigin(0.5).setVisible(false);
     return { task: "", sprite, tool };
   }
@@ -496,7 +499,7 @@ export class FarmView {
 
   /** Show a scenery picture, or its stand-in shapes while it is missing (then it is fetched again). */
   private showSceneArt({ image, fallback }: SceneryView, art: SceneArt): boolean {
-    const key = sceneArtKey(art);
+    const key = noelFarmArt(this.scene, art) ?? sceneArtKey(art);
     const loaded = this.scene.textures.exists(key);
     if (!loaded) {
       this.retryArt(key, sceneArtUrl(art));

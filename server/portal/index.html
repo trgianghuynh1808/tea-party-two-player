@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=1280">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Portal Admin — Tiệm Trà Be Ngọc Giang</title>
 <link rel="icon" type="image/svg+xml" href="/portal/favicon.svg">
 <style>
@@ -43,9 +43,35 @@
   .cd-candidate.saved { color: #256b2a; font-weight: 600; }
   .cd-candidate.saved p { margin: 0; }
   .cd-thumb { width: 72px; height: 72px; object-fit: contain; border: 1px solid #e7ddd0; border-radius: 6px; background: conic-gradient(#eee 0 25%, #fff 0 50%, #eee 0 75%, #fff 0) 0 0 / 16px 16px; }
-  .cd-form { flex: 1; min-width: 320px; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 14px; align-items: end; }
+  .cd-form { flex: 1; min-width: min(320px, 100%); display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 14px; align-items: end; }
   .cd-form label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: #6b5d4f; }
   .cd-form input, .cd-form select { width: 100%; }
+  /* The class rules below set display, which would otherwise win over the hidden attribute. */
+  [hidden] { display: none !important; }
+  textarea, input[type="datetime-local"] { padding: 8px 10px; border: 1px solid #c9bba8; border-radius: 6px; font: inherit; background: #fff; color: #3a2f28; }
+  .ev-card { margin-bottom: 20px; }
+  .ev-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 12px; padding: 12px 14px; border-radius: 8px; background: #ece7e0; color: #5b5047; }
+  .ev-status strong { font-size: 18px; }
+  .ev-status.on { background: #dff2dd; color: #256b2a; }
+  .ev-status.waiting { background: #fbeecb; color: #7a5200; }
+  .ev-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 8px 0; border-bottom: 1px solid #e7ddd0; cursor: pointer; }
+  .ev-switch.main { font-size: 17px; font-weight: 600; }
+  .ev-switch input { flex: none; width: 26px; height: 26px; accent-color: #256b2a; cursor: pointer; }
+  .ev-field { display: flex; flex-direction: column; gap: 4px; margin: 12px 0; }
+  .ev-field input, .ev-field textarea { width: 100%; max-width: 480px; }
+  .ev-dates { display: flex; flex-wrap: wrap; gap: 0 20px; }
+  .ev-dates .ev-field { flex: 1 1 260px; }
+  .ev-date { display: flex; gap: 8px; }
+  .ev-date input { flex: 1; min-width: 0; }
+  @media (max-width: 760px) {
+    header { padding: 10px 14px; }
+    main { padding: 14px 12px; }
+    .card { padding: 14px; overflow-x: auto; }
+    th { white-space: nowrap; }
+    /* Under 16px, iOS zooms the page when a field gets the focus. */
+    input, select, textarea { font-size: 16px !important; min-width: 0; max-width: 100%; }
+    button { min-height: 42px; }
+  }
 </style>
 </head>
 <body>
@@ -69,6 +95,7 @@
 
   <section id="listView" hidden>
     <div class="row" style="margin-bottom: 16px">
+      <button id="openEventsBtn">🎄 Event</button>
       <button id="openCustomBtn" class="ghost">🪑 Nội thất tuỳ chỉnh</button>
     </div>
     <div class="card" style="margin-bottom: 20px">
@@ -157,6 +184,59 @@
     </div>
   </section>
 
+  <section id="eventsView" hidden>
+    <div class="row">
+      <button id="eventsBackBtn" class="ghost">← Danh sách</button>
+      <h2 style="margin: 0">Event Noel</h2>
+    </div>
+
+    <div class="card ev-card">
+      <div id="evStatus" class="ev-status" role="status"><strong id="evStatusTitle"></strong><span id="evStatusNote"></span></div>
+      <p id="evUnsaved" class="muted" hidden>Thay đổi đã áp dụng nhưng chưa ghi được vào bộ lưu trữ, server đang tự thử lại.</p>
+      <label class="ev-switch main"><span>Bật event Noel</span><input type="checkbox" data-event-field="enabled"></label>
+      <label class="ev-switch"><span>Trang trí</span><input type="checkbox" data-event-field="theme"></label>
+      <label class="ev-switch"><span>Tuyết rơi</span><input type="checkbox" data-event-field="snow"></label>
+      <label class="ev-switch"><span>Menu Noel</span><input type="checkbox" data-event-field="specialMenu"></label>
+      <label class="ev-switch"><span>Hộp quà ngoài sân</span><input type="checkbox" data-event-field="giftBoxes"></label>
+      <p class="muted">Công tắc áp dụng ngay, người đang chơi thấy đổi sau vài giây.</p>
+    </div>
+
+    <div class="card ev-card">
+      <h2>Quà tặng</h2>
+      <label class="ev-switch"><span>Phát quà cho người chơi</span><input type="checkbox" data-event-field="gift"></label>
+      <p><strong id="evClaimed"></strong> <span id="evRound" class="muted"></span></p>
+      <div class="ev-field">
+        <label for="evGiftAmount">Số tiền mỗi người (<span id="evGiftMax"></span>)</label>
+        <input id="evGiftAmount" type="number" inputmode="numeric" min="0" step="1">
+      </div>
+      <div class="ev-field">
+        <label for="evGiftMessage">Lời nhắn</label>
+        <textarea id="evGiftMessage" rows="3"></textarea>
+      </div>
+      <div class="row">
+        <button id="evSaveGiftBtn">Lưu quà</button>
+        <button id="evReplayBtn" class="danger">Phát lại quà</button>
+      </div>
+      <p class="muted">Mỗi người chỉ nhận một lần. "Phát lại quà" cho tất cả nhận thêm một lần nữa, kể cả người đã nhận.</p>
+    </div>
+
+    <div class="card ev-card">
+      <h2>Thời gian</h2>
+      <p class="muted">Không bắt buộc. Để trống ngày bắt đầu là chạy luôn, để trống ngày kết thúc là chạy tới khi bạn tắt. Tính theo giờ của máy bạn đang dùng.</p>
+      <div class="ev-dates">
+        <div class="ev-field">
+          <label for="evStartAt">Bắt đầu</label>
+          <div class="ev-date"><input id="evStartAt" type="datetime-local"><button class="ghost" data-clear="evStartAt" aria-label="Xoá ngày bắt đầu">Xoá</button></div>
+        </div>
+        <div class="ev-field">
+          <label for="evEndAt">Kết thúc</label>
+          <div class="ev-date"><input id="evEndAt" type="datetime-local"><button class="ghost" data-clear="evEndAt" aria-label="Xoá ngày kết thúc">Xoá</button></div>
+        </div>
+      </div>
+      <button id="evSaveDatesBtn">Lưu thời gian</button>
+    </div>
+  </section>
+
   <section id="customView" hidden>
     <div class="row">
       <button id="customBackBtn" class="ghost">← Danh sách</button>
@@ -204,7 +284,7 @@ function setMsg(text, kind) {
 }
 
 function showView(name) {
-  for (const id of ["loginView", "listView", "detailView", "customView"]) $(id).hidden = id !== name;
+  for (const id of ["loginView", "listView", "detailView", "customView", "eventsView"]) $(id).hidden = id !== name;
   $("logoutBtn").hidden = name === "loginView";
 }
 
@@ -929,6 +1009,155 @@ $("setLevelBtn").addEventListener("click", async () => {
     setMsg("Đã đặt level của " + detailName + ": " + data.level + " (đã ghi vào " + data.storage + ", shop " + data.shopId + ")", "success");
     await loadDetail(detailName);
   } catch (err) { handleError(err); }
+});
+
+// ------------------------------------------------------------ events
+
+const EVENT_URL = "/admin/events/noel";
+const EVENT_SWITCHES = { enabled: "event Noel", theme: "trang trí", snow: "tuyết rơi", specialMenu: "menu Noel", giftBoxes: "hộp quà ngoài sân", gift: "phát quà" };
+/** How often the open Event section refreshes its status, switches and claim count. */
+const EVENT_REFRESH_MS = 10000;
+/** Last answer of the server. */
+let eventData = null;
+/** Raised by every change sent: an answer requested before it is out of date and must not be shown. */
+let eventSeq = 0;
+
+const fmtTime = (ms) => new Date(ms).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" });
+
+/** Epoch ms -> the local "YYYY-MM-DDTHH:mm" a datetime-local input takes ("" when not set). */
+function toLocalInput(ms) {
+  if (ms === undefined) return "";
+  const d = new Date(ms);
+  return new Date(ms - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+function eventStatus(config, running, now) {
+  if (running) {
+    return ["on", "Đang chạy", config.endAt ? "Tự kết thúc lúc " + fmtTime(config.endAt) : "Chạy tới khi bạn tắt"];
+  }
+  if (!config.enabled) return ["", "Đang tắt", "Người chơi không thấy gì của event"];
+  if (config.endAt && now >= config.endAt) return ["", "Đã kết thúc", "Hết hạn lúc " + fmtTime(config.endAt) + ". Muốn chạy tiếp thì đổi hoặc xoá ngày kết thúc"];
+  return ["waiting", "Chưa bắt đầu", "Sẽ chạy lúc " + fmtTime(config.startAt)];
+}
+
+/** Status, switches and claim count. The text fields are left alone: they may be half typed. */
+function renderEvent(data) {
+  eventData = data;
+  const { config, running, claimed } = data.events.noel;
+  const [kind, title, note] = eventStatus(config, running, data.now);
+  $("evStatus").className = "ev-status " + kind;
+  $("evStatusTitle").textContent = title;
+  $("evStatusNote").textContent = note;
+  $("evUnsaved").hidden = data.saved;
+  for (const box of document.querySelectorAll("[data-event-field]")) {
+    const field = box.dataset.eventField;
+    // Only what this server has: the others' saved values are left alone (every change sends its own field only).
+    box.closest(".ev-switch").hidden = field !== "enabled" && field !== "gift" && !data.parts.includes(field);
+    box.checked = field === "gift" ? config.gift.enabled : config[field];
+  }
+  $("evClaimed").textContent = claimed === null ? "Chưa đếm được số người đã nhận quà" : claimed + " người đã nhận quà";
+  $("evRound").textContent = "(đợt " + config.gift.round + ")";
+  $("evGiftMax").textContent = "tối đa " + fmtMoney(data.maxGiftAmount);
+  $("evGiftAmount").max = String(data.maxGiftAmount);
+  $("evGiftMessage").maxLength = data.maxGiftMessageLength;
+}
+
+function fillGiftFields() {
+  const { gift } = eventData.events.noel.config;
+  $("evGiftAmount").value = String(gift.amount);
+  $("evGiftMessage").value = gift.message;
+}
+
+function fillDateFields() {
+  const { startAt, endAt } = eventData.events.noel.config;
+  $("evStartAt").value = toLocalInput(startAt);
+  $("evEndAt").value = toLocalInput(endAt);
+}
+
+/** Send a change and show the answer; false (with the error on screen) when it failed. */
+async function sendEvent(path, method, body, message) {
+  const seq = ++eventSeq;
+  try {
+    const data = await api(path, { method, body: JSON.stringify(body) });
+    if (seq === eventSeq) renderEvent(data);
+    setMsg(message, "success");
+    return true;
+  } catch (err) {
+    // Put the switches back to what the server last said.
+    if (seq === eventSeq) renderEvent(eventData);
+    handleError(err);
+    return false;
+  }
+}
+
+async function refreshEvent() {
+  const seq = eventSeq;
+  const data = await api("/admin/events");
+  if (seq === eventSeq) renderEvent(data);
+}
+
+$("openEventsBtn").addEventListener("click", async () => {
+  try {
+    setMsg("", "success");
+    await refreshEvent();
+    fillGiftFields();
+    fillDateFields();
+    showView("eventsView");
+    window.scrollTo(0, 0);
+  } catch (err) { handleError(err); }
+});
+
+$("eventsBackBtn").addEventListener("click", () => {
+  setMsg("", "success");
+  showView("listView");
+});
+
+setInterval(() => {
+  if ($("eventsView").hidden || document.hidden) return;
+  // A missed refresh is not worth a message: the next one follows. A token that stopped working is.
+  refreshEvent().catch((err) => { if (err instanceof UnauthorizedError) handleError(err); });
+}, EVENT_REFRESH_MS);
+
+for (const box of document.querySelectorAll("[data-event-field]")) {
+  box.addEventListener("change", () => {
+    const field = box.dataset.eventField;
+    const body = field === "gift" ? { gift: { enabled: box.checked } } : { [field]: box.checked };
+    void sendEvent(EVENT_URL, "PUT", body, (box.checked ? "Đã bật " : "Đã tắt ") + EVENT_SWITCHES[field] + ".");
+  });
+}
+
+$("evSaveGiftBtn").addEventListener("click", async () => {
+  const raw = $("evGiftAmount").value;
+  const amount = Number(raw);
+  if (raw === "" || !Number.isInteger(amount) || amount < 0 || amount > eventData.maxGiftAmount) {
+    return setMsg("Số tiền quà phải là số nguyên từ 0 đến " + eventData.maxGiftAmount + ".", "error");
+  }
+  const gift = { amount, message: $("evGiftMessage").value };
+  if (await sendEvent(EVENT_URL, "PUT", { gift }, "Đã lưu quà: " + fmtMoney(amount) + " mỗi người.")) fillGiftFields();
+});
+
+$("evReplayBtn").addEventListener("click", () => {
+  const { config, running, claimed } = eventData.events.noel;
+  const off = running && config.gift.enabled ? "" : " Hiện quà chưa phát vì event hoặc quà đang tắt, bật lên thì mọi người mới nhận được.";
+  const confirmed = window.confirm(
+    "Phát lại quà? Tất cả người chơi, kể cả " + (claimed ?? "những") + " người đã nhận, sẽ nhận thêm " + fmtMoney(config.gift.amount) + "." + off + " Không hoàn tác được.",
+  );
+  if (!confirmed) return;
+  void sendEvent(EVENT_URL + "/replay-gift", "POST", { round: config.gift.round }, "Đã phát lại quà.");
+});
+
+for (const btn of document.querySelectorAll("[data-clear]")) {
+  btn.addEventListener("click", () => { $(btn.dataset.clear).value = ""; });
+}
+
+$("evSaveDatesBtn").addEventListener("click", async () => {
+  // A half-typed date reads as "": saving it would silently clear the date.
+  for (const id of ["evStartAt", "evEndAt"]) if ($(id).validity.badInput) return setMsg("Ngày giờ chưa nhập đủ.", "error");
+  const at = (id) => ($(id).value ? new Date($(id).value).getTime() : null);
+  const startAt = at("evStartAt");
+  const endAt = at("evEndAt");
+  if (startAt !== null && endAt !== null && endAt <= startAt) return setMsg("Ngày kết thúc phải sau ngày bắt đầu.", "error");
+  if (await sendEvent(EVENT_URL, "PUT", { startAt, endAt }, "Đã lưu thời gian.")) fillDateFields();
 });
 
 $("removeSelectedBtn").addEventListener("click", async () => {

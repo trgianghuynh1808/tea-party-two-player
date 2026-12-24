@@ -51,6 +51,8 @@ import { buildRecipeGuide } from "./ui/RecipeGuide";
 import { ShiftOverlay } from "./ui/ShiftOverlay";
 import { TEST_MODE_PARAM, installTestHook, isTestMode } from "./testHook";
 import { initUpdateChecker } from "./updateChecker";
+import { initNoelLobby } from "./noel/NoelLobby";
+import { EventGift } from "./ui/EventGift";
 import { FishingPanel } from "./ui/FishingPanel";
 import { ActionMenu } from "./ui/ActionButton";
 import { bindPopover } from "./ui/popover";
@@ -71,6 +73,7 @@ import { OtherProfilePopup, ProfilePanel } from "./ui/ProfilePanel";
 import { WeatherHud } from "./ui/WeatherHud";
 
 initUpdateChecker();
+initNoelLobby();
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -157,6 +160,7 @@ let invitePanel: InvitePanel | undefined;
 /** The local player's profile HUD (corner button + popup), shown while in a room. */
 let profilePanel: ProfilePanel | undefined;
 let weatherHud: WeatherHud | undefined;
+let eventGift: EventGift | undefined;
 /** Another player's profile popup while its modal is open (T129), with the sessionId it shows. */
 let otherProfile: { popup: OtherProfilePopup; sessionId: string } | undefined;
 
@@ -497,7 +501,7 @@ function tryRejoinFromUrl() {
 }
 
 function joinOptions(roomName?: string): JoinOptions {
-  return { username: username!, deviceId, roomName };
+  return { username: username!, deviceId, roomName, eventGifts: true };
 }
 
 function describeError(err: unknown): string {
@@ -701,6 +705,7 @@ function startGame(room: Room<BobaShopState>) {
     placeHud();
     gameLoadingBar.style.width = "100%";
     gameLoading.hidden = true;
+    eventGift?.ready();
   });
   game.scene.add("ShopScene", ShopScene, true, data);
   // "?" on an order: how to make that drink / dish.
@@ -736,6 +741,8 @@ function startGame(room: Room<BobaShopState>) {
   // Weather widget (T139): season, day/night and a countdown, top centre.
   weatherHud = new WeatherHud(room);
   hudRow.append(weatherHud.node);
+  // Gift card of a running event (Noel); waits for the loading overlay to go.
+  eventGift = new EventGift(gameWrap, room);
   decorPanel = new DecorPanel(
     decorRoot,
     room,
@@ -896,6 +903,8 @@ function stopGame() {
   profilePanel = undefined;
   weatherHud?.destroy();
   weatherHud = undefined;
+  eventGift?.destroy();
+  eventGift = undefined;
   ordersPanel = undefined;
   currentRoom = undefined;
 }

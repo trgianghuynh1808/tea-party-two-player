@@ -1,8 +1,10 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { BUILD_TILES, emptyFarmSave, YARD_COLS, YARD_ROWS, canBuildCell, getBuildTile, getDecorationDef, minExpForLevel, tileKey } from "@boba/shared";
+import { BUILD_TILES, DEFAULT_EVENTS, MAX_GIFT_AMOUNT, emptyFarmSave, YARD_COLS, YARD_ROWS, canBuildCell, getBuildTile, getDecorationDef, minExpForLevel, tileKey, type EventConfig } from "@boba/shared";
 import { joinAsHost, shopFile, shopIdOf, submitPlayerName, writeShopSave } from "./helpers";
+import { startOwnServer } from "./ownServer";
 import { TEST_SERVER_URL } from "./ports";
 
 /**
@@ -15,6 +17,9 @@ import { TEST_SERVER_URL } from "./ports";
  *   rules (kinds/all, refund, 400) and the portal's tile column + tile card with delete-all.
  * - T11/T12 cover setting a user's level: the API rules, and the portal with the player in a room.
  * - T13 covers scrolling: a detail view opens at the top, messages stay on screen, ghost hover is readable.
+ * - T15-T17 cover seasonal events: the API rules and a restart, the portal's Event section on a phone, and a
+ *   change reaching a player in a room. T15/T16 run their own server: the shared one would hand out gifts and snow
+ *   to the players of spec files running at the same time.
  * playwright.config.ts starts the server with ADMIN_TOKEN set, so these tests need a server
  * started by Playwright: a dev server without the token would answer 404 instead of 401.
  */
@@ -680,5 +685,179 @@ test("T14: portal inputs — a saved field is cleared, a refused value stays, an
   await expect(page.locator("#detailTitle")).toHaveText(`User: ${other}`);
   for (const id of ["#setMoneyInput", "#deltaMoneyInput", "#setLevelInput"]) {
     await expect(page.locator(id)).toHaveValue("");
+  }
+});
+
+// ---------------------------------------------------------------- Seasonal events
+
+const publicNoel = async (url: string) =>
+  ((await (await fetch(`${url}/events`)).json()) as { events: { noel: EventConfig } }).events.noel;
+
+test("T15: events API — public read, writes need the token, bad data is cleaned, everything survives a restart", async ({ request }) => {
+  test.setTimeout(120_000);
+  const dataDir = await mkdtemp(path.join(tmpdir(), "boba-events-"));
+  let server: Awaited<ReturnType<typeof startOwnServer>> | undefined;
+  try {
+    server = await startOwnServer(dataDir);
+    const res = await request.get(`${server.url}/events`);
+    expect(res.headers()["access-control-allow-origin"]).toBe("*");
+    expect(res.headers()["cache-control"]).toBe("no-store");
+    // Nothing saved yet: on, with no end.
+    expect(await publicNoel(server.url)).toEqual(DEFAULT_EVENTS.noel);
+
+    const url = `${server.url}/admin/events`;
+    for (const headers of [undefined, { Authorization: "Bearer wrong" }]) {
+      expect((await request.get(url, { headers })).status()).toBe(401);
+      expect((await request.put(`${url}/noel`, { headers, data: { enabled: false } })).status()).toBe(401);
+      expect((await request.post(`${url}/noel/replay-gift`, { headers, data: { round: 1 } })).status()).toBe(401);
+    }
+    expect((await publicNoel(server.url)).enabled).toBe(true);
+
+    expect((await request.put(`${url}/tet`, { headers: AUTH, data: {} })).status()).toBe(404);
+    expect((await request.put(`${url}/noel`, { headers: AUTH, data: [] })).status()).toBe(400);
+    expect((await request.put(`${url}/noel`, { headers: AUTH, data: { startAt: 2000, endAt: 1000 } })).status()).toBe(400);
+    expect((await request.post(`${url}/noel/replay-gift`, { headers: AUTH, data: {} })).status()).toBe(400);
+
+    const put = await request.put(`${url}/noel`, {
+      headers: AUTH,
+      data: { enabled: "x", snow: false, hack: 1, gift: { amount: 1e9, message: " Hi ", round: 50 } },
+    });
+    expect(put.status()).toBe(200);
+    expect(await put.json()).toMatchObject({ saved: true, events: { noel: { running: true, claimed: 0 } } });
+    expect(await publicNoel(server.url)).toEqual({
+      ...DEFAULT_EVENTS.noel,
+      snow: false,
+      gift: { enabled: true, amount: MAX_GIFT_AMOUNT, message: "Hi", round: 1 },
+    });
+
+    expect((await request.post(`${url}/noel/replay-gift`, { headers: AUTH, data: { round: 1 } })).status()).toBe(200);
+    expect((await request.post(`${url}/noel/replay-gift`, { headers: AUTH, data: { round: 1 } })).status()).toBe(409);
+    expect((await request.put(`${url}/noel`, { headers: AUTH, data: { enabled: false } })).status()).toBe(200);
+    const before = await publicNoel(server.url);
+    expect(before).toMatchObject({ enabled: false, snow: false, gift: { round: 2 } });
+
+    await server.stop();
+    server = await startOwnServer(dataDir);
+    expect(await publicNoel(server.url)).toEqual(before);
+  } finally {
+    await server?.stop();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("T16: portal events on a phone — switches apply at once, gift and dates are checked, replay asks first, no sideways scroll", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const dataDir = await mkdtemp(path.join(tmpdir(), "boba-events-"));
+  const server = await startOwnServer(dataDir);
+  const context = await browser.newContext({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${server.url}/portal`);
+    await page.fill("#tokenInput", ADMIN_TOKEN);
+    await page.click("#loginBtn");
+    await page.click("#openEventsBtn");
+    const status = page.locator("#evStatus");
+    const msg = page.locator("#msg");
+    const noel = () => publicNoel(server.url);
+    await expect(status).toContainText("Đang chạy");
+    await expect(status).toContainText("Chạy tới khi bạn tắt");
+    await expect(page.locator("#evClaimed")).toHaveText("0 người đã nhận quà");
+    // Parts this server does not have yet have no switch.
+    await expect(page.locator(".ev-switch:visible")).toHaveCount(4);
+    for (const label of ["Menu Noel", "Hộp quà ngoài sân"]) await expect(page.getByLabel(label)).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(await page.evaluate(() => window.innerWidth)).toBe(360);
+
+    // Every switch reaches GET /events.
+    await page.getByLabel("Bật event Noel").uncheck();
+    await expect(status).toContainText("Đang tắt");
+    expect((await noel()).enabled).toBe(false);
+    for (const [label, field] of [["Trang trí", "theme"], ["Tuyết rơi", "snow"]] as const) {
+      await page.getByLabel(label).uncheck();
+      await expect.poll(async () => (await noel())[field]).toBe(false);
+    }
+    await page.getByLabel("Phát quà cho người chơi").uncheck();
+    await expect.poll(async () => (await noel()).gift.enabled).toBe(false);
+    await page.getByLabel("Bật event Noel").check();
+    await expect(status).toContainText("Đang chạy");
+
+    // A refused change puts the switch back.
+    await page.route("**/admin/events/noel", (route) => route.fulfill({ status: 500, json: { error: "boom" } }));
+    await page.getByLabel("Trang trí").click();
+    await expect(msg).toHaveText("Lỗi: boom");
+    await expect(page.getByLabel("Trang trí")).not.toBeChecked();
+    await page.unroute("**/admin/events/noel");
+
+    for (const bad of ["", "-1", "1.5", String(MAX_GIFT_AMOUNT + 1)]) {
+      await page.fill("#evGiftAmount", bad);
+      await page.click("#evSaveGiftBtn");
+      await expect(msg).toContainText("Số tiền quà phải là số nguyên");
+    }
+    await page.fill("#evGiftAmount", "500");
+    await page.fill("#evGiftMessage", "Chúc vui");
+    await page.click("#evSaveGiftBtn");
+    await expect(msg).toHaveText("Đã lưu quà: $500 mỗi người.");
+    expect((await noel()).gift).toMatchObject({ amount: 500, message: "Chúc vui", round: 1 });
+
+    // Replay: cancelling changes nothing, accepting starts round 2.
+    page.once("dialog", (dialog) => void dialog.dismiss());
+    await page.click("#evReplayBtn");
+    expect((await noel()).gift.round).toBe(1);
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.click("#evReplayBtn");
+    await expect(page.locator("#evRound")).toHaveText("(đợt 2)");
+    expect((await noel()).gift.round).toBe(2);
+    // Nothing done on the page touched the hidden parts.
+    expect(await noel()).toMatchObject({ specialMenu: true, giftBoxes: true });
+
+    await page.fill("#evStartAt", "2099-12-20T08:00");
+    await page.fill("#evEndAt", "2099-12-19T08:00");
+    await page.click("#evSaveDatesBtn");
+    await expect(msg).toHaveText("Ngày kết thúc phải sau ngày bắt đầu.");
+    await page.fill("#evEndAt", "2099-12-26T08:00");
+    await page.click("#evSaveDatesBtn");
+    await expect(status).toContainText("Chưa bắt đầu");
+    await expect(page.locator("#evStartAt")).toHaveValue("2099-12-20T08:00");
+    await page.click("[data-clear=evStartAt]");
+    await page.click("[data-clear=evEndAt]");
+    await page.click("#evSaveDatesBtn");
+    await expect(status).toContainText("Chạy tới khi bạn tắt");
+    expect(await noel()).not.toHaveProperty("endAt");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: "test-results/portal-events-phone.png", fullPage: true });
+  } finally {
+    await context.close();
+    await server.stop();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("T17: switching the event on and off in the portal reaches a player in a room within seconds", async ({ page, browser, request }) => {
+  const url = `${SERVER}/admin/events/noel`;
+  // Decorations only: gift money or snow would disturb spec files running on this server at the same time.
+  const quiet = { enabled: false, theme: true, snow: false, specialMenu: false, giftBoxes: false, gift: { enabled: false } };
+  expect((await request.put(url, { headers: AUTH, data: quiet })).status()).toBe(200);
+  const adminContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    await joinAsHost(page, uniqueUser());
+    /** Asked from the game page itself (cross-origin, like the client's polling); the visuals are checked in noel.spec. */
+    const seenByGame = () =>
+      page.evaluate(async (eventsUrl) => (await (await fetch(eventsUrl)).json()).events.noel.enabled as boolean, `${SERVER}/events`);
+    expect(await seenByGame()).toBe(false);
+
+    const admin = await adminContext.newPage();
+    await admin.goto(`${SERVER}/portal`);
+    await admin.fill("#tokenInput", ADMIN_TOKEN);
+    await admin.click("#loginBtn");
+    await admin.click("#openEventsBtn");
+    await admin.getByLabel("Bật event Noel").check();
+    await expect(admin.locator("#evStatus")).toContainText("Đang chạy");
+    expect(await seenByGame()).toBe(true);
+    await admin.getByLabel("Bật event Noel").uncheck();
+    await expect(admin.locator("#evStatus")).toContainText("Đang tắt");
+    expect(await seenByGame()).toBe(false);
+  } finally {
+    await request.put(url, { headers: AUTH, data: quiet });
+    await adminContext.close();
   }
 });

@@ -1,7 +1,7 @@
 # Credits
 
 Third-party art used in the game. Source files are in `client/assets-src/farm-country/`,
-`client/assets-src/fishing/` and `client/assets-src/pond-scene/`.
+`client/assets-src/fishing/`, `client/assets-src/pond-scene/` and `client/assets-src/noel/`.
 
 ## Garden scenery
 
@@ -114,3 +114,15 @@ The mermaid and the merman do not come from these packs.
 - Source: https://opengameart.org/content/sea-world-pack
 - Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (attribution not required, given anyway)
 - Used for: two weeds (`weed-leaf.png`, `weed-fern.png`).
+
+## Christmas pictures
+
+Everything in `client/public/assets/noel/` is built by `client/assets-src/noel/build_noel.py` (placement notes:
+`client/assets-src/noel/MANIFEST.md`).
+
+- **Modified pack art**: the winter garden (`farm/`), `yard-snow`, `pond-snow`, `lobby-hills`, `pine-snow` and `tree` cut,
+  recolour and combine pieces of [LPC Revised] 4-Season Terrain, [LPC] Farm, LPC Sign Post and Bird Nest: same authors,
+  sources and licences as in "Garden scenery" above. The extra winter sheets (snow, frozen water, twigs, pine) are in
+  `client/assets-src/noel/lpcr-terrain/` with their `Credits.txt` files (OGA-BY 3.0).
+- **Drawn for this game** by the same script (no third-party art): Santa hats, lights, garland, wreath, snowman, gifts,
+  candy cane, stockings, snowflakes, roof snow, street ice, lobby ground, and the lights and star on the tree.
