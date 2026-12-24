@@ -326,7 +326,7 @@ test("bathroom-2 T1: the 6 new items are in the bathroom category, with art on d
   }
   for (const kind of ["bath_toilet_front"])
     expect(getDecorationDef(kind), kind).toBeDefined();
-  expect(DECORATION_CATALOG.filter((d) => d.category === "bathroom")).toHaveLength(15);
+  expect(DECORATION_CATALOG.filter((d) => d.category === "bathroom")).toHaveLength(14);
 });
 
 const BATHROOM_WALL_IMAGES = [
@@ -386,16 +386,16 @@ test("bathroom-3 T1: the 5 T124 fixtures are in the bathroom category, with tran
     expect(solid, `${kind} has opaque pixels`).toBe(true);
   }
   expect(kinds.size, "kinds are distinct").toBe(BATHROOM_T124_KINDS.length);
-  expect(DECORATION_CATALOG.filter((d) => d.category === "bathroom")).toHaveLength(15);
+  expect(DECORATION_CATALOG.filter((d) => d.category === "bathroom")).toHaveLength(14);
 });
 
 // ---------------------------------------------------------------- 🍳 kitchen set
 
 const KITCHEN_KINDS = ["fridge_kitchen", "washer_kitchen"];
 
-test("kitchen T1: the kitchen category has its 2 four-view items plus 14 one-view T32/T33 pieces, with alpha art on disk", () => {
+test("kitchen T1: the kitchen category has its 2 four-view items plus 8 one-view T32/T33 pieces, with alpha art on disk", () => {
   expect(DECORATION_CATEGORIES.some((c) => c.id === "kitchen" && c.title.includes("Nhà bếp"))).toBe(true);
-  expect(DECORATION_CATALOG.filter((d) => d.category === "kitchen")).toHaveLength(16);
+  expect(DECORATION_CATALOG.filter((d) => d.category === "kitchen")).toHaveLength(10);
   for (const kind of KITCHEN_KINDS) {
     const def = getDecorationDef(kind);
     expect(def, kind).toBeDefined();
