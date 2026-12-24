@@ -299,7 +299,8 @@ export function decorProp(d: DecorationDef): BuildTileDef {
     category: d.category,
     ...(d.retired ? { retired: true } : {}),
     ...(d.event ? { event: d.event } : {}),
-    // The floor footprint blocks players, capped to the cell. Atlas pets walk about: nothing stands on their cell.
+    // The floor footprint blocks players, capped to the cell. Atlas pets and their homes don't: they were
+    // sold without homes, and saved ones must not lock anyone in or close a way.
     block: d.pet?.life ? undefined : { w: Math.min(d.width, BUILD_TILE - 4), h: Math.min(d.height, 16) },
   };
 }

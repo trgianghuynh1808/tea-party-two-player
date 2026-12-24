@@ -480,11 +480,16 @@ test("T6: nothing in view is left out: gift boxes and their pointer, pets and th
   await enterRoom(page);
   await page.evaluate(async () => {
     const { GiftBoxes } = await import(/* @vite-ignore */ `${location.origin}/src/noel/GiftBoxes.ts`);
-    const { PetCare } = await import(/* @vite-ignore */ `${location.origin}/src/scenes/petArt.ts`);
+    const { PetActor, PetCare } = await import(/* @vite-ignore */ `${location.origin}/src/scenes/petArt.ts`);
     const { update } = PetCare.prototype;
     PetCare.prototype.update = function () {
       (window as unknown as { __CARE__: unknown }).__CARE__ = this;
       update.call(this);
+    };
+    // The house cat only sleeps when nobody is in the room to see it: tell it so.
+    const { update: updateCat } = PetActor.prototype;
+    PetActor.prototype.update = function (frame: object) {
+      return updateCat.call(this, { ...frame, players: [] });
     };
     const { updatePointer } = GiftBoxes.prototype;
     GiftBoxes.prototype.updatePointer = function (time: number) {

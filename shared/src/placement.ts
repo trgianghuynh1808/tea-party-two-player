@@ -2,7 +2,7 @@
 // Shared by server (validation) and client (drag preview). Kept apart from decor.ts so it can use the
 // restaurant and world modules without an import cycle.
 
-import { WALL_SKIRTING, footprintOf, getDecorationDef, type PlacedDecoration } from "./decor";
+import { WALL_SKIRTING, footprintOf, getDecorationDef, type DecorationDef, type PlacedDecoration } from "./decor";
 import { STATIONS, WALL_BOTTOM, type StationDef } from "./menu";
 import { RESTAURANT_STATIONS } from "./restaurant";
 import { HOUSE, HOUSE_WALL_BOTTOM, RESTAURANT, areaOf } from "./world";
@@ -52,6 +52,19 @@ export const decorRoomAt = (p: { x: number; y: number }) => {
 /** Minimum gap between furniture and stations so machines stay easy to see and reach. */
 const STATION_MARGIN = 6;
 
+/** Outdoors a player this close (px) keeps a pet awake: about as far as the screen shows. */
+export const PET_SIGHT_DIST = 480;
+
+/** Whether a pet living at `home` has somebody around: anyone in its room (or garden), or within sight in the yard. */
+export function petHasCompany(home: { x: number; y: number }, players: Iterable<{ x: number; y: number }>): boolean {
+  const area = areaOf(home);
+  for (const p of players) {
+    if (areaOf(p) !== area) continue;
+    if (area !== "yard" || Math.hypot(p.x - home.x, p.y - home.y) <= PET_SIGHT_DIST) return true;
+  }
+  return false;
+}
+
 interface Rect {
   left: number;
   top: number;
@@ -79,13 +92,16 @@ export function canPlaceDecoration(
   others: Iterable<PlacedDecoration>,
   ignoreId?: string,
   rotation = 0,
+  /** Restoring a save: pieces that grew since count with the size they were placed with (`savedSize`). */
+  restoring = false,
 ): boolean {
+  const sizeOf = (d: DecorationDef, turned: number) => (restoring && d.savedSize) || footprintOf(d, turned);
   const def = getDecorationDef(kind);
   if (!def || !Number.isFinite(x) || !Number.isFinite(y)) return false;
   const place = decorRoomAt({ x, y });
   if (!place) return false;
 
-  const size = footprintOf(def, rotation);
+  const size = sizeOf(def, rotation);
   const r = rectOf(x, y, size.width, size.height);
   const area = def.layer === "wall" ? place.wall : place.floor;
   if (r.left < area.minX || r.top < area.minY || r.right > area.maxX || r.bottom > area.maxY) {
@@ -106,7 +122,7 @@ export function canPlaceDecoration(
     const od = getDecorationDef(o.kind);
     // Furniture may sit on a rug, but rugs don't stack and furniture doesn't stack.
     if (!od || od.layer !== def.layer) continue;
-    const os = footprintOf(od, o.rotation ?? 0);
+    const os = sizeOf(od, o.rotation ?? 0);
     if (overlaps(r, rectOf(o.x, o.y, os.width, os.height))) return false;
   }
   return true;

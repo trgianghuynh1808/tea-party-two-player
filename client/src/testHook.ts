@@ -137,7 +137,7 @@ export type GameTestHook = {
   weatherRender(): WeatherRenderInfo | null;
   /** Every lamp glow as drawn (kind, head x/y, alpha, radius, colour), alpha 0 by day; [] without a scene. */
   lights(): LightRenderInfo[];
-  /** Every pet as drawn (id, kind, home and current x/y, t = clock used, moving, facing, mode = roam/go_sleep/sleep/wake or walk/stand/sit/sleep for atlas pets (with `frame`, `drawn`), source = "tile" for yard Build pieces or "decor"); [] without a scene. */
+  /** Every pet as drawn (id, kind, home and current x/y, t = clock used, moving, facing, mode = roam/go_sleep/sleep/wake or walk/stand/sit/sleep for atlas pets (with `frame`, `drawn`, `home` = its empty home is drawn), source = "tile" for yard Build pieces or "decor"); [] without a scene. */
   pets(): PetRenderInfo[];
   /** The player's house as drawn (picture box, opacity, look of the room) and the spot being picked for it; null without a scene. */
   house(): HouseRenderInfo | null;

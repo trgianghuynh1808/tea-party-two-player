@@ -1199,7 +1199,14 @@ initForceLandscape();
 
 showLobby();
 const rememberedName = normalizeUsername(localStorage.getItem(USERNAME_KEY));
-if (rememberedName) {
+nameForm.onsubmit = null; // index.html's stand-in; the listener above has taken over
+const pressedEarly = "early" in nameForm.dataset;
+delete nameForm.dataset.early;
+if (pressedEarly) lookupBtn.textContent = "Tiếp tục";
+if (pressedEarly && (usernameInput.value.trim() || !rememberedName)) {
+  // "Tiếp tục" was pressed while this script was loading: do it now, with the name as typed.
+  nameForm.dispatchEvent(new Event("submit", { cancelable: true }));
+} else if (rememberedName) {
   usernameInput.value = rememberedName;
   void requestProfile(rememberedName);
 }
