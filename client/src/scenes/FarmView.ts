@@ -79,6 +79,8 @@ const SCENE_ART = [
 ] as const;
 type SceneArt = (typeof SCENE_ART)[number];
 const sceneArtKey = (art: SceneArt) => `farm-scene-${art}`;
+/** The workers' house stands in the livestock farm too. */
+export const WORKER_HOUSE_KEY = sceneArtKey("worker-house");
 const sceneArtUrl = (art: SceneArt) => `${FARM_ART_DIR}/scene/${art}.png`;
 const landArt = (land: number, owned: boolean) => (owned ? `land-owned-${land}` : `land-wild-${land % 2}`) as SceneArt;
 

@@ -203,7 +203,7 @@ export class PetActor {
 
 // ---------------------------------------------------------------- Atlas pets
 
-const PET_ATLAS_KEY = "pets-atlas";
+export const PET_ATLAS_KEY = "pets-atlas";
 /** Scenes that asked for the atlas already (loadImages retries by itself). */
 const atlasAsked = new WeakSet<Phaser.Scene>();
 
