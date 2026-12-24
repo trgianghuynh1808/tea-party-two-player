@@ -487,6 +487,9 @@ must reload the page to see them. Definitions and cut-out PNGs are stored with t
 (Upstash Redis or `server/data/`, see below) and served at `/custom-decor/<kind>.png`. The portal also lists the added
 pieces and can delete them, unless a shop still owns one.
 
+In production the portal runs on the game server at `https://tea-party-two-player.onrender.com/portal`; `/portal` on the
+game domain redirects there (`redirects` in `vercel.json`).
+
 ### Setting up Upstash (free)
 
 1. Create a free account at upstash.com → **Create Database** (Redis, pick a region near the Render server,
