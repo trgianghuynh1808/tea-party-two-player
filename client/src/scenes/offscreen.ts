@@ -156,14 +156,6 @@ export function mayShow(o: Phaser.GameObjects.GameObject, view: View): boolean {
   return !(right < view.x - MARGIN || left > view.right + MARGIN || bottom < view.y - MARGIN || top > view.bottom + MARGIN);
 }
 
-/** Whole-px box around everything a Graphics draws, in its own space; undefined = empty or not measurable. */
-export function graphicsBox(g: Phaser.GameObjects.Graphics): { x: number; y: number; width: number; height: number } | undefined {
-  if (!measureCommands(g.commandBuffer as number[])) return undefined;
-  const x = Math.floor(left);
-  const y = Math.floor(top);
-  return { x, y, width: Math.ceil(right) - x, height: Math.ceil(bottom) - y };
-}
-
 let drawn = 0;
 /** Top-level objects handed to the renderer in the last frame, all cameras together. */
 export const drawnObjects = (): number => drawn;

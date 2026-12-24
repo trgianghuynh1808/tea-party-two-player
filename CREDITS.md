@@ -32,7 +32,8 @@ Licences were checked on the packs' pages on 2026-12-24.
 - Attribution: Eliza Wyatt (DeathsDarling), Lanea Zimmerman (Sharm), Hyptosis, Stephen Challener (Redshrike), and
   Demetrius. Permission granted from Hyptosis to use CC-BY 3.0 content as OGA-BY 3.0.
 - Per-file credits: the `Credits.txt` files in `client/assets-src/farm-country/lpcr-terrain/`.
-- Used for: grass, dirt, pond, bushes, flowers, rocks, stumps, mushrooms, trees, exit planks (cut and combined).
+- Used for: grass, dirt, pond, bushes, flowers, rocks, stumps, mushrooms, trees, exit planks (cut and combined); the
+  tufts of the yard's grass in `client/public/assets/scene/world.png` (cut, scattered again, lighter colours).
 
 ### 3. LPC Sign Post
 
@@ -115,6 +116,11 @@ The mermaid and the merman do not come from these packs.
 - Source: https://opengameart.org/content/sea-world-pack
 - Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (attribution not required, given anyway)
 - Used for: two weeds (`weed-leaf.png`, `weed-fern.png`).
+
+## Not third-party: fashion
+
+Every picture in `client/public/assets/fashion/` (characters, hair, clothes, shoes, hats and accessories) is drawn from
+scratch by this project's own scripts in `client/assets-src/fashion/tools/`. No third-party art is used or read.
 
 ## Player houses
 
@@ -228,6 +234,16 @@ Everything in `client/public/assets/noel/` is built by `client/assets-src/noel/b
   `client/assets-src/noel/lpcr-terrain/` with their `Credits.txt` files (OGA-BY 3.0).
 - **Drawn for this game** by the same script (no third-party art): Santa hats, lights, garland, wreath, snowman, gifts,
   candy cane, stockings, snowflakes, roof snow, street ice, lobby ground, and the lights and star on the tree.
+
+## Tea shop, restaurant and street
+
+The pictures in `client/public/assets/scene/` and the floor thumbnails in `client/public/assets/build/` are original art
+drawn by the scripts in `client/assets-src/shop-art/`, except:
+
+- the yard's grass tufts (see "[LPC Revised] 4-Season Terrain" under "Garden scenery");
+- six pictures the game already had, scaled down onto the stations and into the thought bubbles: `tea_leaves`,
+  `coffee_beans`, `whipped_cream`, `passion_seeds` and `milk_carton` from `client/public/assets/items/icons/`, and the
+  cup `client/public/assets/cups/empty.png`. **Their source, author and licence were never recorded and are not known.**
 
 ## Noel menu
 

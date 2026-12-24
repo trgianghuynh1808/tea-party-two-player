@@ -2,9 +2,6 @@ import Phaser from "phaser";
 import { Callbacks, type Room } from "@colyseus/sdk";
 import {
   EMPTY_HAND,
-  CHARACTERS,
-  CHEF_CHARACTER,
-  STAFF_CHARACTER,
   FARM,
   FARM_TOOL_ACTIONS,
   GamePhase,
@@ -20,8 +17,6 @@ import {
   HOUSE_ZOOM,
   RESTAURANT,
   ServerEvents,
-  WALL_BOTTOM,
-  WALL_SKIRTING,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   directionFromInput,
@@ -55,25 +50,8 @@ import {
   pendingOrderDrinkIds,
   comboBonusRate,
   DECORATION_CATALOG,
-  DANCE_FPS,
-  DANCE_SHEETS,
-  SLEEP_SHEETS,
-  sleepFrame,
-  CARRY_SHEETS,
-  carryFrame,
-  CRADLE_SHEET,
-  CRADLE_CARRIER_ID,
-  cradleFrame,
-  HUG_SHEET,
   HUG_GAP,
-  hugFrame,
-  KISS_SHEET,
   KISS_GAP,
-  kissFrame,
-  SIT_SHEETS,
-  sitColumn,
-  TANTRUM_FPS,
-  TANTRUM_SHEETS,
   type DeliveredEvent,
   type FarmToolAction,
   type FarmToolUsedEvent,
@@ -82,7 +60,6 @@ import {
   type MachineOverflowEvent,
   type OrderExpiredEvent,
   type Area,
-  type CharacterDef,
   type Direction,
   type Rect,
   type StationDef,
@@ -104,10 +81,12 @@ import {
   preloadDecorTextures,
   usedDecorKinds,
 } from "./DecorController";
-import { CustomerController } from "./CustomerController";
+import { CustomerController, type GuestRenderInfo } from "./CustomerController";
 import { YardView, preloadBuildTextures } from "./YardView";
 import { PondView, preloadPondTextures } from "./PondView";
 import { LightView, type LightRenderInfo } from "./LightView";
+import { PlayerBody, type BodyAction } from "../fashion/playerView";
+import { fashionComposer } from "../fashion/sceneFashion";
 import { WeatherView, type WeatherRenderInfo } from "./WeatherView";
 import { StaffView, type StaffBubbleIcon, type StaffRenderInfo } from "./StaffView";
 import { FarmView, preloadFarmSceneTextures, type BirdRenderInfo, type BirdTripRenderInfo, type WorkerRenderInfo } from "./FarmView";
@@ -118,17 +97,16 @@ import { PetCare, preloadPetTextures } from "./petArt";
 import type { PetRenderInfo } from "./DecorController";
 import { UMBRELLA_PLACEMENT, UMBRELLA_TEXTURE_KEY, UMBRELLA_WIDTH_PX, preloadUmbrellaTexture, type UmbrellaMode } from "./umbrellaArt";
 import { FARM_TOOL_LONG_EDGE_PX, FARM_TOOL_SECONDS, farmToolTextureKey, preloadFarmToolTextures } from "./farmToolArt";
-import { RestaurantView, ensureTileTexture } from "./RestaurantView";
-import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
-import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
+import { RestaurantView, addExitMat } from "./RestaurantView";
+import { addSceneArt, cutSceneArt, isSceneArt, preloadSceneArt } from "./sceneArt";
+import { STATION_ART_RISE, counterArt, tableArt, type StationBodyInfo } from "./stationArt";
 import { BuildController } from "./BuildController";
 import { HOUSE_VIEW_BOX, HouseView, ZoomedView, worldToScreen, type HouseRenderInfo } from "./HouseView";
-import { bake } from "./bake";
 import { cullOffscreen } from "./offscreen";
 import { REMOTE_INTERP_DELAY_MS, positionAt, pushSample, type PositionSample } from "./remoteMotion";
 import { NoelView } from "../noel/NoelView";
 import { GiftBoxes } from "../noel/GiftBoxes";
-import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, carryKey, cradleKey, sitKey, sleepKey, tantrumKey, hugKey, kissKey } from "./characterArt";
+import { CHARACTER_BODY_PX, FEET_Y, WALK_GRACE_S } from "./characterArt";
 
 import type { BobaShopState, Player } from "@boba/shared/schema";
 import { Ticker, countDrawing, countRedraws, gfx, graphicsStats, onGraphicsChange, type GraphicsStats } from "../graphics";
@@ -156,6 +134,21 @@ const FONT_SCALE = isTouchDevice() ? 1.3 : 1;
 /** Same breakpoint as the compact layout in style.css, where .hud-row covers the canvas down to this many CSS px. */
 const COMPACT = window.matchMedia("(max-height: 560px), (max-width: 820px)");
 const HUD_ROW_BOTTOM_CSS = 38;
+/** Money at the top left of the canvas: 2 px up-left of (16, 12), the outline pushes the glyphs in by half its width. */
+const MONEY_X = 14;
+const MONEY_Y = 10;
+const TOAST_Y = 20;
+/** The restaurant's sign board ends here (px under the top of the view). */
+const RESTAURANT_SIGN_BOTTOM = 62;
+/** Its left edge on the screen while the view is slid to the right wall. */
+const RESTAURANT_SIGN_LEFT = 330;
+/** The restaurant is wider than the view: it is shown from this far in, so that both walls lose the same. */
+const RESTAURANT_VIEW_INSET = (RESTAURANT.width - WORLD_WIDTH) / 2;
+/** Nearer than this to a side wall of the restaurant, the view moves along with the player. */
+const RESTAURANT_WALL_NEAR = RESTAURANT_VIEW_INSET + 24;
+/** `x` moved as little as needed for something `width` wide to stay inside the usual view of the restaurant. */
+const insideRestaurantView = (x: number, width: number, margin: number): number =>
+  Phaser.Math.Clamp(x, RESTAURANT.x + RESTAURANT_VIEW_INSET + margin + width / 2, RESTAURANT.x + RESTAURANT.width - RESTAURANT_VIEW_INSET - margin - width / 2);
 /** Smallest in-game text and touch target on phones, in CSS px. */
 const MIN_TEXT_CSS = 11;
 const MIN_TOUCH_CSS = 40;
@@ -209,8 +202,11 @@ export const PLAYER_PROFILE_EVENT = "player-profile";
 /** Clickable box around another player's body (T129): width and extra margin above the head / below the feet. */
 const PROFILE_HIT_WIDTH = 50;
 const PROFILE_HIT_MARGIN = 10;
-/** The name of a carrier rises by this many px above the usual spot (the rider's head is above theirs). */
-const CARRY_NAME_LIFT = 14;
+/** Top of the clickable box: the head without a hat, from the feet. */
+const PROFILE_HIT_HEIGHT = 68;
+/** A name's centre over the head (or hat), and how much further up the second name of a hugging pair goes. */
+const NAME_GAP = 8;
+const PAIR_NAME_LIFT = 15;
 /** The corner message ("Đủ 2 người...") goes away after this long: it lies over the restaurant's shelves. */
 const STATUS_SHOW_MS = 4000;
 /** Don't send UseDoor again while waiting for the server's teleport. */
@@ -221,12 +217,6 @@ const DOOR_FADE_MS = 220;
 const LEAVE_BED_RESEND_MS = 500;
 /** Don't send LeaveSeat again while waiting for the server to stand us up. */
 const LEAVE_SEAT_RESEND_MS = 500;
-/** Lying in bed: only the head and shoulders show above the blanket (share of the body height, from the top). */
-const SLEEPER_VISIBLE_SHARE = 0.42;
-/** Lying in bed: the pillow point is this share of the body height below the top of the head (≈ head centre). */
-const SLEEPER_HEAD_CENTER_SHARE = 0.2;
-/** Sitting on a chair: the seat hides the lower body (share of the body height kept, from the top). */
-const SITTER_VISIBLE_SHARE = 0.7;
 
 export interface ShopSceneData {
   room: Room<BobaShopState>;
@@ -234,7 +224,8 @@ export interface ShopSceneData {
 
 interface PlayerView {
   container: Phaser.GameObjects.Container;
-  sprite: Phaser.GameObjects.Sprite;
+  /** The figure itself: clothes, poses, and the partner too while carrying, cradling, hugging or kissing. */
+  body: PlayerBody;
   /** Coloured ring at the feet (hidden in bed). */
   ring: Phaser.GameObjects.Ellipse;
   /** "💤" floating above a sleeper. */
@@ -245,15 +236,7 @@ interface PlayerView {
   seatId: string;
   /** Which place of the seat (SeatSpot.slots index) this player is drawn at. */
   seatSlot: number;
-  /** Share of the body currently shown while sitting (see SITTER_VISIBLE_SHARE / sitVisibleShare). */
-  sitShare: number;
-  /** Height (texture px) of the crop cropSitter applied to the sprite; null when a seat sets no crop. */
-  cropHeight: number | null;
-  /** Whether the sprite currently shows the sit sheet (only while seated and the character has one). */
-  sitActive: boolean;
-  /** Seconds since the sit sheet started showing (picks the blink frame). */
-  sitClock: number;
-  /** Facing of the sit sheet, fixed when the player sat down ("up" turns to "down": seats face the viewer). */
+  /** Facing while seated, fixed when the player sat down ("up" turns to "down": seats face the viewer). */
   sitDirection: string;
   heldCup: CupView;
   heldLabel: Phaser.GameObjects.Text;
@@ -263,66 +246,39 @@ interface PlayerView {
   // Last Player.teleportSeq applied to this view (a change means "snap, don't interpolate").
   teleportSeq: number;
   isLocal: boolean;
-  character: CharacterDef;
   direction: string;
-  // Walk animation: frame cycle for multi-frame sheets, a small hop for single-frame ones.
+  // Walk animation.
   lastX: number;
   lastY: number;
   walkPhase: number;
   /** Seconds since the drawn position last moved (> 0.3 px); the walk pose holds until WALK_GRACE_S. */
   idleFor: number;
+  /** Player.hookState as last synced ("" = no hook in the water). */
+  hookState: string;
   /** Whether animateWalk drew the walking pose this frame (after the grace period). */
   moving: boolean;
   /** Player.dancing as last synced from the server. */
   dancing: boolean;
-  /** Whether the sprite currently shows the dance texture (only while dancing, standing still and upright). */
-  danceActive: boolean;
-  /** Seconds spent in the current dance (picks the frame). */
-  danceClock: number;
   /** Player.tantrum as last synced from the server. */
   tantrum: boolean;
-  /** Whether the sprite currently shows the tantrum texture (only while in a tantrum, standing still and upright). */
-  tantrumActive: boolean;
-  /** Seconds spent in the current tantrum (picks the frame). */
-  tantrumClock: number;
   /** Player.sleeping as last synced from the server. */
   sleeping: boolean;
-  /** Whether the sprite currently shows the sleep texture (only while sleeping, standing still and upright). */
-  sleepActive: boolean;
-  /** Seconds since the sleep started (picks the frame: intro once, then the loop). */
-  sleepClock: number;
   /** Player.carrying as last synced: sessionId of the player on this player's back ("" = none). */
   carrying: string;
   /** Player.carryArms as last synced: this player holds the other one in the arms (cradle) instead of on the back. */
   carryArms: boolean;
   /** Player.carriedBy as last synced: sessionId of the carrier ("" = walking). While set, this view is hidden and follows the carrier. */
   carriedBy: string;
-  /** Whether the sprite currently shows the carry sheet (both people in one sprite). */
+  /** Whether the body shows this player with the carried one on the back or in the arms. */
   carryActive: boolean;
-  /** Which sheet the active carry sprite uses: true = cradle (arms), false = piggyback. */
-  carryActiveArms: boolean;
-  /** Seconds since the carry started (picks the intro frames). */
-  carryClock: number;
-  /** Seconds spent walking while carrying (picks the walk loop frame). */
-  carryWalk: number;
   /** This view's own sessionId (the hug anchor is the smaller sessionId of the pair). */
   sessionId: string;
   /** Player.hugWith as last synced: sessionId of the player hugged ("" = not hugging). */
   hugWith: string;
-  /** Whether this view is the hug anchor and its sprite currently shows the hug sheet (both people in one sprite). */
-  hugActive: boolean;
-  /** Whether this view is the other half of a hug: its body (sprite and ring) is hidden while the anchor draws both. */
-  hugHidden: boolean;
-  /** Seconds since the hug sprite started showing (picks the intro frames). */
-  hugClock: number;
-  /** Player.kissWith as last synced: sessionId of the player kissged ("" = not kissging). */
+  /** Player.kissWith as last synced: sessionId of the player kissed ("" = not kissing). */
   kissWith: string;
-  /** Whether this view is the kiss anchor and its sprite currently shows the kiss sheet (both people in one sprite). */
-  kissActive: boolean;
-  /** Whether this view is the other half of a kiss: its body (sprite and ring) is hidden while the anchor draws both. */
-  kissHidden: boolean;
-  /** Seconds since the kiss sprite started showing (picks the intro frames). */
-  kissClock: number;
+  /** This player is drawn by the partner's body (carried, or the other half of a hug or kiss). */
+  drawnByOther: boolean;
   /** Garden tool briefly held after a successful tending action (hidden until FarmToolUsed). */
   farmTool: Phaser.GameObjects.Image;
   /** Which tending action the shown tool belongs to; "" while nothing is shown. */
@@ -336,122 +292,37 @@ interface PlayerView {
 }
 
 /**
- * Where the held tool sits in the player's container (origin = the feet's collision centre) per
- * facing. The artwork faces right, so looking left flips it; up lifts it a little over the head.
+ * The held tool's centre from the hands, per facing. The artwork faces right, so looking left flips it; from behind it
+ * is lifted to show over the shoulder.
  */
 const FARM_TOOL_PLACEMENT: Record<string, { x: number; y: number; flip: boolean }> = {
-  down: { x: 12, y: FEET_Y - 26, flip: false },
-  up: { x: 11, y: FEET_Y - 38, flip: false },
-  left: { x: -15, y: FEET_Y - 30, flip: true },
-  right: { x: 15, y: FEET_Y - 30, flip: false },
+  down: { x: 12, y: -4, flip: false },
+  up: { x: 14, y: -14, flip: false },
+  left: { x: -6, y: -6, flip: true },
+  right: { x: 6, y: -6, flip: false },
 };
 
 
-/**
- * Stations drawn with an image instead of a coloured rectangle (client/public/assets/stations/).
- * The image is scaled to the station height and centred, keeping its aspect ratio.
- */
-const STATION_TEXTURES: Partial<Record<string, string>> = {
-  cup_shelf: "assets/stations/cup_shelf.png",
-  cup_shelf_2: "assets/stations/cup_shelf.png",
-  black_tea: "assets/stations/black_tea.png",
-  green_tea: "assets/stations/green_tea.png",
-  milk: "assets/stations/milk.png",
-  pearl: "assets/stations/pearl.png",
-  cheese_foam: "assets/stations/cheese_foam.png",
-  passion: "assets/stations/passion.png",
-  trash: "assets/stations/trash.png",
-};
-/**
- * Counters are drawn as 9-slice images so any station size keeps crisp corners and the same
- * front-face thickness: only the flat table top in the middle is stretched.
- * Insets are in source pixels; SLICE_SCALE maps source pixels to screen pixels.
- */
-const SLICE_SCALE = 58 / 123; // a 58 px table shows the small counter art at its natural height
-/**
- * Look of the counters. "art" = checkered tablecloth images, "counter" = the previous wooden counters (9-slice).
- * Switch back by setting a style to "counter" (all images are kept in assets/stations/).
- */
-const COUNTER_STYLE = "art" as "art" | "counter"; // "Bàn": round checkered tables
-const DELIVERY_STYLE = "art" as "art" | "counter"; // "Giao hàng": checkered market stall
-/**
- * Checkered art drawn to fit the station box (aspect kept). `topCentre` = where cups stand on the table top,
- * as a fraction of the image height.
- */
-const FITTED_ART: Partial<Record<StationType, { url: string; topCentre: number }>> = {
-  ...(COUNTER_STYLE === "art" && { [StationType.Counter]: { url: "assets/stations/table_checkered.png", topCentre: 0.25 } }),
-  ...(DELIVERY_STYLE === "art" && { [StationType.DeliveryCounter]: { url: "assets/stations/stall_checkered.png", topCentre: 0.45 } }),
-};
-const fittedArtKey = (type: string) => `station-art-${type}`;
-
-const SLICED_STATIONS: Partial<Record<StationType, { url: string; left: number; right: number; top: number; bottom: number }>> = {
-  ...(COUNTER_STYLE === "counter" && {
-    [StationType.Counter]: { url: "assets/stations/counter.png", left: 12, right: 12, top: 12, bottom: 37 },
-  }),
-  ...(DELIVERY_STYLE === "counter" && {
-    [StationType.DeliveryCounter]: { url: "assets/stations/counter_long.png", left: 12, right: 16, top: 12, bottom: 35 },
-  }),
-};
-const slicedTextureKey = (type: string) => `station-sliced-${type}`;
-
-
-/** Ingredient icons drawn on top of a station so it reads at a glance (height in screen px). */
-interface StationIcon {
-  height: number;
-  /** PNG artwork (client/public/assets/). */
-  url?: string;
-  /** Emoji shown as text instead of artwork (nothing to load). */
-  emoji?: string;
-}
-const STATION_ICONS: Partial<Record<string, StationIcon>> = {
-  cup_shelf: { url: "assets/cups/empty.png", height: 40 },
-  cup_shelf_2: { url: "assets/cups/empty.png", height: 40 },
-  black_tea: { url: "assets/items/icons/tea_leaves.png", height: 36 },
-  milk: { url: "assets/items/icons/milk_carton.png", height: 42 },
-  green_tea: { url: "assets/items/icons/tea_leaves.png", height: 36 },
-  pearl: { url: "assets/items/icons/coffee_beans.png", height: 36 },
-  cheese_foam: { url: "assets/items/icons/whipped_cream.png", height: 36 },
-  passion: { url: "assets/items/icons/passion_seeds.png", height: 32 },
-  orange: { emoji: "🍊", height: 34 },
-  watermelon: { emoji: "🍉", height: 34 },
-  lemon: { emoji: "🍋", height: 34 },
-};
-const stationIconKey = (id: string) => `station-icon-${id}`;
-/** Picture of an ingredient for the staff thought bubble (same art as its machine's icon). */
+/** Picture of an ingredient for the staff thought bubble (the one on its machine), as high as it is shown there. */
+const BUBBLE_ICON_PX = 36;
 const staffBubbleIcon = (id: string): StaffBubbleIcon | undefined => {
-  const icon = STATION_ICONS[id];
-  if (!icon) return undefined;
-  return icon.url ? { textureKey: stationIconKey(id), height: icon.height } : { emoji: icon.emoji, height: icon.height };
+  const art = id === "green_tea" ? "ingredient-black_tea" : `ingredient-${id}`; // both teas show the same leaves
+  return isSceneArt(art) ? { art, height: BUBBLE_ICON_PX } : undefined;
 };
 
-const FLOOR_TEXTURE = "floor-wood";
-
-/** Back wall look (drawn, no texture): striped wallpaper, crown moulding, skirting board, shadow on the floor. */
-const WALL_DEPTH = -900; // above the floor, below wall art (DecorController) and everything on the floor
-const WALL = {
-  paper: 0xf6e7d2,
-  stripe: 0xefdcc2,
-  stripeWidth: 14,
-  stripeGap: 34,
-  moulding: 0xb98b64,
-  mouldingHeight: 5,
-  skirting: 0x9c7457,
-  skirtingTop: 0xc29a78,
-  shadowHeight: 12,
-};
-
-/** On-screen cup heights: sitting on a station / carried above the head. */
+/** On-screen cup heights: sitting on a station / carried in the hands. */
 const STATION_CUP_HEIGHT = 32;
-const HELD_CUP_HEIGHT = 26;
+const HELD_CUP_HEIGHT = 20;
+/** The held item stands this far below the hands' centre. */
+const CUP_BELOW_HANDS = 12;
 /** Restaurant stations: smaller items so the station art stays visible around them. */
 const KITCHEN_STATION_ITEM_HEIGHT = 22;
 /** Progress bar inset from the station's visible edges (images have a thicker dark border). */
-const BAR_INSET = { rect: { x: 6, bottom: 8 }, image: { x: 9, bottom: 11 } };
-const stationTextureKey = (id: string) => `station-${id}`;
+const BAR_INSET = { x: 9, bottom: 11 };
 
 interface StationView {
   def: StationDef;
-  rect: Phaser.GameObjects.Rectangle | Phaser.GameObjects.Image | Phaser.GameObjects.NineSlice;
+  body: Phaser.GameObjects.Image | Phaser.GameObjects.Rectangle;
   itemCup: CupView;
   progressBar: Phaser.GameObjects.Rectangle;
   /** Progress bar length at 100%: fits inside the visible station (an image may be narrower than def.width). */
@@ -467,10 +338,11 @@ export class ShopScene extends Phaser.Scene {
   /** Station label texts by id; counters have no label, so they never get an entry. */
   private readonly stationLabels = new Map<string, Phaser.GameObjects.Text>();
   /** Doormats at the bottom edge of the shop and the restaurant, grown to hold their label (see fitExitMats). */
+  private exitMats: { mat: Phaser.GameObjects.Image; width: number; label: Phaser.GameObjects.Text; bottom: number }[] = [];
+  /** "Ra sân" in the house. */
   private houseExit?: Phaser.GameObjects.Text;
   /** The house's room is seen closer than the other places. */
   private zoomed?: ZoomedView;
-  private exitMats: { mat: Phaser.GameObjects.Rectangle; width: number; label: Phaser.GameObjects.Text; bottom: number }[] = [];
   /** Texts sized with `fs` (design size in `px`), resized with the canvas; `bottom` = lowest world y they may reach. */
   private readonly sizedTexts = new Map<Phaser.GameObjects.Text, { px: number; y: number; bottom?: number }>();
   private decor?: DecorController;
@@ -522,6 +394,8 @@ export class ShopScene extends Phaser.Scene {
   private localDirection: Direction = "down";
 
   private moneyText!: Phaser.GameObjects.Text;
+  /** Left edge of the restaurant's view (see updateRestaurantView). */
+  private restaurantViewX = Number.NaN;
   private shiftText!: Phaser.GameObjects.Text;
   private statusText!: Phaser.GameObjects.Text;
   /** Real time, not the scene's clock: that one runs slow while a phone drops frames. */
@@ -533,53 +407,13 @@ export class ShopScene extends Phaser.Scene {
   }
 
   preload() {
+    fashionComposer(); // starts loading the default clothes, so people are dressed right away
     this.load.on(Phaser.Loader.Events.PROGRESS, (p: number) => this.game.events.emit(LOAD_PROGRESS_EVENT, p));
     // Custom furniture art is served by the game server, possibly another origin in dev: allow CORS loads.
     if (DECORATION_CATALOG.some((d) => d.image && new URL(d.image, location.href).origin !== location.origin)) {
       this.load.crossOrigin = "anonymous";
     }
-    for (const c of CHARACTERS) {
-      this.load.spritesheet(characterKey(c.id), c.sheet, { frameWidth: c.frameWidth, frameHeight: c.frameHeight });
-    }
-    for (const [id, t] of Object.entries(TANTRUM_SHEETS)) {
-      this.load.spritesheet(tantrumKey(id), t.sheet, { frameWidth: t.frameWidth, frameHeight: t.frameHeight });
-    }
-    for (const [id, s] of Object.entries(SLEEP_SHEETS)) {
-      this.load.spritesheet(sleepKey(id), s.sheet, { frameWidth: s.frameWidth, frameHeight: s.frameHeight });
-    }
-    for (const [id, s] of Object.entries(CARRY_SHEETS)) {
-      this.load.spritesheet(carryKey(id), s.sheet, { frameWidth: s.frameWidth, frameHeight: s.frameHeight });
-    }
-    this.load.spritesheet(cradleKey(), CRADLE_SHEET.sheet, { frameWidth: CRADLE_SHEET.frameWidth, frameHeight: CRADLE_SHEET.frameHeight });
-    this.load.spritesheet(hugKey(), HUG_SHEET.sheet, { frameWidth: HUG_SHEET.frameWidth, frameHeight: HUG_SHEET.frameHeight });
-    this.load.spritesheet(kissKey(), KISS_SHEET.sheet, { frameWidth: KISS_SHEET.frameWidth, frameHeight: KISS_SHEET.frameHeight });
-    for (const [id, s] of Object.entries(SIT_SHEETS)) {
-      this.load.spritesheet(sitKey(id), s.sheet, { frameWidth: s.frameWidth, frameHeight: s.frameHeight });
-    }
-    for (const [id, d] of Object.entries(DANCE_SHEETS)) {
-      this.load.spritesheet(danceKey(id), d.sheet, { frameWidth: d.frameWidth, frameHeight: d.frameHeight });
-    }
-    this.load.spritesheet(characterKey(STAFF_CHARACTER.id), STAFF_CHARACTER.sheet, {
-      frameWidth: STAFF_CHARACTER.frameWidth,
-      frameHeight: STAFF_CHARACTER.frameHeight,
-    });
-    this.load.spritesheet(characterKey(CHEF_CHARACTER.id), CHEF_CHARACTER.sheet, {
-      frameWidth: CHEF_CHARACTER.frameWidth,
-      frameHeight: CHEF_CHARACTER.frameHeight,
-    });
-    for (const [id, url] of Object.entries(STATION_TEXTURES)) {
-      if (url) this.load.image(stationTextureKey(id), url);
-    }
-    for (const [type, art] of Object.entries(FITTED_ART)) {
-      if (art) this.load.image(fittedArtKey(type), art.url);
-    }
-    for (const [type, slice] of Object.entries(SLICED_STATIONS)) {
-      if (slice) this.load.image(slicedTextureKey(type), slice.url);
-    }
-    for (const [id, icon] of Object.entries(STATION_ICONS)) {
-      if (icon?.url) this.load.image(stationIconKey(id), icon.url);
-    }
-    this.load.image(FLOOR_TEXTURE, "assets/floor/wood.jpg");
+    preloadSceneArt(this);
     preloadCupTextures(this);
     // Only the furniture the room shows now; the rest of the catalog loads in the background after create() (T146).
     preloadDecorTextures(this, usedDecorKinds(this.room!.state));
@@ -607,56 +441,31 @@ export class ShopScene extends Phaser.Scene {
       countRedraws(Phaser.GameObjects.Graphics.prototype);
     }
     // Pixel-art sprites: nearest-neighbour scaling for these textures only (text stays smooth).
-    for (const c of [...CHARACTERS, STAFF_CHARACTER, CHEF_CHARACTER]) {
-      if (this.textures.exists(characterKey(c.id))) this.textures.get(characterKey(c.id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
-    }
-    for (const id of Object.keys(TANTRUM_SHEETS)) {
-      if (this.textures.exists(tantrumKey(id))) this.textures.get(tantrumKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
-    }
-    for (const id of Object.keys(SLEEP_SHEETS)) {
-      if (this.textures.exists(sleepKey(id))) this.textures.get(sleepKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
-    }
-    for (const id of Object.keys(CARRY_SHEETS)) {
-      if (this.textures.exists(carryKey(id))) this.textures.get(carryKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
-    }
-    if (this.textures.exists(cradleKey())) this.textures.get(cradleKey()).setFilter(Phaser.Textures.FilterMode.NEAREST);
-    if (this.textures.exists(hugKey())) this.textures.get(hugKey()).setFilter(Phaser.Textures.FilterMode.NEAREST);
-    if (this.textures.exists(kissKey())) this.textures.get(kissKey()).setFilter(Phaser.Textures.FilterMode.NEAREST);
-    for (const id of Object.keys(SIT_SHEETS)) {
-      if (this.textures.exists(sitKey(id))) this.textures.get(sitKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
-    }
-    for (const id of Object.keys(DANCE_SHEETS)) {
-      if (this.textures.exists(danceKey(id))) this.textures.get(danceKey(id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
-    }
     for (const action of FARM_TOOL_ACTIONS) this.textures.get(farmToolTextureKey(action)).setFilter(Phaser.Textures.FilterMode.NEAREST);
     this.textures.get(UMBRELLA_TEXTURE_KEY).setFilter(Phaser.Textures.FilterMode.NEAREST);
 
-    this.drawFloor();
-    this.drawWall();
+    cutSceneArt(this);
+    this.drawRoom();
     this.exitMats = [];
-    this.drawExit();
+    this.drawExit(SHOP_EXIT_ZONE);
     this.houseExit = this.drawExit(HOUSE_EXIT_ZONE);
-    makeKitchenStationTextures(this);
-    makeTeaStationTextures(this);
     // It creates its texts through this callback, in order: pair them up so they follow the canvas size too.
     const restaurantPx: number[] = [];
     const drawnBefore = this.children.length;
-    new RestaurantView(this, (px) => (restaurantPx.push(px), fs(px)), FLOOR_TEXTURE);
+    const restaurant = new RestaurantView(this, (px) => (restaurantPx.push(px), fs(px)));
+    const restaurantBottom = RESTAURANT.y + RESTAURANT.height;
     this.children.list
       .slice(drawnBefore)
       .filter((o): o is Phaser.GameObjects.Text => o instanceof Phaser.GameObjects.Text)
-      .forEach((text, i) => {
-        const bottom = RESTAURANT.y + RESTAURANT.height;
-        this.sized(restaurantPx[i], text, bottom);
-        const mat = this.children.list.find(
-          (o): o is Phaser.GameObjects.Rectangle => o instanceof Phaser.GameObjects.Rectangle && o.x === text.x && o.y === text.y,
-        );
-        if (mat) this.exitMats.push({ mat, width: mat.width, label: text, bottom });
-      });
+      .forEach((text, i) => this.sized(restaurantPx[i], text, restaurantBottom));
+    this.exitMats.push({ ...restaurant.exitMat, width: restaurant.exitMat.mat.displayWidth, bottom: restaurantBottom });
     this.createStations();
     this.createHud();
     this.zoomed = new ZoomedView(this);
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, onGraphicsChange(() => this.fitCloseTexts()));
+    const offGraphics = onGraphicsChange(() => this.fitCloseTexts());
+    // Leaving a room destroys the game: a stopped scene tells SHUTDOWN, one still loading only DESTROY.
+    const { SHUTDOWN, DESTROY } = Phaser.Scenes.Events;
+    for (const event of [SHUTDOWN, DESTROY]) this.events.once(event, offGraphics);
     this.tableHighlight = this.add.rectangle(0, 0, 1, 1).setStrokeStyle(3, 0xffd166).setVisible(false);
 
     // Use physical key codes so Vietnamese IMEs (Telex: D/W/S...) don't swallow movement keys.
@@ -758,14 +567,14 @@ export class ShopScene extends Phaser.Scene {
       room,
       (id) => {
         const view = this.players.get(id);
-        return view ? { x: view.container.x, y: view.container.y } : undefined;
+        return view ? { x: view.container.x, y: view.container.y, hand: view.body.hand } : undefined;
       },
       (px, text) => this.sized(px / FONT_SCALE, text),
     );
     // The garden's interior (plots, pots, crops, pests, automation), redrawn from state.farm.
     this.farmView = new FarmView(this, room, (px, text) => this.sized(px / FONT_SCALE, text));
-    this.staffView = new StaffView(this, room, "tea", STAFF_CHARACTER, staffBubbleIcon);
-    this.chefView = new StaffView(this, room, "chef", CHEF_CHARACTER, staffBubbleIcon);
+    this.staffView = new StaffView(this, room, "tea", staffBubbleIcon);
+    this.chefView = new StaffView(this, room, "chef", staffBubbleIcon);
     // Global weather overlay (T139): colour tint and particles, driven by state.weatherSlot.
     this.weatherView = new WeatherView(this);
     // Night glow of lamps (visual only): Decorate pieces (DecorController) plus Build lamp props (YardView).
@@ -787,7 +596,7 @@ export class ShopScene extends Phaser.Scene {
 
       $.onChange(player, () => this.onPlayerChanged(view, player));
       $.listen(player, "direction", (dir) => {
-        if (!view.isLocal) this.applyFacing(view, dir);
+        if (!view.isLocal) view.direction = dir;
       });
       $.listen(player, "heldItem", (item) => this.applyHeldItem(view, item));
       $.listen(player, "name", () => this.applyName(view, player));
@@ -800,11 +609,14 @@ export class ShopScene extends Phaser.Scene {
         });
       }
       // HUD: my own wallet (shift earnings are split between players when the shift ends).
-      if (view.isLocal) $.listen(player, "money", (money) => this.moneyText.setText(`💰 $${money}`));
+      if (view.isLocal) $.listen(player, "money", (money) => {
+        this.moneyText.setText(`💰 $${money}`);
+        this.placeMoney();
+      });
     });
 
     $.onRemove("players", (_player, sessionId) => {
-      this.players.get(sessionId)?.container.destroy();
+      this.players.get(sessionId)?.container.destroy(); // the body goes with its sprite
       this.players.delete(sessionId);
       this.updateStatus();
     });
@@ -914,13 +726,8 @@ export class ShopScene extends Phaser.Scene {
     const renderAt = performance.now() - REMOTE_INTERP_DELAY_MS;
     for (const view of this.players.values()) {
       const c = view.container;
-      if ((view.hugActive || view.hugHidden) && (!view.hugWith || view.bedId || view.seatId || !this.players.has(view.hugWith))) this.stopHug(view);
-      if ((view.kissActive || view.kissHidden) && (!view.kissWith || view.bedId || view.seatId || !this.players.has(view.kissWith))) this.stopKiss(view);
-      if (view.danceActive && (view.bedId || view.seatId)) this.stopDance(view);
-      if (view.tantrumActive && (view.bedId || view.seatId)) this.stopTantrum(view);
-      if (view.sleepActive && (view.bedId || view.seatId)) this.stopSleep(view);
       if (view.carriedBy) continue; // hidden, follows its carrier below
-      if (view.bedId && this.placeSleeper(view)) continue;
+      if (view.bedId && this.placeSleeper(view, dt)) continue;
       if (view.seatId && this.placeSitter(view, dt)) continue;
       // Local player is moved directly in handleInput(); remote players follow the snapshot buffer.
       if (!view.isLocal) this.interpolateRemote(view, renderAt);
@@ -928,18 +735,26 @@ export class ShopScene extends Phaser.Scene {
       this.animateWalk(view, dt);
       this.updateFarmTool(view);
     }
-    // Carried players: hidden, and wherever their carrier is (the carrier's view draws both).
+    // Carried players are wherever their carrier is, whose body draws both.
     for (const view of this.players.values()) {
-      if (!view.carriedBy) continue;
-      const carrier = this.players.get(view.carriedBy);
-      view.container.setVisible(false);
+      const carrier = view.carriedBy ? this.players.get(view.carriedBy) : undefined;
+      const other = carrier ?? this.players.get(view.hugWith || view.kissWith);
+      const hidden = !!other?.body.pairShown && (carrier ? other.carrying : other.hugWith || other.kissWith) === view.sessionId;
+      view.drawnByOther = hidden;
+      view.body.setDrawnByOther(hidden);
+      view.ring.setVisible(!hidden && !view.bedId && !view.seatId);
+      view.container.setVisible(!(hidden && carrier));
       if (!carrier) continue;
-      view.container.setPosition(carrier.container.x, carrier.container.y);
-      view.container.setDepth(carrier.container.y);
+      // While the picture of the two is being made, the carried one stands behind.
+      if (!hidden) view.body.show({ do: "walk", direction: view.direction, phase: 0, holding: false }, dt);
+      view.container.setPosition(carrier.container.x, carrier.container.y).setDepth(carrier.container.y - 0.01);
       view.lastX = carrier.container.x;
       view.lastY = carrier.container.y;
     }
-    for (const view of this.players.values()) this.syncUmbrella(view);
+    for (const view of this.players.values()) {
+      this.syncUmbrella(view);
+      this.placeOverhead(view);
+    }
     {
       const people: { x: number; y: number }[] = [];
       this.room?.state.players.forEach((p) => {
@@ -954,6 +769,7 @@ export class ShopScene extends Phaser.Scene {
     this.staffView?.update(dt);
     this.chefView?.update(dt);
     const areaChanged = this.updateArea();
+    if (this.area === "restaurant") this.updateRestaurantView();
     if (this.weatherView && this.room) {
       this.weatherView.setWeather(this.room.state.weatherSlot);
       this.weatherView.update(dt);
@@ -1004,7 +820,7 @@ export class ShopScene extends Phaser.Scene {
         const next = stepMovement(local.container, dx, dy, dt, this.tiles, this.room.state.house);
         local.container.setPosition(next.x, next.y);
         this.localDirection = directionFromInput(dx, dy, this.localDirection);
-        this.applyFacing(local, this.localDirection);
+        local.direction = this.localDirection;
       }
       this.sendPosition(local, moving);
       this.checkDoor(local);
@@ -1068,6 +884,7 @@ export class ShopScene extends Phaser.Scene {
     if (area !== "farm") this.farmView?.hideBird();
     this.showStatus();
     const cam = this.cameras.main;
+    this.restaurantViewX = Number.NaN;
     const box =
       area === "yard"
         ? OUTDOOR
@@ -1088,48 +905,35 @@ export class ShopScene extends Phaser.Scene {
     this.lastActionKey = ""; // refresh the action hint
     if (this.shiftText && this.room) this.updateShiftText(this.room.state);
     this.game.events.emit(AREA_EVENT, area);
+    this.placeMoney(); // the profile chip has another place at the pond
     return true;
+  }
+
+  /** The restaurant is a little wider than the view: show its middle, and the strip along a wall only to a player standing there. */
+  private updateRestaurantView() {
+    const local = this.room && this.players.get(this.room.sessionId);
+    if (!local) return;
+    const x = local.container.x - RESTAURANT.x;
+    const past = x - Phaser.Math.Clamp(x, RESTAURANT_WALL_NEAR, RESTAURANT.width - RESTAURANT_WALL_NEAR);
+    const left = RESTAURANT.x + Phaser.Math.Clamp(RESTAURANT_VIEW_INSET + past, 0, 2 * RESTAURANT_VIEW_INSET);
+    if (left === this.restaurantViewX) return;
+    this.restaurantViewX = left;
+    this.cameras.main.setBounds(left, RESTAURANT.y, WORLD_WIDTH, RESTAURANT.height);
   }
 
 
   // ---------------------------------------------------------------- Views
 
-  /** Wood floor art, pre-cropped to the world size (client/assets-src/floor/build_floor.py). */
-  private drawFloor() {
-    this.add.image(0, 0, FLOOR_TEXTURE).setOrigin(0).setDisplaySize(WORLD_WIDTH, WORLD_HEIGHT).setDepth(-1000);
-    // Checkered strip along the back counters (like the restaurant's tiled edge), added after the wood
-    // floor so it sits on top; a thin brown border line closes it off at the bottom edge.
-    this.add.tileSprite(0, WALL_BOTTOM, WORLD_WIDTH, 95, ensureTileTexture(this)).setOrigin(0).setDepth(-1000);
-    this.add.rectangle(0, WALL_BOTTOM + 91, WORLD_WIDTH, 4, 0x8d5a3b, 0.6).setOrigin(0).setDepth(-1000);
+  /** The shop's floor and back wall in one picture; paintings hang on the wall, machines stand against it. */
+  private drawRoom() {
+    addSceneArt(this, 0, 0, "room-shop", 0xe8cda6).setOrigin(0).setDepth(-1000);
   }
 
-  /** Back wall strip at the top of the shop (y 0..WALL_BOTTOM): paintings hang on it, machines stand against it. */
-  private drawWall() {
-    const g = this.add.graphics().setDepth(WALL_DEPTH);
-    const paperBottom = WALL_BOTTOM - WALL_SKIRTING;
-    g.fillStyle(WALL.paper).fillRect(0, 0, WORLD_WIDTH, paperBottom);
-    g.fillStyle(WALL.stripe);
-    for (let x = WALL.stripeGap / 2; x < WORLD_WIDTH; x += WALL.stripeGap) g.fillRect(x, 0, WALL.stripeWidth, paperBottom);
-    g.fillStyle(WALL.moulding).fillRect(0, 0, WORLD_WIDTH, WALL.mouldingHeight);
-    g.fillStyle(WALL.skirting).fillRect(0, paperBottom, WORLD_WIDTH, WALL_SKIRTING);
-    g.fillStyle(WALL.skirtingTop).fillRect(0, paperBottom, WORLD_WIDTH, 3);
-    bake(g, "shop-wall");
-    // Soft contact shadow where the wall meets the floor.
-    const shadow = this.add.graphics().setDepth(WALL_DEPTH);
-    shadow.fillGradientStyle(0x3d2c29, 0x3d2c29, 0x3d2c29, 0x3d2c29, 0.28, 0.28, 0, 0);
-    shadow.fillRect(0, WALL_BOTTOM, WORLD_WIDTH, WALL.shadowHeight);
-  }
-
-  /** Doormat at the bottom of the shop floor (or of the same-sized room at `roomX`): stepping on it goes out to the yard. */
-  private drawExit(z: Rect = SHOP_EXIT_ZONE): Phaser.GameObjects.Text {
-    const cx = (z.left + z.right) / 2;
-    const mat = this.add.rectangle(cx, z.bottom - 10, z.right - z.left, 20, 0xe76f51).setStrokeStyle(2, 0x9a4432).setDepth(-890);
-    const label = this.add
-      .text(cx, z.bottom - 10, "⬇ Ra sân", { fontFamily: "sans-serif", fontSize: fs(11), fontStyle: "bold", color: "#fdf6ec" })
-      .setOrigin(0.5)
-      .setDepth(-889);
+  /** Doormat out to the yard at the bottom of the shop, or of the house's room. */
+  private drawExit(z: Rect): Phaser.GameObjects.Text {
+    const { mat, label } = addExitMat(this, (z.left + z.right) / 2, z.bottom, fs(11));
     this.sized(11, label, z.bottom);
-    this.exitMats.push({ mat, width: mat.width, label, bottom: z.bottom });
+    this.exitMats.push({ mat, width: mat.displayWidth, label, bottom: z.bottom });
     return label;
   }
 
@@ -1138,7 +942,7 @@ export class ShopScene extends Phaser.Scene {
     if (!COMPACT.matches || !isTouchDevice()) return;
     for (const { mat, width, label, bottom } of this.exitMats) {
       const height = Math.max(20, label.height + 8);
-      mat.setSize(Math.max(width, label.width + 14), height).setOrigin(0.5).setY(bottom - height / 2);
+      mat.setDisplaySize(Math.max(width, label.width + 14), height).setY(bottom - height / 2);
       label.setY(mat.y);
     }
   }
@@ -1184,6 +988,7 @@ export class ShopScene extends Phaser.Scene {
       if (missing > 0) this.buildToggle.setPadding(12, 8 + Math.ceil(missing / 2));
     }
     for (const def of ALL_STATIONS) this.fitStationLabel(def);
+    this.placeMoney();
     this.touch?.setDisplayScale(scale);
   }
 
@@ -1212,6 +1017,12 @@ export class ShopScene extends Phaser.Scene {
       if (squeeze >= LABEL_MIN_SQUEEZE) break;
     }
     text.setText(best.label).setScale(best.squeeze, 1);
+    this.keepLabelInView(def, text);
+  }
+
+  /** Labels wider than a station at the restaurant's side walls move inwards. */
+  private keepLabelInView(def: StationDef, text: Phaser.GameObjects.Text) {
+    if (def.id.startsWith("r_")) text.setX(insideRestaurantView(def.x, text.displayWidth, 2));
   }
 
   /** Station labels, HUD texts and the action button as drawn, in world px, plus the canvas scale they were sized for (e2e). */
@@ -1245,30 +1056,14 @@ export class ShopScene extends Phaser.Scene {
         .rectangle(def.x, def.y, def.width + 12, def.height + 12)
         .setStrokeStyle(3, 0xffd166)
         .setVisible(false);
-      const rect = this.createStationBody(def);
-      const iconDef = STATION_ICONS[def.id];
-      if (iconDef) {
-        // Under any cup placed there (same depth, created earlier). On the new wooden counters the icon
-        // moves to the plain front face, capped at 22px so it covers no equipment on top.
-        const tea = teaStationTexture(def);
-        const capped = tea ? Math.min(iconDef.height, 22) : iconDef.height;
-        const iconY = tea ? def.y + def.height / 2 - 14 : def.y;
-        if (iconDef.emoji) {
-          this.add
-            .text(def.x, iconY, iconDef.emoji, { fontSize: `${capped}px` })
-            .setOrigin(0.5)
-            .setDepth(def.y + def.height / 2);
-        } else {
-          const icon = this.add.image(def.x, iconY, stationIconKey(def.id));
-          icon.setScale(capped / icon.height).setDepth(def.y + def.height / 2);
-        }
-      }
+      const body = this.createStationBody(def);
+      const counter = counterArt(def);
       this.addKitchenIcons(def);
       const timed = isTimed(def) ? ` ⏱${stationSeconds(def)}s` : "";
       const crate = def.type === StationType.Crate;
       // Empty counters ("Bàn") need no label: the art says it all.
       if (def.type !== StationType.Counter) {
-        const labelTop = def.y - def.height / 2 - (kitchenStationTexture(def) && !crate ? KITCHEN_ART_RISE : 0);
+        const labelTop = def.y - def.height / 2 - (counter && !crate ? STATION_ART_RISE : 0);
         // Phones: fitStationLabel sizes the text, which grows upwards from just over the station.
         const touch = isTouchDevice();
         this.stationLabels.set(
@@ -1288,24 +1083,23 @@ export class ShopScene extends Phaser.Scene {
             .setOrigin(0.5, touch ? 1 : 0.5)
             .setDepth(def.y + def.height / 2 + 1),
         );
+        this.keepLabelInView(def, this.stationLabels.get(def.id)!);
       }
       // Cups stand on the table top, not on the counter's front face.
-      const slice = SLICED_STATIONS[def.type];
-      const topSurfaceBottom = kitchenStationTexture(def)
+      const table = tableArt(def);
+      const topSurfaceBottom = counter
         ? def.y - 6 // on the counter top / in the pan
-        : slice
-        ? def.y + def.height / 2 - slice.bottom * SLICE_SCALE
-        : FITTED_ART[def.type]
-          ? def.y - def.height / 2 + def.height * FITTED_ART[def.type]!.topCentre + 8
+        : table
+          ? def.y - def.height / 2 + def.height * table.topCentre + 8
           : Infinity;
       // Restaurant stations: smaller items so the station itself stays visible.
-      const itemHeight = kitchenStationTexture(def) || def.id.startsWith("r_counter_") ? KITCHEN_STATION_ITEM_HEIGHT : STATION_CUP_HEIGHT;
-      const itemCup = new CupView(this, def.x, Math.min(def.y + itemHeight / 2, topSurfaceBottom), itemHeight);
-      const inset = rect instanceof Phaser.GameObjects.Image ? BAR_INSET.image : BAR_INSET.rect;
-      const visibleWidth = rect.displayWidth;
+      const itemHeight = counter || def.id.startsWith("r_counter_") ? KITCHEN_STATION_ITEM_HEIGHT : STATION_CUP_HEIGHT;
+      const itemCup = new CupView(this, body.x, Math.min(def.y + itemHeight / 2, topSurfaceBottom), itemHeight);
+      const inset = BAR_INSET;
+      const visibleWidth = body.displayWidth;
       const progressMaxWidth = visibleWidth - inset.x * 2;
       const progressBar = this.add
-        .rectangle(def.x - visibleWidth / 2 + inset.x, def.y + def.height / 2 - inset.bottom, 0, 6, 0x2a9d8f)
+        .rectangle(body.x - visibleWidth / 2 + inset.x, def.y + def.height / 2 - inset.bottom, 0, 6, 0x2a9d8f)
         .setOrigin(0, 0.5);
       const readyLabel = this.add
         .text(def.x, def.y + def.height / 2 + 10, READY_TEXT, {
@@ -1318,11 +1112,23 @@ export class ShopScene extends Phaser.Scene {
         .setOrigin(0.5)
         .setVisible(false);
 
-      for (const o of [highlight, rect, itemCup, progressBar]) o.setDepth(def.y + def.height / 2);
+      for (const o of [highlight, body, itemCup, progressBar]) o.setDepth(def.y + def.height / 2);
       this.sized(11, readyLabel);
       readyLabel.setDepth(9000); // above players standing in front of the machine
-      this.stations.set(def.id, { def, rect, itemCup, progressBar, progressMaxWidth, highlight, readyLabel });
+      this.stations.set(def.id, { def, body, itemCup, progressBar, progressMaxWidth, highlight, readyLabel });
     }
+  }
+
+  /** Every station's body as drawn: `art` is undefined while it is a plain box (test hook). */
+  stationBodies(): StationBodyInfo[] {
+    return [...this.stations.values()].map(({ def, body }) => ({
+      id: def.id,
+      art: body instanceof Phaser.GameObjects.Image && body.texture.key !== "__WHITE" ? body.frame.name : undefined,
+      visible: body.visible && body.alpha === 1,
+      left: body.getBounds().left,
+      width: body.displayWidth,
+      height: body.displayHeight,
+    }));
   }
 
   /** Label text of every station currently showing one, so tests can assert counters' "Bàn" is gone. */
@@ -1393,6 +1199,11 @@ export class ShopScene extends Phaser.Scene {
     return this.staffView?.renderInfo() ?? null;
   }
 
+  /** Every customer in the room as drawn right now (clothes, pose, place). */
+  guestRenderInfo(): GuestRenderInfo[] {
+    return this.customers?.renderInfo() ?? [];
+  }
+
   /** The restaurant's chef NPC as drawn right now (sprite, frame, thought bubble). */
   chefRenderInfo(): StaffRenderInfo | null {
     return this.chefView?.renderInfo() ?? null;
@@ -1418,10 +1229,9 @@ export class ShopScene extends Phaser.Scene {
     return {
       x: view.container.x,
       y: view.container.y,
-      frame: Number(view.sprite.frame.name),
       moving: view.moving,
-      textureKey: view.sprite.texture.key,
-      cropHeight: view.cropHeight,
+      ...view.body.info(),
+      nameY: view.nameLabel.y,
     };
   }
 
@@ -1497,7 +1307,7 @@ export class ShopScene extends Phaser.Scene {
       icon.setScale(Math.min(42 / icon.width, 36 / icon.height));
     }
     if (def.type === StationType.Shelf && def.container) {
-      const top = def.y - def.height / 2 - KITCHEN_ART_RISE + 18;
+      const top = def.y - def.height / 2 - STATION_ART_RISE + 18;
       const glass = def.container === "glass";
       for (let i = 0; i < 3; i++) {
         const x = glass ? def.x + (i - 1) * 20 : def.x;
@@ -1509,36 +1319,22 @@ export class ShopScene extends Phaser.Scene {
     }
   }
 
-  /** Station artwork: 9-slice counter, plain image, or a coloured rectangle as fallback. */
+  /** Station artwork at its own size (a coloured box while that is missing). */
   private createStationBody(def: StationDef) {
-    const kitchen = kitchenStationTexture(def);
-    if (kitchen) {
-      // Drawn at 1:1, standing on the bottom of the station box (and rising above it).
-      return this.add.image(def.x, def.y + def.height / 2 + (def.type === StationType.Crate ? 2 : 0), kitchen).setOrigin(0.5, 1);
+    const counter = counterArt(def);
+    if (counter) {
+      // Standing on the bottom of the station box, rising above it.
+      const art = addSceneArt(this, def.x, def.y + def.height / 2 + (def.type === StationType.Crate ? 2 : 0), counter, def.color).setOrigin(0.5, 1);
+      return def.id.startsWith("r_") ? art.setX(insideRestaurantView(def.x, art.displayWidth, 1)) : art;
     }
-    if (def.type === StationType.Trash) {
-      const key = stationTextureKey("trash");
-      return this.add.image(def.x, def.y, key).setScale(def.height / this.textures.getFrame(key).height);
-    }
-    if (FITTED_ART[def.type]) {
-      const img = this.add.image(def.x, def.y, fittedArtKey(def.type));
-      return img.setScale(Math.min(def.width / img.width, def.height / img.height));
-    }
-    const slice = SLICED_STATIONS[def.type];
-    if (slice) {
-      return this.add
-        .nineslice(def.x, def.y, slicedTextureKey(def.type), undefined, def.width / SLICE_SCALE, def.height / SLICE_SCALE, slice.left, slice.right, slice.top, slice.bottom)
-        .setScale(SLICE_SCALE);
-    }
-    const key = stationTextureKey(def.id);
-    if (STATION_TEXTURES[def.id]) return this.add.image(def.x, def.y, key).setScale(def.height / this.textures.getFrame(key).height);
+    const table = def.type === StationType.Trash ? "trash" : tableArt(def)?.art;
+    if (table) return addSceneArt(this, def.x, def.y, table, def.color);
     return this.add.rectangle(def.x, def.y, def.width, def.height, def.color).setStrokeStyle(2, 0x3d2c29);
   }
 
   private createHud() {
     this.moneyText = this.add
-      // 2px up-left of (16, 12): the outline pushes the glyphs in by half its width.
-      .text(14, 10, "💰 $0", { fontFamily: "sans-serif", fontSize: "22px", color: "#3d2c29", fontStyle: "bold" })
+      .text(MONEY_X, MONEY_Y, "💰 $0", { fontFamily: "sans-serif", fontSize: "22px", color: "#3d2c29", fontStyle: "bold" })
       .setStroke(TEXT_OUTLINE, 4)
       .setDepth(10000).setScrollFactor(0);
     this.statusText = this.add
@@ -1592,7 +1388,7 @@ export class ShopScene extends Phaser.Scene {
       .setOrigin(1, 0)
       .setDepth(10000).setScrollFactor(0);
     this.toastText = this.add
-      .text(WORLD_WIDTH / 2, 20, "", { fontFamily: "sans-serif", fontSize: fs(18), color: "#2a9d8f", fontStyle: "bold", align: "center" })
+      .text(WORLD_WIDTH / 2, TOAST_Y, "", { fontFamily: "sans-serif", fontSize: fs(18), color: "#2a9d8f", fontStyle: "bold", align: "center" })
       .setOrigin(0.5, 0)
       .setDepth(10000).setScrollFactor(0)
       .setAlpha(0);
@@ -1602,6 +1398,37 @@ export class ShopScene extends Phaser.Scene {
     // Money and clock: 22 px as designed on every device, enlarged only where that is too small to read.
     this.sized(22 / FONT_SCALE, this.moneyText);
     this.sized(22 / FONT_SCALE, this.shiftText);
+
+    // The profile chip lies over the canvas' corner on some screens, and changes width with the name and level.
+    const chips = new ResizeObserver(() => this.placeMoney());
+    for (const el of document.querySelectorAll("#game-wrap, .profile-button, .weather-hud")) chips.observe(el);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => chips.disconnect());
+  }
+
+  /** Box of a DOM element over the canvas, in canvas px; undefined while it is not shown. */
+  private domBox(selector: string): { left: number; right: number; top: number; bottom: number } | undefined {
+    const el = document.querySelector<HTMLElement>(selector);
+    if (!el?.offsetParent) return undefined;
+    const canvas = layoutRect(this.game.canvas);
+    const box = layoutRect(el);
+    const px = this.scale.gameSize.width / canvas.width;
+    return { left: (box.left - canvas.left) * px, right: (box.right - canvas.left) * px, top: (box.top - canvas.top) * px, bottom: (box.bottom - canvas.top) * px };
+  }
+
+  /**
+   * The money sits in the corner, right of the profile chip where that would cover it, or under the chip when a long
+   * amount would reach the weather (or the restaurant's sign) from there. (Phones leave room for it in the HUD row.)
+   */
+  private placeMoney() {
+    const { width, height } = this.moneyText;
+    const inRow = (box: { top: number; bottom: number }) => box.bottom > MONEY_Y && box.top < MONEY_Y + height;
+    const chip = COMPACT.matches ? undefined : this.domBox(".profile-button");
+    if (!chip || !inRow(chip) || chip.right <= MONEY_X) return void this.moneyText.setPosition(MONEY_X, MONEY_Y);
+    const x = Math.ceil(chip.right) + 8;
+    const weather = this.domBox(".weather-hud");
+    const end = Math.min(weather && inRow(weather) ? weather.left : WORLD_WIDTH, this.area === "restaurant" ? RESTAURANT_SIGN_LEFT : WORLD_WIDTH);
+    if (x + width > end - 6) this.moneyText.setPosition(MONEY_X, Math.ceil(chip.bottom) + 4);
+    else this.moneyText.setPosition(x, MONEY_Y);
   }
 
   private createPlayerView(state: Player, isLocal: boolean, sessionId: string): PlayerView {
@@ -1610,13 +1437,9 @@ export class ShopScene extends Phaser.Scene {
     const shadow = this.add
       .ellipse(0, FEET_Y, 44, 16, color, 0.45)
       .setStrokeStyle(isLocal ? 3 : 2, isLocal ? 0xffd166 : color, 1);
-    const character = characterOf(state.character);
-    const sprite = this.add
-      .sprite(0, FEET_Y, characterKey(character.id), character.standColumn)
-      .setOrigin(0.5, character.feetRow / character.frameHeight)
-      .setScale(CHARACTER_BODY_PX / character.bodyHeight);
+    const body = new PlayerBody(this, state);
     const name = this.add
-      .text(0, HEAD_Y - 8, "", {
+      .text(0, 0, "", {
         fontFamily: "sans-serif",
         fontSize: fs(12),
         fontStyle: "bold",
@@ -1624,9 +1447,9 @@ export class ShopScene extends Phaser.Scene {
       })
       .setStroke(TEXT_OUTLINE, 3)
       .setOrigin(0.5);
-    const heldCup = new CupView(this, 0, HEAD_Y - 18, HELD_CUP_HEIGHT);
+    const heldCup = new CupView(this, 0, 0, HELD_CUP_HEIGHT);
     const heldLabel = this.add
-      .text(0, HEAD_Y - 62, "", { fontFamily: "sans-serif", fontSize: fs(11), color: "#3d2c29", backgroundColor: "#ffffffcc" })
+      .text(0, 0, "", { fontFamily: "sans-serif", fontSize: fs(11), color: "#3d2c29", backgroundColor: "#ffffffcc" })
       .setOrigin(0.5)
       .setVisible(false);
 
@@ -1640,23 +1463,19 @@ export class ShopScene extends Phaser.Scene {
     // Garden tool overlay (own sprite: never mixed with heldItem cups or the fishing rod).
     const farmTool = this.add.image(0, 0, farmToolTextureKey("till")).setOrigin(0.5).setVisible(false);
     const umbrella = this.add
-      .image(0, UMBRELLA_PLACEMENT.stand.y, UMBRELLA_TEXTURE_KEY)
+      .image(0, 0, UMBRELLA_TEXTURE_KEY)
       .setOrigin(0.5)
       .setVisible(false);
     umbrella.setScale(UMBRELLA_WIDTH_PX / umbrella.width);
-    const container = this.add.container(state.x, state.y, [shadow, umbrella, sprite, farmTool, name, heldCup, heldLabel, zzz]);
+    const container = this.add.container(state.x, state.y, [shadow, umbrella, body.sprite, farmTool, name, heldCup, heldLabel, zzz]);
     const view: PlayerView = {
       container,
-      sprite,
+      body,
       ring: shadow,
       zzz,
       bedId: "",
       seatId: "",
       seatSlot: 0,
-      sitShare: SITTER_VISIBLE_SHARE,
-      cropHeight: null,
-      sitActive: false,
-      sitClock: 0,
       sitDirection: "down",
       heldCup,
       heldLabel,
@@ -1668,33 +1487,19 @@ export class ShopScene extends Phaser.Scene {
       lastY: state.y,
       walkPhase: 0,
       idleFor: WALK_GRACE_S,
+      hookState: state.hookState,
       moving: false,
       dancing: state.dancing,
-      danceActive: false,
-      danceClock: 0,
       tantrum: state.tantrum,
-      tantrumActive: false,
-      tantrumClock: 0,
       sleeping: state.sleeping,
-      sleepActive: false,
-      sleepClock: 0,
       carrying: state.carrying,
       carryArms: state.carryArms,
       carriedBy: state.carriedBy,
       carryActive: false,
-      carryActiveArms: false,
-      carryClock: 0,
-      carryWalk: 0,
       sessionId,
       hugWith: state.hugWith,
-      hugActive: false,
-      hugHidden: false,
-      hugClock: 0,
       kissWith: state.kissWith,
-      kissActive: false,
-      kissHidden: false,
-      kissClock: 0,
-      character,
+      drawnByOther: false,
       direction: "down",
       farmTool,
       farmToolAction: "",
@@ -1705,11 +1510,12 @@ export class ShopScene extends Phaser.Scene {
     if (!isLocal) {
       // Clicking another player's character opens their profile (not while decorating or building:
       // those modes own the pointer). The box runs from above the head to below the feet.
-      const top = HEAD_Y - PROFILE_HIT_MARGIN;
-      const height = FEET_Y - HEAD_Y + PROFILE_HIT_MARGIN * 2;
+      const top = FEET_Y - PROFILE_HIT_HEIGHT - PROFILE_HIT_MARGIN;
+      const height = PROFILE_HIT_HEIGHT + PROFILE_HIT_MARGIN * 2;
       container.setSize(PROFILE_HIT_WIDTH, height);
       container.setInteractive(
-        new Phaser.Geom.Rectangle(-PROFILE_HIT_WIDTH / 2, top, PROFILE_HIT_WIDTH, height),
+        // Phaser measures the hit area of a container from the top left of its size, not from its own point.
+        new Phaser.Geom.Rectangle(0, top + height / 2, PROFILE_HIT_WIDTH, height),
         Phaser.Geom.Rectangle.Contains,
       );
       if (container.input) container.input.cursor = "pointer";
@@ -1718,169 +1524,51 @@ export class ShopScene extends Phaser.Scene {
         this.game.events.emit(PLAYER_PROFILE_EVENT, sessionId);
       });
     }
-    this.applyFacing(view, state.direction);
+    view.direction = state.direction;
     this.applyHeldItem(view, state.heldItem);
     this.applyName(view, state);
-    this.applyBed(view, state.bedId, state.heldItem);
+    this.applyBed(view, state.bedId);
     this.applySeat(view, state.seatId, state.seatSlot);
     return view;
   }
 
-  /**
-   * In bed: face the viewer, show only the head and shoulders (the bed's blanket covers the rest) and float a 💤.
-   * Where it's drawn is updated every frame by placeSleeper (the bed may move).
-   */
-  private applyBed(view: PlayerView, bedId: string, heldItem: string) {
+  /** In bed: head and shoulders on the pillow with a 💤. placeSleeper moves it every frame (the bed may move). */
+  private applyBed(view: PlayerView, bedId: string) {
     if (view.bedId === bedId) return;
     view.bedId = bedId;
-    const { character, sprite } = view;
-    const lying = !!bedId;
-    view.ring.setVisible(!lying);
-    this.tweens.killTweensOf(view.zzz);
-    view.zzz.setVisible(lying);
-    if (lying) {
-      view.direction = "down";
-      this.setCharacterFrame(view, character.standColumn);
-      const headTop = character.feetRow - character.bodyHeight;
-      sprite.setCrop(0, 0, character.frameWidth, headTop + character.bodyHeight * SLEEPER_VISIBLE_SHARE);
-      // Container origin = pillow: lift the sprite (anchored at its feet) so the head centre sits there.
-      sprite.y = CHARACTER_BODY_PX * (1 - SLEEPER_HEAD_CENTER_SHARE);
-      view.nameLabel.setY(-CHARACTER_BODY_PX * SLEEPER_HEAD_CENTER_SHARE - 10);
-      view.zzz.setPosition(24, -12).setAlpha(1);
-      this.tweens.add({ targets: view.zzz, y: -26, alpha: 0.2, duration: 1400, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
-    } else {
-      sprite.setCrop();
-      view.cropHeight = null;
-      sprite.y = FEET_Y;
-      view.heldCup.setItem(heldItem); // (players lie down empty-handed)
-      view.nameLabel.setY(HEAD_Y - 8);
-    }
+    if (bedId) view.direction = "down";
   }
 
   /** Draw a sleeper on their bed's pillow, just in front of the bed. false = the bed isn't there (draw normally). */
-  private placeSleeper(view: PlayerView): boolean {
+  private placeSleeper(view: PlayerView, dt: number): boolean {
     const decorations = this.room?.state.decorations;
     const bed = decorations && findBedSpot(view.bedId, decorations, this.tiles, this.tileRotations);
     if (!bed) return false;
     const p = bedPillowPoint(this, bed);
     view.container.setPosition(p.x, p.y).setDepth(bed.depth + 1);
+    view.body.show({ do: "bed" }, dt);
     return true;
   }
 
-  /**
-   * Sitting on a chair: face the viewer and show only the upper body (the seat hides the rest).
-   * Where it's drawn is updated every frame by placeSitter (the chair may move).
-   */
+  /** On a chair: keep the facing from the moment of sitting down. placeSitter moves it every frame (the chair may move). */
   private applySeat(view: PlayerView, seatId: string, slot: number) {
-    if (view.seatId === seatId && view.seatSlot === slot) return;
-    const wasSitting = !!view.seatId;
+    if (seatId && !view.seatId) view.sitDirection = view.direction === "up" ? "down" : view.direction;
     view.seatId = seatId;
     view.seatSlot = slot;
-    const { character, sprite } = view;
-    const sitting = !!seatId;
-    view.ring.setVisible(!sitting);
-    if (sitting) {
-      if (!wasSitting) {
-        if (SIT_SHEETS[character.id]) {
-          // The sit sheet keeps the facing from the moment of sitting (up turns to down: seats face the viewer).
-          view.sitDirection = view.direction === "up" ? "down" : view.direction;
-          view.sitClock = 0;
-        } else {
-          view.direction = "down";
-        }
-        this.setCharacterFrame(view, character.standColumn);
-      }
-      this.cropSitter(view, this.sitShareOf(seatId));
-    } else {
-      if (view.sitActive) this.stopSit(view);
-      sprite.setCrop();
-      view.cropHeight = null;
-      view.sitShare = SITTER_VISIBLE_SHARE;
-    }
   }
 
-  /** Share of the sitter's body shown on this seat: the seat's own `sitVisibleShare` (bath tub) or the default. */
-  private sitShareOf(seatId: string): number {
-    const decorations = this.room?.state.decorations;
-    const seat = decorations && findSeatSpot(seatId, decorations, this.tiles, this.tileRotations);
-    return (seat && getDecorationDef(seat.kind)?.sitVisibleShare) || SITTER_VISIBLE_SHARE;
-  }
-
-  private cropSitter(view: PlayerView, share: number) {
-    const { character, sprite } = view;
-    const sit = view.sitActive ? SIT_SHEETS[character.id] : undefined;
-    if (sit) {
-      view.sitShare = share;
-      if (share === SITTER_VISIBLE_SHARE) {
-        // Ordinary seat: the sit sheet already draws a seated pose at screen scale, so show the whole frame.
-        sprite.setCrop();
-        view.cropHeight = null;
-        return;
-      }
-      // Seat with its own sitVisibleShare (bath tub): cut the lower part of the figure (frame rows), keeping `share` of its height.
-      const cropHeight = sit.feetRow + 1 - (1 - share) * sit.bodyHeight;
-      sprite.setCrop(0, 0, sit.frameWidth, cropHeight);
-      view.cropHeight = cropHeight;
-      return;
-    }
-    const headTop = character.feetRow - character.bodyHeight;
-    const cropHeight = headTop + character.bodyHeight * share;
-    sprite.setCrop(0, 0, character.frameWidth, cropHeight);
-    view.cropHeight = cropHeight;
-    view.sitShare = share;
-  }
-
-  /** Draw a sitter on their seat's place, on the seat surface (lifted by seatSitLift when a sit sheet is drawn). false = the seat isn't there (draw normally). */
+  /** Draw a sitter on their seat's place, lifted by seatSitLift. false = the seat isn't there (draw normally). */
   private placeSitter(view: PlayerView, dt: number): boolean {
     const decorations = this.room?.state.decorations;
     const seat = decorations && findSeatSpot(view.seatId, decorations, this.tiles, this.tileRotations);
-    if (!seat) {
-      if (view.sitActive) this.stopSit(view);
-      return false;
-    }
-    // The seat's artwork may arrive after the sitter (or be swapped): keep the crop in step with it.
-    const share = getDecorationDef(seat.kind)?.sitVisibleShare ?? SITTER_VISIBLE_SHARE;
-    if (share !== view.sitShare) this.cropSitter(view, share);
+    if (!seat) return false;
     const at = seat.slots[view.seatSlot] ?? seat.sit;
-    this.syncSit(view, dt);
-    // A sitter drawn with the sit sheet is lifted onto the seat surface; the server position is unchanged.
-    const lift = view.sitActive ? seatSitLift(seat.kind) : 0;
+    const lift = seatSitLift(seat.kind);
     view.container.setPosition(at.x, at.y - lift).setDepth(seat.depth + 1);
+    // The bath tub hides the legs; on other seats they hang down, so the feet stay where a customer's are.
+    const share = getDecorationDef(seat.kind)?.sitVisibleShare ?? 1;
+    view.body.show({ do: "sit", direction: view.sitDirection, drop: share < 1 ? 0 : lift, share }, dt);
     return true;
-  }
-
-  /**
-   * Draw the sit sheet for a seated character that has one: the facing chosen when sitting down and the blink
-   * sequence (sitColumn). Other characters keep the cropped walk sprite.
-   */
-  private syncSit(view: PlayerView, dt: number) {
-    const sit = SIT_SHEETS[view.character.id];
-    if (!sit || !view.seatId) {
-      if (view.sitActive) this.stopSit(view);
-      return;
-    }
-    if (!view.sitActive) {
-      view.sitActive = true;
-      view.sitClock = 0;
-      view.sprite
-        .setTexture(sitKey(view.character.id), 0)
-        .setOrigin(0.5, sit.feetRow / sit.frameHeight)
-        .setScale(1);
-      view.sprite.y = FEET_Y;
-      this.cropSitter(view, view.sitShare);
-    } else {
-      view.sitClock += dt;
-    }
-    const row = DIRECTION_ROW[view.sitDirection] ?? DIRECTION_ROW.down;
-    view.sprite.setFrame(row * sit.columns + sitColumn(view.sitClock));
-  }
-
-  private stopSit(view: PlayerView) {
-    view.sitActive = false;
-    view.sitClock = 0;
-    view.sprite.setCrop();
-    view.cropHeight = null;
-    this.restoreWalkSprite(view);
   }
 
   /** Username over the head; a player who lost connection is faded out until they come back. */
@@ -1888,18 +1576,6 @@ export class ShopScene extends Phaser.Scene {
     const name = state.name || (view.isLocal ? "Bạn" : "P2");
     view.nameLabel.setText(state.online ? name : `💤 ${name}`);
     view.container.setAlpha(state.online ? 1 : 0.45);
-  }
-
-  private applyFacing(view: PlayerView, dir: string) {
-    view.direction = dir;
-    this.setCharacterFrame(view, view.character.standColumn);
-  }
-
-  /** Show `column` of the row for the view's current direction. */
-  private setCharacterFrame(view: PlayerView, column: number) {
-    if (view.danceActive || view.tantrumActive || view.sleepActive || view.carryActive || view.hugActive || view.kissActive || view.sitActive) return; // those textures have their own frames (see syncDance, syncTantrum, syncSleep, syncCarry)
-    const { columns } = view.character;
-    view.sprite.setFrame((DIRECTION_ROW[view.direction] ?? DIRECTION_ROW.down) * columns + column);
   }
 
   /** Report the local position: throttled while moving, immediately once stopped so the final spot is exact. */
@@ -1914,6 +1590,8 @@ export class ShopScene extends Phaser.Scene {
   }
 
   private onPlayerChanged(view: PlayerView, player: Player) {
+    view.body.sync(player);
+    view.hookState = player.hookState;
     view.dancing = player.dancing;
     view.tantrum = player.tantrum;
     view.sleeping = player.sleeping;
@@ -1922,8 +1600,7 @@ export class ShopScene extends Phaser.Scene {
     view.carriedBy = player.carriedBy;
     view.hugWith = player.hugWith;
     view.kissWith = player.kissWith;
-    if (!player.carriedBy) view.container.setVisible(true);
-    this.applyBed(view, player.bedId, player.heldItem);
+    this.applyBed(view, player.bedId);
     this.applySeat(view, player.seatId, player.seatSlot);
     const teleported = player.teleportSeq !== view.teleportSeq;
     view.teleportSeq = player.teleportSeq;
@@ -1956,282 +1633,43 @@ export class ShopScene extends Phaser.Scene {
     const moving = movedNow || view.idleFor < WALK_GRACE_S;
     view.moving = moving;
     view.walkPhase = moving ? view.walkPhase + dt : 0;
-    if (this.syncHug(view, dt)) return;
-    if (this.syncKiss(view, dt)) return;
-    if (this.syncCarry(view, dt, moving)) return;
-    if (this.syncDance(view, dt, moving)) return;
-    if (this.syncTantrum(view, dt, moving)) return;
-    if (this.syncSleep(view, dt, moving)) return;
-    if (view.character.columns > 1) {
-      // Real walk cycle from the sheet.
-      const column = moving ? WALK_COLUMNS[Math.floor(view.walkPhase * WALK_FPS) % WALK_COLUMNS.length] : view.character.standColumn;
-      this.setCharacterFrame(view, column);
-    } else {
-      // One pose per direction: fake the steps with a small hop.
-      view.sprite.y = FEET_Y - (moving ? Math.abs(Math.sin(view.walkPhase * 14)) * 4 : 0);
+    const pair = this.pairOf(view, moving);
+    const shown = !!pair && view.body.showPair(...pair);
+    view.carryActive = shown && view.carrying !== "";
+    if (!shown) view.body.show(this.actionOf(view, moving), dt, !!pair);
+  }
+
+  /** What a player who is alone, up and about does right now. */
+  private actionOf(view: PlayerView, moving: boolean): BodyAction {
+    const { direction } = view;
+    if (view.hookState) return { do: "fish", direction, pulling: view.hookState === "reel" };
+    if (!moving) {
+      if (view.dancing) return { do: "dance" };
+      if (view.tantrum) return { do: "tantrum" };
+      if (view.sleeping) return { do: "sleep" };
     }
+    return { do: "walk", direction, phase: view.walkPhase, holding: view.heldCup.visible || view.farmToolAction !== "" };
   }
 
   /**
-   * Draw the dance sheet while the player dances standing still (not moving, lying or sitting) and the walk sheet
-   * otherwise. Returns true when the dance frame was drawn (the walk pose is then skipped).
+   * Two people in one picture. Carry and cradle: drawn by the carrier. Hug and kiss: by the smaller sessionId, between
+   * the two, once both stand close together (the server pulls the other one over). undefined = this player is alone, or
+   * the partner's body draws both.
    */
-  private syncDance(view: PlayerView, dt: number, moving: boolean): boolean {
-    const dance = DANCE_SHEETS[view.character.id];
-    const want = !!dance && view.dancing && !moving && !view.bedId && !view.seatId;
-    if (!want) {
-      if (view.danceActive) this.stopDance(view);
-      return false;
+  private pairOf(view: PlayerView, moving: boolean): Parameters<PlayerBody["showPair"]> | undefined {
+    if (view.carrying) {
+      const rider = this.players.get(view.carrying);
+      // The art faces left.
+      const opts = { x: 0, phase: moving ? view.walkPhase : 0, flip: view.direction === "right" };
+      return rider && [view.carryArms ? "cradle" : "carry", view.body, rider.body, opts];
     }
-    if (!view.danceActive) {
-      view.danceActive = true;
-      view.danceClock = 0;
-      view.sprite
-        .setTexture(danceKey(view.character.id), 0)
-        .setOrigin(0.5, dance.feetRow / dance.frameHeight)
-        .setScale(CHARACTER_BODY_PX / dance.bodyHeight);
-      view.sprite.y = FEET_Y;
-    } else {
-      view.danceClock += dt;
-    }
-    view.sprite.setFrame(Math.floor(view.danceClock * DANCE_FPS) % dance.frames);
-    return true;
-  }
-
-  /**
-   * Draw the tantrum sheet while the player lies kicking standing still (not moving, lying or sitting). Returns true
-   * when the tantrum frame was drawn (the walk pose is then skipped).
-   */
-  private syncTantrum(view: PlayerView, dt: number, moving: boolean): boolean {
-    const tantrum = TANTRUM_SHEETS[view.character.id];
-    const want = !!tantrum && view.tantrum && !moving && !view.bedId && !view.seatId;
-    if (!want) {
-      if (view.tantrumActive) this.stopTantrum(view);
-      return false;
-    }
-    if (!view.tantrumActive) {
-      view.tantrumActive = true;
-      view.tantrumClock = 0;
-      view.sprite
-        .setTexture(tantrumKey(view.character.id), 0)
-        .setOrigin(0.5, tantrum.feetRow / tantrum.frameHeight)
-        .setScale(CHARACTER_BODY_PX / tantrum.bodyHeight);
-      view.sprite.y = FEET_Y;
-    } else {
-      view.tantrumClock += dt;
-    }
-    view.sprite.setFrame(Math.floor(view.tantrumClock * TANTRUM_FPS) % tantrum.frames);
-    return true;
-  }
-
-  /**
-   * Draw the sleep sheet while the player sleeps standing still (not moving, lying or sitting): the intro frames once,
-   * then the loop (sleepFrame). Returns true when the sleep frame was drawn (the walk pose is then skipped).
-   */
-  private syncSleep(view: PlayerView, dt: number, moving: boolean): boolean {
-    const sleep = SLEEP_SHEETS[view.character.id];
-    const want = !!sleep && view.sleeping && !moving && !view.bedId && !view.seatId;
-    if (!want) {
-      if (view.sleepActive) this.stopSleep(view);
-      return false;
-    }
-    if (!view.sleepActive) {
-      view.sleepActive = true;
-      view.sleepClock = 0;
-      view.sprite
-        .setTexture(sleepKey(view.character.id), 0)
-        .setOrigin(0.5, sleep.feetRow / sleep.frameHeight)
-        .setScale(CHARACTER_BODY_PX / sleep.bodyHeight);
-      view.sprite.y = FEET_Y;
-    } else {
-      view.sleepClock += dt;
-    }
-    view.sprite.setFrame(sleepFrame(view.sleepClock));
-    return true;
-  }
-
-  /**
-   * Hug (T136): the anchor of the pair (the smaller sessionId) draws the hug sheet, with both people in one sprite,
-   * between the two; the other view hides its body. Nothing is drawn until both views stand close together (the
-   * server pulls the other player beside the one who pressed the button). Returns true when the hug frame was drawn.
-   */
-  private syncHug(view: PlayerView, dt: number): boolean {
-    const other = view.hugWith ? this.players.get(view.hugWith) : undefined;
-    if (!other || other.hugWith !== view.sessionId || view.bedId || view.seatId || other.bedId || other.seatId) return false;
-    if (view.sessionId > other.sessionId) {
-      // The other half: hidden while the anchor draws both.
-      const hide = other.hugActive;
-      if (hide !== view.hugHidden) {
-        view.hugHidden = hide;
-        view.sprite.setVisible(!hide);
-        view.ring.setVisible(!hide);
-      }
-      return false;
-    }
-    const close = Math.hypot(other.container.x - view.container.x, other.container.y - view.container.y) <= HUG_GAP * 2;
-    if (!view.hugActive) {
-      if (!close) return false;
-      view.hugActive = true;
-      view.hugClock = 0;
-      view.sprite
-        .setTexture(hugKey(), 0)
-        .setOrigin(0.5, HUG_SHEET.feetRow / HUG_SHEET.frameHeight)
-        .setScale(CHARACTER_BODY_PX / HUG_SHEET.bodyHeight);
-      view.sprite.y = FEET_Y;
-    } else {
-      view.hugClock += dt;
-    }
-    // The sheet has potion_boy on the left: flip it when he stands on the right.
-    const boy = view.character.id === "potion_boy" ? view : other;
-    const girl = boy === view ? other : view;
-    view.sprite.x = (other.container.x - view.container.x) / 2;
-    view.sprite.setFlipX(boy.container.x > girl.container.x);
-    view.sprite.setFrame(hugFrame(view.hugClock));
-    return true;
-  }
-
-  /** The hug is over (or this view lost its partner): bring this view's own sprite back. */
-  private stopHug(view: PlayerView) {
-    const wasActive = view.hugActive;
-    view.hugActive = false;
-    view.hugClock = 0;
-    if (view.hugHidden) {
-      view.hugHidden = false;
-      view.sprite.setVisible(true);
-      view.ring.setVisible(!view.bedId && !view.seatId);
-    }
-    if (wasActive) {
-      view.sprite.x = 0;
-      view.sprite.setFlipX(false);
-      this.restoreWalkSprite(view);
-    }
-  }
-
-  /**
-   * Kiss (T137): the anchor of the pair (the smaller sessionId) draws the kiss sheet, with both people in one sprite,
-   * between the two; the other view hides its body. Nothing is drawn until both views stand close together (the
-   * server pulls the other player beside the one who pressed the button). Returns true when the kiss frame was drawn.
-   */
-  private syncKiss(view: PlayerView, dt: number): boolean {
-    const other = view.kissWith ? this.players.get(view.kissWith) : undefined;
-    if (!other || other.kissWith !== view.sessionId || view.bedId || view.seatId || other.bedId || other.seatId) return false;
-    if (view.sessionId > other.sessionId) {
-      // The other half: hidden while the anchor draws both.
-      const hide = other.kissActive;
-      if (hide !== view.kissHidden) {
-        view.kissHidden = hide;
-        view.sprite.setVisible(!hide);
-        view.ring.setVisible(!hide);
-      }
-      return false;
-    }
-    const close = Math.hypot(other.container.x - view.container.x, other.container.y - view.container.y) <= KISS_GAP * 2;
-    if (!view.kissActive) {
-      if (!close) return false;
-      view.kissActive = true;
-      view.kissClock = 0;
-      view.sprite
-        .setTexture(kissKey(), 0)
-        .setOrigin(0.5, KISS_SHEET.feetRow / KISS_SHEET.frameHeight)
-        .setScale(CHARACTER_BODY_PX / KISS_SHEET.bodyHeight);
-      view.sprite.y = FEET_Y;
-    } else {
-      view.kissClock += dt;
-    }
-    // The sheet has potion_boy on the left: flip it when he stands on the right.
-    const boy = view.character.id === "potion_boy" ? view : other;
-    const girl = boy === view ? other : view;
-    view.sprite.x = (other.container.x - view.container.x) / 2;
-    view.sprite.setFlipX(boy.container.x > girl.container.x);
-    view.sprite.setFrame(kissFrame(view.kissClock));
-    return true;
-  }
-
-  /** The kiss is over (or this view lost its partner): bring this view's own sprite back. */
-  private stopKiss(view: PlayerView) {
-    const wasActive = view.kissActive;
-    view.kissActive = false;
-    view.kissClock = 0;
-    if (view.kissHidden) {
-      view.kissHidden = false;
-      view.sprite.setVisible(true);
-      view.ring.setVisible(!view.bedId && !view.seatId);
-    }
-    if (wasActive) {
-      view.sprite.x = 0;
-      view.sprite.setFlipX(false);
-      this.restoreWalkSprite(view);
-    }
-  }
-
-  /**
-   * Draw the carry sheet (carrier and rider in one sprite) while this player carries someone, moving or not: the
-   * climb-on frames once, then standing or the walk loop (carryFrame). The sheet faces left, so facing right flips it.
-   * Returns true when a carry frame was drawn (the walk pose is then skipped).
-   */
-  private syncCarry(view: PlayerView, dt: number, moving: boolean): boolean {
-    const arms = view.carryArms;
-    const carry = arms ? CRADLE_SHEET : CARRY_SHEETS[view.character.id];
-    const capable = arms ? view.character.id === CRADLE_CARRIER_ID : !!carry;
-    const want = capable && view.carrying !== "" && !view.bedId && !view.seatId;
-    if (view.carryActive && (!want || view.carryActiveArms !== arms)) this.stopCarry(view);
-    if (!want) return false;
-    if (!view.carryActive) {
-      view.carryActive = true;
-      view.carryActiveArms = arms;
-      view.carryClock = 0;
-      view.carryWalk = 0;
-      view.sprite
-        .setTexture(arms ? cradleKey() : carryKey(view.character.id), 0)
-        .setOrigin(0.5, carry.feetRow / carry.frameHeight)
-        .setScale(CHARACTER_BODY_PX / carry.bodyHeight);
-      view.sprite.y = FEET_Y;
-      view.nameLabel.setY(HEAD_Y - 8 - CARRY_NAME_LIFT);
-    } else {
-      view.carryClock += dt;
-    }
-    if (moving) view.carryWalk += dt;
-    view.sprite.setFlipX(view.direction === "right");
-    view.sprite.setFrame((arms ? cradleFrame : carryFrame)(view.carryClock, moving, view.carryWalk));
-    return true;
-  }
-
-  private stopCarry(view: PlayerView) {
-    view.carryActive = false;
-    view.carryActiveArms = false;
-    view.carryClock = 0;
-    view.carryWalk = 0;
-    view.sprite.setFlipX(false);
-    view.nameLabel.setY(HEAD_Y - 8);
-    this.restoreWalkSprite(view);
-  }
-
-  private stopDance(view: PlayerView) {
-    view.danceActive = false;
-    view.danceClock = 0;
-    this.restoreWalkSprite(view);
-  }
-
-  private stopTantrum(view: PlayerView) {
-    view.tantrumActive = false;
-    view.tantrumClock = 0;
-    this.restoreWalkSprite(view);
-  }
-
-  private stopSleep(view: PlayerView) {
-    view.sleepActive = false;
-    view.sleepClock = 0;
-    this.restoreWalkSprite(view);
-  }
-
-  /** Back to the walk sheet: texture, origin, scale and the standing frame of the current facing. */
-  private restoreWalkSprite(view: PlayerView) {
-    const { character, sprite } = view;
-    sprite
-      .setTexture(characterKey(character.id), character.standColumn)
-      .setOrigin(0.5, character.feetRow / character.frameHeight)
-      .setScale(CHARACTER_BODY_PX / character.bodyHeight);
-    this.setCharacterFrame(view, character.standColumn);
+    const other = this.players.get(view.hugWith || view.kissWith);
+    if (!other || other.bedId || other.seatId || view.sessionId > other.sessionId) return undefined;
+    if ((view.hugWith ? other.hugWith : other.kissWith) !== view.sessionId) return undefined;
+    const dx = other.container.x - view.container.x;
+    if (Math.hypot(dx, other.container.y - view.container.y) > (view.hugWith ? HUG_GAP : KISS_GAP) * 2) return undefined;
+    const [right, left] = dx > 0 ? [other, view] : [view, other];
+    return [view.hugWith ? "hug" : "kiss", right.body, left.body, { x: dx / 2, phase: 0, flip: false }];
   }
 
   private applyHeldItem(view: PlayerView, item: string) {
@@ -2256,7 +1694,8 @@ export class ShopScene extends Phaser.Scene {
   /** Keep the shown tool at the hand: follow the facing (the artwork faces right, flip on left). */
   private placeFarmTool(view: PlayerView) {
     const place = FARM_TOOL_PLACEMENT[view.direction] ?? FARM_TOOL_PLACEMENT.down;
-    view.farmTool.setPosition(place.x, place.y).setFlipX(place.flip);
+    const hand = view.body.hand ?? { x: 0, y: FEET_Y - 21 };
+    view.farmTool.setPosition(hand.x + place.x, hand.y + place.y).setFlipX(place.flip);
   }
 
   /** Hide the tool once it expires or its player leaves the garden; otherwise follow the facing. */
@@ -2278,27 +1717,48 @@ export class ShopScene extends Phaser.Scene {
   private syncUmbrella(view: PlayerView) {
     const raining = !!this.room && isRaining(this.room.state.weatherSlot);
     const busy =
-      view.danceActive || view.tantrumActive || view.sleepActive || view.hugActive || view.hugHidden || view.kissActive ||
-      view.kissHidden || view.sitActive || !!view.bedId || !!view.seatId;
+      ((view.dancing || view.tantrum || view.sleeping) && !view.moving) || view.drawnByOther || !!view.bedId || !!view.seatId ||
+      (view.body.pairShown && !view.carryActive);
     const carrying = view.carrying !== "";
     const want =
       raining && !busy && !view.carriedBy && (!carrying || view.carryActive) && areaOf(view.container) !== "shop" && areaOf(view.container) !== "restaurant" && areaOf(view.container) !== "house";
-    const mode: UmbrellaMode | "" = !want ? "" : view.carryActive ? (view.carryActiveArms ? "cradle" : "carry") : "stand";
-    const baseNameY = HEAD_Y - 8 - (view.carryActive ? CARRY_NAME_LIFT : 0);
-    if (mode === "") {
-      if (view.umbrellaMode !== "") {
-        view.umbrella.setVisible(false);
-        view.umbrellaMode = "";
-        view.nameLabel.setY(baseNameY);
-      }
-      return;
-    }
-    const place = UMBRELLA_PLACEMENT[mode];
-    // The carry and cradle sheets face left (rider on the right) and are flipped when facing right.
-    const side = view.direction === "right" ? -1 : 1;
-    view.umbrella.setPosition(place.dx * side, place.y).setVisible(true);
+    const mode: UmbrellaMode | "" = !want ? "" : view.carryActive ? (view.carryArms ? "cradle" : "carry") : "stand";
+    if (mode !== view.umbrellaMode) view.umbrella.setVisible(mode !== "");
     view.umbrellaMode = mode;
-    view.nameLabel.setY(baseNameY - place.nameLift);
+    if (mode === "") return;
+    const place = UMBRELLA_PLACEMENT[mode];
+    // The carry and cradle pictures face left (rider on the right) and are mirrored when facing right.
+    const side = view.direction === "right" ? -1 : 1;
+    view.umbrella.setPosition(place.dx * side, view.body.top + place.dy);
+  }
+
+  /** The name, what is held and the 💤, placed around the figure as it is drawn now. Runs every frame for every view. */
+  private placeOverhead(view: PlayerView) {
+    const { body, nameLabel, heldLabel, heldCup, zzz } = view;
+    let y = body.top - NAME_GAP;
+    if (view.umbrellaMode !== "") y -= UMBRELLA_PLACEMENT[view.umbrellaMode].nameLift;
+    // Hugging and kissing people stand so close that their names would cover each other.
+    if (view.drawnByOther) y -= PAIR_NAME_LIFT;
+    nameLabel.y = y;
+    if (heldLabel.visible) heldLabel.y = y - (nameLabel.height + heldLabel.height) / 2;
+    if (heldCup.visible) {
+      const hand = body.hand;
+      heldCup.setPosition(hand?.x ?? 0, hand ? hand.y + CUP_BELOW_HANDS : body.top + 6);
+      // Seen from behind, the body hides the lower part of it.
+      const { container } = view;
+      const behind = !!hand && view.direction === "up";
+      if (behind !== container.getIndex(heldCup) < container.getIndex(body.sprite)) {
+        if (behind) container.moveBelow<Phaser.GameObjects.GameObject>(heldCup, body.sprite);
+        else container.moveAbove<Phaser.GameObjects.GameObject>(heldCup, body.sprite);
+      }
+    }
+    const asleep = !!view.bedId || (view.sleeping && !view.moving);
+    if (asleep !== zzz.visible) zzz.setVisible(asleep);
+    if (asleep) {
+      const t = (this.time.now % 2800) / 2800;
+      const up = Math.sin(t * Math.PI);
+      zzz.setPosition(view.bedId ? 24 : 34, body.top + 8 - 14 * up).setAlpha(1 - 0.7 * up);
+    }
   }
 
   private updateShiftText(state: BobaShopState) {
@@ -2514,9 +1974,9 @@ export class ShopScene extends Phaser.Scene {
       const cssPx = this.scale.gameSize.width / this.scale.displaySize.width;
       this.toastText.setY(HUD_ROW_BOTTOM_CSS * cssPx).setWordWrapWidth(WORLD_WIDTH - 60).setBackgroundColor("#fdf6ece6").setPadding(6, 2);
     } else {
-      // Centred, so the wider of its two neighbours (money, clock) decides how wide it may be.
-      const side = Math.max(this.moneyText.getBounds().right, WORLD_WIDTH - this.shiftText.getBounds().left);
-      this.toastText.setY(20).setWordWrapWidth(WORLD_WIDTH - 2 * (side + 12)).setBackgroundColor("").setPadding(0);
+      // Under the weather chip, and in the restaurant under its sign.
+      const y = Math.max(TOAST_Y, (this.domBox(".weather-hud")?.bottom ?? 0) + 6, this.area === "restaurant" ? RESTAURANT_SIGN_BOTTOM : 0);
+      this.toastText.setY(y).setWordWrapWidth(WORLD_WIDTH - 60).setBackgroundColor("#fdf6ece6").setPadding(6, 2);
     }
     this.toastText.setText(message).setColor(color).setAlpha(1);
     this.tweens.add({ targets: this.toastText, alpha: 0, delay: holdMs, duration: 400 });

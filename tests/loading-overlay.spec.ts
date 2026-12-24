@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { DECOR_GRID, DECOR_ROOMS, SHOP_ENTRY_SPAWN, canPlaceDecoration, getDecorationDef } from "@boba/shared";
-import { joinAsHost } from "./helpers";
+import { joinAsHost, submitPlayerName } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
 
 /**
@@ -72,19 +72,14 @@ function freeSpot(kind: string, others: PlacedState[], rotation: number): { x: n
 
 test("T1: the loading overlay shows while the scene loads and hides once it is ready", async ({ page }) => {
   const name = uniqueUser();
-  // Delay one floor texture so the preload takes long enough to observe the overlay.
-  await page.route("**/assets/floor/wood.jpg", async (route) => {
+  // Delay one scenery texture so the preload takes long enough to observe the overlay.
+  await page.route("**/assets/scene/rooms.png*", async (route) => {
     await new Promise((s) => setTimeout(s, 1500));
     await route.continue();
   });
 
   await page.goto("/?test=1");
-  await page.locator("#username-input").fill(name);
-  await page.locator("#name-form button[type=submit]").click();
-  await page.locator("#character-step:not([hidden]), #lobby-main:not([hidden])").waitFor();
-  if (await page.locator("#character-step").isVisible()) {
-    await page.locator("#confirm-character-btn").click();
-  }
+  await submitPlayerName(page, name);
   await page.locator("#lobby-main").waitFor();
   await page.locator("#create-btn").click();
 

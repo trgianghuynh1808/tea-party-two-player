@@ -103,9 +103,9 @@ test("T2: chef is present from the start and shows a thought bubble", async ({ p
   test.setTimeout(90_000);
   await joinAsHost(page, `chef-vis-${Date.now()}`);
 
-  await page.waitForFunction(() => (window as unknown as Win).__GAME__?.chefRender() != null, undefined, { timeout: 15_000 });
+  await page.waitForFunction(() => (window as unknown as Win).__GAME__?.chefRender()?.textureKey.startsWith("fashion-"), undefined, { timeout: 15_000 });
   const before = await page.evaluate(() => (window as unknown as Win).__GAME__!.chefRender()!);
-  expect(before.textureKey).toBe("char-chef");
+  expect(before.textureKey).toMatch(/^fashion-/);
   expect(before.bubbleVisible).toBe(false);
   expect(Number.isFinite(before.x)).toBe(true);
   expect(Number.isFinite(before.y)).toBe(true);

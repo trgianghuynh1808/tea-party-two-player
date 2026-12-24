@@ -8,8 +8,6 @@ import {
   MAX_PLAYERS,
   Messages,
   PRESENCE_ROOM_NAME,
-  PLAYER_CHARACTER_PATH,
-  type PlayerCharacterResponse,
   REPLACED_CLOSE_CODE,
   ROOMS_PATH,
   ROOMS_POLL_MS,
@@ -21,14 +19,8 @@ import {
   USERNAME_MIN,
   WORLD_HEIGHT,
   WORLD_WIDTH,
-  charactersOf,
-  defaultCharacterOf,
-  getCharacter,
-  isGender,
   normalizeUsername,
   usernameKey,
-  type CharacterDef,
-  type Gender,
   type InvitePayload,
   type JoinRequestEvent,
   type JoinRequestGoneEvent,
@@ -43,7 +35,7 @@ import type { BobaShopState } from "@boba/shared/schema";
 import { FORCE_TOUCH_PARAM, ignoreDomPresses, isTouchDevice } from "./input/TouchControls";
 import { loadCustomCatalog } from "./customCatalog";
 import { AREA_EVENT, BUILD_MODE_EVENT, BUILD_TOOL_EVENT, DECORATE_MODE_EVENT, LOAD_PROGRESS_EVENT, PLAYER_PROFILE_EVENT, SCENE_READY_EVENT, ShopScene, type ShopSceneData } from "./scenes/ShopScene";
-import { forgetDrawnScene } from "./scenes/bake";
+import { forgetDrawnScene } from "./scenes/drawnScene";
 import { BuildPanel, BUILD_ROTATE } from "./ui/BuildPanel";
 import { initForceLandscape, layoutRect, patchPhaserForRotation } from "./forceLandscape";
 import { DECOR_ROTATE, DecorPanel, PALETTE_DRAG_START } from "./ui/DecorPanel";
@@ -53,6 +45,7 @@ import { ShiftOverlay } from "./ui/ShiftOverlay";
 import { TEST_MODE_PARAM, installTestHook, isTestMode } from "./testHook";
 import { initUpdateChecker } from "./updateChecker";
 import { initNoelLobby } from "./noel/NoelLobby";
+import { isNoelThemeOn } from "./noel/noelRules";
 import { EventGift } from "./ui/EventGift";
 import { FishingPanel } from "./ui/FishingPanel";
 import { ActionMenu } from "./ui/ActionButton";
@@ -73,9 +66,19 @@ import { InvitePopup } from "./ui/InvitePopup";
 import { JoinRequestPopup } from "./ui/JoinRequestPopup";
 import { OtherProfilePopup, ProfilePanel } from "./ui/ProfilePanel";
 import { WeatherHud } from "./ui/WeatherHud";
+import { BASES, defaultLook, type Look } from "@boba/shared";
+import { CharacterCreator } from "./ui/CharacterCreator";
+import { LookPreview } from "./fashion/LookPreview";
+import { createPlayerFashion, loadPlayerFashion } from "./fashion/playerProfile";
+import { lookOf } from "./fashion/playerView";
+import { setNpcHatSource } from "./fashion/npcLooks";
+import { fashionComposer } from "./fashion/sceneFashion";
+import { WardrobeLink } from "./fashion/wardrobeLink";
 
 initUpdateChecker();
 initNoelLobby();
+// Customers, waiters and the chef wear the Santa hat while the Christmas decorations are up.
+setNpcHatSource(() => (isNoelThemeOn() ? "non_noel" : undefined));
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -96,6 +99,7 @@ const lobbyStatus = $<HTMLParagraphElement>("lobby-status");
 const lobbyError = $<HTMLParagraphElement>("lobby-error");
 const roomTitle = $<HTMLElement>("room-title");
 const playerCountLabel = $<HTMLElement>("player-count");
+const fashionBtn = $<HTMLButtonElement>("fashion-btn");
 const inviteBtn = $<HTMLButtonElement>("invite-btn");
 const invitePopupRoot = $<HTMLElement>("invite-popup");
 const joinRequestPopupRoot = $<HTMLElement>("join-request-popup");
@@ -167,6 +171,8 @@ let invitePanel: InvitePanel | undefined;
 /** The local player's profile HUD (corner button + popup), shown while in a room. */
 let profilePanel: ProfilePanel | undefined;
 let weatherHud: WeatherHud | undefined;
+/** The wardrobe ("👗 Thời trang"), while in a room. */
+let wardrobe: WardrobeLink | undefined;
 let eventGift: EventGift | undefined;
 /** Another player's profile popup while its modal is open (T129), with the sessionId it shows. */
 let otherProfile: { popup: OtherProfilePopup; sessionId: string } | undefined;
@@ -203,11 +209,15 @@ const DEVICE_KEY = "boba.deviceId";
 
 // Only a name with a server-confirmed character can activate lobby and presence.
 let username: string | undefined;
-let pickerName: string | undefined;
+/** Creating the character of a name that has none yet. */
+let creator: { name: string; screen: CharacterCreator } | undefined;
+/** The own character as shown in the lobby. */
+let myLook: Look = defaultLook(BASES[0].id);
+let lobbyPreview: LookPreview | undefined;
 let profileVersion = 0;
+/** The name was looked up on a server from before fashion: ask again before playing, it may be updated by now. */
+let askProfileAgain = false;
 const lookupBtn = $<HTMLButtonElement>("lookup-name-btn");
-const confirmBtn = $<HTMLButtonElement>("confirm-character-btn");
-const characterStep = $("character-step");
 
 /** Random id for this browser: lets the same name from the same browser replace a stale tab. */
 const deviceId: string = (() => {
@@ -235,63 +245,73 @@ nameForm.addEventListener("submit", (e) => {
 
 function resetName(error = "") {
   profileVersion++;
-  usernameInput.value = username ?? pickerName ?? usernameInput.value;
+  usernameInput.value = username ?? creator?.name ?? usernameInput.value;
   username = undefined;
-  pickerName = undefined;
+  closeCreator();
   localStorage.removeItem(USERNAME_KEY);
-  lookupBtn.disabled = confirmBtn.disabled = false;
+  lookupBtn.disabled = false;
   lookupBtn.textContent = "Tiếp tục";
   showLobby(error);
   usernameInput.focus();
 }
 changeNameBtn.addEventListener("click", () => resetName());
-$("character-back-btn").addEventListener("click", () => resetName());
 usernameInput.addEventListener("input", () => {
   if (lookupBtn.disabled) resetName();
 });
-confirmBtn.addEventListener("click", () => {
-  if (pickerName && !confirmBtn.disabled) void requestProfile(pickerName, selectedCharacter.id);
-});
 
-async function requestProfile(name: string, characterId?: string) {
+/** Look the name up: on to the lobby, or first create a character (new names, and players from before fashion). */
+async function requestProfile(name: string) {
   const version = ++profileVersion;
-  lookupBtn.disabled = confirmBtn.disabled = true;
+  lookupBtn.disabled = true;
   lookupBtn.textContent = "Đang tra cứu…";
   lobbyError.textContent = "";
   try {
-    const url = new URL(PLAYER_CHARACTER_PATH, endpoint);
-    if (!characterId) url.searchParams.set("username", name);
-    const res = await fetch(url, characterId ? {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: name, characterId }),
-    } : { cache: "no-store" });
-    if (!res.ok) throw new Error();
-    const body: PlayerCharacterResponse = await res.json();
+    const profile = await loadPlayerFashion(endpoint, name);
     if (version !== profileVersion) return;
-    if (body.characterId === null && !characterId) {
-      pickerName = name;
-      $("character-username").textContent = name;
-      selectedCharacter = defaultCharacterOf("female");
-      lastPerGender.clear();
-      renderCharacterPicker();
-    } else {
-      const saved = getCharacter(body.characterId);
-      if (!saved) throw new Error();
-      selectedCharacter = saved;
-      pickerName = undefined;
-      username = name;
-      localStorage.setItem(USERNAME_KEY, name);
-    }
-    showLobby();
+    askProfileAgain = !!profile.oldServer;
+    if (profile.created) signIn(name, profile.look);
+    else openCreator(name, profile.returning);
   } catch {
-    if (version === profileVersion) lobbyError.textContent = characterId
-      ? "Chưa xác nhận được nhân vật. Bấm Xác nhận nhân vật để thử lại."
-      : "Không tải được hồ sơ. Bấm Tiếp tục để thử lại.";
+    if (version === profileVersion) lobbyError.textContent = "Không tải được hồ sơ. Bấm Tiếp tục để thử lại.";
   } finally {
     if (version === profileVersion) {
-      lookupBtn.disabled = confirmBtn.disabled = false;
+      lookupBtn.disabled = false;
       lookupBtn.textContent = "Tiếp tục";
     }
   }
+}
+
+function signIn(name: string, look: Look = myLook) {
+  closeCreator();
+  myLook = look;
+  username = name;
+  localStorage.setItem(USERNAME_KEY, name);
+  showLobby();
+}
+
+function openCreator(name: string, returning: boolean) {
+  closeCreator();
+  const version = profileVersion;
+  const screen = new CharacterCreator(fashionComposer(), {
+    username: name,
+    returning,
+    onCreate: async ({ look, gift }) => {
+      const made = await createPlayerFashion(endpoint, name, look, gift);
+      if (!made) return { ok: false, error: "failed" };
+      if (version === profileVersion) signIn(name, made.look);
+      return { ok: true };
+    },
+    // Not created: the next visit asks again.
+    onBack: () => resetName(),
+  });
+  creator = { name, screen };
+  showLobby();
+  screen.mount();
+}
+
+function closeCreator() {
+  creator?.screen.destroy();
+  creator = undefined;
 }
 
 // ---------------------------------------------------------------- Lobby (room list)
@@ -469,14 +489,14 @@ function showLobby(error = "") {
   gameScreen.hidden = true;
   lobby.hidden = false;
   lobbyError.textContent = error;
-  nameForm.hidden = !!username || !!pickerName;
-  characterStep.hidden = !pickerName;
+  nameForm.hidden = !!username || !!creator;
   lobbyMain.hidden = !username;
   if (username) {
     helloName.textContent = username;
-    applySprite(lobbyCharPreview, selectedCharacter);
-    lobbyCharName.textContent = selectedCharacter.name;
-  }
+    if (!lobbyPreview) lobbyCharPreview.append((lobbyPreview = new LookPreview(fashionComposer(), myLook)).el);
+    else lobbyPreview.setLook(myLook);
+    lobbyCharName.textContent = BASES.find((b) => b.id === myLook.base)?.name ?? "";
+  } else closeLobbyPreview();
   setBusy(false);
   setUrl(invitedRoomId);
   void syncPresence();
@@ -485,6 +505,12 @@ function showLobby(error = "") {
     return;
   }
   void pollLobby();
+}
+
+/** It turns all the time: only kept while the lobby is on screen. */
+function closeLobbyPreview() {
+  lobbyPreview?.destroy();
+  lobbyPreview = undefined;
 }
 
 /**
@@ -535,19 +561,27 @@ let customCatalogLoaded: Promise<void> | undefined;
 
 async function enter(action: () => Promise<Room<BobaShopState>>, onFail?: (err: unknown) => void) {
   if (busy || !username) return;
+  const name = username;
   setBusy(true);
   lobbyError.textContent = "";
   try {
     // Portal-added furniture must be in the catalog before the panels and the scene preload are built.
     customCatalogLoaded ??= loadCustomCatalog(endpoint);
     await customCatalogLoaded;
+    if (askProfileAgain) {
+      const profile = await loadPlayerFashion(endpoint, name);
+      askProfileAgain = !!profile.oldServer;
+      if (!profile.created) {
+        username = undefined; // the creator signs in again
+        return openCreator(name, profile.returning);
+      }
+    }
     startGame(await action());
   } catch (err) {
     console.error(err);
     lobbyError.textContent = describeError(err);
     const code = (err as { code?: number })?.code;
     if (code === JoinError.CHARACTER_REQUIRED) {
-      const name = username;
       resetName();
       void requestProfile(name);
       return;
@@ -569,103 +603,6 @@ createForm.addEventListener("submit", (e) => {
   void enter(() => client.create<BobaShopState>(ROOM_NAME, joinOptions(roomNameInput.value)));
 });
 
-// ---------------------------------------------------------------- Character (gender) picker
-
-const genderTabs = [...document.querySelectorAll<HTMLButtonElement>(".gender-tab")];
-const charPicker = $<HTMLElement>("char-picker");
-const charPreview = $<HTMLElement>("char-preview-big");
-const charName = $<HTMLElement>("char-name");
-
-let selectedCharacter = defaultCharacterOf("female");
-/** Last character picked per gender, so switching tabs back and forth keeps the choice. */
-const lastPerGender = new Map<Gender, CharacterDef>();
-
-/** Point a .char-sprite element at a character's sheet (CSS reads the frame layout from these vars). */
-function applySprite(el: HTMLElement, c: CharacterDef) {
-  const vars: Record<string, string> = {
-    "--sheet": `url("${import.meta.env.BASE_URL}${c.sheet}")`,
-    "--fw": String(c.frameWidth),
-    "--fh": String(c.frameHeight),
-    "--cols": String(c.columns),
-    "--col": String(c.standColumn),
-    "--below": String(c.frameHeight - c.feetRow),
-    "--k": String(20 / c.bodyHeight), // CSS sizes are tuned for a 20 px tall body
-  };
-  for (const [k, v] of Object.entries(vars)) el.style.setProperty(k, v);
-}
-
-function renderCharacterPicker(animate = false) {
-  const c = selectedCharacter;
-  for (const tab of genderTabs) {
-    const on = tab.dataset.gender === c.gender;
-    tab.classList.toggle("selected", on);
-    tab.setAttribute("aria-checked", String(on));
-    tab.tabIndex = on ? 0 : -1;
-  }
-
-  charPicker.replaceChildren(
-    ...charactersOf(c.gender).map((option) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "char-option";
-      btn.setAttribute("role", "radio");
-      const on = option.id === c.id;
-      btn.classList.toggle("selected", on);
-      btn.setAttribute("aria-checked", String(on));
-      btn.tabIndex = on ? 0 : -1;
-      const sprite = document.createElement("span");
-      sprite.className = "char-sprite";
-      sprite.setAttribute("aria-hidden", "true");
-      applySprite(sprite, option);
-      const label = document.createElement("span");
-      label.textContent = option.name;
-      btn.append(sprite, label);
-      btn.addEventListener("click", () => selectCharacter(option));
-      btn.addEventListener("keydown", (e) => {
-        if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
-        e.preventDefault();
-        const list = charactersOf(c.gender);
-        const step = e.key === "ArrowRight" ? 1 : -1;
-        selectCharacter(list[(list.indexOf(option) + step + list.length) % list.length], true);
-      });
-      return btn;
-    }),
-  );
-
-  applySprite(charPreview, c);
-  charName.textContent = c.name;
-  if (animate) {
-    // Restart the hop animation.
-    charPreview.classList.remove("pop");
-    void charPreview.offsetWidth;
-    charPreview.classList.add("pop");
-  }
-}
-
-function selectCharacter(c: CharacterDef, focus = false) {
-  if (!pickerName || confirmBtn.disabled) return;
-  selectedCharacter = c;
-  lastPerGender.set(c.gender, c);
-  lobbyError.textContent = "";
-  renderCharacterPicker(true);
-  if (focus) charPicker.querySelector<HTMLButtonElement>(".char-option.selected")?.focus();
-}
-
-for (const tab of genderTabs) {
-  const pick = (gender: Gender) => selectCharacter(lastPerGender.get(gender) ?? defaultCharacterOf(gender));
-  tab.addEventListener("click", () => {
-    if (isGender(tab.dataset.gender)) pick(tab.dataset.gender);
-  });
-  // Radio-group keyboard behaviour: arrows switch the gender.
-  tab.addEventListener("keydown", (e) => {
-    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
-    e.preventDefault();
-    const next = genderTabs[(genderTabs.indexOf(tab) + 1) % genderTabs.length];
-    if (isGender(next.dataset.gender)) pick(next.dataset.gender);
-    next.focus();
-  });
-}
-
 // ---------------------------------------------------------------- Game
 
 function startGame(room: Room<BobaShopState>) {
@@ -678,6 +615,7 @@ function startGame(room: Room<BobaShopState>) {
   setUrl(room.roomId); // a refresh comes straight back into this room
   roomNameInput.value = "";
   lobby.hidden = true;
+  closeLobbyPreview();
   gameScreen.hidden = false;
   document.body.classList.add("in-game");
 
@@ -728,7 +666,7 @@ function startGame(room: Room<BobaShopState>) {
   shiftOverlay = new ShiftOverlay(shiftOverlayRoot, room, shiftBtn);
   // The pond's own overlay: clock, start button, reel bar, summary (shown while at the pond).
   fishingPanel = new FishingPanel(fishingPanelRoot, room);
-  // Things the characters do (dance, sleep, carry each other...); each button shows only for those who can.
+  // Things the characters do (dance, sleep, carry each other...).
   const actions = [
     new DanceButton(danceBtn, room),
     new TantrumButton(tantrumBtn, room),
@@ -744,14 +682,16 @@ function startGame(room: Room<BobaShopState>) {
   // The garden's own panel: plots, shop and warehouse (shown while in the garden).
   farmPanel = new FarmPanel(farmPanelRoot, room, serverNow);
   // The local player's profile HUD: corner button (avatar, level, EXP bar) + popup in the modal.
-  profilePanel = new ProfilePanel(room, applySprite);
+  profilePanel = new ProfilePanel(room);
   hudRow.append(profilePanel.button);
   profilePanel.button.addEventListener("click", () => {
     openModal("👤 Hồ sơ nhân vật", profilePanel!.popup);
+    profilePanel!.render();
     profilePanel!.button.blur();
   });
   // Weather widget (T139): season, day/night and a countdown, top centre.
   weatherHud = new WeatherHud(room);
+  wardrobe = new WardrobeLink(room);
   hudRow.append(weatherHud.node);
   // Gift card of a running event (Noel); waits for the loading overlay to go.
   eventGift = new EventGift(gameWrap, room);
@@ -832,6 +772,7 @@ function startGame(room: Room<BobaShopState>) {
     fishGuide?.setArea(next);
     farmPanel?.setArea(next);
     profilePanel?.setArea(next);
+    weatherHud?.setArea(next);
     buildPanel?.setArea(next);
     decorPanel?.setArea(next);
     // At the pond the fish & rod guide replaces the orders; in the garden the farm panel does.
@@ -842,9 +783,10 @@ function startGame(room: Room<BobaShopState>) {
     const other = room.state.players.get(sessionId);
     if (!other || sessionId === room.sessionId) return;
     closeModal();
-    const popup = new OtherProfilePopup(room, sessionId, applySprite);
+    const popup = new OtherProfilePopup(room, sessionId);
     otherProfile = { popup, sessionId };
     openModal(`👤 Hồ sơ của ${other.name}`, popup.popup);
+    popup.refresh();
   });
   $state.onRemove("players", (_player, sessionId) => {
     if (otherProfile?.sessionId === sessionId) closeModal();
@@ -853,6 +795,7 @@ function startGame(room: Room<BobaShopState>) {
   $state.listen("hostName", updateDecorateBtn);
   $state.onAdd("players", (player, sessionId) => {
     if (sessionId !== room.sessionId) return;
+    fashionBtn.hidden = !wardrobe?.supported;
     $state.listen(player, "host", (host) => {
       amHost = host;
       updateDecorateBtn();
@@ -923,6 +866,12 @@ function stopGame() {
   farmPanel = undefined;
   profilePanel?.destroy();
   profilePanel = undefined;
+  // The lobby shows the clothes we left in.
+  const me = currentRoom?.state?.players?.get(currentRoom.sessionId);
+  if (me?.look) myLook = lookOf(me);
+  wardrobe?.destroy();
+  wardrobe = undefined;
+  fashionBtn.hidden = true;
   weatherHud?.destroy();
   weatherHud = undefined;
   eventGift?.destroy();
@@ -943,6 +892,15 @@ leaveBtn.addEventListener("click", () => {
   setUrl();
   showLobby();
   void room?.leave().catch(() => {});
+});
+
+fashionBtn.addEventListener("click", async () => {
+  fashionBtn.blur(); // keep Space / WASD for the game
+  if (fashionBtn.disabled) return;
+  fashionBtn.disabled = true;
+  const ok = await wardrobe?.open();
+  fashionBtn.disabled = false;
+  if (ok === false) openModal("👗 Thời trang", Object.assign(document.createElement("p"), { textContent: "Chưa mở được tủ đồ, thử lại nhé." }));
 });
 
 inviteBtn.addEventListener("click", () => {

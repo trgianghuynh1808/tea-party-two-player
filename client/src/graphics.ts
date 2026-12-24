@@ -34,7 +34,6 @@ export interface GraphicsConfig {
   noelTwinkle: boolean;
   /** House (ShopScene.fitCloseTexts): most pixels per world px a text gets while the camera is zoomed in. */
   zoomedTextResolution: number;
-  // Read by the fashion branch once merged (see docs/ARCHITECTURE.md, "Graphics levels").
   /** Fashion: composed character sheets kept after nobody wears them, in MB. */
   idleCharacterMB: number;
 }

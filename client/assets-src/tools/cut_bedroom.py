@@ -49,11 +49,7 @@ SCENES = {
         "tolerance": 3,
         "bg": [(560, 290, 660, 420), (220, 380, 320, 460), (600, 560, 760, 680), (760, 290, 960, 370), (205, 20, 480, 60), (600, 20, 790, 100)],
         "items": {
-            "bedroom/bed.png": {"box": (203, 132, 322, 374), "h": 182},
-            "bedroom/nightstand_lamp.png": {"box": (320, 64, 455, 292), "h": 167},
             "wall/window_wood.png": {"box": (478, 16, 598, 136), "h": 83},
-            "bedroom/desk_book.png": {"box": (630, 104, 794, 288), "h": 131},
-            "bedroom/wardrobe.png": {"box": (932, 52, 1080, 286), "h": 173},
         },
     },
     "bedroom-2": {
@@ -64,10 +60,6 @@ SCENES = {
         "items": {
             "rug_teal.png": {"box": (48, 188, 166, 250), "h": 124, "fill_top": 20},  # bed legs on its top edge
             "wall/window_curtain_green.png": {"box": (100, 52, 174, 120), "h": 112},
-            "bedroom/grandfather_clock.png": {"box": (176, 72, 230, 184), "h": 180, "shadows": False},
-            "bedroom/floor_lamp_blue.png": {"box": (303, 80, 356, 184), "h": 160},
-            "bedroom/chest.png": {"box": (170, 268, 235, 330), "h": 88},
-            "bedroom/stove.png": {"box": (235, 240, 299, 324), "h": 120},
         },
     },
     "bedroom-3": {
@@ -76,7 +68,6 @@ SCENES = {
         "bg": [(160, 800, 700, 940), (850, 720, 1140, 1000), (720, 1100, 1150, 1340), (160, 210, 520, 260), (1000, 210, 1150, 440), (400, 520, 600, 640)],
         "items": {
             "wall/window_curtain_teal.png": {"box": (526, 213, 997, 454), "h": 112},
-            "bedroom/desk_typewriter.png": {"box": (603, 478, 920, 668), "h": 128},
             "bedroom/nightstand_teal_lamp.png": {"box": (918, 453, 1147, 700), "h": 128},
             "bedroom/bed_red_2.png": {"box": (1150, 466, 1364, 872), "h": 200, "erase": [(1195, 846, 1328, 872)]},
             "bedroom/chest_small.png": {"box": (1203, 848, 1324, 970), "h": 64},
@@ -106,12 +97,6 @@ SCENES = {
         "tolerance": 12,
         "bg": [],
         "items": {
-            # Corn basket hangs over the drawer fronts down to y~193: cut below it.
-            "kitchen/counter_drawers.png": {"box": (92, 194, 277, 268), "h": 120},
-            # Kettle, backguard and the tile remnants end by y~154; starts at the cooktop.
-            "kitchen/stove_kitchen.png": {"box": (277, 155, 366, 268), "h": 112},
-            # Faucet/plant sit above y~163; starts at the wood front below the rim junk.
-            "kitchen/counter_sink.png": {"box": (368, 164, 552, 268), "h": 120},
             # Vase on top overlaps the front down to y~124: cut below it.
             "kitchen/fridge_grey.png": {"box": (554, 125, 645, 268), "h": 140},
         },
@@ -139,7 +124,6 @@ SCENES = {
                 "h": 112,
                 "erase": [(181, 199, 183, 209), (183, 199, 216, 205), (232, 199, 242, 207)],
             },
-            "kitchen/dish_washer_steel.png": {"box": (263, 59, 331, 180), "h": 140},
             # The double-door steel cabinet sits right above the sink: cut starts at
             # its front y306, the dark plinth under the legs runs to y392.
             "kitchen/sink_steel.png": {"box": (282, 306, 331, 393), "h": 104},
@@ -153,7 +137,6 @@ SCENES = {
         "items": {
             "kitchen/fridge_white.png": {"box": (590, 138, 690, 303), "h": 140},
             "kitchen/range_white.png": {"box": (163, 205, 264, 302), "h": 104},
-            "kitchen/counter_cream.png": {"box": (368, 221, 468, 303), "h": 104},
             # Wooden dish shelf: jars stick out above the top board, two short feet below.
             "kitchen/dish_shelf.png": {
                 "box": (20, 407, 134, 561),
@@ -165,55 +148,6 @@ SCENES = {
                     (20, 427, 24, 458), (20, 471, 24, 501), (20, 514, 24, 545),
                     (130, 427, 134, 458), (130, 471, 134, 501), (130, 514, 134, 545),
                     (24, 549, 36, 557), (28, 557, 32, 561), (119, 549, 130, 557), (123, 557, 127, 561),  # feet
-                ],
-            },
-            # Island with sink, its dish rack (above the rim) and the two stools in front (down to y602).
-            "kitchen/kitchen_island.png": {
-                "box": (455, 442, 659, 602),
-                "h": 174,
-                "keep": [
-                    (459, 458, 655, 560), (455, 462, 459, 556), (655, 462, 659, 556),
-                    (573, 442, 585, 446), (569, 446, 589, 450), (569, 450, 644, 458),  # rack + dishes
-                    (565, 454, 569, 458), (644, 454, 648, 458),
-                    (600, 442, 604, 450), (612, 442, 616, 450), (624, 442, 628, 450), (636, 442, 640, 450),
-                    (473, 560, 485, 598), (485, 560, 520, 590), (520, 560, 532, 598),  # stools
-                    (477, 598, 481, 602), (524, 598, 528, 602),
-                    (581, 560, 593, 598), (593, 560, 628, 590), (628, 560, 641, 598),
-                    (585, 598, 589, 602), (632, 598, 636, 602),
-                ],
-            },
-            # Pink-striped tablecloth table: wooden posts y903..993 on both sides of the cloth. Two people sit
-            # behind it: their hands touch the plates and a dress covers the right plate's upper half, so the
-            # plate rims are repainted and the bread is completed by mirroring its lower half.
-            "furniture/dining_table_pink.png": {
-                "box": (427, 888, 623, 993),
-                "h": 134,
-                "paint": [
-                    ((466, 888, 493, 892), (456, 908)), ((462, 892, 466, 896), (456, 908)), ((493, 892, 497, 896), (456, 908)),
-                    ((458, 896, 462, 900), (456, 908)), ((497, 896, 501, 900), (456, 908)),
-                    ((454, 900, 458, 908), (456, 908)), ((501, 900, 505, 908), (456, 908)),
-                    ((556, 888, 583, 892), (456, 908)), ((552, 892, 556, 896), (456, 908)), ((583, 892, 587, 896), (456, 908)),
-                    ((548, 896, 552, 900), (456, 908)), ((587, 896, 591, 900), (456, 908)),
-                    ((544, 900, 548, 908), (456, 908)), ((591, 900, 595, 908), (456, 908)),
-                    ((556, 892, 583, 896), (549, 905)), ((552, 896, 587, 900), (549, 905)), ((548, 900, 591, 907), (549, 905)),
-                    ((505, 903, 544, 907), (520, 905)),  # cloth's back edge under the hands
-                    ((442, 907, 454, 911), (445, 909)), ((595, 907, 607, 911), (445, 909)),
-                ],
-                "flip_y": [((552, 907, 587, 918), 896)],
-                "keep": [
-                    (466, 888, 493, 892), (462, 892, 497, 896), (458, 896, 501, 900), (454, 900, 505, 907),
-                    (556, 888, 583, 892), (552, 892, 587, 896), (548, 896, 591, 900), (544, 900, 595, 907),
-                    (505, 903, 544, 907), (441, 907, 608, 974), (454, 974, 595, 982), (458, 982, 591, 986),
-                    (427, 907, 441, 989), (430, 903, 438, 993), (608, 907, 623, 989), (611, 903, 619, 993),
-                ],
-            },
-            # White bench: seat y1011..1050 between two wooden posts, nothing but floor below them.
-            "furniture/bench_white.png": {
-                "box": (448, 1008, 601, 1062),
-                "h": 46,
-                "keep": [
-                    (459, 1011, 590, 1051), (448, 1012, 459, 1058), (590, 1012, 601, 1058),
-                    (452, 1008, 456, 1012), (593, 1008, 597, 1012), (452, 1058, 456, 1062), (593, 1058, 597, 1062),
                 ],
             },
         },

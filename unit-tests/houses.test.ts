@@ -293,11 +293,13 @@ test("save round trip keeps the house, the money and the furniture, sold or not"
   assert.equal(inHouse(sold).length, 1);
 });
 
-test("a save carries the house with its price, its furniture the event gifts and the day's gift boxes together, and loads with any of them missing", async () => {
+test("a save carries the house with its price, its furniture, the wardrobe, the event gifts and the day's gift boxes together, and loads with any of them missing", async () => {
   run(buy());
   shop.buy(CHAIR, chairAt.x, chairAt.y, 0);
   shop.claimEventGift("noel", { round: 2, amount: 2000 });
   assert.equal(shop.openGiftBox(20), 1);
+  const created = live.createCharacter(shop.wardrobe, { ...live.defaultLook("khoa"), hairColor: "hat_de" }, { returning: true, gift: "kimono" })!;
+  shop.setWardrobe(live.saveOutfit(live.applyPurchase(created, "item", "non_noel"), 1));
   const paid = shop.house!.paid! + 7; // not today's price
   await shop.replace({ house: { ...shop.house!, paid } });
   await shop.flush();
@@ -307,6 +309,9 @@ test("a save carries the house with its price, its furniture the event gifts and
   assert.equal(boxes.count, 1);
   const claim = { round: 2, amount: 2000, seen: false };
   assert.deepEqual([saved.house, saved.eventGifts], [{ kind: cheap.id, ...AT, paid }, { noel: claim }]);
+  const clothes = saved.wardrobe as { look: { base: string }; owned: string[] };
+  assert.equal(clothes.look.base, "khoa");
+  assert.deepEqual([...clothes.owned].sort(), ["kimono", "non_noel"]);
 
   const load = async (change: Record<string, unknown>) => {
     const id = `unit-house-${seq++}`;
@@ -322,6 +327,8 @@ test("a save carries the house with its price, its furniture the event gifts and
     [{ eventGifts: undefined }, saved.house, 1, undefined],
     [{ house: undefined, decorations: undefined, eventGifts: undefined, giftBoxDay: undefined }, undefined, 0, undefined],
     [{ giftBoxDay: undefined }, saved.house, 1, claim],
+    [{ wardrobe: undefined }, saved.house, 1, claim],
+    [{ wardrobe: undefined, house: undefined, decorations: undefined, eventGifts: undefined, giftBoxDay: undefined }, undefined, 0, undefined],
   ] as const) {
     const s = await load(change);
     const got = s.snapshot();
@@ -330,6 +337,8 @@ test("a save carries the house with its price, its furniture the event gifts and
     assert.equal(inHouse(s).length, furniture);
     assert.deepEqual(got.eventGifts!.noel, gift);
     assert.deepEqual(got.giftBoxDay, "giftBoxDay" in change ? undefined : boxes);
+    assert.equal(live.needsCreation(got.wardrobe), "wardrobe" in change);
+    if (!("wardrobe" in change)) assert.deepEqual(got.wardrobe, clothes);
   }
 });
 

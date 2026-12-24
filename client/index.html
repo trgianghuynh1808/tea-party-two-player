@@ -42,28 +42,6 @@
         <p class="hint">Lỡ thoát ra giữa chừng? Vào lại bằng đúng tên này để chơi tiếp.</p>
       </form>
 
-      <section id="character-step" hidden>
-        <h2>Chọn nhân vật cho <span id="character-username"></span></h2>
-        <p>Sau khi xác nhận, nhân vật sẽ gắn với tên này và không thể đổi.</p>
-
-        <div class="char-stage" aria-hidden="true">
-          <span id="char-preview-big" class="char-sprite spin"></span>
-          <span class="char-shadow"></span>
-        </div>
-        <p id="char-name" class="char-name"></p>
-
-        <div id="gender-picker" class="gender-tabs" role="radiogroup" aria-label="Giới tính">
-          <button type="button" class="gender-tab" data-gender="female" role="radio" aria-checked="false">♀ Nữ</button>
-          <button type="button" class="gender-tab" data-gender="male" role="radio" aria-checked="false">♂ Nam</button>
-        </div>
-        <!-- Characters of the selected gender (filled by main.ts) -->
-        <div id="char-picker" class="char-picker" role="radiogroup" aria-label="Chọn nhân vật"></div>
-        <div class="character-actions">
-          <button id="character-back-btn" type="button" class="link-btn">Quay lại</button>
-          <button id="confirm-character-btn" type="button" class="btn primary">Xác nhận nhân vật</button>
-        </div>
-      </section>
-
       <div id="lobby-main" hidden>
         <p class="hello">
           Xin chào, <strong id="hello-name"></strong>
@@ -74,10 +52,7 @@
         <p id="lobby-status" class="lobby-status" aria-live="polite">Đang tải danh sách phòng…</p>
         <ul id="room-list" class="room-list"></ul>
 
-        <div class="char-stage lobby" aria-hidden="true">
-          <span id="lobby-char-preview" class="char-sprite spin"></span>
-          <span class="char-shadow"></span>
-        </div>
+        <div id="lobby-char-preview" class="char-stage"></div>
         <p id="lobby-char-name" class="char-name"></p>
 
         <form id="create-form" class="create-form" novalidate>
@@ -123,6 +98,7 @@
             <div id="game-menu" class="game-menu">
               <div class="room-code"><span id="room-title">Tiệm Trà Bé Ngọc Giang</span> <strong id="player-count"></strong></div>
               <button id="invite-btn" class="tool" type="button" title="Mời bạn bè đang online vào phòng" disabled>🤝<span>Mời</span></button>
+              <button id="fashion-btn" class="tool" type="button" title="Tủ đồ: mua và thay quần áo" hidden>👗<span>Thời trang</span></button>
               <button id="graphics-btn" class="tool" type="button" title="Đồ hoạ: chọn mức nhẹ hay đẹp">🎨<span>Đồ hoạ</span></button>
               <button id="fullscreen-btn" class="tool" type="button" title="Toàn màn hình" hidden>⛶<span>Full</span></button>
               <button id="leave-btn" class="tool danger" type="button" title="Rời quán">🚪<span>Rời</span></button>

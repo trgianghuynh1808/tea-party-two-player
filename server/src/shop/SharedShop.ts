@@ -33,6 +33,7 @@ import {
   snapToGrid,
   tileKey,
   emptyLivestockSave,
+  emptyWardrobe,
   encodeCaught,
   encodeLivestockSave,
   applyLivestockAction,
@@ -64,6 +65,7 @@ import {
   type PlacedHouse,
   type ProgressSave,
   type ShopSave,
+  type Wardrobe,
 } from "@boba/shared";
 import { GIFT_BOX_DAILY_LIMIT, sanitizeGiftBoxDay, vietnamDay, type GiftBoxDay } from "@boba/shared";
 import { loadShop, mergeShopSave, saveShop, upsertUser } from "../persistence/ShopStore.js";
@@ -121,6 +123,8 @@ export interface TileKindInfo {
 export type ShopEvent =
   | { type: "money"; money: number }
   | { type: "rodLevel"; level: number }
+  /** The player's character or clothes changed. */
+  | { type: "wardrobe"; wardrobe: Wardrobe }
   | { type: "added"; piece: Piece }
   | { type: "moved"; piece: Piece }
   | { type: "removed"; id: string }
@@ -152,6 +156,8 @@ export class SharedShop {
   money = 0;
   /** Fishing rod level 1..5 (see RODS in @boba/shared), saved with the shop. */
   rodLevel = 1;
+  /** The player's character and clothes, saved with the shop. Replaced, never mutated (see setWardrobe). */
+  wardrobe: Wardrobe = emptyWardrobe();
   /** Caught-species log ("sổ cá"): species id -> times landed (see encodeCaught / parseCaught), saved with the shop. */
   caught: Record<string, number> = {};
   /**
@@ -291,6 +297,18 @@ export class SharedShop {
     this.emit({ type: "rodLevel", level: this.rodLevel });
     this.scheduleSave();
     return undefined;
+  }
+
+  /**
+   * Replace the wardrobe and pay `cost` for the change, together in one save. The caller has checked both
+   * (server/src/fashion/actions.ts).
+   */
+  setWardrobe(next: Wardrobe, cost = 0): void {
+    this.wardrobe = next;
+    this.money -= cost;
+    this.emit({ type: "wardrobe", wardrobe: next });
+    if (cost) this.emit({ type: "money", money: this.money });
+    this.scheduleSave();
   }
 
   /**
@@ -805,6 +823,7 @@ export class SharedShop {
       version: 1,
       money: this.money,
       rodLevel: this.rodLevel,
+      wardrobe: this.wardrobe,
       decorations: this.pieces.map(({ kind, x, y, rotation }) => ({ kind, x, y, rotation })),
       tiles: Object.fromEntries(this.tiles),
       tileRotations: Object.fromEntries(this.tileRotations),
@@ -838,6 +857,7 @@ export class SharedShop {
     this.emit({ type: "house", house: this.house });
     this.emit({ type: "money", money: this.money });
     this.emit({ type: "rodLevel", level: this.rodLevel });
+    this.emit({ type: "wardrobe", wardrobe: this.wardrobe });
     this.emit({ type: "caught", log: encodeCaught(this.caught) });
     this.emit({ type: "progress", progress: this.progress });
     this.emit({ type: "farm", farm: this.farm });
@@ -1003,6 +1023,7 @@ export class SharedShop {
     this.giftBoxDay = sanitizeGiftBoxDay(save.giftBoxDay);
     // Old saves have no rod level: the starting rod (level 1).
     this.rodLevel = save.rodLevel ?? 1;
+    this.wardrobe = save.wardrobe ?? emptyWardrobe();
     // Old saves have no garden: starts empty (parseShopSave already rebuilt and filtered it).
     this.farm = save.farm ?? emptyFarmSave();
     // Old saves have no livestock farm. parseShopSave already paid back what no longer fits.

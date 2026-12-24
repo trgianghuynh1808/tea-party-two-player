@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { joinAsHost } from "./helpers";
+import { joinAsGuest, joinAsHost } from "./helpers";
 
 /**
  * Umbrella while it rains (task .agents/tasks/2026-12-06-task-142-toi-muon-khi-thoi-tiet-mua-nhan-vat-se-c.md):
@@ -9,34 +9,6 @@ import { joinAsHost } from "./helpers";
 
 /** Usernames are at most 16 characters (USERNAME_MAX). */
 const uniqueUser = (tag: string) => `${tag}${Date.now()}`;
-
-/** Pick a character in the first-time picker and confirm it (same flow as tests/dance.spec.ts). */
-async function selectAndConfirm(page: Page, gender: "female" | "male", name: string): Promise<void> {
-  await page.locator(`.gender-tab[data-gender="${gender}"]`).click();
-  const option = page.locator("#char-picker .char-option", { hasText: name });
-  await expect(option).toHaveCount(1);
-  await option.click();
-  await expect(option).toHaveAttribute("aria-checked", "true");
-  await page.locator("#confirm-character-btn").click();
-  await expect(page.locator("#character-step")).toBeHidden();
-}
-
-/** Join an existing room as a guest who picks a character (same flow as tests/dance.spec.ts). */
-async function joinAsGuest(page: Page, roomId: string, username: string, gender: "female" | "male", name: string): Promise<void> {
-  await page.goto(`/?test=1&room=${encodeURIComponent(roomId)}`);
-  await page.locator("#username-input").fill(username);
-  await page.locator("#name-form button[type=submit]").click();
-  await page.waitForFunction(
-    () =>
-      !!(window as { __GAME__?: unknown }).__GAME__ ||
-      !!document.querySelector("#character-step:not([hidden])") ||
-      !!document.querySelector("#lobby-main:not([hidden])"),
-  );
-  if (await page.locator("#character-step").isVisible()) {
-    await selectAndConfirm(page, gender, name);
-  }
-  await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
-}
 
 const send = (page: Page, type: string, payload?: unknown) =>
   page.evaluate(([t, p]) => (window as { __GAME__?: { send(type: string, payload?: unknown): void } }).__GAME__?.send(t, p), [type, payload] as const);
@@ -113,19 +85,13 @@ test("T2: a carried or cradled player holds the umbrella, and the carrier draws 
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
   try {
-    // Host: bat_girl (Cô bé dơi), creates the room.
-    await host.goto("/?test=1");
-    await host.locator("#username-input").fill(uniqueUser("uh"));
-    await host.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(host, "female", "Cô bé dơi");
-    await host.locator("#lobby-main").waitFor();
-    await host.locator("#create-btn").click();
-    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Linh, creates the room.
+    await joinAsHost(host, uniqueUser("uh"), "Linh");
     const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
     const hostId = await sessionIdOf(host);
 
-    // Guest: potion_boy (Cậu bé pha thuốc), joins the same room.
-    await joinAsGuest(guest, roomId, uniqueUser("ug"), "male", "Cậu bé pha thuốc");
+    // Guest: Khoa, joins the same room.
+    await joinAsGuest(guest, roomId, uniqueUser("ug"), "Khoa");
     const guestId = await sessionIdOf(guest);
 
     // Both players outdoors in the yard, close together; then it rains.
@@ -142,7 +108,7 @@ test("T2: a carried or cradled player holds the umbrella, and the carrier draws 
     await expect.poll(async () => (await umbrellaOf(host, hostId))?.visible).toBe(true);
     await expect.poll(async () => (await umbrellaOf(guest, guestId))?.visible).toBe(true);
 
-    // Step 2: the guest (potion_boy) carries the host (bat_girl).
+    // Step 2: the guest (Khoa) carries the host (Linh).
     await send(guest, "carry");
     await expect.poll(async () => (await carryOf(guest, hostId))?.carriedBy).toBe(guestId);
 

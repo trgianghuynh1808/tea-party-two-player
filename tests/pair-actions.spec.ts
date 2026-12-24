@@ -1,8 +1,9 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { joinAsGuest, joinAsHost } from "./helpers";
 import { POND_ENTER_ZONE, POND_ENTRY_SPAWN, POND_YARD_SPAWN } from "@boba/shared";
 
 /**
- * Actions that used to leave players stuck (two players: host = bat_girl, guest = potion_boy):
+ * Actions that used to leave players stuck (two players: host = Linh, guest = Khoa):
  * - T1: carried through the pond's gate during a fishing session, the put-down button is there and works; no cast meanwhile.
  * - T2: a shift refused because of a fishing session doesn't lock the start button; starting a shift wakes a sleeper.
  * - T3: a sleeper at the pond when a session starts can't cast but can wake up; actions that would be refused are hidden.
@@ -33,25 +34,17 @@ const me = (page: Page) =>
     };
   });
 
-async function join(page: Page, url: string, name: string, gender: "female" | "male", character: string) {
-  await page.goto(url);
-  await page.locator("#username-input").fill(name);
-  await page.locator("#name-form button[type=submit]").click();
-  await page.locator("#character-step").waitFor();
-  await page.locator(`.gender-tab[data-gender="${gender}"]`).click();
-  await page.locator("#char-picker .char-option", { hasText: character }).click();
-  await page.locator("#confirm-character-btn").click();
-  if (!url.includes("room=")) await page.locator("#create-btn").click();
-  await page.waitForFunction(() => !!(window as TestWindow).__GAME__?.canvasUi?.());
-}
+const ready = (page: Page) => page.waitForFunction(() => !!(window as TestWindow).__GAME__?.canvasUi?.());
 
 async function withPair(browser: Browser, body: (host: Page, guest: Page) => Promise<void>) {
   const contexts = [await browser.newContext(), await browser.newContext()];
   try {
     const [host, guest] = [await contexts[0].newPage(), await contexts[1].newPage()];
-    await join(host, "/?test=1", uniqueUser("pah"), "female", "Cô bé dơi");
+    await joinAsHost(host, uniqueUser("pah"), "Linh");
+    await ready(host);
     const roomId = await host.evaluate(() => (window as TestWindow).__GAME__!.room.roomId);
-    await join(guest, `/?test=1&room=${encodeURIComponent(roomId)}`, uniqueUser("pag"), "male", "Cậu bé pha thuốc");
+    await joinAsGuest(guest, roomId, uniqueUser("pag"), "Khoa");
+    await ready(guest);
     await expect.poll(() => host.evaluate(() => (window as TestWindow).__GAME__!.state.players.size)).toBe(2);
     await body(host, guest);
   } finally {

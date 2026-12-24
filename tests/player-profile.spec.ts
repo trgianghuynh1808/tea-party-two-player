@@ -13,7 +13,7 @@ import {
   getFarmCrop,
   getFish,
 } from "@boba/shared";
-import { joinAsHost, writeShopSave } from "./helpers";
+import { joinAsGuest, joinAsHost, writeShopSave } from "./helpers";
 
 /**
  * Another player's profile popup (task .agents/tasks/2026-12-06-task-129-lam-chuc-nang-khi-nguoi-choi-chon-vao-nh.md):
@@ -25,26 +25,6 @@ import { joinAsHost, writeShopSave } from "./helpers";
 
 /** Usernames are at most 16 characters (USERNAME_MAX) and the shop save is keyed by the full name. */
 const uniqueUser = (tag: string) => `${tag}${Math.random().toString(36).slice(2, 10)}`;
-
-/**
- * Join an existing room as a guest. Like joinAsGuest in tests/sit-chair.spec.ts, but it waits for the
- * game predicate instead of `#lobby-main` alone: with ?room= the lobby can be hidden before the wait starts.
- */
-async function joinAsGuest(page: Page, roomId: string, username: string): Promise<void> {
-  await page.goto(`/?test=1&room=${encodeURIComponent(roomId)}`);
-  await page.locator("#username-input").fill(username);
-  await page.locator("#name-form button[type=submit]").click();
-  await page.waitForFunction(
-    () =>
-      !!(window as { __GAME__?: unknown }).__GAME__ ||
-      !!document.querySelector("#character-step:not([hidden])") ||
-      !!document.querySelector("#lobby-main:not([hidden])"),
-  );
-  if (await page.locator("#character-step").isVisible()) {
-    await page.locator("#confirm-character-btn").click();
-  }
-  await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
-}
 
 const send = (page: Page, type: string, payload?: unknown) =>
   page.evaluate(([t, p]) => (window as { __GAME__?: { send(type: string, payload?: unknown): void } }).__GAME__?.send(t, p), [type, payload] as const);

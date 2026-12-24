@@ -90,7 +90,7 @@ test("T1: facing counts/clamping are right, and SharedShop saves + reloads tileR
 }) => {
   // Facing counts: only furniture props with all 4 view artwork turn; one-image props and shapes can't.
   expect(buildRotationCount(getBuildTile("decor_sofa_lilac")!)).toBe(4); // views furniture
-  expect(buildRotationCount(getBuildTile("decor_bed_red")!)).toBe(1); // one-image furniture
+  expect(buildRotationCount(getBuildTile("decor_bed_red_2")!)).toBe(1); // one-image furniture
   expect(buildRotationCount(getBuildTile("decor_plant")!)).toBe(1); // rotation "none"
   expect(buildRotationCount(getBuildTile("pine_s")!)).toBe(1); // one-image outdoor prop
   expect(buildRotationCount(getBuildTile("floor_wood")!)).toBe(1);
@@ -375,15 +375,15 @@ test("T5: a guest dragging furniture can fill an empty cell with their own money
 
     // Onto the host's piece: refused, nothing changes and nothing is charged.
     const pointA = await screenPointOfCell(guest, a.cx, a.cy);
-    await dragCardTo(guest, "decor_bed_red", pointA!);
+    await dragCardTo(guest, "decor_bed_red_2", pointA!);
     await guest.waitForTimeout(800);
     expect((await tilesOf(guest))[keyA]).toBe("decor_plant");
     expect(await moneyOfPage(guest)).toBe(500);
 
     // Onto an empty cell: placed and paid from the guest's own wallet.
     const pointB = await screenPointOfCell(guest, b.cx, b.cy);
-    await dragCardTo(guest, "decor_bed_red", pointB!);
-    await expect.poll(async () => (await tilesOf(host))[keyB]).toBe("decor_bed_red");
+    await dragCardTo(guest, "decor_bed_red_2", pointB!);
+    await expect.poll(async () => (await tilesOf(host))[keyB]).toBe("decor_bed_red_2");
     expect(await moneyOfPage(guest)).toBeLessThan(500);
   } finally {
     await hostCtx.close();
@@ -852,7 +852,7 @@ test("T12: a placed piece let go over the panel goes back to its place, and on t
   };
   /** Keep holding the piece, move onto the middle of the 🗑 zone (bottom centre of the canvas) and let go there. */
   const letGoOnTrash = async () => {
-    const box = (await page.locator("canvas").boundingBox())!;
+    const box = (await page.locator("#game canvas").boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height * ((WORLD_HEIGHT - 40) / WORLD_HEIGHT), { steps: 4 });
     await page.mouse.up();
   };

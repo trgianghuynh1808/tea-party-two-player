@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { Page } from "@playwright/test";
-import { SHOP_ENTRY_SPAWN, usernameKey } from "@boba/shared";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { GIFT_OUTFITS, PLAYER_FASHION_PATH, SHOP_ENTRY_SPAWN, defaultLook, usernameKey, type BaseId } from "@boba/shared";
+import { TEST_SERVER_URL } from "./ports";
 
 /** The part of `window.__GAME__` these helpers use (full shape: client/src/testHook.ts). */
 type GameHook = { send(type: string, payload?: unknown): void };
@@ -16,48 +17,63 @@ export const userFile = (name: string) => path.join("server/data/users", `${shop
 export async function writeShopSave(name: string, save: Record<string, unknown>): Promise<void> {
   await mkdir(path.join("server/data/shops"), { recursive: true });
   await writeFile(shopFile(name), JSON.stringify(save, null, 2), "utf8");
+  // A save always belongs to somebody the server has met: without the profile it would treat the name as a new one.
+  const now = new Date().toISOString();
+  const profile = { version: 1, name, key: usernameKey(name), shopId: shopIdOf(name), createdAt: now, lastSeenAt: now };
+  await mkdir(path.dirname(userFile(name)), { recursive: true });
+  await writeFile(userFile(name), JSON.stringify(profile, null, 2), { encoding: "utf8", flag: "wx" }).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== "EEXIST") throw e;
+  });
+}
+
+/** The four base characters, as named in the character creator. */
+export type BaseName = "Mai" | "Linh" | "Khoa" | "Tuấn";
+
+/** Create a character directly on the server, like the creator does ("mai" + "áo dài trắng" as the gift when one is due). */
+export async function registerCharacter(request: APIRequestContext, username: string, base: BaseId = "mai", server = TEST_SERVER_URL): Promise<void> {
+  const res = await request.post(`${server}${PLAYER_FASHION_PATH}`, { data: { username, look: defaultLook(base), gift: GIFT_OUTFITS[0] } });
+  expect(res.ok()).toBe(true);
+  expect((await res.json()).created).toBe(true);
+}
+
+/** Finish the open character creator: pick a base character, and the first gift when one is due. */
+export async function createCharacter(page: Page, base: BaseName = "Mai"): Promise<void> {
+  const creator = page.locator(".fw-creator");
+  await creator.locator(".fw-item", { hasText: base }).click();
+  const gift = creator.locator(".gifts .fw-item").first();
+  if (await gift.count()) await gift.click();
+  await creator.locator(".fw-foot .primary").click();
+  await expect(creator).toHaveCount(0);
 }
 
 /**
- * Submit a player name and finish first-time character confirmation, without navigating anywhere. Opened through a room
- * link (`?room=`), the page goes on into the game by itself: the lobby is only on screen for a moment then, so waiting
- * for it alone can miss it.
+ * Submit a player name and create the character of a new one, without navigating anywhere. Opened through a room link
+ * (`?room=`), the page goes on into the game by itself: the lobby is only on screen for a moment then, so waiting for it
+ * alone can miss it.
  */
-export async function submitPlayerName(page: Page, username: string): Promise<void> {
+export async function submitPlayerName(page: Page, username: string, base?: BaseName): Promise<void> {
   await page.locator("#username-input").fill(username);
-  const viaRoomLink = new URL(page.url()).searchParams.has("room");
   await page.locator("#name-form button[type=submit]").click();
-  if (viaRoomLink) {
-    const shown = (selector: string) =>
-      page.waitForFunction(
-        (s) => !!document.querySelector(s) || !!(window as { __GAME__?: unknown }).__GAME__,
-        selector,
-      );
-    await shown("#character-step:not([hidden]), #lobby-main:not([hidden])");
-    if (await page.locator("#character-step").isVisible()) await page.locator("#confirm-character-btn").click();
-    await shown("#lobby-main:not([hidden])");
-    return;
-  }
-  await page.locator("#character-step:not([hidden]), #lobby-main:not([hidden])").waitFor();
-  if (await page.locator("#character-step").isVisible()) {
-    await page.locator("#confirm-character-btn").click();
-  }
-  await page.locator("#lobby-main").waitFor();
+  const shown = (selector: string) =>
+    page.waitForFunction((s) => !!document.querySelector(s) || !!(window as { __GAME__?: unknown }).__GAME__, selector);
+  await shown(".fw-creator, #lobby-main:not([hidden])");
+  if (await page.locator(".fw-creator").isVisible()) await createCharacter(page, base);
+  await shown("#lobby-main:not([hidden])");
 }
 
 /** Open the client in e2e test mode and create a room as its only (host) player. */
-export async function joinAsHost(page: Page, username: string): Promise<void> {
+export async function joinAsHost(page: Page, username: string, base?: BaseName): Promise<void> {
   await page.goto("/?test=1");
-  await submitPlayerName(page, username);
+  await submitPlayerName(page, username, base);
   await page.locator("#create-btn").click();
   // Evaluate callbacks cannot close over Node-scope values, so the cast is inlined in each.
   await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
 }
 
 /** Join a room through its link as a second player (the e2e server has DEBUG_WARP=1, so no invite is needed). */
-export async function joinAsGuest(page: Page, roomId: string, username: string): Promise<void> {
+export async function joinAsGuest(page: Page, roomId: string, username: string, base?: BaseName): Promise<void> {
   await page.goto(`/?test=1&room=${encodeURIComponent(roomId)}`);
-  await submitPlayerName(page, username);
+  await submitPlayerName(page, username, base);
   await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
 }
 

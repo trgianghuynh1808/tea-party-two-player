@@ -13,17 +13,18 @@ import {
   orderDrinkIds,
   seatSpots,
   servedItemFor,
-  type CharacterDef,
   type PlacedDecoration,
 } from "@boba/shared";
 import type { BobaShopState, Order } from "@boba/shared/schema";
-import { wearNoelHat } from "../noel/noelHats";
 import { CupView } from "./CupView";
-import { CHARACTER_BODY_PX, DIRECTION_ROW, WALK_COLUMNS, WALK_FPS, characterKey, characterOf } from "./characterArt";
+import { guestLook, npcHat, withNpcHat } from "../fashion/npcLooks";
+import { FashionPerson, sitPose, walkPose } from "../fashion/sceneFashion";
+import type { Look } from "../../../shared/src/fashion";
 
 /** Customers are a bit smaller than the players so the two are easy to tell apart. */
 const CUSTOMER_SCALE = 0.9;
-const BODY_PX = CHARACTER_BODY_PX * CUSTOMER_SCALE;
+/** Room for a customer with tall hair or a hat: the bubble goes above it. */
+const BODY_PX = 76 * CUSTOMER_SCALE;
 /** Customers come in from (and leave through) the bottom edge of the room their table is in. */
 const doorY = (seat: { x: number; y: number }) =>
   (areaOf(seat) === "restaurant" ? RESTAURANT.y + RESTAURANT.height : WORLD_HEIGHT) + BODY_PX;
@@ -36,10 +37,25 @@ const TABLE_CUP_HEIGHT = 20;
 const BUBBLE_CUP_HEIGHT = 22;
 const PATIENCE_BAR_WIDTH = 28;
 
+/** One customer as drawn (see CustomerController.renderInfo). */
+export interface GuestRenderInfo {
+  orderId: string;
+  index: number;
+  x: number;
+  y: number;
+  look: Look;
+  pose: string;
+  /** Dressed (false = still the loading silhouette). */
+  ready: boolean;
+  seated: boolean;
+}
+
 interface Customer {
   container: Phaser.GameObjects.Container;
-  sprite: Phaser.GameObjects.Sprite;
-  character: CharacterDef;
+  person: FashionPerson;
+  /** Their own clothes, and the event hat worn over them ("" = none). */
+  look: Look;
+  hat: string;
   /** Speech bubble with the ordered drink and a patience bar, shown once seated until served. */
   bubble: Phaser.GameObjects.Container;
   patienceBar: Phaser.GameObjects.Rectangle;
@@ -81,7 +97,6 @@ export class CustomerController {
     const table = this.decoration(order.tableId);
     if (!table) return;
     const drinks = orderDrinkIds(order.drinks);
-    const looks = order.looks ? order.looks.split(",") : [];
     const seated = order.duration - order.timeLeft > ALREADY_SEATED_AFTER;
     const customers: Customer[] = [];
 
@@ -93,7 +108,7 @@ export class CustomerController {
       if (!seat || !sit || !drink) return;
       // Kind badge (VIP, picky, group) on the first customer of the party.
       const badge = i === 0 && order.kind !== CustomerKind.Normal ? getCustomer(order.kind).icon : "";
-      const customer = this.createCustomer(characterOf(looks[i] ?? ""), servedItemFor(drink.id), badge);
+      const customer = this.createCustomer(guestLook(this.room.roomId, order.id, i), servedItemFor(drink.id), badge);
       customers.push(customer);
 
       const { x: seatX, y: seatY } = sit;
@@ -178,8 +193,9 @@ export class CustomerController {
         c.patienceBar.setFillStyle(ratio > 0.5 ? 0x2a9d8f : ratio > ORDER_DANGER_RATIO ? 0xf4a261 : 0xe63946);
       }
     }
-    for (const party of this.parties.values()) for (const c of party.customers) this.animate(c, dt);
-    for (const c of this.leaving) this.animate(c, dt);
+    const hat = npcHat();
+    for (const party of this.parties.values()) for (const c of party.customers) this.animate(c, dt, hat);
+    for (const c of this.leaving) this.animate(c, dt, hat);
   }
 
   destroy() {
@@ -197,12 +213,11 @@ export class CustomerController {
     return this.room.state.decorations?.find((d) => d.id === id);
   }
 
-  private createCustomer(character: CharacterDef, drinkItem: string, badge: string): Customer {
+  private createCustomer(look: Look, drinkItem: string, badge: string): Customer {
     const scene = this.scene;
-    const sprite = scene.add
-      .sprite(0, 0, characterKey(character.id), character.standColumn)
-      .setOrigin(0.5, character.feetRow / character.frameHeight)
-      .setScale(BODY_PX / character.bodyHeight);
+    const hat = npcHat();
+    const person = new FashionPerson(scene, withNpcHat(look, hat), "guest", walkPose("up", 0));
+    person.sprite.setScale(CUSTOMER_SCALE);
 
     // Bubble: white card with the ordered drink, a small tail pointing at the head, patience bar underneath.
     const bubbleY = -BODY_PX - 12;
@@ -218,15 +233,15 @@ export class CustomerController {
     if (badge) bubbleParts.push(scene.add.text(23, -34, badge, { fontFamily: "sans-serif", fontSize: "14px" }).setOrigin(0, 0));
     const bubble = scene.add.container(0, bubbleY, bubbleParts).setVisible(false);
 
-    const container = scene.add.container(0, 0, [sprite, bubble]).setAlpha(0);
-    wearNoelHat(sprite);
+    const container = scene.add.container(0, 0, [person.sprite, bubble]).setAlpha(0);
     scene.tweens.add({ targets: container, alpha: 1, duration: 250 });
     const tableCup = new CupView(scene, 0, 0, TABLE_CUP_HEIGHT);
 
     return {
       container,
-      sprite,
-      character,
+      person,
+      look,
+      hat,
       bubble,
       patienceBar,
       tableCup,
@@ -264,28 +279,38 @@ export class CustomerController {
     c.walking = false;
     c.direction = c.seatDirection;
     c.container.setDepth(c.seatDepth);
-    this.setFrame(c, c.character.standColumn);
-    c.sprite.y = 0;
+    c.person.setPose(sitPose(c.direction));
     // Show the bubble unless the drink already came while walking in.
     const party = [...this.parties.values()].find((p) => p.customers.includes(c));
     const index = party ? party.customers.indexOf(c) : -1;
     c.bubble.setVisible(!!party && !isDrinkServed(party.order.servedMask, index));
   }
 
-  private animate(c: Customer, dt: number) {
+  private animate(c: Customer, dt: number, hat: string) {
+    if (hat !== c.hat) {
+      c.hat = hat;
+      c.person.setLook(withNpcHat(c.look, hat));
+    }
     if (!c.walking) return;
     c.container.setDepth(c.container.y);
     c.walkPhase += dt;
-    if (c.character.columns > 1) {
-      this.setFrame(c, WALK_COLUMNS[Math.floor(c.walkPhase * WALK_FPS) % WALK_COLUMNS.length]);
-    } else {
-      this.setFrame(c, c.character.standColumn);
-      c.sprite.y = -Math.abs(Math.sin(c.walkPhase * 14)) * 4;
-    }
+    c.person.setPose(walkPose(c.direction, c.walkPhase));
   }
 
-  private setFrame(c: Customer, column: number) {
-    c.sprite.setFrame((DIRECTION_ROW[c.direction] ?? DIRECTION_ROW.down) * c.character.columns + column);
+  /** Every customer as drawn right now, for the test hook. */
+  renderInfo(): GuestRenderInfo[] {
+    return [...this.parties].flatMap(([orderId, party]) =>
+      party.customers.map((c, index) => ({
+        orderId,
+        index,
+        x: c.container.x,
+        y: c.container.y,
+        look: withNpcHat(c.look, c.hat),
+        pose: c.person.poseName,
+        ready: c.person.ready,
+        seated: c.seated,
+      })),
+    );
   }
 
   private destroyCustomer(c: Customer) {
