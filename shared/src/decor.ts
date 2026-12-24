@@ -5,7 +5,7 @@ import type { ProgressSave } from "./progression";
 import type { EventGiftClaims, EventId } from "./events";
 import { NOEL_ACTIVE, hasNoelPart, type GiftBoxDay } from "./noelExtras";
 import { scaled } from "./pricing";
-import { PET_ROAM_RADIUS, PET_SPEED, type PetDef } from "./pets";
+import { PET_ROAM_RADIUS, PET_SPEED, atlasPet, type PetDef } from "./pets";
 
 
 export type DecorationLayer =
@@ -476,6 +476,7 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     // Pochi lives in the cage: roams within PET_ROAM_RADIUS, sleeps in front of it (see stepPet). Spot = footprint centre.
     {
       ...decor("pet_house", "Chuồng mèo Pochi", 350, "pets/pet_cage", 44, 30, 38, 0xb08968),
+      retired: true,
       pet: {
         sheet: "assets/decor/pets/pochi_run.png",
         frames: 7,
@@ -488,6 +489,14 @@ export const DECORATION_CATALOG: DecorationDef[] = [
         house: { sleep: { dx: 0, dy: 24 }, foot: { x: -22, y: -15, w: 44, h: 30 } },
       },
     },
+    // Drawn by client/assets-src/pets/draw_pets.py: rows of one atlas; the images are the sitting pets.
+    { ...decor("pet_corgi", "Chó Corgi", 400, "pets/pet_corgi", 28, 16, 36, 0xf3a04e), pet: atlasPet(0, 36, 32, 8) },
+    { ...decor("pet_rabbit", "Thỏ trắng", 300, "pets/pet_rabbit", 28, 16, 42, 0xf7e6d3), pet: atlasPet(1, 42, 34, 8) },
+    { ...decor("pet_red_panda", "Gấu trúc đỏ", 600, "pets/pet_red_panda", 28, 16, 34, 0xdc6f3a), pet: atlasPet(2, 35, 28, 7) },
+    { ...decor("pet_capybara", "Capybara", 500, "pets/pet_capybara", 28, 16, 36, 0xd8a36c), pet: atlasPet(3, 37, 20, 5) },
+    { ...decor("pet_penguin", "Chim cánh cụt", 450, "pets/pet_penguin", 28, 16, 31, 0x566a99), pet: atlasPet(4, 33, 20, 6) },
+    { ...decor("pet_reindeer", "Tuần lộc", 500, "pets/pet_reindeer", 28, 16, 39, 0xc4854f), pet: atlasPet(5, 41, 28, 7) },
+    { ...decor("pet_duckling", "Vịt con", 250, "pets/pet_duckling", 28, 16, 31, 0xffe066), pet: atlasPet(6, 33, 22, 7) },
   ]),
 ];
 

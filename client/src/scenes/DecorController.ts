@@ -28,7 +28,7 @@ import {
 import type { BobaShopState, Decoration } from "@boba/shared/schema";
 import type { LightSource } from "./LightView";
 import type { PaletteDragStart } from "../ui/DecorPanel";
-import { ensurePetAnim, makePetSprite, petRunAnimKey, PetActor } from "./petArt";
+import { ensurePetAnim, ensurePetAtlas, makeLifePet, makePetSprite, petRunAnimKey, PetActor, type LifePet, type PetSpot } from "./petArt";
 import { layoutRect, toLayout } from "../forceLandscape";
 
 const OK_COLOR = 0x2a9d8f;
@@ -282,9 +282,11 @@ interface DecorView {
   /** Pets: the roaming run sprite (also listed in `visual`); the main image only shows while decorating. */
   pet?: Phaser.GameObjects.Sprite;
   /** Pets: last pose drawn, for the test hook. */
-  petInfo?: { x: number; y: number; t: number; moving: boolean; facing: "left" | "right"; mode: string };
+  petInfo?: { x: number; y: number; t: number; moving: boolean; facing: "left" | "right"; mode: string; frame?: number };
   /** Pet houses: the cat's state machine and drawing (created on the first update, after the sprite is in the container). */
   actor?: PetActor;
+  /** Atlas pets: their own sprite in the world, outside the container (it sorts by its own feet). */
+  life?: LifePet;
 }
 
 /** One piece of furniture as drawn right now (test hook `furniture()`). */
@@ -308,10 +310,14 @@ export interface PetRenderInfo {
   t: number;
   moving: boolean;
   facing: "left" | "right";
-  /** roam | go_sleep | sleep | wake for a pet_house; "roam" for the old free-roaming pets. */
+  /** roam | go_sleep | sleep | wake for a pet_house; "roam" for the old free-roaming pets; walk | stand | sit | sleep for atlas pets. */
   mode: string;
   /** Where the pet is drawn from: a decoration (Decorate mode) or a yard tile (Build mode). */
   source: "tile" | "decor";
+  /** Atlas pets: frame number in the atlas. */
+  frame?: number;
+  /** Drawn by its moving sprite now (atlas pets). */
+  drawn?: boolean;
 }
 
 /** Add the roaming sprite of a pet piece to `visual` (no-op for other pieces or while its strip is loading). */
@@ -417,7 +423,35 @@ export class DecorController {
 
   /** Move every pet along its walk (called each frame with the wall clock, T3). */
   update(nowMs: number, players: readonly { x: number; y: number }[] = []) {
-    for (const view of this.views.values()) if (view.pet) this.updatePet(view, nowMs, players);
+    for (const view of this.views.values()) {
+      if (view.life) this.updateLifePet(view, view.life, nowMs);
+      else if (view.pet) this.updatePet(view, nowMs, players);
+    }
+  }
+
+  /** Pets on screen that can be patted (none while decorating: a press selects the piece then). */
+  petSpots(): PetSpot[] {
+    const out: PetSpot[] = [];
+    if (this.enabled) return out;
+    for (const [id, view] of this.views) {
+      const info = view.petInfo;
+      if (!info || !view.container.visible) continue;
+      if (view.life) out.push({ id, x: info.x, y: info.y, height: view.life.height });
+      // The old free cat reports its container spot, the house cat its feet.
+      else if (view.pet) out.push({ id, x: info.x, y: info.y + (view.actor ? 0 : view.def.height / 2), height: view.pet.displayHeight });
+    }
+    return out;
+  }
+
+  private updateLifePet(view: DecorView, life: LifePet, nowMs: number) {
+    const c = view.container;
+    const home = { x: c.x, y: c.y + view.def.height / 2 };
+    const floor = decorRoomAt(c)?.floor ?? { minX: home.x, maxX: home.x, minY: home.y, maxY: home.y };
+    const bounds = { minX: floor.minX - home.x, maxX: floor.maxX - home.x, minY: floor.minY - home.y, maxY: floor.maxY - home.y };
+    view.petInfo = life.update({ nowMs, home, bounds, shown: !this.enabled && c.visible });
+    // The still picture stands on the spot while decorating (what the player selects and drags) or while the atlas loads.
+    const still = this.enabled || !ensurePetAtlas(this.scene);
+    for (const o of view.visual) (o as Phaser.GameObjects.Image).setVisible(still);
   }
 
   /** Pets as drawn right now. */
@@ -426,7 +460,7 @@ export class DecorController {
     for (const [id, view] of this.views) {
       if (!view.def.pet) continue;
       const info = view.petInfo ?? { x: view.container.x, y: view.container.y, t: 0, moving: false, facing: "right" as const, mode: "roam" };
-      out.push({ id, kind: view.def.kind, homeX: view.state.x, homeY: view.state.y, ...info, source: "decor" });
+      out.push({ id, kind: view.def.kind, homeX: view.state.x, homeY: view.state.y, ...info, source: "decor", drawn: view.life?.visible });
     }
     return out;
   }
@@ -525,7 +559,10 @@ export class DecorController {
     this.applyDepth(view);
     this.applyArea(view);
     this.setDraggable(view, this.enabled);
-    this.updatePet(view, Date.now());
+    view.life = makeLifePet(this.scene, def, petSeedOf(state.id));
+    if (def.pet) ensurePetAtlas(this.scene); // the hearts are in it, for the old cats too
+    if (view.life) this.updateLifePet(view, view.life, Date.now());
+    else this.updatePet(view, Date.now());
     // A kind that was not in the first load (placed by the other player, or bought just now): fetch it, then redraw.
     if (!view.artKey) ensureDecorTextures(this.scene, def.kind, () => this.refreshArt());
   }
@@ -586,6 +623,7 @@ export class DecorController {
 
   remove(id: string) {
     if (this.draggingId === id) this.cancelDrag(); // sold by the other player while we hold it
+    this.views.get(id)?.life?.destroy();
     this.views.get(id)?.container.destroy();
     this.views.delete(id);
     if (this.selectedId === id) this.selectedId = null;
@@ -646,6 +684,7 @@ export class DecorController {
     this.scene.input.off(Phaser.Input.Events.DRAG_END, this.onDragEnd, this);
     this.scene.input.off(Phaser.Input.Events.POINTER_DOWN, this.onPointerDown, this);
     window.removeEventListener("keydown", this.onKeyDown);
+    for (const view of this.views.values()) view.life?.destroy();
     this.cancelGhost();
   }
 

@@ -270,15 +270,29 @@ test("T3: the build panel starts with no tool picked, rotatable cards carry the 
 
 const worldCenterOf = (cx: number, cy: number) => ({ x: cellRect(cx, cy).left + BUILD_TILE / 2, y: cellRect(cx, cy).top + BUILD_TILE / 2 });
 
-/** Walk next to the cell so the camera shows it, then return the page point of its centre. */
+/** Walk next to the cell so the camera shows it, then return the page point of its centre once the camera stands still. */
 async function screenPointOfCell(page: Page, cx: number, cy: number) {
   const c = worldCenterOf(cx, cy);
   await sendTile(page, "debug_warp", { x: c.x + 120, y: c.y + 80 });
-  await page.waitForTimeout(600);
-  return page.evaluate(
-    ([x, y]) => (window as { __GAME__?: { worldToScreen(x: number, y: number): { x: number; y: number } | null } }).__GAME__?.worldToScreen(x, y) ?? null,
-    [c.x, c.y] as const,
-  );
+  const point = () =>
+    page.evaluate(
+      ([x, y]) => (window as { __GAME__?: { worldToScreen(x: number, y: number): { x: number; y: number } | null } }).__GAME__?.worldToScreen(x, y) ?? null,
+      [c.x, c.y] as const,
+    );
+  let last = await point();
+  await expect
+    .poll(
+      async () => {
+        const before = last;
+        last = await point();
+        const canvas = (await page.locator("#game canvas").boundingBox())!;
+        const shown = !!last && last.x > canvas.x && last.x < canvas.x + canvas.width && last.y > canvas.y && last.y < canvas.y + canvas.height;
+        return shown && !!before && Math.hypot(last!.x - before.x, last!.y - before.y) < 0.5;
+      },
+      { message: "camera still, with the cell in view", timeout: 15_000, intervals: [250] },
+    )
+    .toBe(true);
+  return last;
 }
 
 /** Press a furniture card of the build panel and drag it with the real mouse onto a page point. */
@@ -381,11 +395,15 @@ test("T5: a guest dragging furniture can fill an empty cell with their own money
   }
 });
 
-test("pet house T2: a pet_house dragged from the build panel into the yard has a cat (source tile) that sleeps when nobody is near and wakes", async ({ page, request }) => {
+test("pet house T2: a pet_house in the yard has a cat (source tile) that sleeps when nobody is near and wakes", async ({ page, request }) => {
   const user = uniqueUser();
   type Pet = { kind: string; homeX: number; homeY: number; x: number; y: number; mode: string; source: string };
   const petsOf = () => page.evaluate(() => (window as { __GAME__?: { pets(): Pet[] } }).__GAME__?.pets() ?? []);
+  // No longer sold: it comes from an older save.
+  const [{ cx, cy }] = buildableCells(1);
+  const key = tileKey(cx, cy, "structure");
   try {
+    await writeShopSave(user, { version: 1, money: 0, decorations: [], tiles: { [key]: "decor_pet_house" } });
     await page.goto("/?test=1&petSleepSeconds=2");
     await submitPlayerName(page, user);
     await page.locator("#create-btn").click();
@@ -393,12 +411,7 @@ test("pet house T2: a pet_house dragged from the build panel into the yard has a
     const patch = await request.patch(`${SERVER}/admin/users/${encodeURIComponent(user)}/money`, { headers: AUTH, data: { set: 5000 } });
     expect(patch.status()).toBe(200);
     await expect.poll(() => moneyOfPage(page)).toBe(5000);
-    await page.locator("#build-btn").click();
-
-    const [{ cx, cy }] = buildableCells(1);
-    const key = tileKey(cx, cy, "structure");
-    const point = await screenPointOfCell(page, cx, cy);
-    await dragCardTo(page, "decor_pet_house", point!);
+    await sendTile(page, "debug_warp", { x: worldCenterOf(cx, cy).x, y: worldCenterOf(cx, cy).y + 50 });
     await expect.poll(async () => (await tilesOf(page))[key]).toBe("decor_pet_house");
 
     // Player right next to it: roaming.

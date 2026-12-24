@@ -69,6 +69,7 @@ type StationLabelScene = {
   weatherRenderInfo(): WeatherRenderInfo | null;
   lightRenderInfo(): LightRenderInfo[];
   petRenderInfo(): PetRenderInfo[];
+  petHearts(): string[];
   chefRenderInfo(): StaffRenderInfo | null;
   farmBirdRenderInfo(): BirdRenderInfo | null;
   farmBirdsRenderInfo(): BirdTripRenderInfo[];
@@ -128,8 +129,10 @@ export type GameTestHook = {
   weatherRender(): WeatherRenderInfo | null;
   /** Every lamp glow as drawn (kind, head x/y, alpha, radius, colour), alpha 0 by day; [] without a scene. */
   lights(): LightRenderInfo[];
-  /** Every pet as drawn (id, kind, home and current x/y, t = clock used, moving, facing, mode = roam/go_sleep/sleep/wake, source = "tile" for yard Build pieces or "decor"); [] without a scene. */
+  /** Every pet as drawn (id, kind, home and current x/y, t = clock used, moving, facing, mode = roam/go_sleep/sleep/wake or walk/stand/sit/sleep for atlas pets (with `frame`, `drawn`), source = "tile" for yard Build pieces or "decor"); [] without a scene. */
   pets(): PetRenderInfo[];
+  /** Ids of the pets with hearts over them right now (patted by either player). */
+  petHearts(): string[];
   /** The tea-shop staff NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
   staffRender(): StaffRenderInfo | null;
   /** The restaurant chef NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
@@ -186,6 +189,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     weatherRender: () => getShopScene()?.weatherRenderInfo() ?? null,
     lights: () => getShopScene()?.lightRenderInfo() ?? [],
     pets: () => getShopScene()?.petRenderInfo() ?? [],
+    petHearts: () => getShopScene()?.petHearts() ?? [],
     staffRender: () => getShopScene()?.staffRenderInfo() ?? null,
     chefRender: () => getShopScene()?.chefRenderInfo() ?? null,
     farmBird: () => getShopScene()?.farmBirdRenderInfo() ?? null,
