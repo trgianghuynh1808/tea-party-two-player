@@ -1,6 +1,6 @@
 // Pet rules (T1): the walk is a pure function of (seed, time), plus the catalog entries of the pets.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   BUILD_TILES,
@@ -18,6 +18,12 @@ import {
   PET_REST_FAR_SECONDS,
   PET_REST_HOME_SECONDS,
   petPose,
+  PET_ATLAS,
+  PET_COLUMNS,
+  parsePetTileId,
+  petLifePose,
+  petLifeSlotSeconds,
+  petTileId,
   petSeedOf,
   scaled,
 } from "@boba/shared";
@@ -160,14 +166,118 @@ test("same seed gives the same walk", () => {
   for (let i = 0; i < 400; i++) assert.deepEqual(stepPet(a, 50, 120, PD), stepPet(b, 50, 120, PD));
 });
 
-test("retired pet pieces are not for sale; pet_house is, in Decorate and Build", () => {
-  for (const kind of ["pet_cat_pochi", "pet_cage"]) {
+test("retired pet pieces (Pochi's house too) are not for sale but still resolve", () => {
+  for (const kind of ["pet_cat_pochi", "pet_cage", "pet_house"]) {
     assert.ok(getDecorationDef(kind), "still resolves for saved pieces");
     assert.ok(getBuildTile(`decor_${kind}`), "still resolves for saved tiles");
     assert.ok(!decorationsForSale().some((d) => d.kind === kind));
     assert.ok(!buildTilesForSale().some((t) => t.kind === `decor_${kind}`));
   }
-  assert.ok(decorationsForSale().some((d) => d.kind === "pet_house"));
-  assert.ok(buildTilesForSale().some((t) => t.kind === "decor_pet_house"));
   assert.ok(BUILD_TILES.some((t) => t.kind === "decor_pet_house"));
+});
+
+// ---- atlas pets ----
+const PRICES: Record<string, [string, number]> = {
+  pet_corgi: ["Chó Corgi", 400],
+  pet_rabbit: ["Thỏ trắng", 300],
+  pet_red_panda: ["Gấu trúc đỏ", 600],
+  pet_capybara: ["Capybara", 500],
+  pet_penguin: ["Chim cánh cụt", 450],
+  pet_reindeer: ["Tuần lộc", 500],
+  pet_duckling: ["Vịt con", 250],
+};
+const LIFE_KINDS = Object.keys(PRICES);
+const petDefOf = (kind: string) => getDecorationDef(kind)!.pet!;
+const ROOM = { minX: -30, maxX: 200, minY: -200, maxY: 12 };
+
+/** Width and height in a PNG's header. */
+const pngSize = (rel: string) => {
+  const b = readFileSync(new URL(`../client/public/${rel}`, import.meta.url));
+  return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+};
+
+test("the seven atlas pets are on sale in both catalogs, with their names, prices and pictures", () => {
+  assert.deepEqual(DECORATION_CATALOG.filter((d) => d.pet?.life).map((d) => d.kind).sort(), [...LIFE_KINDS].sort());
+  assert.deepEqual(decorationsForSale().filter((d) => d.category === "pets").map((d) => d.kind), LIFE_KINDS);
+  for (const [kind, [label, price]] of Object.entries(PRICES)) {
+    const def = getDecorationDef(kind)!;
+    assert.equal(def.label, label);
+    assert.equal(def.price, scaled(price));
+    assert.equal(pngSize(def.image!).height, def.imageHeight, `${kind} is drawn at its own size`);
+    const tile = buildTilesForSale().find((t) => t.kind === `decor_${kind}`);
+    assert.equal(tile?.price, def.price);
+    assert.equal(tile?.block, undefined, "a pet's cell stays walkable");
+  }
+  assert.ok(getBuildTile("decor_pet_house")!.block, "the cage still blocks");
+});
+
+test("every pet has its own atlas row and the picture has room for all frames", () => {
+  const { columns, frameWidth, frameHeight, spacing, margin, heartRow } = PET_ATLAS;
+  assert.deepEqual(LIFE_KINDS.map((k) => petDefOf(k).life!.row), [0, 1, 2, 3, 4, 5, 6]);
+  assert.equal(heartRow, LIFE_KINDS.length);
+  assert.deepEqual(pngSize(PET_ATLAS.sheet), {
+    width: 2 * margin + columns * (frameWidth + spacing) - spacing,
+    height: 2 * margin + (heartRow + 1) * (frameHeight + spacing) - spacing,
+  });
+});
+
+test("petLifePose: same seed, time and room give the same pose; it stays in reach and inside the room", () => {
+  for (const kind of LIFE_KINDS) {
+    const def = petDefOf(kind);
+    for (const seed of SEEDS) {
+      for (let ms = 0; ms < 1_500_000; ms += 371) {
+        const p = petLifePose(seed, ms, def, ROOM);
+        assert.ok(p.dx >= ROOM.minX && p.dx <= ROOM.maxX && p.dy >= ROOM.minY && p.dy <= ROOM.maxY, `${kind} at ${ms}`);
+        assert.ok(Math.hypot(p.dx, p.dy) <= def.roamRadius + 1e-6);
+        assert.ok(Number.isInteger(p.column) && p.column >= 0 && p.column < PET_ATLAS.columns);
+      }
+      assert.deepEqual(petLifePose(seed, 1_766_500_000_123, def, ROOM), petLifePose(seed, 1_766_500_000_123, def, ROOM));
+    }
+  }
+});
+
+test("petLifePose never jumps: small steps in time move the pet at walking speed", () => {
+  const def = petDefOf("pet_rabbit");
+  for (const seed of SEEDS) {
+    let last = petLifePose(seed, 0, def, ROOM);
+    for (let ms = 20; ms < 900_000; ms += 20) {
+      const p = petLifePose(seed, ms, def, ROOM);
+      assert.ok(Math.hypot(p.dx - last.dx, p.dy - last.dy) <= def.speed * 0.02 + 1e-6, `seed ${seed} at ${ms}`);
+      last = p;
+    }
+  }
+});
+
+test("petLifePose uses every pose: walks all four ways, stands, sits, naps and blinks", () => {
+  const def = petDefOf("pet_corgi");
+  const seen = new Set<string>();
+  for (const seed of SEEDS) {
+    for (let ms = 0; ms < 3_000_000; ms += 60) {
+      const p = petLifePose(seed, ms, def);
+      const next = petLifePose(seed, ms + 5, def);
+      const { column } = p;
+      if (p.mode === "sleep") {
+        assert.ok(!p.moving && p.dx === 0 && p.dy === 0);
+        assert.equal(column >= PET_COLUMNS.sleepLeft, p.facing === "left");
+        assert.equal(p.flip, false, "the z's are never mirrored");
+        seen.add(`sleep-${p.facing}`);
+      } else if (p.mode === "walk") {
+        const row = column < 4 ? "side" : column < 8 ? "front" : "back";
+        const dx = next.dx - p.dx;
+        const dy = next.dy - p.dy;
+        if (next.mode === "walk" && Math.hypot(dx, dy) > 1e-6) {
+          if (row === "side") assert.equal(p.flip, dx < 0);
+          else assert.equal(row === "front", dy > 0);
+        }
+        seen.add(row === "side" ? `side-${p.facing}` : row);
+      } else seen.add(column === PET_COLUMNS.sitBlink || column === PET_COLUMNS.standBlink ? `${p.mode}-blink` : p.mode);
+    }
+  }
+  assert.deepEqual([...seen].sort(), ["back", "front", "side-left", "side-right", "sit", "sit-blink", "sleep-left", "sleep-right", "stand", "stand-blink"]);
+  assert.ok(petLifeSlotSeconds(def) > 10);
+});
+
+test("pet tile ids go both ways and nothing else is accepted", () => {
+  assert.deepEqual(parsePetTileId(petTileId(110, -25)), { cx: 110, cy: -25 });
+  for (const bad of ["", "tile:", "tile:1", "tile:1,2,3", "tile:99999,1", "s:1,2", "d_1"]) assert.equal(parsePetTileId(bad), undefined);
 });

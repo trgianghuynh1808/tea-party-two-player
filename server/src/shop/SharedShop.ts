@@ -70,6 +70,7 @@ const SAVE_RETRY_MAX_MS = 30_000;
 /** Restoring a save: how many grid steps a piece may be pushed down to fit the current layout. */
 const RESTORE_NUDGE_STEPS = 12;
 
+const NOT_SOLD = "Món này không còn bán";
 const CELL_TAKEN = "Ô này đã có đồ, hãy chọn ô trống";
 const HOUSE_IN_THE_WAY = "Không xây được lên nhà hay trước cửa nhà";
 const HOUSE_DOOR_BLOCKED = "Chỗ này sẽ bịt mất lối vào nhà, hãy chừa một lối đi";
@@ -438,6 +439,7 @@ export class SharedShop {
   buy(kind: unknown, x: unknown, y: unknown, rotation: unknown, payer: SharedShop = this): string | undefined {
     const def = getDecorationDef(String(kind));
     if (!def) return "Món này không có";
+    if (def.retired) return NOT_SOLD;
     const px = snapToGrid(Number(x));
     const py = snapToGrid(Number(y));
     const rot = normalizeRotation(def, rotation);
@@ -608,6 +610,7 @@ export class SharedShop {
     const def = getBuildTile(kind);
     const guest = payer !== this;
     if (!def && kind !== ERASE_TOOL) return "Không có loại này";
+    if (def?.retired) return NOT_SOLD;
     if (guest && !def) return "Chỉ chủ phòng mới dỡ được";
     const solid = !!def && isBlocking(def);
     let changes: [string, string][] = [];

@@ -10,6 +10,7 @@ import {
   HOUSE_ZOOM,
   RESTAURANT_ENTRY_SPAWN,
   SHOP_ENTRY_SPAWN,
+  decorationsForSale,
   getHouse,
   houseBox,
   houseDoor,
@@ -26,6 +27,7 @@ import { OWN_ADMIN_TOKEN, startOwnClient, startOwnServer, type OwnServer } from 
  * - T1: inside the house, where the camera is closer: names, held drink, chair, bed, wardrobe, both profiles, pairs.
  * - T2: in the yard people stand before or behind the house, and rain, umbrella and snow stay outside.
  * - T3: customers and staff put the Santa hat on and take it off with the event; Christmas clothes are only sold then.
+ * - T4: pets live in the house; a pat shows on both screens and never takes the press on a player or the use of a chair.
  * Pictures for the owner go to .claude/screenshots/fashion-nha-*.png and fashion-noel-*.png.
  */
 const SHOTS = ".claude/screenshots";
@@ -44,6 +46,8 @@ type Hook = {
   guests(): { look: Look; ready: boolean; pose: string }[];
   staffRender(): { textureKey: string } | null;
   chefRender(): { textureKey: string } | null;
+  pets(): { id: string; kind: string; x: number; y: number; drawn?: boolean }[];
+  petHearts(): string[];
   umbrella(id: string): { visible: boolean } | null;
 };
 type Win = { __GAME__: Hook };
@@ -372,5 +376,64 @@ test("T3: Noel: Santa hats on customers and staff come and go with the event, Ch
     await host.waitForTimeout(500);
     expect((await player(host, ids.host)).money).toBe(after);
     await expect((await openHats()).locator(".fw-price")).toHaveText("Đang mặc");
+  });
+});
+
+test("T4: pets in the house: all of them walk about, are patted, and leave presses on players and the chair alone", async ({ browser, request }) => {
+  test.setTimeout(180_000);
+  await setNoel(request, false);
+  const kinds = decorationsForSale().filter((d) => d.pet).map((d) => d.kind);
+  expect(kinds.length).toBeGreaterThan(5);
+  await withPair(browser, { decorations: FURNITURE }, async (host, guest, ids) => {
+    const pages: [Page, Page] = [host, guest];
+    const pets = (page: Page) => page.evaluate(() => (window as unknown as Win).__GAME__.pets().filter((p) => p.drawn));
+    const hearts = (page: Page) => page.evaluate(() => (window as unknown as Win).__GAME__.petHearts());
+    await standAt(pages, ids, inside(40, 320), inside(560, 320));
+    // Bought with the player's own message, in the room; the first one right beside the chair.
+    for (const [i, kind] of kinds.entries()) await send(host, "buy_decoration", { kind, ...(i ? inside(180 + (i % 4) * 70, 200 + Math.floor(i / 4) * 70) : inside(170, 200)), rotation: 0 });
+    for (const page of pages) await expect.poll(async () => (await pets(page)).map((p) => p.kind).sort(), { timeout: 20_000 }).toEqual([...kinds].sort());
+    for (const p of await pets(host)) expect(p.x > HOUSE.x && p.x < HOUSE.x + HOUSE.width && p.y < HOUSE.y + HOUSE.height, p.kind).toBe(true);
+    await shot(host, "nha-thu-cung");
+
+    // A pat, exactly where the pet is drawn in the closer view; the other player sees the hearts too.
+    await expect(async () => {
+      const pet = (await pets(host))[0];
+      const at = await toScreen(host, pet.x, pet.y - 8);
+      await host.mouse.click(at.x, at.y);
+      await host.waitForTimeout(150);
+      expect((await hearts(host)).length).toBeGreaterThan(0);
+      expect((await hearts(guest)).length).toBeGreaterThan(0);
+    }).toPass({ timeout: 20_000 });
+    await shot(host, "nha-vuot-ve");
+    await expect.poll(() => hearts(host)).toEqual([]);
+
+    // The partner stands right on a pet: the press is theirs.
+    await expect(async () => {
+      const pet = (await pets(guest))[0];
+      await send(guest, "debug_warp", { x: Math.round(pet.x), y: Math.round(pet.y) + 2 });
+      await host.waitForTimeout(400);
+      const [who, near] = [(await render(host, ids.guest))!, (await pets(host)).find((p) => p.id === pet.id)!];
+      expect(Math.abs(who.x - near.x)).toBeLessThan(10);
+      expect(Math.abs(who.y - near.y)).toBeLessThan(12);
+      const at = await toScreen(host, who.x, who.y - 8);
+      await host.mouse.click(at.x, at.y);
+      await expect(host.locator("#modal-title")).toContainText("Hồ sơ của", { timeout: 1500 });
+    }).toPass({ timeout: 40_000 });
+    expect(await hearts(host)).toEqual([]);
+    await host.locator("#modal-close").click();
+
+    // The chair beside a pet is still a chair.
+    const chair = await guest.evaluate(() => {
+      const d = [...(window as unknown as Win).__GAME__.state.decorations].find((o) => o.kind === "chair")!;
+      return { id: d.id, x: d.x, y: d.y };
+    });
+    await expect(async () => {
+      await send(guest, "debug_warp", { x: chair.x, y: chair.y + 24 });
+      await guest.waitForTimeout(300);
+      await faceUp(guest, ids.guest);
+      await guest.keyboard.press("Space");
+      await guest.waitForTimeout(300);
+      expect((await player(guest, ids.guest)).seatId).toBe(chair.id);
+    }).toPass({ timeout: 20_000 });
   });
 });

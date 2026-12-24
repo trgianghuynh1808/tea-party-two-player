@@ -10,6 +10,8 @@ import { markEventItem, watchEventItems, type EventGroup } from "../noelExtras/e
 export const PALETTE_DRAG_START = "palette-drag-start";
 /** game.events event: turn the piece being placed / the selected piece (⟳ button). */
 export const DECOR_ROTATE = "decor-rotate";
+/** window event: the player opened the pets group of the catalog (their moving artwork loads then). */
+export const PETS_CATALOG_OPEN = "pets-catalog-open";
 export interface PaletteDragStart {
   kind: string;
   pointerId: number;
@@ -189,6 +191,8 @@ export class DecorPanel {
         if (section.open) open.add(group.id);
         else open.delete(group.id);
         saveOpenSections(open);
+        // Not for a group merely remembered as open while the panel is hidden.
+        if (section.open && group.id === "pets" && section.offsetParent) window.dispatchEvent(new Event(PETS_CATALOG_OPEN));
       });
       list.append(section);
       sections.push({ title: group.title, target: section });
