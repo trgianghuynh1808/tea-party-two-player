@@ -21,7 +21,6 @@ import build_farm_country as farm  # noqa: E402
 
 PUBLIC = os.path.join(HERE, "..", "..", "public", "assets")
 DST = os.path.join(PUBLIC, "noel")
-CHARACTERS = os.path.join(PUBLIC, "characters")
 ATLAS_TABLE = os.path.join(HERE, "..", "..", "src", "noel", "atlas.json")
 
 INK = (58, 34, 44)
@@ -585,49 +584,6 @@ def hat(view, w=28):
     return p.done((96, 40, 56))
 
 
-# Per character: hat width and brim centre below the head's top row, for down, left, right, up.
-HATS = {
-    "maid": dict(w=27, y=7),
-    "young_master": dict(w=30, y=8),
-    "schoolgirl": dict(w=30, y=8),
-    "schoolboy": dict(w=30, y=8),
-    "pink_girl": dict(w=26, y=7),
-    "staff": dict(w=26, y=15),
-    "chef": dict(w=30, y=10),
-}
-FRAMES = {"schoolgirl": 52, "staff": 46, "chef": 48}
-
-
-def head_box(frame, y):
-    """Leftmost and rightmost solid pixel on the row `y`."""
-    a = frame.getchannel("A").load()
-    xs = [x for x in range(frame.width) if a[x, y] > 128]
-    return (min(xs), max(xs)) if xs else (0, frame.width - 1)
-
-
-def hat_sheet(name):
-    cfg = HATS[name]
-    fw = FRAMES.get(name, 40)
-    sheet = Image.open(os.path.join(CHARACTERS, name + ".png")).convert("RGBA")
-    out = blank(*sheet.size)
-    for row, view in enumerate(("down", "left", "right", "up")):
-        art = hat(view, cfg["w"])
-        for col in range(3):
-            box = (col * fw, row * 72, (col + 1) * fw, (row + 1) * 72)
-            frame = sheet.crop(box)
-            top = next(y for y in range(72) if sum(1 for x in range(fw) if frame.getpixel((x, y))[3] > 128) >= 4)
-            brim = top + cfg["y"]
-            left, right = head_box(frame, brim)
-            cx = (left + right) // 2
-            cell = blank(fw, 72)
-            # Nudge a hat that would leave the cell (the pompom hangs to one side).
-            box_l, _, box_r, _ = art.getbbox()
-            cx = max(20 - box_l, min(cx, fw + 20 - box_r))
-            farm.over(cell, art, cx - 20, brim - 24)
-            out.paste(cell, box[:2])
-    return out
-
-
 # ---------------------------------------------------------------- Garden and pond
 
 
@@ -894,8 +850,6 @@ def main():
     pond = pond_snow()
     save(pond.crop((0, 0, 960, POND_TOP)), "pond-snow")
     save(pond.crop((0, POND_TOP, POND_BANK[0], 600)), "pond-bank")
-    for name in HATS:
-        save(hat_sheet(name), f"hats/{name}")
     atlas()
 
 

@@ -1,23 +1,17 @@
 import Phaser from "phaser";
-import { artFrame, hasArt, loadHat, ownHatKey } from "./noelArt";
+import { artFrame, hasArt } from "./noelArt";
 
-/** NPC sprites (customers, staff, chef) that wear a Santa hat while the decorations are up. */
+/** Garden workers, who wear a Santa hat while the decorations are up (people drawn from a Look wear the wardrobe's one). */
 const wearers = new Map<Phaser.GameObjects.Sprite, Wearer>();
 
 interface Wearer {
   hat?: Phaser.GameObjects.Sprite;
   facingOf: FacingOf;
-  /** The hat sheet of their own: on its way, or settled (there, or failed for now). */
-  sheet?: "loading" | "settled";
 }
 
 /** Which way a frame of the wearer's sheet looks: 0 down, 1 left, 2 right, 3 up (the frames of hat.png). */
 type FacingOf = (frame: number, sprite: Phaser.GameObjects.Sprite) => number;
-/** Walk sheets have one row per direction, in that order. */
-const facingByRow: FacingOf = (frame, sprite) =>
-  Math.floor(frame / Math.max(1, Math.floor(sprite.texture.getSourceImage().width / sprite.frame.realWidth))) % 4;
 
-const CHARACTER_KEY = "char-";
 const PLAIN_HAT = "hat";
 /** The plain hat covers this share more than the head is wide. */
 const HAT_OVERHANG = 1.1;
@@ -29,9 +23,9 @@ const HAT_FEET_Y = 24 / 32;
 
 /**
  * Put a hat on this character sprite whenever the event is on. Call once, after the sprite is in its container (if it
- * has one). `facingOf` is only needed for sheets without the usual row per direction.
+ * has one).
  */
-export function wearNoelHat(sprite: Phaser.GameObjects.Sprite, facingOf: FacingOf = facingByRow): void {
+export function wearNoelHat(sprite: Phaser.GameObjects.Sprite, facingOf: FacingOf): void {
   wearers.set(sprite, { facingOf });
   sprite.once(Phaser.GameObjects.Events.DESTROY, () => {
     wearers.get(sprite)?.hat?.destroy();
@@ -43,7 +37,7 @@ export function wearNoelHat(sprite: Phaser.GameObjects.Sprite, facingOf: FacingO
 export function updateNoelHats(scene: Phaser.Scene): void {
   for (const [sprite, wearer] of wearers) {
     if (sprite.scene !== scene) continue;
-    wearer.hat ??= createHat(scene, sprite, wearer);
+    wearer.hat ??= createHat(scene, sprite);
     if (wearer.hat) place(wearer.hat, sprite, wearer.facingOf);
   }
 }
@@ -57,31 +51,10 @@ export function removeNoelHats(scene: Phaser.Scene): void {
   }
 }
 
-/**
- * The character's own hat sheet if it still matches the walk sheet it was drawn for, else the plain hat; undefined
- * while the sheet is on its way.
- */
-function hatArtFor(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite, wearer: Wearer): ReturnType<typeof artFrame> | undefined {
-  const id = sprite.texture.key.slice(CHARACTER_KEY.length);
-  const own = ownHatKey(id);
-  if (own && !wearer.sheet) {
-    wearer.sheet = "loading";
-    loadHat(scene, id, () => (wearer.sheet = "settled"));
-  }
-  if (own && wearer.sheet === "loading") return undefined;
-  if (own && scene.textures.exists(own)) {
-    const a = scene.textures.get(own).getSourceImage();
-    const b = sprite.texture.getSourceImage();
-    if (a.width === b.width && a.height === b.height) return [own];
-  }
-  return hasArt(scene, PLAIN_HAT) ? artFrame(PLAIN_HAT) : undefined;
-}
-
-function createHat(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite, wearer: Wearer) {
-  const art = hatArtFor(scene, sprite, wearer);
-  if (!art) return undefined;
+function createHat(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite) {
+  if (!hasArt(scene, PLAIN_HAT)) return undefined;
   const parent = sprite.parentContainer;
-  const hat = new Phaser.GameObjects.Sprite(scene, 0, 0, ...art);
+  const hat = new Phaser.GameObjects.Sprite(scene, 0, 0, ...artFrame(PLAIN_HAT));
   if (parent) parent.addAt(hat, parent.getIndex(sprite) + 1);
   else scene.add.existing(hat);
   return hat;
@@ -91,23 +64,17 @@ function place(hat: Phaser.GameObjects.Sprite, sprite: Phaser.GameObjects.Sprite
   if (!sprite.parentContainer) hat.setDepth(sprite.depth + 0.01);
   if (!sprite.visible) return void hat.setVisible(false);
   const frame = Number(sprite.frame.name);
-  if (hat.texture.key !== artFrame(PLAIN_HAT)[0]) {
-    // Drawn on the character's own frame grid: the same frame at the same place.
-    hat.setOrigin(sprite.originX, sprite.originY).setPosition(sprite.x, sprite.y).setScale(sprite.scaleX, sprite.scaleY);
-    hat.setFrame(frame);
-  } else {
-    const head = headOf(sprite.texture, frame);
-    if (!head) return void hat.setVisible(false);
-    const scale = ((head.width * HAT_OVERHANG) / HAT_BRIM_PX) * sprite.scaleX;
-    hat
-      .setOrigin(0.5, HAT_FEET_Y)
-      .setScale(scale)
-      .setFrame(artFrame(PLAIN_HAT, facingOf(frame, sprite))[1]!)
-      .setPosition(
-        sprite.x + (head.x - sprite.frame.realWidth * sprite.originX) * sprite.scaleX * (sprite.flipX ? -1 : 1),
-        sprite.y + (head.top + head.width * BRIM_DROP - sprite.frame.realHeight * sprite.originY) * sprite.scaleY,
-      );
-  }
+  const head = headOf(sprite.texture, frame);
+  if (!head) return void hat.setVisible(false);
+  const scale = ((head.width * HAT_OVERHANG) / HAT_BRIM_PX) * sprite.scaleX;
+  hat
+    .setOrigin(0.5, HAT_FEET_Y)
+    .setScale(scale)
+    .setFrame(artFrame(PLAIN_HAT, facingOf(frame, sprite))[1]!)
+    .setPosition(
+      sprite.x + (head.x - sprite.frame.realWidth * sprite.originX) * sprite.scaleX * (sprite.flipX ? -1 : 1),
+      sprite.y + (head.top + head.width * BRIM_DROP - sprite.frame.realHeight * sprite.originY) * sprite.scaleY,
+    );
   hat.setVisible(true).setFlipX(sprite.flipX).setAlpha(sprite.alpha);
 }
 

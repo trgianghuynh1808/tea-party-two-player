@@ -38,9 +38,8 @@ for (const press of ["click", "Enter"] as const) {
       await expect(page.locator("#username-input")).toHaveValue(name);
       await expect(page.locator("#lookup-name-btn")).toHaveText("Đang tải…");
       release();
-      // A new name goes on to picking a character.
-      await expect(page.locator("#character-step")).toBeVisible({ timeout: 30_000 });
-      await expect(page.locator("#character-username")).toHaveText(name);
+      // A new name goes on to creating a character.
+      await expect(page.locator(".fw-creator .fw-user")).toHaveText(name, { timeout: 30_000 });
       expect(loads).toBe(1);
     } finally {
       await rm(userFile(name), { force: true });
@@ -59,7 +58,7 @@ test("T2: an unusable name pressed early gets the usual message and can be corre
     await expect(page.locator("#lookup-name-btn")).toHaveText("Tiếp tục");
     await page.locator("#username-input").fill(name);
     await page.locator("#lookup-name-btn").click();
-    await expect(page.locator("#character-username")).toHaveText(name);
+    await expect(page.locator(".fw-creator .fw-user")).toHaveText(name);
   } finally {
     await rm(userFile(name), { force: true });
   }

@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import { Client } from "@colyseus/sdk";
 import { expect, test, type APIRequestContext, type Browser, type Page } from "@playwright/test";
 import {
-  CHARACTERS,
+  LEGACY_CHARACTERS,
   DISHES,
   DOCK,
   DRINKS,
@@ -390,7 +390,7 @@ for (const size of [...SIZES, { width: 740, height: 360 }]) {
     test.setTimeout(90_000);
     await onPhone(browser, size, async (page) => {
       const username = uniqueUser();
-      const saved = await request.post(`${TEST_SERVER_URL}${PLAYER_CHARACTER_PATH}`, { data: { username, characterId: CHARACTERS[0].id } });
+      const saved = await request.post(`${TEST_SERVER_URL}${PLAYER_CHARACTER_PATH}`, { data: { username, characterId: LEGACY_CHARACTERS[0].id } });
       expect(saved.ok()).toBe(true);
       const roomId = await page.evaluate(() => (window as TestWindow).__GAME__!.room.roomId);
       const mate = await new Client(TEST_SERVER_URL).joinById(roomId, { username, deviceId: `device-${username}` });
@@ -457,6 +457,8 @@ for (const size of [...SIZES, { width: 740, height: 360 }]) {
         });
         expect(title).toBe(false);
 
+        // By day: the night's tint takes a third of the contrast the doormat is told by.
+        await send(page, "debug_weather", { slot: 0 });
         // The tea shop during a shift, which can't start before the (20 s) fishing session is over.
         await expect.poll(() => page.evaluate(() => (window as TestWindow).__GAME__!.state.fishPhase), { timeout: 30_000 }).toBe("ended");
         await startShift(page, "shop");
@@ -504,7 +506,7 @@ async function expectLabelOnMat(page: Page, roomX: number) {
 async function expectStatusGoes(page: Page, request: APIRequestContext) {
   expect((await ui(page)).status).toBeNull();
   const username = uniqueUser();
-  const saved = await request.post(`${TEST_SERVER_URL}${PLAYER_CHARACTER_PATH}`, { data: { username, characterId: CHARACTERS[0].id } });
+  const saved = await request.post(`${TEST_SERVER_URL}${PLAYER_CHARACTER_PATH}`, { data: { username, characterId: LEGACY_CHARACTERS[0].id } });
   expect(saved.ok()).toBe(true);
   await startShift(page, "restaurant");
   await warp(page, RESTAURANT_ENTRY_SPAWN);

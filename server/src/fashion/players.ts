@@ -2,10 +2,10 @@ import express, { type Application } from "express";
 import {
   BASES,
   PLAYER_FASHION_PATH,
-  defaultCharacterOf,
+  defaultLegacyCharacter,
   normalizeUsername,
   usernameKey,
-  type CharacterDef,
+  type LegacyCharacter,
   type CreateCharacterResponse,
   type PlayerFashionResponse,
   type Wardrobe,
@@ -15,11 +15,11 @@ import { openShop, type SharedShop } from "../shop/SharedShop.js";
 import { createPlayerCharacter } from "./actions.js";
 
 /** Old-style character (Player.character / gender) of someone who only has a new one: clients from before fashion draw it. */
-const legacyCharacterOf = (w: Wardrobe): CharacterDef =>
-  defaultCharacterOf(BASES.find((b) => b.id === w.look.base)?.female ? "female" : "male");
+const legacyCharacterOf = (w: Wardrobe): LegacyCharacter =>
+  defaultLegacyCharacter(BASES.find((b) => b.id === w.look.base)?.female ? "female" : "male");
 
 /** The same for a user without a saved old character; undefined when they have not created a new one either. */
-export async function legacyCharacterFor(user: UserRecord | undefined): Promise<CharacterDef | undefined> {
+export async function legacyCharacterFor(user: UserRecord | undefined): Promise<LegacyCharacter | undefined> {
   if (!user) return undefined;
   const { wardrobe } = await openShop(user.name, user.key, false);
   return wardrobe.created ? legacyCharacterOf(wardrobe) : undefined;
@@ -30,7 +30,15 @@ export async function legacyCharacterFor(user: UserRecord | undefined): Promise<
  * it: a new player can't enter a room, so can't earn anything, before creating a character.
  */
 const playedBefore = (user: UserRecord | undefined, shop: SharedShop): boolean =>
-  !!user?.characterId || shop.money > 0 || shop.progress.xp > 0 || shop.pieces.length > 0 || shop.tiles.size > 0;
+  !!user?.characterId ||
+  shop.money > 0 ||
+  shop.progress.xp > 0 ||
+  shop.pieces.length > 0 ||
+  shop.tiles.size > 0 ||
+  !!shop.house ||
+  shop.rodLevel > 1 ||
+  Object.keys(shop.caught).length > 0 ||
+  shop.farm.plots.some((plot) => plot.owned);
 
 const describe = (user: UserRecord | undefined, shop: SharedShop): PlayerFashionResponse =>
   shop.wardrobe.created

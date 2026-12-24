@@ -1,7 +1,7 @@
 // Fashion rules: what a character looks like (Look), what a player owns (Wardrobe), wearing, buying, outfits,
 // character creation and random customers. Pure functions: nothing here mutates its arguments, and a call that
 // changes nothing returns the same object. The server applies these, the client previews them.
-import { BASES, EYE_COLORS, FASHION_ITEMS, HAIR_COLORS, getFashionItem } from "./fashionCatalog";
+import { BASES, EYE_COLORS, FASHION_ITEMS, HAIR_COLORS, getFashionItem, hasOwn } from "./fashionCatalog";
 import type { BaseDef, BaseId, ColorDef, FashionItem, Slot } from "./fashionCatalog";
 import { scaled } from "./pricing";
 
@@ -94,7 +94,7 @@ export function sanitizeLook(raw: unknown): Look {
   if (hasColor(EYE_COLORS, src.eyeColor)) look.eyeColor = src.eyeColor;
   const items = isRecord(src.items) ? src.items : {};
   for (const slot of LAYER_ORDER) {
-    const item = Object.hasOwn(items, slot) ? getFashionItem(items[slot]) : undefined;
+    const item = hasOwn(items, slot) ? getFashionItem(items[slot]) : undefined;
     if (item && item.slot === slot && !item.npcOnly) look.items[slot] = item.id;
   }
   if (look.items.bo) {
@@ -111,7 +111,7 @@ function parseLook(raw: unknown): Look | undefined {
   if (look.base !== raw.base || look.hairColor !== raw.hairColor || look.eyeColor !== raw.eyeColor) return undefined;
   const worn: Record<string, string | undefined> = look.items;
   for (const [slot, id] of Object.entries(raw.items)) {
-    if (id !== undefined && (!Object.hasOwn(worn, slot) || worn[slot] !== id)) return undefined;
+    if (id !== undefined && (!hasOwn(worn, slot) || worn[slot] !== id)) return undefined;
   }
   return look;
 }

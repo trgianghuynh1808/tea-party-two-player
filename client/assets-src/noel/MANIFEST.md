@@ -7,7 +7,7 @@ Vị trí từng vật đang dùng thật nằm ở `client/src/noel/noelLayout.
 ## Atlas
 Trong game, mọi hình nhỏ và nền tuyết sân lấy từ `atlas.png` (danh sách `ATLAS` trong script, vị trí ở `atlas.json`), để điện thoại
 không phải đổi texture liên tục. File rời của chúng vẫn giữ: sảnh và hộp quà (HTML) dùng một số, còn lại để xem và sửa.
-Ngoài atlas chỉ còn: `farm/*`, `pond-snow.png`, `hats/*`, `lobby-hills.png`.
+Ngoài atlas chỉ còn: `farm/*`, `pond-snow.png`, `lobby-hills.png`.
 
 ## Nền
 | file | cỡ | đặt | depth |
@@ -43,10 +43,7 @@ Nền nông trại đã có sẵn hai kẹo gậy (nông trại + (14, 556) và 
 `wreath.png` 44x48 (origin 0.5), `stockings.png` 100x44 (origin (0.5, 0), treo tường).
 
 ## Nón
-`hats/<id nhân vật>.png` (maid, young_master, schoolgirl, schoolboy, pink_girl, staff, chef): CÙNG lưới khung với sheet nhân vật
-(cùng frameWidth/frameHeight/cột/hàng), chỉ có nón. Thêm một sprite cùng origin, cùng scale, cùng số khung, nằm ngay trên thân.
-Khung = `sheet` của nhân vật (40x72; schoolgirl 52, staff 46, chef 48), 3 cột x 4 hàng.
-`hat.png` 4 khung 40x32 (xuống, trái, phải, lên) cho nhân vật khác: neo là giữa vành nón: origin (0.5, 0.75), vành rộng 30 px.
+`hat.png` 4 khung 40x32 (xuống, trái, phải, lên) cho nhân viên vườn (khách, nhân viên quán, đầu bếp đội `non_noel` của tủ đồ): neo là giữa vành nón: origin (0.5, 0.75), vành rộng 30 px.
 
 ## Sảnh (gợi ý, xem `.claude/screenshots/mock-lobby.png`, khung 1280x800)
 Đồi `lobby-hills` ở đáy trang; `garland` lát ngang theo mép trên thẻ (thấp hơn mép 7 px, 6 đoạn); bên trái thẻ `tree` + `gift-pile`,

@@ -193,13 +193,6 @@ function fullSave(): Record<string, unknown> {
     }
   }
 
-  // A house on cells of its own, furnished like the shop.
-  const house = { kind: housesForSale()[0].id, cx: 25, cy: 14 };
-  for (const key of Object.keys(tiles)) {
-    const { cx, cy, layer } = parseTileKey(key)!;
-    if (houseBlocksTile(house, cx, cy, layer)) delete tiles[key];
-  }
-
   const farm = emptyFarmSave(now);
   farm.plots.forEach((plot, i) => {
     const phase = (["sown", "mature", "ripe"] as const)[i % 3];

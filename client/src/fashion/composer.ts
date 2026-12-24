@@ -190,6 +190,9 @@ export interface LookHandle {
   release(): void;
 }
 
+/** Not structuredClone: missing before Safari 15.4 / Chrome 98. */
+const cloneLook = (look: Look): Look => ({ ...look, items: { ...look.items } });
+
 export class FashionComposer {
   /** Called right before a sheet's canvas is freed (the Phaser layer drops its texture here). */
   readonly onRetire = new Set<(s: FashionSheet) => void>();
@@ -217,7 +220,7 @@ export class FashionComposer {
 
   acquire(look: Look, poses: PoseSet, onSheet: (s: FashionSheet) => void): LookHandle {
     const handle = new SheetHandle(this, onSheet);
-    const setLook = (next: Look) => handle.want(this.lookEntry(structuredClone(next), poses));
+    const setLook = (next: Look) => handle.want(this.lookEntry(cloneLook(next), poses));
     setLook(look);
     return { setLook, release: () => handle.release() };
   }
@@ -225,7 +228,7 @@ export class FashionComposer {
   /** Both people of a carry / cradle / hug / kiss in one sheet; frames are `<kind>_<n>`. `a` carries or cradles. */
   acquirePair(kind: PairKind, a: Look, b: Look, onSheet: (s: FashionSheet) => void): { release(): void } {
     const handle = new SheetHandle(this, onSheet);
-    handle.want(this.pairEntry(kind, structuredClone(a), structuredClone(b)));
+    handle.want(this.pairEntry(kind, cloneLook(a), cloneLook(b)));
     return handle;
   }
 

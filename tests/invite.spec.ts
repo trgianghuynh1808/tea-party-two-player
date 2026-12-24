@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { Client } from "@colyseus/sdk";
-import { CHARACTERS, GamePhase, JoinError, PLAYER_CHARACTER_PATH, PRESENCE_ROOM_NAME, ROOM_NAME, type InvitePayload } from "@boba/shared";
+import { LEGACY_CHARACTERS, GamePhase, JoinError, PLAYER_CHARACTER_PATH, PRESENCE_ROOM_NAME, ROOM_NAME, type InvitePayload } from "@boba/shared";
 import { joinAsHost, submitPlayerName } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
 
@@ -134,7 +134,7 @@ test("T2: guest declines and stays in the lobby; other rooms have no working ent
 
 /** Confirm a character for a new name, so an SDK client (no browser) can join with it. */
 async function confirmCharacter(request: APIRequestContext, username: string, server = TEST_SERVER_URL): Promise<void> {
-  const res = await request.post(`${server}${PLAYER_CHARACTER_PATH}`, { data: { username, characterId: CHARACTERS[0].id } });
+  const res = await request.post(`${server}${PLAYER_CHARACTER_PATH}`, { data: { username, characterId: LEGACY_CHARACTERS[0].id } });
   expect(res.ok()).toBe(true);
 }
 

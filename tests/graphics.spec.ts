@@ -389,6 +389,8 @@ test("T6: a stored level and a blocked sessionStorage do not stop an older brows
   page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript(() => {
     Reflect.deleteProperty(Object, "hasOwn");
+    Reflect.deleteProperty(window, "structuredClone");
+    Reflect.deleteProperty(CanvasRenderingContext2D.prototype, "roundRect");
     Object.defineProperty(window, "sessionStorage", {
       get: () => {
         throw new DOMException("blocked", "SecurityError");
