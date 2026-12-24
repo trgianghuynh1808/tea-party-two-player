@@ -155,7 +155,7 @@ export const STATIONS: StationDef[] = [
   machine("orange", 672, "Cam", 1.5),
   machine("watermelon", 774, "Dưa hấu", 1.5),
   machine("lemon", 876, "Chanh", 1.5),
-  // Horizontal market stall in the bottom-right corner (art is ~1.9:1, see client/public/assets/stations/stall_checkered.png).
+  // Horizontal market stall in the bottom-right corner (its picture, stall-180, fills the box).
   { id: "delivery_counter", type: StationType.DeliveryCounter, label: "Giao hàng", x: 850, y: 450, width: 180, height: 95, color: 0x90be6d },
   { id: "trash", type: StationType.Trash, label: "Thùng rác", x: 52, y: 420, width: 56, height: 56, color: 0x9e9e9e },
   // Kitchen island made of empty counters, for passing cups between players.

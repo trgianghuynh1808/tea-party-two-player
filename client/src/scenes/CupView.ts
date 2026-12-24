@@ -1,12 +1,12 @@
 import { loadImages } from "../noelExtras/lazyImages";
 import Phaser from "phaser";
+import { sceneArt } from "./sceneArt";
 import {
   BURNT,
   DISHES,
   DRINKS,
   EMPTY_HAND,
   FOODS,
-  PROCESSES,
   containerOf,
   containerParts,
   cupColor,
@@ -57,8 +57,8 @@ export const foodTextureKey = (id: string, steps: ProcessId[] = []): string => {
   return `food-${id}`;
 };
 export const dishTextureKey = (id: string) => `dish-${id}`;
-const containerTextureKey = (id: ContainerId) => `container-${id}`;
-const BURNT_KEY = "food-burnt";
+const BURNT_ART = "dish-burnt";
+const containerArt = (id: ContainerId) => `dish-${id}`;
 
 /** Texture key -> url of the seasonal pictures: not loaded with the game, but when a CupView first shows one. */
 const seasonalArt = new Map<string, string>();
@@ -107,38 +107,6 @@ export function preloadCupTextures(scene: Phaser.Scene) {
   for (const dish of DISHES) preloadItemArt(scene, dishTextureKey(dish.id), dish.image);
 }
 
-/** Empty plate / bowl / glass and burnt food, drawn with code (once per game). */
-function makeKitchenTextures(scene: Phaser.Scene) {
-  if (scene.textures.exists(BURNT_KEY)) return;
-  const g = scene.make.graphics({}, false);
-  // Plate: seen slightly from above, white with a blue rim line.
-  g.fillStyle(0x3d2c29, 0.25).fillEllipse(33, 15, 64, 22);
-  g.fillStyle(0xffffff).fillEllipse(32, 12, 62, 22).lineStyle(2, 0xb8c4cf).strokeEllipse(32, 12, 62, 22);
-  g.lineStyle(1.5, 0x8ab6d6).strokeEllipse(32, 12, 40, 13);
-  g.generateTexture(containerTextureKey("plate"), 66, 26);
-  g.clear();
-  // Bowl: white bowl from the side.
-  g.fillStyle(0xffffff).lineStyle(2, 0xb8c4cf);
-  g.beginPath().arc(28, 8, 26, 0, Math.PI, false).closePath().fillPath().strokePath();
-  g.fillStyle(0xe8eef3).fillEllipse(28, 8, 52, 10).lineStyle(2, 0xb8c4cf).strokeEllipse(28, 8, 52, 10);
-  g.fillStyle(0x8ab6d6).fillRect(8, 18, 40, 3);
-  g.fillStyle(0xd9e2ea).fillRect(18, 33, 20, 4);
-  g.generateTexture(containerTextureKey("bowl"), 56, 38);
-  g.clear();
-  // Glass: clear tumbler.
-  g.fillStyle(0xdff3fb, 0.85).lineStyle(2, 0x8fb8c9);
-  g.beginPath().moveTo(3, 2).lineTo(27, 2).lineTo(24, 42).lineTo(6, 42).closePath().fillPath().strokePath();
-  g.fillStyle(0xffffff, 0.8).fillRect(8, 6, 3, 30);
-  g.generateTexture(containerTextureKey("glass"), 30, 44);
-  g.clear();
-  // Burnt food: a charred lump.
-  g.fillStyle(0x2b2522).fillEllipse(24, 22, 44, 26);
-  g.fillStyle(0x3f3530).fillEllipse(18, 18, 20, 12).fillEllipse(32, 24, 16, 10);
-  g.fillStyle(0x15110f).fillCircle(12, 26, 3).fillCircle(36, 16, 2).fillCircle(26, 30, 2);
-  g.generateTexture(BURNT_KEY, 48, 36);
-  g.destroy();
-}
-
 /** Which art shows a cup item: base cup + optional topping, optionally tinted (fruit juices), or the drink's own picture. */
 function cupLook(item: string): { base: CupTexture; own?: string; topping?: CupTexture; tint?: number } | undefined {
   if (!isCup(item)) return undefined;
@@ -174,23 +142,19 @@ export class CupView extends Phaser.GameObjects.Container {
   /** Restaurant: the main picture (ingredient, container or dish), parts on an unfinished container, step badge. */
   private readonly food: Phaser.GameObjects.Image;
   private readonly parts: Phaser.GameObjects.Image[] = [];
-  private readonly badge: Phaser.GameObjects.Text;
+  private readonly badge: Phaser.GameObjects.Image;
 
   /** `height` is the on-screen height of the cup body in pixels (restaurant items are drawn about as big). */
   constructor(scene: Phaser.Scene, x: number, y: number, height: number) {
     super(scene, x, y);
-    makeKitchenTextures(scene);
     this.size = height;
     this.cupScale = height / CUP_ART_HEIGHT;
     this.base = scene.add.image(0, 0, textureKey("empty")).setOrigin(0.5, 1).setScale(this.cupScale);
     // Topping sits on the rim, about as wide as the cup.
     this.topping = scene.add.image(0, -height * 0.86, textureKey("cheese_foam")).setOrigin(0.5, 1).setVisible(false);
-    this.food = scene.add.image(0, 0, BURNT_KEY).setOrigin(0.5, 1).setVisible(false);
-    for (let i = 0; i < MAX_PARTS_SHOWN; i++) this.parts.push(scene.add.image(0, 0, BURNT_KEY).setOrigin(0.5, 1).setVisible(false));
-    this.badge = scene.add
-      .text(0, 0, "", { fontFamily: "sans-serif", fontSize: `${Math.max(10, Math.round(height * 0.5))}px` })
-      .setOrigin(0.5)
-      .setVisible(false);
+    this.food = scene.add.image(0, 0, "__WHITE").setOrigin(0.5, 1).setVisible(false);
+    for (let i = 0; i < MAX_PARTS_SHOWN; i++) this.parts.push(scene.add.image(0, 0, "__WHITE").setOrigin(0.5, 1).setVisible(false));
+    this.badge = scene.add.image(0, 0, "__WHITE").setVisible(false);
     this.add([this.base, this.topping, this.food, ...this.parts, this.badge]);
     this.setVisible(false);
     scene.add.existing(this);
@@ -237,6 +201,20 @@ export class CupView extends Phaser.GameObjects.Container {
     }
   }
 
+  /** Show a picture of sceneArt.ts; a white box while it is missing. */
+  private setSceneArt(img: Phaser.GameObjects.Image, name: string) {
+    const art = sceneArt(this.scene, name, this.redraw);
+    if (art) img.setTexture(art[0], art[1]);
+    else img.setTexture("__WHITE");
+  }
+
+  /** The small mark at the top right of an ingredient: its last cooking step, or smoke. */
+  private showBadge(mark: string, x: number, y: number) {
+    this.setSceneArt(this.badge, `mark-${mark}`);
+    const size = Math.max(12, Math.round(this.size * 0.6));
+    this.badge.setDisplaySize(size, size).setPosition(x, y).setVisible(true);
+  }
+
   /** Scale an image to fit a `w` × `h` box (keeping its shape). */
   private fit(img: Phaser.GameObjects.Image, w: number, h: number) {
     img.setScale(Math.min(w / img.width, h / img.height));
@@ -252,9 +230,9 @@ export class CupView extends Phaser.GameObjects.Container {
     if (key !== undefined) {
       // An ingredient: its picture, plus the icon of its last cooking step.
       if (key === BURNT) {
-        this.food.setTexture(BURNT_KEY);
+        this.setSceneArt(this.food, BURNT_ART);
         this.fit(this.food, h * 1.3, h);
-        this.badge.setText("💨").setPosition(h * 0.45, -h * 0.9).setVisible(true);
+        this.showBadge("smoke", h * 0.45, -h * 0.9);
         return true;
       }
       const parsed = parseFood(key);
@@ -263,7 +241,7 @@ export class CupView extends Phaser.GameObjects.Container {
       this.food.setTexture(art);
       this.fit(this.food, h * 1.2, h * 1.2);
       const last = parsed.steps[parsed.steps.length - 1];
-      if (last) this.badge.setText(PROCESSES[last].icon).setPosition(h * 0.5, -h * 1.05).setVisible(true);
+      if (last) this.showBadge(last, h * 0.5, -h * 1.05);
       return true;
     }
 
@@ -278,7 +256,7 @@ export class CupView extends Phaser.GameObjects.Container {
       return true;
     }
     // Unfinished: the container with small pictures of what's in it.
-    this.food.setTexture(containerTextureKey(container));
+    this.setSceneArt(this.food, containerArt(container));
     if (container === "glass") this.fit(this.food, h, h * 1.1);
     else this.fit(this.food, h * 1.6, h * 1.1);
     const parts = containerParts(item).slice(0, MAX_PARTS_SHOWN);

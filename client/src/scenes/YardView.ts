@@ -39,19 +39,18 @@ import {
   type BuildTileDef,
   type TileGetter,
   type Area,
+  type Rect,
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { decorTextureKey, ensureDecorTextures, type DrawnPiece, type PetRenderInfo } from "./DecorController";
 import { PetActor, drawPetHome, ensurePetAtlas, isPetHome, makeLifePet, makePetSprite, type LifePet, type PetSpot } from "./petArt";
 import { houseWalls, petSeedOf, petTileId } from "@boba/shared";
 import type { LightSource } from "./LightView";
-import { bake } from "./bake";
+import { addSceneArt } from "./sceneArt";
 
 const GROUND_DEPTH = -1000;
 const FLOOR_DEPTH = -900;
-const GRASS_KEY = "yard-grass";
-const floorTextureKey = (kind: string) => `yard-floor-${kind}`;
-/** Art of walls / fences / doors: client/public/assets/build/ (client/assets-src/tools/draw_build_tiles.py). */
+/** Art of walls / fences / doors (client/assets-src/tools/draw_build_tiles.py) and floor thumbnails (client/assets-src/shop-art/): client/public/assets/build/. */
 const pieceKey = (name: string) => `build-${name}`;
 const pieceUrl = (name: string) => `assets/build/${name}.png`;
 /** Outdoor props (trees, bench...): client/public/assets/decor/yard/ (client/assets-src/tools/draw_yard_props.py). */
@@ -78,10 +77,11 @@ export function propTexture(scene: Phaser.Scene, def: BuildTileDef, rotation = 0
   return scene.textures.exists(key) ? { key, scale: PROP_SCALE } : undefined;
 }
 
-/** Catalog thumbnail of a prop (build panel), or undefined for tiles drawn with code. */
+/** Catalog thumbnail of a prop (build panel), or undefined for walls, fences and doors. */
 export function propThumbnail(def: BuildTileDef): string | undefined {
   const decor = def.decor ? getDecorationDef(def.decor) : undefined;
   if (decor) return decor.views?.front ?? decor.image;
+  if (def.shape === "floor") return pieceUrl(def.kind);
   return def.image && propUrl(def.image);
 }
 
@@ -111,22 +111,8 @@ function pieceName(tiles: TileGetter, def: BuildTileDef, cx: number, cy: number)
   return `${def.kind}_${mask}${doorSouth ? "d" : ""}`;
 }
 
-/** The grass is drawn with copies of one picture this wide and high (a multiple of the 96 px pattern). */
-const GRASS_PX = 480;
-
-/** Deterministic noise so the drawn textures look the same for everyone. */
-function noise(seed: number) {
-  let s = seed;
-  return () => {
-    s = (s * 1664525 + 1013904223) % 4294967296;
-    return s / 4294967296;
-  };
-}
-
-const darken = (color: number, k: number) => {
-  const c = Phaser.Display.Color.IntegerToColor(color);
-  return Phaser.Display.Color.GetColor(c.red * k, c.green * k, c.blue * k);
-};
+/** The grass is drawn with copies of one picture this wide and high. */
+const GRASS_PX = 384;
 
 interface CellView {
   floor?: Phaser.GameObjects.Image;
@@ -147,8 +133,8 @@ const DOOR_HINT_WIDTH = 220;
 
 /**
  * The yard outside the shop: grass, the shop's front (with its door), and the host's buildings (tiles synced in
- * state.tiles, two layers per cell). Floors are drawn with code; walls, fences and doors are pixel-art pieces
- * picked by how they connect to their neighbours.
+ * state.tiles, two layers per cell). Walls, fences and doors are pixel-art pieces picked by how they connect to their
+ * neighbours.
  */
 export class YardView {
   private cells = new Map<string, CellView>();
@@ -175,18 +161,17 @@ export class YardView {
   ) {
     this.tiles = { get: (key: string) => room.state.tiles?.get(key) };
     this.rotations = { get: (key: string) => room.state.tileRotations?.get(key) };
-    this.makeTextures();
     // Pixel art: keep the pieces crisp when the canvas is scaled.
     for (const key of scene.textures.getTextureKeys()) {
       if (key.startsWith("build-")) scene.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
     // Not one big TileSprite: that keeps a picture as large as the whole yard (27 MB, and wider than some phones allow).
     for (let y = OUTDOOR.y; y < OUTDOOR.y + OUTDOOR.height; y += GRASS_PX) {
-      for (let x = OUTDOOR.x; x < OUTDOOR.x + OUTDOOR.width; x += GRASS_PX) scene.add.image(x, y, GRASS_KEY).setOrigin(0).setDepth(GROUND_DEPTH);
+      for (let x = OUTDOOR.x; x < OUTDOOR.x + OUTDOOR.width; x += GRASS_PX) addSceneArt(scene, x, y, "grass", 0x84ba5a).setOrigin(0).setDepth(GROUND_DEPTH);
     }
+    this.drawRestaurantLot();
     this.drawShopLot();
     this.drawShopFront();
-    this.drawRestaurantLot();
     this.drawRestaurantFront();
     this.drawPondFront();
     this.drawFarmFront();
@@ -388,7 +373,7 @@ export class YardView {
     const view: CellView = {};
 
     if (floor) {
-      const img = this.scene.add.image(r.left, r.top, floorTextureKey(floor.kind)).setOrigin(0).setDepth(FLOOR_DEPTH);
+      let crop: [x: number, y: number, width: number, height: number] | undefined;
       // Under a wall, the floor stops at the wall on the sides without floor next to it (nothing sticks out).
       if (structure && structure.shape !== "prop") {
         const a = (BUILD_TILE - WALL_THICKNESS) / 2;
@@ -397,9 +382,9 @@ export class YardView {
         const x1 = floorAt(this.tiles, cx + 1, cy) ? BUILD_TILE : b;
         const y0 = floorAt(this.tiles, cx, cy - 1) ? 0 : a;
         const y1 = floorAt(this.tiles, cx, cy + 1) ? BUILD_TILE : b;
-        img.setCrop(x0, y0, x1 - x0, y1 - y0);
+        crop = [x0, y0, x1 - x0, y1 - y0];
       }
-      view.floor = img;
+      view.floor = addSceneArt(this.scene, r.left, r.top, `bf-${floor.kind}`, floor.color, crop).setOrigin(0).setDepth(FLOOR_DEPTH);
     }
 
     if (structure?.shape === "prop") {
@@ -505,66 +490,12 @@ export class YardView {
     this.pets.set(id, { actor, sprite, home });
   }
 
-  // ---------------------------------------------------------------- Textures
-
-  private makeTextures() {
-    if (this.scene.textures.exists(GRASS_KEY)) return; // scene restarted: already made
-    const g = this.scene.make.graphics({}, false);
-
-    // Grass: soft green with a few darker / lighter tufts.
-    // The 96 px pattern, repeated over the picture.
-    for (let ty = 0; ty < GRASS_PX; ty += 96) {
-      for (let tx = 0; tx < GRASS_PX; tx += 96) {
-        const rnd = noise(7);
-        g.fillStyle(0x93c56a).fillRect(tx, ty, 96, 96);
-        for (let i = 0; i < 70; i++) {
-          g.fillStyle(rnd() < 0.6 ? 0x84b65c : 0xa4d27b).fillRect(tx + Math.floor(rnd() * 96), ty + Math.floor(rnd() * 96), 2, 3 + Math.floor(rnd() * 3));
-        }
-        for (let i = 0; i < 3; i++) {
-          g.fillStyle(0xfff3b0).fillCircle(tx + rnd() * 96, ty + rnd() * 96, 1.5);
-        }
-      }
-    }
-    g.generateTexture(GRASS_KEY, GRASS_PX, GRASS_PX);
-
-    for (const def of BUILD_TILES) {
-      if (def.shape !== "floor") continue;
-      g.clear();
-      this.drawFloor(g, def);
-      g.generateTexture(floorTextureKey(def.kind), BUILD_TILE, BUILD_TILE);
-    }
-    g.destroy();
-  }
-
-  private drawFloor(g: Phaser.GameObjects.Graphics, def: BuildTileDef) {
-    const T = BUILD_TILE;
-    const rnd = noise(def.kind.length * 97 + def.price);
-    g.fillStyle(def.color).fillRect(0, 0, T, T);
-    if (def.kind === "floor_wood") {
-      g.fillStyle(def.accent);
-      for (let y = 9; y < T; y += 10) g.fillRect(0, y, T, 1);
-      g.fillRect(14, 0, 1, 10).fillRect(30, 10, 1, 10).fillRect(8, 20, 1, 10).fillRect(24, 30, 1, 10);
-    } else if (def.kind === "floor_stone") {
-      g.fillStyle(def.accent).fillRect(0, 19, T, 2).fillRect(19, 0, 2, 20).fillRect(9, 20, 2, 20).fillRect(29, 20, 2, 20);
-    } else if (def.kind === "floor_tile" || def.kind === "floor_pink") {
-      g.fillStyle(def.accent).fillRect(0, 0, T / 2, T / 2).fillRect(T / 2, T / 2, T / 2, T / 2);
-    } else {
-      g.fillStyle(def.accent);
-      for (let i = 0; i < 14; i++) g.fillRect(Math.floor(rnd() * T), Math.floor(rnd() * T), 2, 2);
-    }
-    g.lineStyle(1, darken(def.color, 0.85), 0.6).strokeRect(0.5, 0.5, T - 1, T - 1);
-  }
-
   // ---------------------------------------------------------------- The shop, seen from outside
 
-  /** Paved front yard of the shop (nothing can be built there) and a path towards the open land. */
+  /** Paved front yard of the shop (nothing can be built there). */
   private drawShopLot() {
-    const g = this.scene.add.graphics().setDepth(FLOOR_DEPTH - 10);
     const lot = SHOP_LOT;
-    g.fillStyle(0xd9c3a0, 0.55).fillRoundedRect(lot.left + 6, SHOP_BUILDING.bottom - 10, lot.right - lot.left - 12, lot.bottom - SHOP_BUILDING.bottom, 14);
-    g.fillStyle(0xcbb08a).fillRect(SHOP_DOOR_X - 28, SHOP_BUILDING.bottom, 56, lot.bottom - SHOP_BUILDING.bottom);
-    g.lineStyle(2, 0xb0916a, 0.7).strokeRoundedRect(lot.left + 6, SHOP_BUILDING.bottom - 10, lot.right - lot.left - 12, lot.bottom - SHOP_BUILDING.bottom, 14);
-    bake(g, "yard-shop-lot");
+    addSceneArt(this.scene, lot.left + 6, SHOP_BUILDING.bottom - 10, "lot-shop", 0xd2cabb).setOrigin(0).setDepth(FLOOR_DEPTH - 10);
     this.sized(
       16,
       this.scene.add
@@ -585,17 +516,10 @@ export class YardView {
   /** Paved square in front of the restaurant and a path over to the shop's front yard. */
   private drawRestaurantLot() {
     const b = RESTAURANT_BUILDING;
-    const g = this.scene.add.graphics().setDepth(FLOOR_DEPTH - 10);
-    const top = b.bottom - 10;
     const pathY = SHOP_LOT.bottom - 90;
-    // Stone square in front of the door, then a path to the shop's lot.
-    g.fillStyle(0xd8d2c4).fillRoundedRect(b.left - 20, top, b.right - b.left + 40, 150, 16);
-    g.fillStyle(0xcbb08a).fillRect(b.right + 20, pathY, SHOP_LOT.left - b.right + 10, 56);
-    g.lineStyle(1, 0xb5ad9c, 0.8);
-    for (let x = b.left - 4; x < b.right + 20; x += 28) g.lineBetween(x, top + 6, x, top + 144);
-    for (let y = top + 24; y < top + 150; y += 28) g.lineBetween(b.left - 16, y, b.right + 16, y);
-    g.lineStyle(2, 0xa39a87, 0.8).strokeRoundedRect(b.left - 20, top, b.right - b.left + 40, 150, 16);
-    bake(g, "yard-restaurant-lot");
+    // The path runs in under both paved lots (the shop's is drawn next).
+    addSceneArt(this.scene, b.right + 20, pathY, "path-street", 0xcfae80).setOrigin(0).setDepth(FLOOR_DEPTH - 10);
+    addSceneArt(this.scene, b.left - 20, b.bottom - 10, "lot-rest", 0xd2cabb).setOrigin(0).setDepth(FLOOR_DEPTH - 10);
     // Signpost on the shop's side pointing to the restaurant.
     this.sized(
       15,
@@ -615,61 +539,11 @@ export class YardView {
 
   private drawRestaurantFront() {
     const b = RESTAURANT_BUILDING;
-    const w = b.right - b.left;
-    const roofBottom = b.top + 96;
-    const g = this.scene.add.graphics().setDepth(b.bottom);
     const door = RESTAURANT_DOOR_X;
-
-    // Brick facade.
-    g.fillStyle(0xb5654a).fillRect(b.left, roofBottom, w, b.bottom - roofBottom);
-    g.lineStyle(1, 0x8d4a35, 0.7);
-    for (let y = roofBottom + 12, row = 0; y < b.bottom - 12; y += 12, row++) {
-      g.lineBetween(b.left, y, b.right, y);
-      for (let x = b.left + (row % 2) * 16; x < b.right; x += 32) g.lineBetween(x, y, x, y + 12);
-    }
-    g.fillStyle(0x5b3a29).fillRect(b.left, b.bottom - 12, w, 12);
-
-    // Dark slate roof with a cream trim.
-    g.fillStyle(0x3f4a52).fillRect(b.left - 16, b.top, w + 32, roofBottom - b.top);
-    g.fillStyle(0x2f383f);
-    for (let y = b.top + 14; y < roofBottom; y += 14) g.fillRect(b.left - 16, y, w + 32, 3);
-    g.fillStyle(0xf1e6d6).fillRect(b.left - 16, roofBottom - 6, w + 32, 6);
-
-    // Green awning.
-    for (let x = b.left - 6, i = 0; x < b.right + 6; x += 20, i++) {
-      g.fillStyle(i % 2 ? 0xfdf6ec : 0x2a9d8f).fillRect(x, roofBottom, 20, 22);
-      g.fillStyle(i % 2 ? 0xfdf6ec : 0x2a9d8f).fillCircle(x + 10, roofBottom + 22, 10);
-    }
-
-    // Big windows with warm light and diners' silhouettes, on both sides of the door.
-    for (const wx of [b.left + 110, b.right - 110]) {
-      g.fillStyle(0x5b3a29).fillRect(wx - 80, b.top + 140, 160, 92);
-      g.fillStyle(0xffe8b0).fillRect(wx - 74, b.top + 146, 148, 80);
-      g.fillStyle(0xf4c983).fillRect(wx - 74, b.top + 196, 148, 30);
-      g.fillStyle(0xd4a373).fillCircle(wx - 34, b.top + 186, 8).fillCircle(wx + 30, b.top + 188, 8);
-      g.fillStyle(0xffffff, 0.45).fillTriangle(wx - 74, b.top + 146, wx - 40, b.top + 146, wx - 74, b.top + 186);
-      g.fillStyle(0x5b3a29).fillRect(wx - 2, b.top + 146, 4, 80).fillRect(wx - 74, b.top + 184, 148, 4);
-      // Flower box.
-      g.fillStyle(0x8d5a3b).fillRect(wx - 82, b.top + 230, 164, 10);
-      for (let fx = wx - 74; fx < wx + 80; fx += 14) g.fillStyle(fx % 28 ? 0xe76f51 : 0xffd166).fillCircle(fx, b.top + 228, 5);
-    }
-
-    // Double door (open, warm light inside) and a doormat in front of it.
-    const doorTop = b.bottom - 104;
-    g.fillStyle(0x3d2c29).fillRect(door - 40, doorTop - 8, 80, 112);
-    g.fillStyle(0xffe8b0).fillRect(door - 34, doorTop, 68, 104);
-    g.fillStyle(0x6d4c41).fillRect(door - 34, doorTop, 14, 104).fillRect(door + 20, doorTop, 14, 104);
-    g.fillStyle(0xffd166).fillCircle(door - 24, doorTop + 56, 2).fillCircle(door + 24, doorTop + 56, 2);
     const mat = RESTAURANT_ENTER_ZONE;
-    this.scene.add
-      .rectangle((mat.left + mat.right) / 2, (mat.top + mat.bottom) / 2 + 2, mat.right - mat.left, mat.bottom - mat.top - 4, 0x2a9d8f)
-      .setStrokeStyle(2, 0x1f6f66)
-      .setDepth(FLOOR_DEPTH + 2);
-
-    // Sign on the roof.
-    g.fillStyle(0x3d2c29).fillRoundedRect(door - 120, b.top + 22, 240, 46, 10);
-    g.lineStyle(3, 0xd4a373).strokeRoundedRect(door - 120, b.top + 22, 240, 46, 10);
-    bake(g, "yard-restaurant-front");
+    // The roof hangs 16 px over on both sides; the sign board is in the picture, its lettering is not.
+    addSceneArt(this.scene, b.left - 16, b.top, "front-rest", 0xbd6750).setOrigin(0).setDepth(b.bottom);
+    this.addDoormat("rest", mat, 0x43a096);
     this.sized(
       24,
       this.scene.add
@@ -708,37 +582,14 @@ export class YardView {
 
   // ---------------------------------------------------------------- The fishing pond's gate, left of the restaurant
 
-  /** A wooden arch gate to the fishing pond (code art; the real artwork arrives later). */
+  /** A wooden arch gate to the fishing pond, with a little pond in front of it that says what is inside. */
   private drawPondFront() {
     const b = POND_BUILDING;
-    const g = this.scene.add.graphics().setDepth(b.bottom);
     const door = POND_DOOR_X;
-    const w = b.right - b.left;
-
-    // A little pond in front of the gate, so the gate says what's inside.
-    const pondCy = b.bottom + 84;
-    g.fillStyle(0x4fa3d1).fillEllipse(door, pondCy, 300, 64);
-    g.fillStyle(0x1b4965, 0.35).fillEllipse(door, pondCy + 10, 240, 40);
-    g.lineStyle(2, 0x93c56a).strokeEllipse(door, pondCy, 304, 68);
-    g.lineStyle(1, 0xffffff, 0.35).strokeEllipse(door - 60, pondCy - 6, 60, 10).strokeEllipse(door + 70, pondCy + 8, 44, 8);
-
-    // Two wooden posts and a beam on top: an open arch you can see through.
-    const postW = 26;
-    const beamTop = b.top + 34;
-    for (const px of [b.left + 34, b.right - 34 - postW]) {
-      g.fillStyle(0x6d4c41).fillRect(px, beamTop, postW, b.bottom - beamTop);
-      g.fillStyle(0x8d5a3b).fillRect(px, beamTop, postW, 10).fillRect(px, b.bottom - 10, postW, 10);
-      g.lineStyle(2, 0x4a332a, 0.6).strokeRect(px, beamTop, postW, b.bottom - beamTop);
-    }
-    g.fillStyle(0x8d5a3b).fillRect(b.left + 20, b.top + 8, w - 40, beamTop - b.top - 8);
-    g.fillStyle(0x6d4c41);
-    for (let x = b.left + 20; x < b.right - 20; x += 24) g.fillRect(x, b.top + 8, 3, beamTop - b.top - 8);
-    g.lineStyle(2, 0x4a332a, 0.6).strokeRect(b.left + 20, b.top + 8, w - 40, beamTop - b.top - 8);
-
-    // Sign hanging from the beam.
-    g.fillStyle(0x3d2c29).fillRoundedRect(door - 120, b.top + 34, 240, 42, 10);
-    g.lineStyle(3, 0xd4a373).strokeRoundedRect(door - 120, b.top + 34, 240, 42, 10);
-    bake(g, "yard-pond-front");
+    const mat = POND_ENTER_ZONE;
+    addSceneArt(this.scene, door - 156, b.bottom + 44, "pond-front", 0x5cb0cf).setOrigin(0).setDepth(b.bottom);
+    addSceneArt(this.scene, b.left, b.top, "front-pond", 0x966141).setOrigin(0).setDepth(b.bottom);
+    this.addDoormat("pond", mat, 0x7fabdc);
     this.sized(
       22,
       this.scene.add
@@ -747,12 +598,6 @@ export class YardView {
         .setDepth(b.bottom + 1),
     );
 
-    // Doormat in front of the gate.
-    const mat = POND_ENTER_ZONE;
-    this.scene.add
-      .rectangle((mat.left + mat.right) / 2, (mat.top + mat.bottom) / 2 + 2, mat.right - mat.left, mat.bottom - mat.top - 4, 0x457b9d)
-      .setStrokeStyle(2, 0x2c5a77)
-      .setDepth(FLOOR_DEPTH + 2);
     this.sized(
       12,
       this.scene.add
@@ -766,7 +611,7 @@ export class YardView {
         .setOrigin(0.5, 0)
         .setAlign("center")
         .setWordWrapWidth(DOOR_HINT_WIDTH)
-        .setDepth(FLOOR_DEPTH + 3),
+        .setDepth(b.bottom + 0.6), // over the little pond (and its winter ice): on phones the hint has two lines
     );
 
     // Signpost on the restaurant's side pointing to the pond.
@@ -788,49 +633,22 @@ export class YardView {
     // Lanterns hanging from the posts.
     for (const px of [b.left + 47, b.right - 47] as const) {
       if (!this.scene.textures.exists("decor-lantern_lit")) continue;
-      const img = this.scene.add.image(px, beamTop + 30, "decor-lantern_lit").setOrigin(0.5, 0);
+      const img = this.scene.add.image(px, b.top + 64, "decor-lantern_lit").setOrigin(0.5, 0);
       img.setScale(40 / img.height).setDepth(b.bottom + 6);
     }
   }
 
   // ---------------------------------------------------------------- The garden's gate, right end of the street
 
-  /** A wooden arch gate to the vegetable garden, opposite the pond's gate (code art). */
+  /** A wooden arch gate to the vegetable garden, opposite the pond's gate, with a vegetable bed in front of it. */
   private drawFarmFront() {
     const b = FARM_GATE;
-    const g = this.scene.add.graphics().setDepth(b.bottom);
     const door = FARM_GATE_DOOR_X;
-    const w = b.right - b.left;
-
-    // A little veg bed in front of the gate (below the arrival spawn), so the gate says what's inside.
-    const bedCy = b.bottom + 110;
-    g.fillStyle(0x6d4c41).fillRoundedRect(door - 110, bedCy - 22, 220, 44, 10);
-    g.fillStyle(0x7d5641).fillRect(door - 102, bedCy - 14, 204, 28);
-    g.lineStyle(2, 0x3d2c29, 0.6).strokeRoundedRect(door - 110, bedCy - 22, 220, 44, 10);
-    for (const [x, plant] of [
-      [door - 62, "🥬"],
-      [door, "🥕"],
-      [door + 62, "🥬"],
-    ] as const) {
-      this.scene.add.text(x, bedCy, plant, { fontSize: "18px" }).setOrigin(0.5).setDepth(b.bottom + 1);
-    }
-
-    // Two wooden posts and a beam on top: an open arch you can see through.
-    const postW = 22;
-    const beamTop = b.top + 34;
-    for (const px of [b.left + 26, b.right - 26 - postW]) {
-      g.fillStyle(0x6d4c41).fillRect(px, beamTop, postW, b.bottom - beamTop);
-      g.fillStyle(0x8d5a3b).fillRect(px, beamTop, postW, 10).fillRect(px, b.bottom - 10, postW, 10);
-      g.lineStyle(2, 0x4a332a, 0.6).strokeRect(px, beamTop, postW, b.bottom - beamTop);
-    }
-    g.fillStyle(0x8d5a3b).fillRect(b.left + 12, b.top + 8, w - 24, beamTop - b.top - 8);
-    g.fillStyle(0x6d4c41);
-    for (let x = b.left + 12; x < b.right - 12; x += 22) g.fillRect(x, b.top + 8, 3, beamTop - b.top - 8);
-    g.lineStyle(2, 0x4a332a, 0.6).strokeRect(b.left + 12, b.top + 8, w - 24, beamTop - b.top - 8);
-
-    // Sign hanging from the beam (smaller than the pond's: this gate is narrower).
-    g.fillStyle(0x3d2c29).fillRoundedRect(door - 92, b.top + 34, 184, 40, 10);
-    g.lineStyle(3, 0xd4a373).strokeRoundedRect(door - 92, b.top + 34, 184, 40, 10);
+    const mat = FARM_ENTER_ZONE;
+    // Below the arrival spawn.
+    addSceneArt(this.scene, door - 110, b.bottom + 86, "veg-bed", 0x6e4630).setOrigin(0).setDepth(b.bottom);
+    addSceneArt(this.scene, b.left, b.top, "front-farm", 0x966141).setOrigin(0).setDepth(b.bottom);
+    this.addDoormat("farm", mat, 0x4b9160);
     this.sized(
       18,
       this.scene.add
@@ -839,12 +657,6 @@ export class YardView {
         .setDepth(b.bottom + 1),
     );
 
-    // Doormat in front of the gate.
-    const mat = FARM_ENTER_ZONE;
-    this.scene.add
-      .rectangle((mat.left + mat.right) / 2, (mat.top + mat.bottom) / 2 + 2, mat.right - mat.left, mat.bottom - mat.top - 4, 0x6a994e)
-      .setStrokeStyle(2, 0x386641)
-      .setDepth(FLOOR_DEPTH + 2);
     this.sized(
       12,
       this.scene.add
@@ -860,67 +672,14 @@ export class YardView {
         .setWordWrapWidth(DOOR_HINT_WIDTH)
         .setDepth(FLOOR_DEPTH + 3),
     );
-
-    // Potted veggies by the posts.
-    for (const [px, plant] of [
-      [b.left + 40, "🥬"],
-      [b.right - 40, "🥕"],
-    ] as const) {
-      g.fillStyle(0xb5654a).fillRoundedRect(px - 9, b.bottom - 14, 18, 14, 3);
-      this.scene.add.text(px, b.bottom - 16, plant, { fontSize: "14px" }).setOrigin(0.5).setDepth(b.bottom + 2);
-    }
-    bake(g, "yard-farm-front");
   }
 
   private drawShopFront() {
     const b = SHOP_BUILDING;
-    const w = b.right - b.left;
-    const roofBottom = b.top + 90;
-    const g = this.scene.add.graphics().setDepth(b.bottom);
-
-    // Facade: cream wallpaper stripes, like the inside.
-    g.fillStyle(0xf6e7d2).fillRect(b.left, roofBottom, w, b.bottom - roofBottom);
-    g.fillStyle(0xefdcc2);
-    for (let x = b.left + 10; x < b.right; x += 34) g.fillRect(x, roofBottom, 14, b.bottom - roofBottom);
-    g.fillStyle(0x9c7457).fillRect(b.left, b.bottom - 12, w, 12);
-
-    // Roof: overlapping clay tiles, slightly wider than the walls.
-    g.fillStyle(0xb5543c).fillRect(b.left - 14, b.top, w + 28, roofBottom - b.top);
-    g.fillStyle(0x9a4432);
-    for (let y = b.top + 14; y < roofBottom; y += 14) g.fillRect(b.left - 14, y, w + 28, 3);
-    g.fillStyle(0xd9826b).fillRect(b.left - 14, b.top, w + 28, 6);
-
-    // Striped awning under the roof.
-    const awningTop = roofBottom;
-    for (let x = b.left - 6, i = 0; x < b.right + 6; x += 20, i++) {
-      g.fillStyle(i % 2 ? 0xfdf6ec : 0xe76f51).fillRect(x, awningTop, 20, 22);
-      g.fillStyle(i % 2 ? 0xfdf6ec : 0xe76f51).fillCircle(x + 10, awningTop + 22, 10);
-    }
-
-    // Windows on both sides of the door.
-    for (const wx of [b.left + 70, b.right - 70]) {
-      g.fillStyle(0x9c7457).fillRect(wx - 44, b.top + 135, 88, 72);
-      g.fillStyle(0xbfe6f7).fillRect(wx - 38, b.top + 141, 76, 60);
-      g.fillStyle(0xffffff, 0.5).fillTriangle(wx - 38, b.top + 141, wx - 10, b.top + 141, wx - 38, b.top + 175);
-      g.fillStyle(0x9c7457).fillRect(wx - 2, b.top + 141, 4, 60).fillRect(wx - 38, b.top + 169, 76, 4);
-      g.fillStyle(0xe76f51).fillRect(wx - 46, b.top + 205, 92, 8);
-    }
-
-    // Door (open, warm light inside) and a doormat in front of it.
-    const doorTop = b.bottom - 96;
-    g.fillStyle(0x6d4c41).fillRect(SHOP_DOOR_X - 32, doorTop - 6, 64, 102);
-    g.fillStyle(0xffe8b0).fillRect(SHOP_DOOR_X - 26, doorTop, 52, 96);
-    g.fillStyle(0x8d5a3b).fillRect(SHOP_DOOR_X - 26, doorTop, 14, 96);
-    g.fillStyle(0xffd166).fillCircle(SHOP_DOOR_X - 16, doorTop + 52, 2);
     const mat = SHOP_ENTER_ZONE;
-    this.scene.add
-      .rectangle((mat.left + mat.right) / 2, (mat.top + mat.bottom) / 2 + 2, mat.right - mat.left, mat.bottom - mat.top - 4, 0xe76f51)
-      .setStrokeStyle(2, 0x9a4432)
-      .setDepth(FLOOR_DEPTH + 2);
-
-    // Sign on the roof.
-    g.fillStyle(0x3d2c29).fillRoundedRect(SHOP_DOOR_X - 90, b.top + 22, 180, 40, 8);
-    bake(g, "yard-shop-front");
+    // The roof hangs 14 px over on both sides.
+    addSceneArt(this.scene, b.left - 14, b.top, "front-shop", 0xf8ead0).setOrigin(0).setDepth(b.bottom);
+    this.addDoormat("shop", mat, 0xcc5847);
     this.sized(
       22,
       this.scene.add
@@ -953,5 +712,10 @@ export class YardView {
       const img = this.scene.add.image(x, b.bottom + 4, key).setOrigin(0.5, 1);
       img.setScale(54 / img.height).setDepth(b.bottom + 4);
     }
+  }
+
+  /** The doormat in front of a door, 2 px clear of the wall. */
+  private addDoormat(name: "shop" | "rest" | "pond" | "farm", zone: Rect, color: number) {
+    addSceneArt(this.scene, (zone.left + zone.right) / 2, (zone.top + zone.bottom) / 2 + 2, `mat-${name}`, color).setDepth(FLOOR_DEPTH + 2);
   }
 }

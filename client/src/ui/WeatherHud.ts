@@ -1,5 +1,5 @@
 import type { Room } from "@colyseus/sdk";
-import { WEATHER_LOOKS, weatherKey } from "@boba/shared";
+import { WEATHER_LOOKS, weatherKey, type Area } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
@@ -50,6 +50,11 @@ export class WeatherHud {
 
     this.refresh();
     this.interval = setInterval(() => this.refresh(), UPDATE_MS);
+  }
+
+  /** In the restaurant it stands under the wall sign instead of over it (style.css). */
+  setArea(area: Area) {
+    this.node.classList.toggle("under-sign", area === "restaurant");
   }
 
   destroy() {

@@ -26,6 +26,7 @@ import {
 } from "@boba/shared";
 import type { BobaShopState, FarmBird, FarmPlot, FarmWorker } from "@boba/shared/schema";
 import { isTouchDevice } from "../input/TouchControls";
+import { addSceneArt } from "./sceneArt";
 import { FARM_ART_DIR, FARM_SOIL_TILLED_KEY, farmArtKey, farmArtUrl, farmPestArtKey } from "./farmArt";
 import { FARM_BIRD_TEXTURE_KEY, farmBirdTextureKey } from "./farmBirdArt";
 import { WORKER_STEP_MS, workerFrameIndex, workerTextureKey, type WorkerFacing } from "./farmWorkerArt";
@@ -150,7 +151,7 @@ interface PlotView {
   plantFallback: Phaser.GameObjects.Text;
   pest: Phaser.GameObjects.Image;
   /** Water drop shown while the sown seed waits for water. */
-  drop: Phaser.GameObjects.Text;
+  drop: Phaser.GameObjects.Image;
   barBg: Phaser.GameObjects.Rectangle;
   bar: Phaser.GameObjects.Rectangle;
 }
@@ -641,7 +642,7 @@ export class FarmView {
     );
     this.sized(PLANT_FALLBACK_PX, plantFallback);
     const pest = add(this.scene.add.image(at.x, at.y + PLANT_BASE_Y, "__DEFAULT").setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
-    const drop = add(this.scene.add.text(at.x + DROP_OFFSET_X, at.y + PLANT_BASE_Y + DROP_OFFSET_Y, "💧", { fontSize: "9px" }).setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
+    const drop = add(addSceneArt(this.scene, at.x + DROP_OFFSET_X, at.y + PLANT_BASE_Y + DROP_OFFSET_Y, "mark-drop", 0x3f8fd0).setDisplaySize(12, 12).setDepth(TAG_DEPTH).setVisible(false));
     const barX = at.x - CELL_BAR_W / 2;
     const barBg = add(this.scene.add.rectangle(barX, at.y + CELL_BAR_Y, CELL_BAR_W, 4, 0xf1e6d6).setOrigin(0, 0.5).setDepth(TAG_DEPTH).setVisible(false));
     const bar = add(this.scene.add.rectangle(barX, at.y + CELL_BAR_Y, 0, 4, 0x2a9d8f).setOrigin(0, 0.5).setDepth(TAG_DEPTH).setVisible(false));

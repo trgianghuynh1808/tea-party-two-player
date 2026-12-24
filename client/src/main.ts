@@ -43,7 +43,7 @@ import type { BobaShopState } from "@boba/shared/schema";
 import { FORCE_TOUCH_PARAM, ignoreDomPresses, isTouchDevice } from "./input/TouchControls";
 import { loadCustomCatalog } from "./customCatalog";
 import { AREA_EVENT, BUILD_MODE_EVENT, BUILD_TOOL_EVENT, DECORATE_MODE_EVENT, LOAD_PROGRESS_EVENT, PLAYER_PROFILE_EVENT, SCENE_READY_EVENT, ShopScene, type ShopSceneData } from "./scenes/ShopScene";
-import { forgetDrawnScene } from "./scenes/bake";
+import { forgetDrawnScene } from "./scenes/drawnScene";
 import { BuildPanel, BUILD_ROTATE } from "./ui/BuildPanel";
 import { initForceLandscape, layoutRect, patchPhaserForRotation } from "./forceLandscape";
 import { DECOR_ROTATE, DecorPanel, PALETTE_DRAG_START } from "./ui/DecorPanel";
@@ -832,6 +832,7 @@ function startGame(room: Room<BobaShopState>) {
     fishGuide?.setArea(next);
     farmPanel?.setArea(next);
     profilePanel?.setArea(next);
+    weatherHud?.setArea(next);
     buildPanel?.setArea(next);
     decorPanel?.setArea(next);
     // At the pond the fish & rod guide replaces the orders; in the garden the farm panel does.
