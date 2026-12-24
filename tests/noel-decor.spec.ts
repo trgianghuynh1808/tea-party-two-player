@@ -4,6 +4,8 @@ import {
   BUILD_TILE,
   DECORATION_CATALOG,
   FARM_ENTRY_SPAWN,
+  HOUSE,
+  HOUSE_ENTRY_SPAWN,
   NOEL_ACTIVE,
   SHOP_ENTRY_SPAWN,
   areaOf,
@@ -12,6 +14,7 @@ import {
   cellRect,
   getBuildTile,
   getDecorationDef,
+  housesForSale,
   refundFor,
   tileKey,
   weatherOfSlot,
@@ -396,6 +399,53 @@ test("T6: artwork that fails is tried again after a pause, not on every redraw, 
     await expectDrawn(page, "decor_noel_snowman", "noel_snowman", 3);
     expect(asked).toBeLessThanOrEqual(3);
     expect(errors).toEqual([]);
+  } finally {
+    await cleanUp(user);
+  }
+});
+
+test("T7: in the player's house: bought from the panel's catalog, artwork fetched on demand, kept in the save and drawn in a new room", async ({ page, request }) => {
+  test.setTimeout(180_000);
+  const user = uniqueUser();
+  const house = { kind: housesForSale()[0].id, cx: 25, cy: 14 };
+  const spots = [
+    { kind: "noel_tree_large", x: HOUSE.x + 120, y: HOUSE.y + 200 },
+    { kind: "noel_wreath", x: HOUSE.x + 300, y: HOUSE.y + 42 },
+    { kind: "noel_rug", x: HOUSE.x + 420, y: HOUSE.y + 230 },
+  ];
+  const goIn = () => send(page, "debug_warp", HOUSE_ENTRY_SPAWN);
+  try {
+    await start(page, request, user);
+    await setEvent(page, NOEL_ACTIVE);
+    const put = await request.put(`${TEST_SERVER_URL}/admin/users/${encodeURIComponent(user)}/shop`, { headers: AUTH, data: { house } });
+    expect(put.status()).toBe(200);
+    await settled(page);
+    await goIn();
+    await page.locator("#build-btn").click();
+    await expect.poll(() => cards(page, "#decor-panel")).toEqual({ all: NOEL.length, shown: NOEL.length });
+    const fetched: string[] = [];
+    page.on("request", (req) => req.url().includes("/decor/noel/") && fetched.push(new URL(req.url()).pathname));
+    for (const { kind, x, y } of spots) {
+      await send(page, "buy_decoration", { kind, x, y });
+      await expectDrawn(page, kind, kind);
+    }
+    expect(fetched.map((p) => p.split("/").pop()).sort()).toEqual(["rug.png", "tree_large.png", "wreath.png"]);
+    await page.screenshot({ path: ".claude/screenshots/noel-noi-that-trong-nha.png" });
+    const bought = await pieces(page);
+
+    const saved = async () => {
+      const res = await request.get(`${TEST_SERVER_URL}/admin/users/${encodeURIComponent(user)}`, { headers: AUTH });
+      const { shop } = (await res.json()) as { shop: { house: unknown; decorations: Placed[] } };
+      return { house: shop.house, kinds: shop.decorations.map((d) => d.kind).sort() };
+    };
+    const kinds = spots.map((s) => s.kind).sort();
+    expect(await saved()).toMatchObject({ house, kinds });
+    await page.evaluate(() => localStorage.clear()); // or the page skips the name form
+    await joinAsHost(page, user);
+    await settled(page);
+    await goIn();
+    for (const { kind } of spots) await expectDrawn(page, kind, kind);
+    expect((await pieces(page)).map(({ kind, x, y }) => ({ kind, x, y }))).toEqual(bought.map(({ kind, x, y }) => ({ kind, x, y })));
   } finally {
     await cleanUp(user);
   }

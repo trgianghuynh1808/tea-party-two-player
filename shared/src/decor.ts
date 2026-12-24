@@ -1,5 +1,6 @@
 // Decorations (furniture): catalog + placement rules shared by server (validation) and client (drag preview).
 
+import type { PlacedHouse } from "./houses";
 import type { FarmSave } from "./farm";
 import type { ProgressSave } from "./progression";
 import type { EventGiftClaims, EventId } from "./events";
@@ -568,6 +569,8 @@ export interface ShopSave {
   farm?: FarmSave;
   /** Progression (EXP, turns, earned money; missing in old saves = zeros, see parseProgressSave). */
   progress?: ProgressSave;
+  /** The player's house in the yard (missing in old saves / null = none). Its furniture is in `decorations`. */
+  house?: PlacedHouse | null;
   /** Event gifts taken (missing in old saves = none, see sanitizeGiftClaims). */
   eventGifts?: EventGiftClaims;
   /** Noel gift boxes opened today (missing = none, see sanitizeGiftBoxDay). */

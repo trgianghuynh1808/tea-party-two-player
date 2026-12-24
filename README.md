@@ -364,6 +364,20 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - The scenery pictures in `client/public/assets/farm/scene/` are built from `client/assets-src/farm-country/` by
   `client/assets-src/tools/build_farm_country.py`. They come from third-party packs: see [CREDITS.md](CREDITS.md).
 
+### Your house
+
+- The host can buy one house for the yard: **🔨 Xây** in the yard → **🏠 Nhà**. The catalog (names, prices, sizes) is
+  `HOUSES` in `shared/src/houses.ts`.
+- Pick a free spot on the build grid: the house can't cover the shop's lot, other built pieces or somebody standing
+  there, and its door must stay reachable. Pieces built later can't block the way to the door either.
+- Only the host buys, moves, swaps or sells the house, from their own wallet, also during a shift. Moving is free. Selling
+  refunds 50% of the price. Swapping pays the new price minus that refund (or gives the difference back); with too
+  little money nothing changes.
+- Step on the doormat to walk in; the other player can come in too. Inside, **🔨 Xây** opens the same furniture catalog as in the tea
+  shop, with the same rules for both players (locked while a shift runs; chairs and beds stay usable).
+- Furniture inside is never lost with the house: it is back when you buy another one. Anybody inside when the house is
+  sold is put in the yard.
+
 ### Noel event
 
 While the Noel event runs, the lobby and every area are dressed for Christmas (snow on the ground, trees, lights,
@@ -446,7 +460,7 @@ WebSocket from the same origin. Then either:
 ## Decorating & saving
 
 - One button, **🔨 Xây** (it reads **Xong** while on), covers building and decorating; what it does depends on where
-  you stand. In the yard and in the garden it opens the Build panel (below). Inside the tea shop or the restaurant it opens the furniture
+  you stand. In the yard and in the garden it opens the Build panel (below). Inside the tea shop, the restaurant or your house it opens the furniture
   catalog and works between shifts only (not during a shift); it is off at the pond. In the garden you can build floors, walls, fences and
   props on the open lawn, but not on the four lands, the worker house, the bird nest or the doormat and entry point (red cells in the grid). A wall, fence or
   prop that would close the last way from the entry point to the garden's exit is refused with a message (when drawing a
@@ -502,14 +516,14 @@ WebSocket from the same origin. Then either:
   - Otherwise JSON files in `server/data/shops/` (`DATA_DIR` env to change the folder) — fine locally.
   - The server logs which one it uses at startup (`Saving shops to …`).
 - Database (`server/src/persistence/ShopStore.ts`): a **users** collection (name, createdAt, lastSeenAt, `shopId`)
-  and a **shops** collection (money + furniture + garden + progression). A user record is created the first time a
+  and a **shops** collection (money + furniture + house + garden + progression). A user record is created the first time a
   name joins, and links to that user's shop by `shopId`. Redis keys: `boba:user:<id>`, `boba:shop:<shopId>`; files: `data/users/`,
   `data/shops/`. The event config is one more record (`boba:events:config`, `data/events/config.json`). The garden's absolute deadlines are replayed on restore (`SharedShop.tickFarm` → `advanceFarm`), so
   crops, workers and birds catch up while the shop was closed without processing the same span twice
   (`farm.processedAt`). The garden catches up to now before it accepts any action, so new seeds always need their full
   grow time; while it is still behind, actions are refused with "Vườn đang cập nhật, thử lại sau giây lát".
 - Admin API for backups / restores, enabled when `ADMIN_TOKEN` is set (header `Authorization: Bearer <token>`):
-  - `GET /admin/users/<name>`: user record + shop (money + furniture + progression).
+  - `GET /admin/users/<name>`: user record + shop (money + furniture + house + progression).
   - `PUT /admin/users/<name>/shop` with a shop save as JSON body (`{"money": 100, "decorations": [...]}`): replaces
     those parts of that user's shop, live (open rooms update right away). Fields missing from the body keep their
     current value, so a body with only `money` leaves the furniture, EXP, rod and garden alone. The answer has
@@ -574,7 +588,7 @@ current gift.
   in the shift picker.
 - In the garden: watch the plots and staff in the **🌱 Vườn** tab; buy lands and seeds, hire and buy birds in the
   **🛒 Cửa hàng** tab, and sell the harvest and pests with the single **Bán hết** button in **🏚️ Nhà kho**. The action key does nothing there.
-- **🔨 Xây** (yard, garden, tea shop, restaurant): **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
+- **🔨 Xây** (yard, garden, tea shop, restaurant, house): **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
   side artworks can turn), **Delete** sells the selected piece, **Esc** (or a click on an empty cell) deselects.
 - Actions below: on phones the buttons are in the **💃 Cảm xúc** grid of the side panel instead of the bottom-left bar, and a red button above the action button stops the running one. An action that is running always keeps its stop button, also at the pond during a fishing session; actions you can't start while holding, hugging or kissing the other player are hidden. You can't cast while holding someone, being held or sleeping, and starting a shift ends every action.
 - Dance: the **💃 Múa** button (bottom-left of the game box) toggles the dance for Cô bé dơi and Cậu bé pha thuốc; it is hidden for other characters, while lying or sitting, and while fishing at the pond.

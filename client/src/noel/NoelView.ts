@@ -5,6 +5,7 @@ import {
   cellRect,
   getBuildTile,
   getDecorationDef,
+  houseBox,
   parseTileKey,
   weatherOfSlot,
   type Area,
@@ -120,7 +121,7 @@ export class NoelView {
       this.area = area;
       this.refresh();
     }
-    this.updateSnow(dt, area !== "shop" && area !== "restaurant");
+    this.updateSnow(dt, area !== "shop" && area !== "restaurant" && area !== "house");
     if (!isNoelThemeOn()) return;
     this.clock += dt;
     this.updateNight(dt);
@@ -183,6 +184,10 @@ export class NoelView {
         const height = Math.max(def.height, def.imageHeight ?? 0);
         boxes.push({ left: d.x - def.width / 2, right: d.x + def.width / 2, top: bottom - height, bottom });
       });
+    } else if (this.area === "yard") {
+      // Nothing can be built on the lots, but a tall house beside or below the shop's lot reaches over it.
+      const house = houseBox(this.room.state.house);
+      if (house) boxes.push(house);
     } else if (this.area === "farm") {
       tiles?.forEach((kind, key) => {
         const cell = parseTileKey(key);

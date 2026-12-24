@@ -106,7 +106,7 @@
       <table>
         <thead>
           <tr>
-            <th>Tên</th><th>Tiền</th><th>Level</th><th>Số món Tiệm trà</th><th>Số món Nhà hàng</th><th>Ô xây</th><th>Lần cuối</th><th>Thao tác</th>
+            <th>Tên</th><th>Tiền</th><th>Level</th><th>Số món Tiệm trà</th><th>Số món Nhà hàng</th><th>Ô xây</th><th>Nhà</th><th>Số món trong nhà</th><th>Lần cuối</th><th>Thao tác</th>
           </tr>
         </thead>
         <tbody id="usersBody"></tbody>
@@ -116,7 +116,7 @@
     <div class="card">
       <h2>Dọn nhà hàng cho mọi user</h2>
       <p class="muted">Xoá toàn bộ đồ trang trí trong NHÀ HÀNG của mọi user, hoàn lại đủ giá từng món vào ví.
-        Đồ trong tiệm trà và sân giữ nguyên.</p>
+        Đồ trong tiệm trà, sân và nhà của người chơi giữ nguyên.</p>
       <div class="row">
         <button id="previewBtn" class="ghost">Xem trước</button>
         <button id="resetBtn" class="danger" disabled>Xoá thật</button>
@@ -164,6 +164,15 @@
       <table>
         <thead><tr><th>Chọn</th><th>Tên món</th><th>Giá</th><th>Toạ độ</th></tr></thead>
         <tbody id="restaurantPiecesBody"></tbody>
+      </table>
+    </div>
+
+    <div class="card pieces-card">
+      <h2>Đồ trang trí — Trong nhà <span id="houseCount" class="piece-count muted"></span></h2>
+      <div>Nhà đang có: <strong id="houseKind"></strong></div>
+      <table>
+        <thead><tr><th>Chọn</th><th>Tên món</th><th>Giá</th><th>Toạ độ</th></tr></thead>
+        <tbody id="housePiecesBody"></tbody>
       </table>
     </div>
 
@@ -328,7 +337,7 @@ function renderUsers() {
     if (term && !u.name.toLowerCase().includes(term)) continue;
     const tr = document.createElement("tr");
     tr.className = "clickable";
-    for (const text of [u.name, fmtMoney(u.money), String(u.level), String(u.counts.shop), String(u.counts.restaurant), String(u.counts.tiles ?? 0), fmtDate(u.lastSeenAt)]) {
+    for (const text of [u.name, fmtMoney(u.money), String(u.level), String(u.counts.shop), String(u.counts.restaurant), String(u.counts.tiles ?? 0), u.house ? u.house.label : "—", String(u.counts.house ?? 0), fmtDate(u.lastSeenAt)]) {
       const td = document.createElement("td");
       td.textContent = text;
       tr.append(td);
@@ -349,7 +358,7 @@ function renderUsers() {
   if (!body.firstElementChild) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 8;
+    td.colSpan = 10;
     td.textContent = "Không có user nào";
     tr.append(td);
     body.append(tr);
@@ -357,9 +366,10 @@ function renderUsers() {
 }
 
 async function deleteUser(u) {
-  const pieces = u.counts.shop + u.counts.restaurant;
+  const pieces = u.counts.shop + u.counts.restaurant + (u.counts.house ?? 0);
+  const house = u.house ? ", nhà \"" + u.house.label + "\"" : "";
   const confirmed = window.confirm(
-    "Xoá user " + u.name + "? Sẽ mất " + fmtMoney(u.money) + " và " + pieces + " món trang trí. Không hoàn tác được.",
+    "Xoá user " + u.name + "? Sẽ mất " + fmtMoney(u.money) + house + " và " + pieces + " món trang trí. Không hoàn tác được.",
   );
   if (!confirmed) return;
   try {
@@ -367,7 +377,7 @@ async function deleteUser(u) {
       method: "DELETE",
       body: JSON.stringify({ confirm: true }),
     });
-    setMsg("Đã xoá user " + u.name + " (mất " + fmtMoney(u.money) + " và " + pieces + " món trang trí).", "success");
+    setMsg("Đã xoá user " + u.name + " (mất " + fmtMoney(u.money) + house + " và " + pieces + " món trang trí).", "success");
     await loadUsers();
   } catch (err) {
     if (err && err.status === 409) setMsg("User đang trong phòng, thử lại sau", "error");
@@ -467,10 +477,14 @@ async function loadDetail(name) {
   $("setLevelInput").max = String(detailMaxLevel);
   const shop = data.pieces.filter((p) => p.venue === "shop");
   const restaurant = data.pieces.filter((p) => p.venue === "restaurant");
+  const inHouse = data.pieces.filter((p) => p.venue === "house");
   $("shopCount").textContent = "(" + shop.length + " món)";
   $("restaurantCount").textContent = "(" + restaurant.length + " món)";
+  $("houseCount").textContent = "(" + inHouse.length + " món)";
+  $("houseKind").textContent = data.house ? data.house.label + " (" + fmtMoney(data.house.price) + ")" : "chưa có";
   renderPieces("shopPiecesBody", shop);
   renderPieces("restaurantPiecesBody", restaurant);
+  renderPieces("housePiecesBody", inHouse);
   renderTiles(tileData.tiles);
 }
 

@@ -105,6 +105,8 @@ export interface PetActorFrame {
   origin?: { x: number; y: number };
   /** Keeps the feet inside the floor (world coordinates in and out). */
   clamp?: (x: number, y: number) => { x: number; y: number };
+  /** Boxes it walks around (px offsets from `home`), such as the player's house. */
+  walls?: PetBounds["walls"];
   /** false = hide the cat (e.g. build mode shows the still picture instead) and do not advance the simulation. */
   active?: boolean;
 }
@@ -174,7 +176,7 @@ export class PetActor {
       const d = Math.hypot(p.x - cx, p.y - cy);
       if (nearest === null || d < nearest) nearest = d;
     }
-    const pose = stepPet(this.state, dt, nearest, this.pet as PetDef & { house: NonNullable<PetDef["house"]> }, { sleepAfterSeconds: this.sleepAfter });
+    const pose = stepPet(this.state, dt, nearest, this.pet as PetDef & { house: NonNullable<PetDef["house"]> }, { sleepAfterSeconds: this.sleepAfter, walls: f.walls });
     let wx = f.home.x + pose.dx;
     let wy = f.home.y + pose.dy;
     if (f.clamp) {

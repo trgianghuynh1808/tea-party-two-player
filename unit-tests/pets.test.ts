@@ -23,6 +23,9 @@ import {
   parsePetTileId,
   petLifePose,
   PET_HOME_FOOT,
+  cellRect,
+  houseRect,
+  houseWalls,
   PET_SLEEP_IDLE_DIST,
   PET_TOUR_SECONDS,
   initPetLife,
@@ -406,4 +409,42 @@ test("after a hidden tab the pet is where the tour is, at once", () => {
 test("pet tile ids go both ways and nothing else is accepted", () => {
   assert.deepEqual(parsePetTileId(petTileId(110, -25)), { cx: 110, cy: -25 });
   for (const bad of ["", "tile:", "tile:1", "tile:1,2,3", "tile:99999,1", "s:1,2", "d_1"]) assert.equal(parsePetTileId(bad), undefined);
+});
+
+test("Pochi right behind or beside the player's house still walks about, never through it, and sleeps where there is room", () => {
+  const house = { kind: "castle", cx: 28, cy: 22 };
+  const r = houseRect(house)!;
+  // In the cells touching the house: behind it, and on both sides. The spot is 19 px above the cell's bottom edge.
+  const cells = [
+    { cx: house.cx + 4, cy: house.cy - 1 },
+    { cx: house.cx - 1, cy: house.cy + 2 },
+    { cx: Math.round((r.right - r.left) / 40) + house.cx, cy: house.cy + 2 },
+  ];
+  for (const { cx, cy } of cells) {
+    const cell = cellRect(cx, cy);
+    const home = { x: (cell.left + cell.right) / 2, y: cell.bottom - 19 };
+    const walls = houseWalls(house, home);
+    for (const seed of SEEDS) {
+      const st = initPetState(seed, HOUSE);
+      const step = (dist: number | null) => stepPet(st, 50, dist, PD, { walls });
+      const xs: number[] = [];
+      const ys: number[] = [];
+      let moving = 0;
+      const check = (p: { dx: number; dy: number }) => {
+        const [x, y] = [home.x + p.dx, home.y + p.dy];
+        assert.ok(!inFoot(p.dx, p.dy) && !(x > r.left && x < r.right && y > r.top && y < r.bottom), `${cx},${cy} seed ${seed}: at ${p.dx},${p.dy}`);
+      };
+      for (let i = 0; i < 6000; i++) {
+        const p = step(80);
+        check(p);
+        xs.push(p.dx);
+        ys.push(p.dy);
+        moving += +p.moving;
+      }
+      assert.ok(moving > 1500, `${cx},${cy} seed ${seed}: moves ${moving} of 6000`);
+      assert.ok(Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) > 60);
+      for (let i = 0; i < 1200; i++) check(step(null));
+      assert.equal(st.mode, "sleep");
+    }
+  }
 });

@@ -593,15 +593,25 @@ function findRoute(
 /** Floor footprint of the house inflated by the walking margin. */
 const houseBox = (house: PetHouseDef): PetRect => inflate(house.foot, PET_FOOT_MARGIN);
 
+/** Where the cat sleeps when something stands in front of its cage: beside or behind it. */
+const cageSides = ({ foot }: PetHouseDef): Point[] => {
+  const gap = 2 * PET_FOOT_MARGIN;
+  return [
+    { x: foot.x + foot.w + gap, y: foot.y + foot.h - 10 },
+    { x: foot.x - gap, y: foot.y + foot.h - 10 },
+    { x: foot.x + foot.w / 2, y: foot.y - gap },
+  ];
+};
+
 /** A random roam target: inside the roam radius, outside the cage footprint (with margin). */
-export function pickRoamTarget(rand: () => number, house: PetHouseDef, radius = PET_ROAM_RADIUS): { x: number; y: number } {
+export function pickRoamTarget(rand: () => number, house: PetHouseDef, radius = PET_ROAM_RADIUS, reachable: (to: Point) => boolean = () => true): Point {
   const box = houseBox(house);
   for (let i = 0; i < 30; i++) {
     const angle = rand() * Math.PI * 2;
     const dist = radius * (TARGET_MIN_RATIO + (1 - TARGET_MIN_RATIO) * rand());
     const x = Math.cos(angle) * dist;
     const y = Math.sin(angle) * dist;
-    if (!insideRect(x, y, box)) return { x, y };
+    if (!insideRect(x, y, box) && reachable({ x, y })) return { x, y };
   }
   return { x: house.sleep.dx, y: house.sleep.dy };
 }
@@ -629,8 +639,12 @@ export function stepPet(
   dtMs: number,
   nearestPlayerDist: number | null | undefined,
   def: Pick<PetDef, "roamRadius" | "speed"> & { house: PetHouseDef },
-  /** Test-only override of the idle time before sleeping (e2e must not wait 20 s); production passes nothing. */
-  opts?: { sleepAfterSeconds?: number },
+  /** `sleepAfterSeconds` is a test-only override of the idle time before sleeping (e2e must not wait 20 s). */
+  opts?: {
+    sleepAfterSeconds?: number;
+    /** Boxes (px offsets) it walks around: the player's house may stand right beside the cage. */
+    walls?: readonly PetRect[];
+  },
 ): PetHousePose {
   const dt = Math.max(0, Math.min(dtMs, 1000)) / 1000;
   const dist = nearestPlayerDist ?? Infinity;
@@ -638,6 +652,17 @@ export function stepPet(
   const box = houseBox(house);
   const rand = () => nextRand(state);
   let moving = false;
+  const open = opts?.walls?.length ? { minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity, walls: opts.walls } : undefined;
+  const isOpen = (p: Point) => !open || isClear(p, p, open);
+  const front = { x: house.sleep.dx, y: house.sleep.dy };
+  const bed = [front, ...cageSides(house)].find(isOpen) ?? front;
+  const wayTo = (to: Point) => (open ? findRoute(state.dx, state.dy, to.x, to.y, box, (a, b) => isClear(a, b, open)) : routeAround(state.dx, state.dy, to.x, to.y, box));
+  // Its spot was built over, or it starts there: out of the wall.
+  if (!isOpen({ x: state.dx, y: state.dy })) {
+    state.dx = bed.x;
+    state.dy = bed.y;
+    state.path = [];
+  }
 
   if (dist < PET_SLEEP_IDLE_DIST) state.idleSeconds = 0;
   else state.idleSeconds += dt;
@@ -682,20 +707,20 @@ export function stepPet(
   } else if (state.mode === "sleep") {
     // Stays in bed until a player comes close (handled above).
   } else if (state.mode === "go_sleep") {
-    if (state.path.length === 0) state.path = routeAround(state.dx, state.dy, house.sleep.dx, house.sleep.dy, box);
+    if (state.path.length === 0) state.path = wayTo(bed) ?? [bed];
     if (walk()) {
-      state.dx = house.sleep.dx;
-      state.dy = house.sleep.dy;
+      state.dx = bed.x;
+      state.dy = bed.y;
       state.mode = "sleep";
     }
   } else {
     // roam
     if (state.idleSeconds >= (opts?.sleepAfterSeconds ?? PET_SLEEP_AFTER_SECONDS)) {
       state.mode = "go_sleep";
-      state.path = routeAround(state.dx, state.dy, house.sleep.dx, house.sleep.dy, box);
+      state.path = wayTo(bed) ?? [bed];
       if (walk()) {
-        state.dx = house.sleep.dx;
-        state.dy = house.sleep.dy;
+        state.dx = bed.x;
+        state.dy = bed.y;
         state.mode = "sleep";
       }
     } else if (state.path.length > 0) {
@@ -703,8 +728,8 @@ export function stepPet(
     } else {
       state.restLeft -= dt;
       if (state.restLeft <= 0) {
-        const t = pickRoamTarget(rand, house, def.roamRadius);
-        state.path = routeAround(state.dx, state.dy, t.x, t.y, box);
+        const t = pickRoamTarget(rand, house, def.roamRadius, open && ((to) => !!wayTo(to)));
+        state.path = wayTo(t) ?? wayTo(bed) ?? [bed];
       }
     }
   }

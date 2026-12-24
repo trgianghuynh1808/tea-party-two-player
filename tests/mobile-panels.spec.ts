@@ -331,10 +331,12 @@ for (const size of SIZES) {
           await expect(page.locator(panel)).toBeVisible();
           await page.locator(".side-panel").evaluate((el) => (el.scrollTop = 0));
           await page.screenshot({ path: `.agents/screenshots/t16-${tag}-${panel.slice(1)}.png` });
-          const items = page.locator(`${panel} .decor-item`);
+          // Xây starts with the house cards: the first two show whole, with the button that buys the first one.
+          const items = page.locator(`${panel} :is(.house-card, .decor-item)`);
           const first = await items.first().evaluate((el) => ((el as HTMLElement).id ||= "t9-first"));
           const second = await items.nth(1).evaluate((el) => ((el as HTMLElement).id ||= "t9-second"));
           expect(await outOfReach(page, `${panel} #${first}, ${panel} #${second}`)).toEqual([]);
+          if (panel === "#build-panel") expect(await outOfReach(page, `${panel} #${first}.house-card .house-btn.buy`)).toEqual([]);
           for (const id of [first, second]) await page.locator(`${panel} #${id}`).evaluate((el) => el.removeAttribute("id"));
 
           const help = page.locator(`${panel} .catalog-help`).last();

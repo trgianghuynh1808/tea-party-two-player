@@ -3,7 +3,7 @@ import { getCharacter, sanitizeGiftBoxDay } from "@boba/shared";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_CELLS_PER_LAND, FARM_PLOT_COUNT, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, sanitizeGiftClaims, type DecorationDef, type EventGiftClaim, type EventGiftClaims, type EventId, type EventsConfig, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type ShopSave } from "@boba/shared";
+import { canBuildCell, getHouse, parseHousePaid, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_CELLS_PER_LAND, FARM_PLOT_COUNT, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type PlacedHouse, type ShopSave, sanitizeGiftClaims, type EventGiftClaim, type EventGiftClaims, type EventId, type EventsConfig } from "@boba/shared";
 
 /**
  * The game's database: four collections.
@@ -317,8 +317,30 @@ export function parseShopSave(data: unknown): ShopSave {
     farm,
     // Old saves have no progression: starts at level 1 with zero stats.
     progress: parseProgressSave(save.progress),
+    // Old saves have no house. Whether it still fits the yard is checked when the shop loads (SharedShop.apply).
+    house: parseHouse(save.house) ?? null,
     eventGifts: sanitizeGiftClaims(save.eventGifts),
   };
+}
+
+/** Does a save say where its house stands? */
+const hasHouseCell = (data: Record<string, unknown>) => Number.isInteger(data.cx) && Number.isInteger(data.cy);
+
+/**
+ * The house from a save: undefined when there is none or its kind doesn't exist. An unreadable cell becomes (0, 0), on
+ * the shop's lot: loading the shop then finds it another spot or refunds it (restoreHouseSpot), so nothing paid is lost.
+ */
+function parseHouse(data: unknown): PlacedHouse | undefined {
+  if (!isRecord(data)) return undefined;
+  const { kind, cx, cy } = data;
+  if (typeof kind !== "string" || !getHouse(kind)) {
+    console.warn(`[ShopStore] dropped an unreadable house (${String(kind)}) from a save`);
+    return undefined;
+  }
+  const known = hasHouseCell(data);
+  if (!known) console.warn(`[ShopStore] house ${kind} in a save has no readable cell, it gets a new spot`);
+  const paid = parseHousePaid(data.paid);
+  return { kind, cx: known ? (cx as number) : 0, cy: known ? (cy as number) : 0, ...(paid === undefined ? {} : { paid }) };
 }
 
 /**
@@ -333,6 +355,9 @@ export function mergeShopSave(data: unknown, current: ShopSave): ShopSave {
   if (Array.isArray(given.decorations)) merged.decorations = given.decorations;
   if (isRecord(given.tiles)) merged.tileRotations = {};
   for (const field of ["tiles", "tileRotations", "caught", "farm"]) if (isRecord(given[field])) merged[field] = given[field];
+  // null = explicitly no house (what a backup of a shop without one says); an unreadable house keeps the current one.
+  if (given.house === null) merged.house = null;
+  else if (isRecord(given.house) && hasHouseCell(given.house) && parseHouse(given.house)) merged.house = given.house;
   if (isRecord(given.progress)) {
     const numbers = Object.entries(given.progress).filter(([, value]) => Number.isFinite(value));
     merged.progress = { ...current.progress, ...Object.fromEntries(numbers) };

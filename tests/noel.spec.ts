@@ -6,18 +6,20 @@ import {
   DEBUG_GIFT_BOX,
   FARM_ENTRY_SPAWN,
   GIFT_BOX_DAILY_LIMIT,
+  HOUSE_ENTRY_SPAWN,
   NOEL_ACTIVE,
   NOEL_ALL_PARTS,
   NOEL_GIFT_BOXES,
   NOEL_SPECIAL_MENU,
   SHOP_ENTRY_SPAWN,
+  housesForSale,
 } from "@boba/shared";
 import { submitPlayerName } from "./helpers";
 import { OWN_ADMIN_TOKEN, startOwnClient, startOwnServer, type OwnServer } from "./ownServer";
 
 /**
  * Noel event e2e. Gifts: paid once per player and round into their own wallet, whatever they do with the page.
- * Visuals (T5-T7): they come and go with the switches and the rooms, and a server without events changes nothing.
+ * Visuals (T5-T8): they come and go with the switches and the rooms, and a server without events changes nothing.
  * These tests run a server and a client of their own: on the shared ones the gift money would reach other spec files.
  */
 const AUTH = { Authorization: `Bearer ${OWN_ADMIN_TOKEN}` };
@@ -495,4 +497,25 @@ test("T8: the portal's menu and gift box switches reach a player at once; the da
   await enter(user);
   await refused();
   expect(await moneyOf(request, user)).toBe(money);
+});
+
+test("T9: no snow and no decorations inside the player's house", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await setNoel(request, { enabled: false, theme: true, snow: true, gift: { enabled: false } });
+  const user = uniqueUser();
+  await openRoom(page, user);
+  const res = await request.put(`${server.url}/admin/users/${encodeURIComponent(user)}/shop`, {
+    headers: AUTH,
+    data: { house: { kind: housesForSale()[0].id, cx: 25, cy: 14 } },
+  });
+  expect(res.status()).toBe(200);
+  await expect.poll(async () => (await sceneStats(page))?.area, { timeout: 30_000 }).toBe("yard");
+  await goTo(page, "house", HOUSE_ENTRY_SPAWN);
+  const plain = await steadyObjects(page);
+  await setNoel(request, { enabled: true });
+  await page.waitForTimeout(7000); // more than one poll
+  expect(await steadyObjects(page)).toBe(plain);
+  // The event did reach this page: walking out shows it.
+  const seen = await page.evaluate(async (url) => (await (await fetch(url)).json()).events.noel.enabled as boolean, `${server.url}/events`);
+  expect(seen).toBe(true);
 });
