@@ -3342,23 +3342,19 @@ body.force-landscape .rotate-hint {
   opacity: 0.75;
 }
 
-/* Restaurant: between the sign on the wall (it ends at most 630 world px from the left) and the clock. Phones have their own row. */
+/* Restaurant: one line on the wall, between the sign (its bottom edge is 60 world px down) and the crates' names. Phones have their own row. */
 @media (min-height: 560.02px) and (min-width: 820.02px) {
-  .weather-hud.beside-sign {
-    left: calc(var(--canvas-x, 0px) + 638 * var(--world-px, 1px));
-    max-width: calc(234 * var(--world-px, 1px));
-    box-sizing: border-box;
-    transform: none;
+  .weather-hud.under-sign {
+    top: calc(var(--canvas-y, 0px) + 63 * var(--world-px, 1px));
+    padding-block: 1px;
   }
 
-  .beside-sign .weather-text {
-    min-width: 0;
+  .under-sign .weather-icon {
+    font-size: 18px;
   }
 
-  .beside-sign .weather-label,
-  .beside-sign .weather-next {
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .under-sign .weather-next {
+    display: none;
   }
 }
 

@@ -52,9 +52,9 @@ export class WeatherHud {
     this.interval = setInterval(() => this.refresh(), UPDATE_MS);
   }
 
-  /** In the restaurant it stands beside the wall sign instead of over it (style.css). */
+  /** In the restaurant it stands under the wall sign instead of over it (style.css). */
   setArea(area: Area) {
-    this.node.classList.toggle("beside-sign", area === "restaurant");
+    this.node.classList.toggle("under-sign", area === "restaurant");
   }
 
   destroy() {
