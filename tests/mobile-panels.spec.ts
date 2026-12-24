@@ -457,6 +457,8 @@ for (const size of [...SIZES, { width: 740, height: 360 }]) {
         });
         expect(title).toBe(false);
 
+        // By day: the night's tint takes a third of the contrast the doormat is told by.
+        await send(page, "debug_weather", { slot: 0 });
         // The tea shop during a shift, which can't start before the (20 s) fishing session is over.
         await expect.poll(() => page.evaluate(() => (window as TestWindow).__GAME__!.state.fishPhase), { timeout: 30_000 }).toBe("ended");
         await startShift(page, "shop");
