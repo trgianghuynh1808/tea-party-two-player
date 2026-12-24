@@ -21,6 +21,7 @@ FLOORS = ["floor_wood", "floor_stone", "floor_tile", "floor_pink", "path_dirt"]
 SHEETS = {
     "rooms": ["room-shop", "room-rest"],
     "world": ["grass", "front-shop", "front-rest", "front-pond", "front-farm", "pond-front", "veg-bed", "lot-shop", "lot-rest", "path-street"]
+    + ["house-front", "house-frame-wall", "house-frame-roof", "house-frame-door"]
     + [f"mat-{m}" for m in ("in", "shop", "rest", "pond", "farm")]
     + ["stall-180", "stall-150", "table", "trash"]
     + [f"station-{s}" for s in STATIONS]
@@ -32,7 +33,7 @@ SHEETS = {
 }
 WIDTH = {"rooms": MAX, "world": 1024, "items": 512}
 # Pictures laid side by side: their edge pixels are repeated around them, so no gap shows between two copies.
-TILED = {"grass", "lot-shop", "lot-rest", "path-street", *(f"bf-{f}" for f in FLOORS)}
+TILED = {"grass", "lot-shop", "lot-rest", "path-street", "house-frame-wall", "house-frame-roof", *(f"bf-{f}" for f in FLOORS)}
 
 
 def pack(pictures, width):

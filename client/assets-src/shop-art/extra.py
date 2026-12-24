@@ -38,6 +38,37 @@ def street():
     c=C(350,56); c.im.paste(tiled(load('path'),350,56)); c.d=ImageDraw.Draw(c.im)
     c.r(0,0,350,2,h('a9855c')); c.r(0,54,350,2,h('a9855c')); c.r(0,2,350,1,h('dec294')); return c
 save(street(),'path-street')
+# ------------------------------------------------ player's house: front wall's top edge in the room, timber frame shown until a house's picture is in
+def house_front():
+    c=C(600,15); c.r(0,0,600,15,WOOD[1]); c.r(0,0,600,1,OUT); c.r(0,1,600,2,WOOD[4]); c.r(0,3,600,1,WOOD[2]); c.r(0,13,600,2,WOOD[0]); r=random.Random(9)
+    for x in range(0,600,60):
+        c.r(x,1,1,14,WOOD[0]); c.r(x+1,3,1,10,WOOD[2])
+        for _ in range(3): c.r(x+r.randrange(4,40),r.randrange(5,12),r.randrange(6,16),1,WOOD[r.choice((0,2))])
+    return c
+save(house_front(),'house-front')
+def beam(c,x,y,w,h_):
+    c.r(x,y,w,h_,OUT)
+    if h_>w: c.r(x+1,y,w-2,h_,WOOD[3]); c.r(x+1,y,1,h_,WOOD[5]); c.r(x+w-2,y,1,h_,WOOD[1])
+    else: c.r(x,y+1,w,h_-2,WOOD[3]); c.r(x,y+1,w,1,WOOD[5]); c.r(x,y+h_-2,w,1,WOOD[1])
+def frame_wall():
+    c=C(40,40); c.r(0,0,40,40,CREAM[1])
+    for x in range(0,40,4): c.r(x,0,1,40,mix(CREAM[1],CREAM[0],.5))
+    c.l([(6,36),(34,8)],OUT,6); c.l([(6,36),(34,8)],WOOD[2],4); c.l([(6,35),(34,7)],WOOD[4],1)
+    beam(c,0,0,40,6); beam(c,0,0,6,40); beam(c,34,0,6,40)
+    for x in(2,37): c.r(x,2,1,2,WOOD[0])
+    return c
+def frame_roof():
+    c=C(40,34)
+    for j,y in enumerate(range(0,30,10)):
+        c.r(0,y,40,10,GOLD[2] if j%2 else mix(GOLD[2],GOLD[3],.5)); c.r(0,y,40,1,GOLD[4]); c.r(0,y+9,40,1,GOLD[0])
+        for x in range((j%2)*5,40,10): c.r(x,y+2,1,7,GOLD[1]); c.r(x+4,y+3,1,4,GOLD[3])
+    c.r(0,0,40,1,OUT); beam(c,0,28,40,6); return c
+def frame_door():
+    c=C(40,64); c.rr(0,0,40,64,OUT,2); c.r(1,1,38,63,WOOD[2]); c.r(1,1,38,2,WOOD[4]); c.r(1,1,2,63,WOOD[4]); c.r(6,7,28,57,OUT); c.r(7,8,26,56,WOOD[3])
+    for x in(7,14,21,28): c.r(x,8,1,56,WOOD[1]); c.r(x+1,8,1,56,WOOD[4])
+    for y in(16,46): c.r(7,y,26,5,WOOD[2]); c.r(7,y,26,1,WOOD[4]); c.r(7,y+4,26,1,WOOD[0])
+    c.r(28,33,3,4,GOLD[3]); c.r(28,36,3,1,GOLD[0]); return c
+save(frame_wall(),'house-frame-wall'); save(frame_roof(),'house-frame-roof'); save(frame_door(),'house-frame-door')
 # ------------------------------------------------ dishes and burnt food (half size here, doubled in the atlas)
 W_=h('ffffff'); P1=h('eef3f6'); P2=h('d3dde5'); P3=h('aebdc9'); LINE=h('56697c')
 def plate():

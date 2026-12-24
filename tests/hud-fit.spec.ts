@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { ALL_STATIONS, RESTAURANT } from "@boba/shared";
+import { ALL_STATIONS, POND, RESTAURANT, areaOf } from "@boba/shared";
 import { joinAsHost } from "./helpers";
+import { TEST_SERVER_URL } from "./ports";
 
 // Canvas texts against the DOM chips lying over the canvas, on screens where the canvas starts high up.
 
@@ -62,5 +63,51 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 1366, height: 768
     expect(bodies.length).toBe(kitchen.size);
     const cut = [...bodies.map((b) => ({ id: b.id, left: b.left, right: b.left + b.width })), ...labels].filter((b) => b.left < left || b.right > right).map((b) => b.id);
     expect(cut, "stations and labels cut by the view").toEqual([]);
+  });
+}
+
+// The last two are narrow or nearly square: little room beside the chips, and at the pond the profile chip moves down onto the canvas.
+for (const viewport of [{ width: 1280, height: 720 }, { width: 1366, height: 768 }, { width: 1000, height: 640 }, { width: 900, height: 860 }]) {
+  test(`T2: any amount of money stays clear of the chips and the sign, in every place (${viewport.width}x${viewport.height})`, async ({ page, request }) => {
+    const name = `hud-${Date.now().toString(36)}`;
+    await page.setViewportSize(viewport);
+    await joinAsHost(page, name);
+    await page.waitForFunction(() => document.querySelector<HTMLElement>("#game-loading")!.hidden && !!(window as TestWindow).__GAME__!.canvasUi());
+    const me = () =>
+      page.evaluate(() => {
+        const g = (window as TestWindow).__GAME__!;
+        const { x, y, money } = g.state.players.get(g.room.sessionId) as { x: number; y: number; money: number };
+        return { x, y, money };
+      });
+    const places = {
+      shop: { x: 480, y: 440 },
+      restaurant: { x: RESTAURANT.x + RESTAURANT.width / 2, y: 380 },
+      pond: { x: POND.x + POND.width / 2, y: POND.y + POND.height - 60 },
+    };
+    for (const [area, spot] of Object.entries(places)) {
+      await page.evaluate((to) => (window as TestWindow).__GAME__!.send("debug_warp", to), spot);
+      await expect.poll(async () => areaOf(await me())).toBe(area);
+      for (const money of [0, 500_000, 99_999_999]) {
+        const res = await request.patch(`${TEST_SERVER_URL}/admin/users/${encodeURIComponent(name)}/money`, {
+          headers: { Authorization: "Bearer test-admin-token" },
+          data: { set: money },
+        });
+        expect(res.status()).toBe(200);
+        await expect.poll(async () => (await me()).money).toBe(money);
+        await page.waitForTimeout(150);
+        const box = (await ui(page)).money;
+        const profile = await domBox(page, ".profile-button");
+        const weather = await domBox(page, ".weather-hud");
+        const where = `$${money} in the ${area}: ${JSON.stringify({ box, profile, weather })}`;
+        expect(apart(box, profile), `profile, ${where}`).toBe(true);
+        expect(apart(box, weather), `weather, ${where}`).toBe(true);
+        // The sign board: 370..630 px in the room, the view shows its middle 960 of 1000 px.
+        if (area === "restaurant") {
+          const sign = { left: 350, right: 610, top: 16, bottom: 60 };
+          expect(apart(box, sign), `money on the sign, ${where}`).toBe(true);
+          expect(apart(weather, sign), `weather on the sign, ${where}`).toBe(true);
+        }
+      }
+    }
   });
 }

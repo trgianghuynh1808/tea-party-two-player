@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { BUILD_TILES, DEFAULT_EVENTS, MAX_GIFT_AMOUNT, emptyFarmSave, YARD_COLS, YARD_ROWS, canBuildCell, getBuildTile, getDecorationDef, minExpForLevel, tileKey, type EventConfig } from "@boba/shared";
+import { BUILD_TILES, HOUSE, emptyFarmSave, YARD_COLS, YARD_ROWS, canBuildCell, getBuildTile, getDecorationDef, housesForSale, minExpForLevel, tileKey, DEFAULT_EVENTS, MAX_GIFT_AMOUNT, type EventConfig } from "@boba/shared";
 import { joinAsHost, shopFile, shopIdOf, submitPlayerName, writeShopSave } from "./helpers";
 import { startOwnServer } from "./ownServer";
 import { TEST_SERVER_URL } from "./ports";
@@ -20,6 +20,7 @@ import { TEST_SERVER_URL } from "./ports";
  * - T15-T17 cover seasonal events: the API rules and a restart, the portal's Event section on a phone, and a
  *   change reaching a player in a room. T15/T16 run their own server: the shared one would hand out gifts and snow
  *   to the players of spec files running at the same time.
+ * - T18 covers the house: its kind, the furniture inside as its own group, and PUT / GET keeping it.
  * playwright.config.ts starts the server with ADMIN_TOKEN set, so these tests need a server
  * started by Playwright: a dev server without the token would answer 404 instead of 401.
  */
@@ -864,4 +865,66 @@ test("T17: switching the event on and off in the portal reaches a player in a ro
     await request.put(url, { headers: AUTH, data: quiet });
     await adminContext.close();
   }
+});
+
+test("T18: house — the API and the portal show its kind and count the furniture inside on its own, and PUT shop keeps, replaces or removes it", async ({ page, request }) => {
+  const user = uniqueUser();
+  const url = `${SERVER}/admin/users/${encodeURIComponent(user)}`;
+  const def = housesForSale()[0];
+  const house = { kind: def.id, cx: 30, cy: 20 };
+  const inHouse = (id: string, dx: number) => ({ id, kind: "plant", x: HOUSE.x + dx, y: 400 });
+  const putShop = async (data: Record<string, unknown>) => expect((await request.put(`${url}/shop`, { headers: AUTH, data })).status()).toBe(200);
+  const savedHouse = async () => {
+    const res = await request.get(url, { headers: AUTH });
+    expect(res.status()).toBe(200);
+    return ((await res.json()) as { shop: { house?: unknown } }).shop.house;
+  };
+  const listed = async () => {
+    const list = (await (await request.get(`${SERVER}/admin/users`, { headers: AUTH })).json()) as {
+      name: string;
+      house: { kind: string } | null;
+      counts: { shop: number; restaurant: number; house: number };
+    }[];
+    return list.find((u) => u.name === user);
+  };
+
+  await putShop({
+    money: 100,
+    decorations: [{ id: "d1", ...SHOP_PLANT }, { id: "d2", ...RESTAURANT_PLANT }, inHouse("d3", 300), inHouse("d4", 600)],
+    house,
+  });
+  expect(await savedHouse()).toEqual(house);
+  expect(await listed()).toMatchObject({ house: { ...house, label: def.label }, counts: { shop: 1, restaurant: 1, house: 2 } });
+  expect((await decorationsOf(request, user)).pieces.map((p) => p.venue).sort()).toEqual(["house", "house", "restaurant", "shop"]);
+
+  // A save without the field keeps the house.
+  await putShop({ money: 200 });
+  expect(await savedHouse()).toEqual(house);
+
+  // Portal: columns 7 and 8 of the list, and the house card of the detail view.
+  await page.goto(`${SERVER}/portal`);
+  await page.fill("#tokenInput", ADMIN_TOKEN);
+  await page.click("#loginBtn");
+  const row = page.locator("#usersBody tr", { hasText: user });
+  await expect(row.locator("td").nth(6)).toHaveText(def.label);
+  await expect(row.locator("td").nth(7)).toHaveText("2");
+  await row.click();
+  await expect(page.locator("#houseKind")).toContainText(def.label);
+  await expect(page.locator("#houseCount")).toHaveText("(2 món)");
+  await expect(page.locator("#shopCount")).toHaveText("(1 món)");
+  await expect(page.locator("#restaurantCount")).toHaveText("(1 món)");
+
+  // Deleting the venue "house" takes only the furniture inside.
+  const del = await request.delete(`${url}/decorations`, { headers: AUTH, data: { venue: "house" } });
+  expect(del.status()).toBe(200);
+  expect(await del.json()).toMatchObject({ removed: 2, refunded: 2 * PLANT_PRICE, money: 200 + 2 * PLANT_PRICE });
+  expect(await savedHouse()).toEqual(house);
+  expect((await listed())?.counts).toMatchObject({ shop: 1, restaurant: 1, house: 0 });
+
+  // null removes the house, without a refund.
+  await putShop({ house: null });
+  expect((await savedHouse()) ?? null).toBeNull();
+  const after = await listed();
+  expect(after?.house).toBeNull();
+  expect((await decorationsOf(request, user)).money).toBe(200 + 2 * PLANT_PRICE);
 });

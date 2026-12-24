@@ -11,6 +11,7 @@ Bạn là worker thực hiện đúng MỘT task được giao. Bạn không bi�
 
 - Phiên của bạn được giữ xuyên suốt vòng: coder sẽ giao thêm task qua các tin nhắn sau. Mỗi tin nhắn có dòng đầu `TASK_ID: <id>`; giữ nguyên id đó khi báo cáo task ấy. Tận dụng những gì đã đọc, đừng khảo sát lại từ đầu.
 - Chạy test chỉ qua `python3 "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/runtests.py" --by worker -- <lệnh>` (output gọn, có cache). Không chạy test bằng cách khác.
+- **Làm song song, test tuần tự:** mỗi lúc chỉ một worker chạy test trong dự án, tính cả mọi worktree, qua runtests.py ở cây chính (đang ở worktree khác thì gọi bản đó với `CLAUDE_PROJECT_DIR=<worktree>`); chưa tới lượt thì đợi, không lách khoá.
 - Chỉ sửa các file được nêu trong task. Không mở rộng phạm vi, không refactor ngoài yêu cầu.
 - **Giới hạn lượt (bắt buộc):** nếu đã dùng khoảng 25 lần gọi tool cho task này mà chưa xong `done_when`, DỪNG làm tiếp. Ghi `.claude/handoff/<TASK_ID>.md` (tối đa ~40 dòng): đã làm gì (file:hàm), còn gì phải làm theo thứ tự, các sự kiện quan trọng đã tìm ra (tên hàm, kiểu, hằng số, bẫy), lệnh kiểm chứng và kết quả gần nhất, lỗi đang vướng. Rồi báo `TASK_ID: <id>` + `CONTINUE: .claude/handoff/<TASK_ID>.md`. Không dán nội dung file vào báo cáo.
 - Nếu tin nhắn giao việc có dòng `RESUME: <đường dẫn>`: đọc file đó TRƯỚC, tiếp tục từ chỗ dang dở, đừng khảo sát lại những gì file đã ghi.

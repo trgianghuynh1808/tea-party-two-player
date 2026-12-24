@@ -281,3 +281,25 @@ test("pet tile ids go both ways and nothing else is accepted", () => {
   assert.deepEqual(parsePetTileId(petTileId(110, -25)), { cx: 110, cy: -25 });
   for (const bad of ["", "tile:", "tile:1", "tile:1,2,3", "tile:99999,1", "s:1,2", "d_1"]) assert.equal(parsePetTileId(bad), undefined);
 });
+
+test("petLifePose walks only as far as `limit` allows, and rests there", () => {
+  const def = { roamRadius: 80, speed: 28, fps: 8 };
+  const slot = petLifeSlotSeconds(def) * 1000;
+  let stopped = 0;
+  for (const seed of SEEDS) {
+    for (let ms = 0; ms < slot * 20; ms += 100) {
+      const free = petLifePose(seed, ms, def);
+      const kept = petLifePose(seed, ms, def, undefined, (to) => (to.x > 20 ? { x: 20, y: (to.y * 20) / to.x } : to));
+      assert.ok(kept.dx <= 20 + 1e-9, `seed ${seed} at ${ms}: ${kept.dx}`);
+      if (free.dx > 20) stopped++;
+      else if (free.dx < 0) assert.deepEqual(kept, free); // walks elsewhere are the same
+      // A step per sample at most: it never jumps back from where it had to stop.
+      const next = petLifePose(seed, ms + 100, def, undefined, (to) => (to.x > 20 ? { x: 20, y: (to.y * 20) / to.x } : to));
+      assert.ok(Math.hypot(next.dx - kept.dx, next.dy - kept.dy) < 3, `seed ${seed} at ${ms}: jump`);
+      // Nowhere to go at all: it stays home.
+      const home = petLifePose(seed, ms, def, undefined, () => ({ x: 0, y: 0 }));
+      assert.ok(home.dx === 0 && home.dy === 0 && !Number.isNaN(home.column));
+    }
+  }
+  assert.ok(stopped > 0);
+});

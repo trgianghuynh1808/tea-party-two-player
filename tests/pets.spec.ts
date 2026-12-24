@@ -4,6 +4,7 @@ import {
   BUILD_TILE,
   DECOR_ROOMS,
   DECORATION_REFUND_RATE,
+  HOUSE_ENTRY_SPAWN,
   PET_ATLAS,
   RESTAURANT_ENTRY_SPAWN,
   SHOP_ENTRY_SPAWN,
@@ -14,6 +15,8 @@ import {
   cellRect,
   decorationsForSale,
   getDecorationDef,
+  houseCells,
+  houseRect,
   petLifePose,
   petSeedOf,
   petTileId,
@@ -31,6 +34,7 @@ import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
  * - T5: 640x360 phone: a tap pats; a tap on the action button, or a walk, never does.
  * - T6: decorating and building keep their presses.
  * - T7: on a server without `petPats` (an older one) hearts stay on this screen and nothing is sent.
+ * - T9: every pet lives in the player's house (walks, naps, takes pats under the closer camera), and one in the yard stops at its walls.
  * - T8: retired pieces can't be bought by message; those of a save move and sell.
  */
 
@@ -368,6 +372,7 @@ test("T4: every kind can be patted, the old cats of a save and sleeping pets too
     await pat(page, tileHouse);
     const r = cellRect(cells[1].cx, cells[1].cy);
     const cat = await screenOf(page, (r.left + r.right) / 2, r.bottom - 14);
+    await heartsGone(page); // a pat right after the last one would be dropped (PET_PAT_MS)
     await page.mouse.click(cat.x, cat.y);
     await expect.poll(() => heartsOf(page)).toContain(petTileId(cells[1].cx, cells[1].cy));
     expect(await moneyOf(page)).toBe(70);
@@ -594,6 +599,58 @@ test("T8: retired pieces are refused by message in both modes, and those of a sa
     await send(page, "sell_tile", { cx: free.cx, cy: free.cy });
     await expect.poll(async () => (await tiles())[key(free)]).toBeUndefined();
     expect(await moneyOf(page)).toBeGreaterThan(5000);
+  } finally {
+    await cleanup(name);
+  }
+});
+
+test("T9: every pet lives in the player's house and can be patted there, and yard pets stay out of its walls", async ({ page }) => {
+  test.setTimeout(180_000);
+  const name = uniqueUser("t9");
+  const house = { kind: "castle", cx: 28, cy: 22 };
+  // Right beside the castle, on both sides.
+  const beside = [{ cx: house.cx - 1, cy: house.cy + 3 }, { cx: house.cx + 12, cy: house.cy + 3 }];
+  expect(houseCells(house)).not.toContainEqual(beside[0]);
+  try {
+    await writeShopSave(name, { version: 1, money: 20_000, decorations: [], tiles: Object.fromEntries(beside.map((c) => [tileKey(c.cx, c.cy, "structure"), "decor_pet_corgi"])), tileRotations: {}, caught: {}, house });
+    await joinAsHost(page, name);
+    await hideBoard(page);
+    await send(page, "debug_warp", HOUSE_ENTRY_SPAWN);
+    await areaIs(page, "house");
+    const at = spots(2, KINDS.length);
+    for (const [i, kind] of KINDS.entries()) await send(page, "buy_decoration", { kind, x: at[i].x, y: at[i].y, rotation: 0 });
+    const inside = async () => (await petsOf(page)).filter((p) => p.source === "decor");
+    await expect.poll(async () => (await inside()).filter((p) => p.drawn).map((p) => p.kind)).toEqual(KINDS);
+    for (const { id } of await inside()) await pat(page, id);
+    await page.screenshot({ path: ".claude/screenshots/house-pets.png" });
+
+    /** Where all pets are over ten minutes of their lives, by turning this page's clock. */
+    const live = () =>
+      page.evaluate(async () => {
+        const now = Date.now;
+        const seen: Pet[] = [];
+        try {
+          for (let s = 0; s < 600; s += 3) {
+            Date.now = () => now() + s * 1000;
+            await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+            seen.push(...(window as unknown as W).__GAME__.pets());
+          }
+        } finally {
+          Date.now = now;
+        }
+        return seen;
+      });
+    const seen = await live();
+    const { floor } = DECOR_ROOMS[2];
+    for (const kind of KINDS) {
+      const poses = seen.filter((p) => p.kind === kind && p.source === "decor");
+      expect([...new Set(poses.map((p) => p.mode))], kind).toEqual(expect.arrayContaining(["walk", "sleep"]));
+      for (const p of poses) expect(p.x >= floor.minX && p.x <= floor.maxX && p.y >= floor.minY && p.y <= floor.maxY, `${kind} at ${p.x},${p.y}`).toBe(true);
+    }
+    const wall = houseRect(house)!;
+    const outside = seen.filter((p) => p.source === "tile");
+    expect(outside.some((p) => p.mode === "walk")).toBe(true);
+    for (const p of outside) expect(p.x > wall.left && p.x < wall.right && p.y > wall.top && p.y < wall.bottom, `${p.id} in the wall at ${p.x},${p.y}`).toBe(false);
   } finally {
     await cleanup(name);
   }

@@ -89,7 +89,7 @@ export class ShiftOverlay {
     this.root.replaceChildren();
   }
 
-  /** The local player moved to another area: offer to open the place they're in first (hidden at the pond and in the garden). */
+  /** The local player moved to another area: offer to open the place they're in first (hidden at the pond, in the garden and in the house). */
   setArea(area: string) {
     this.area = area;
     const here: Venue = area === "restaurant" ? "restaurant" : area === "shop" ? "shop" : this.here;
@@ -107,7 +107,7 @@ export class ShiftOverlay {
   private render() {
     const state = this.room.state;
     const phase = state.phase as GamePhase;
-    const away = this.area === "pond" || (this.area === "farm" && !(this.sawShiftEnd && !this.collapsed));
+    const away = this.area === "pond" || this.area === "house" || (this.area === "farm" && !(this.sawShiftEnd && !this.collapsed));
     this.root.hidden = away || phase === GamePhase.Playing;
     this.toggleBtn.disabled = this.root.hidden;
     if (this.root.hidden) return;

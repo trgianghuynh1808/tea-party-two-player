@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { test } from "node:test";
 import { DECORATION_CATALOG, getDecorationDef } from "../shared/src/decor.ts";
+import { HOUSES } from "../shared/src/houses.ts";
 import { DECOR_LIGHTS } from "../shared/src/lights.ts";
-import { BUILD_TILES, canBuildCell, getBuildTile, tileKey } from "../shared/src/world.ts";
+import { BUILD_TILES, HOUSE, areaOf, canBuildCell, getBuildTile, tileKey } from "../shared/src/world.ts";
 import { parseShopSave } from "../server/src/persistence/ShopStore.ts";
 
 const REMOVED = [
@@ -55,6 +56,17 @@ test("an old save opens: the removed pieces are gone without a refund, all the o
   assert.equal(save.rodLevel, 3);
   // Saving and reading again changes nothing.
   assert.deepEqual(parseShopSave(JSON.parse(JSON.stringify(save))), save);
+});
+
+test("a furnished house opens the same way: the house and the other pieces in its room stay", () => {
+  const inside = (kind: string, i: number) => ({ kind, x: HOUSE.x + 40 + i * 16, y: 240, rotation: 0 });
+  const kept = ["bed_red_2", "sofa_lilac", "rug_teal"].map((kind, i) => inside(kind, 10 * i));
+  assert.equal(areaOf(kept[0]), "house");
+  const house = { kind: HOUSES[0].id, cx: 20, cy: 10 };
+  const save = parseShopSave({ version: 1, money: 50, house, decorations: [...REMOVED.map(inside), ...kept] });
+  assert.deepEqual(save.decorations, kept);
+  assert.equal(save.house?.kind, house.kind);
+  assert.equal(save.money, 50);
 });
 
 test("every catalog picture is on disk, and no decor picture is left without a piece", () => {

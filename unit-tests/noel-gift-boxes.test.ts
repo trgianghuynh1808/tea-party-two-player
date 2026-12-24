@@ -10,12 +10,19 @@ import {
   GIFT_BOX_MIN_MONEY,
   NOEL_ACTIVE,
   NOEL_ALL_PARTS,
+  HOUSES,
+  PLAYER_RADIUS,
   cellRect,
+  houseBox,
+  houseDoor,
+  houseRect,
+  yardReach,
   resolveCollisions,
   sanitizeGiftBoxDay,
   tileKey,
   vietnamDay,
   type GiftBoxTakenEvent,
+  type PlacedHouse,
 } from "@boba/shared";
 import type { GiftBox } from "@boba/shared/schema";
 import { GiftBoxField, giftBoxSpots } from "../server/src/noelExtras/giftBoxes.ts";
@@ -70,8 +77,29 @@ test("no box inside a player's house (even with a door), behind fences, on or be
   assert.ok(spots.some((p) => inCell(p, 53, 20)));
 });
 
+test("with every kind of house in the yard: no box in it, behind it or before its door, and all can be walked to", () => {
+  const tiles = new Map<string, string>();
+  for (const { id, w } of HOUSES) {
+    const house: PlacedHouse = { kind: id, cx: 30, cy: 12 };
+    // Fences from its sides to the yard's top edge: the house itself closes the place behind it.
+    tiles.clear();
+    for (let cy = 0; cy <= 12; cy++) for (const cx of [29, 30 + w]) tiles.set(tileKey(cx, cy, "structure"), "fence");
+    const [rect, picture, door] = [houseRect(house)!, houseBox(house)!, houseDoor(house)!];
+    const reach = yardReach(tiles, house, PLAYER_RADIUS);
+    const spots = giftBoxSpots(tiles, house);
+    assert.ok(spots.length > 500, id);
+    for (const p of spots) {
+      const inside = (r: typeof rect) => p.x + 32 > r.left && p.x - 32 < r.right && p.y > r.top && p.y - 64 < r.bottom;
+      assert.ok(!inside(rect) && !inside(picture) && !inside(door.enter), `${id} ${p.x},${p.y}`);
+      assert.deepEqual(resolveCollisions(p, tiles, house), p);
+      if (p.x >= 0) assert.ok(reach(p), `${id} ${p.x},${p.y} can't be reached`);
+    }
+    assert.ok(!spots.some((p) => p.x > rect.left && p.x < rect.right && p.y < rect.top), `${id}: the closed yard behind it`);
+  }
+});
+
 type TestPlayer = { name: string; x: number; y: number; online: boolean; carriedBy: string; bedId: string; seatId: string };
-let state: { noelParts: number; tiles: Map<string, string>; players: Map<string, TestPlayer>; giftBoxes: Map<string, GiftBox> };
+let state: { house?: PlacedHouse; noelParts: number; tiles: Map<string, string>; players: Map<string, TestPlayer>; giftBoxes: Map<string, GiftBox> };
 let events: GiftBoxTakenEvent[];
 let refused: string[];
 let opened: Record<string, number>;
@@ -156,6 +184,20 @@ test("building on a box's place takes it away", () => {
   state.tiles.set(tileKey(37, 25, "structure"), "fence");
   field.tick(0.02);
   assert.equal(state.giftBoxes.size, 0);
+});
+
+test("a house put on a box, or its door before it, takes the box away", () => {
+  const house: PlacedHouse = { kind: HOUSES[0].id, cx: 30, cy: 20 };
+  const { left, right, bottom } = houseRect(house)!;
+  for (const at of [{ x: left + 20, y: bottom - 20 }, { x: (left + right) / 2, y: bottom + 20 }]) {
+    state.house = undefined;
+    field.drop(at);
+    field.tick(0.02);
+    assert.equal(state.giftBoxes.size, 1);
+    state.house = house;
+    field.tick(0.02);
+    assert.equal(state.giftBoxes.size, 0);
+  }
 });
 
 test("finding a spot is quick", () => {

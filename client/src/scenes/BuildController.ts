@@ -22,6 +22,7 @@ import {
   cellRect,
   cellsForTool,
   getBuildTile,
+  houseBlocksTile,
   isFarmCell,
   normalizeTileRotation,
   planCellChange,
@@ -34,7 +35,8 @@ import type { BobaShopState } from "@boba/shared/schema";
 import { propTexture } from "./YardView";
 import { ensureDecorTextures } from "./DecorController";
 import { layoutRect, toLayout } from "../forceLandscape";
-import { BUILD_PALETTE_DRAG, BUILD_PANEL_PRESS, type BuildPaletteDrag } from "../ui/BuildPanel";
+import { BUILD_PALETTE_DRAG, BUILD_PANEL_PRESS, HOUSE_PLACE, type BuildPaletteDrag, type HousePlaceRequest } from "../ui/BuildPanel";
+import { HousePlacer } from "./HouseView";
 import { isScreenUi } from "../input/TouchControls";
 
 /** A cell on the yard grid or the garden grid (the garden's rows are negative). */
@@ -66,6 +68,7 @@ interface SelectedProp {
  * With no tool picked, it works like decorate mode: tap a placed prop to select it, drag it to move
  * (or onto the 🗑 zone to sell), R / ⟳ to turn it, Delete to sell, Esc or an empty cell to deselect.
  * The preview shows the affected cells and the price; the server re-checks and applies it.
+ * While the host picks a spot for their house (HousePlacer), presses on the yard move that house instead.
  */
 export class BuildController {
   private enabled = false;
@@ -90,11 +93,13 @@ export class BuildController {
   private readonly selection: Phaser.GameObjects.Rectangle;
   private readonly sellZone: Phaser.GameObjects.Container;
   private readonly sellZoneBg: Phaser.GameObjects.Rectangle;
+  private readonly house: HousePlacer;
 
   constructor(
     private readonly scene: Phaser.Scene,
     private readonly room: Room<BobaShopState>,
   ) {
+    this.house = new HousePlacer(scene, room);
     this.grid = scene.add.graphics().setDepth(-850).setVisible(false);
     this.drawGrid();
     this.preview = scene.add.graphics().setDepth(UI_DEPTH - 2);
@@ -125,6 +130,21 @@ export class BuildController {
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener(BUILD_PALETTE_DRAG, this.onPaletteEvent);
     window.addEventListener(BUILD_PANEL_PRESS, this.onPanelPress);
+    window.addEventListener(HOUSE_PLACE, this.onHousePlace);
+  }
+
+  /** The panel starts (or, without a detail, ends) picking a spot for the house. */
+  private onHousePlace = (e: Event) => {
+    const request = (e as CustomEvent<HousePlaceRequest | undefined>).detail;
+    if (!request) return this.house.cancel();
+    if (!this.enabled || this.palette || this.dragProp || this.dragStart) return;
+    this.setTool("");
+    this.house.start(request);
+  };
+
+  /** The spot being picked for the house (test hook). */
+  housePlacing() {
+    return this.house.info();
   }
 
   private onPaletteEvent = (e: Event) => this.startPaletteDrag((e as CustomEvent<BuildPaletteDrag>).detail);
@@ -136,7 +156,7 @@ export class BuildController {
 
   /** One drag at a time: whether a drag not started by `pointerId` on the panel is in progress. */
   private otherDrag(pointerId: number): boolean {
-    return this.palette ? this.palette.pointerId !== pointerId : !!(this.dragProp || this.dragStart);
+    return this.palette ? this.palette.pointerId !== pointerId : !!(this.dragProp || this.dragStart || this.house.dragging);
   }
 
   /**
@@ -148,6 +168,7 @@ export class BuildController {
     if (!def || def.shape !== "prop" || !this.enabled) return;
     if (this.otherDrag(event.pointerId)) return;
     this.cancelPalette();
+    this.house.cancel();
     this.select(undefined);
     this.tool = event.tool;
     this.ghostRotation = 0;
@@ -219,6 +240,8 @@ export class BuildController {
     this.grid.setVisible(showGrid);
     this.dragStart = undefined;
     this.cancelPalette();
+    if (showGrid) this.house.release();
+    else this.house.cancel();
     this.cancelPropDrag();
     this.select(undefined);
     this.clearPreview();
@@ -226,6 +249,7 @@ export class BuildController {
 
   setTool(tool: string) {
     this.cancelPalette();
+    this.house.cancel();
     this.tool = tool;
     this.ghostRotation = 0;
     this.hoverCell = undefined;
@@ -243,11 +267,14 @@ export class BuildController {
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener(BUILD_PALETTE_DRAG, this.onPaletteEvent);
     window.removeEventListener(BUILD_PANEL_PRESS, this.onPanelPress);
+    window.removeEventListener(HOUSE_PLACE, this.onHousePlace);
     this.cancelPalette();
+    this.house.destroy();
   }
 
   private onDown(pointer: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[] = []) {
     if (!this.enabled || this.palette || this.dragStart || this.dragProp || isScreenUi(over)) return;
+    if (this.house.active) return this.house.down(pointer);
     const cell = cellAt(pointer.worldX, pointer.worldY);
     if (!inGrid(cell.cx, cell.cy)) return;
     if (this.tool) {
@@ -267,6 +294,7 @@ export class BuildController {
 
   private onMove(pointer: Phaser.Input.Pointer) {
     if (!this.enabled) return;
+    if (this.house.active) return this.house.move(pointer);
     const cell = cellAt(pointer.worldX, pointer.worldY);
     if (this.dragStart) {
       if (pointer.id === this.dragPointerId) this.showPreview(this.dragStart, cell);
@@ -280,6 +308,7 @@ export class BuildController {
   }
 
   private onUp(pointer: Phaser.Input.Pointer) {
+    if (this.house.active) return this.house.up(pointer);
     if (this.dragStart && pointer.id === this.dragPointerId) {
       const end = cellAt(pointer.worldX, pointer.worldY);
       const start = this.dragStart;
@@ -303,7 +332,7 @@ export class BuildController {
     }
     const cell = cellAt(pointer.worldX, pointer.worldY);
     if (cell.cx === selected.cx && cell.cy === selected.cy) return; // dropped on itself: keep the selection
-    const plan = planTileMove(this.room.state.tiles ?? new Map(), selected.key, cell.cx, cell.cy);
+    const plan = this.planMove(selected.key, cell);
     // Sent even when it doesn't fit: nothing moves then, and the server's answer tells the player why.
     this.room.send(Messages.MoveTile, { cx: selected.cx, cy: selected.cy, toCx: cell.cx, toCy: cell.cy });
     if (!plan) return;
@@ -313,10 +342,17 @@ export class BuildController {
 
   /** Let go off the canvas (e.g. the mouse over the panel): the drag ends and nothing changes. */
   private onUpOutside(pointer: Phaser.Input.Pointer) {
+    if (this.house.active) return this.house.up(pointer);
     if (this.dragStart ? pointer.id !== this.dragPointerId : pointer.id !== this.dragProp?.pointerId) return;
     this.dragStart = undefined;
     this.cancelPropDrag();
     this.clearPreview();
+  }
+
+  /** planTileMove, with the house and its doorway in the way. */
+  private planMove(key: string, to: { cx: number; cy: number }) {
+    if (houseBlocksTile(this.room.state.house, to.cx, to.cy, "structure")) return undefined;
+    return planTileMove(this.room.state.tiles ?? new Map(), key, to.cx, to.cy);
   }
 
   /** Highlight the cells the drag would change and show the price (or the refund). */
@@ -331,6 +367,7 @@ export class BuildController {
     for (const { cx, cy } of cellsForTool(this.tool, from.cx, from.cy, to.cx, to.cy)) {
       const change = tiles && planCellChange(tiles, this.tool, cx, cy, !this.isHost());
       if (!change) continue;
+      if (!erase && houseBlocksTile(this.room.state.house, cx, cy, def?.shape === "floor" ? "floor" : "structure")) continue;
       const oldDef = getBuildTile(change.old);
       cost += (def?.price ?? 0) - (oldDef ? buildRefund(oldDef) : 0);
       count++;
@@ -367,7 +404,7 @@ export class BuildController {
     if (!def) return;
     const cell = cellAt(pointer.worldX, pointer.worldY);
     const inside = inGrid(cell.cx, cell.cy);
-    const plan = inside ? planTileMove(this.room.state.tiles ?? new Map(), selected.key, cell.cx, cell.cy) : undefined;
+    const plan = inside ? this.planMove(selected.key, cell) : undefined;
     const overSell = this.isOverSellZone(pointer.x, pointer.y);
     const ok = overSell || !!plan;
     const g = this.preview.clear();
@@ -427,6 +464,11 @@ export class BuildController {
     if (e.code === "KeyR" && !e.repeat) {
       e.preventDefault();
       this.rotate();
+      return;
+    }
+    if (e.code === "Escape" && this.house.active) {
+      e.preventDefault();
+      this.house.cancel();
       return;
     }
     if (e.code === "Escape" && this.palette) {

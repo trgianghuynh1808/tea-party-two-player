@@ -47,6 +47,7 @@ import { PetActor, ensurePetAtlas, makeLifePet, makePetSprite, type LifePet, typ
 import { petSeedOf, petTileId } from "@boba/shared";
 import type { LightSource } from "./LightView";
 import { addSceneArt } from "./sceneArt";
+import { keepOutOfHouse } from "./HouseView";
 
 const GROUND_DEPTH = -1000;
 const FLOOR_DEPTH = -900;
@@ -243,12 +244,13 @@ export class YardView {
         home: p.home,
         players,
         // A house in the garden keeps its cat inside the garden box, one in the yard inside the yard.
+        // The player's house stops it like a wall.
         clamp: (x, y) => {
           const box = areaOf(p.home) === "farm" ? FARM : YARD;
-          return {
+          return keepOutOfHouse(this.room.state.house, p.home, {
             x: Phaser.Math.Clamp(x, box.x + 8, box.x + box.width - 8),
             y: Phaser.Math.Clamp(y, box.y + 8, box.y + box.height - 2),
-          };
+          });
         },
       });
       if (!this.isShown(p.home)) {
@@ -273,7 +275,12 @@ export class YardView {
       };
       const shown = this.isShown(home);
       const still = this.building || !ensurePetAtlas(this.scene);
-      p.life.update({ nowMs, home, bounds, shown: shown && !still });
+      // They stop in front of the player's house, like the old cats above.
+      const limit = (to: { x: number; y: number }) => {
+        const stop = keepOutOfHouse(this.room.state.house, home, { x: home.x + to.x, y: home.y + to.y });
+        return { x: stop.x - home.x, y: stop.y - home.y };
+      };
+      p.life.update({ nowMs, home, bounds, limit, shown: shown && !still });
       this.cells.get(id)?.structure?.setVisible(shown && still);
     }
   }
@@ -364,7 +371,7 @@ export class YardView {
     const view: CellView = {};
 
     if (floor) {
-      const img = addSceneArt(this.scene, r.left, r.top, `bf-${floor.kind}`, floor.color).setOrigin(0).setDepth(FLOOR_DEPTH);
+      let crop: [x: number, y: number, width: number, height: number] | undefined;
       // Under a wall, the floor stops at the wall on the sides without floor next to it (nothing sticks out).
       if (structure && structure.shape !== "prop") {
         const a = (BUILD_TILE - WALL_THICKNESS) / 2;
@@ -373,9 +380,9 @@ export class YardView {
         const x1 = floorAt(this.tiles, cx + 1, cy) ? BUILD_TILE : b;
         const y0 = floorAt(this.tiles, cx, cy - 1) ? 0 : a;
         const y1 = floorAt(this.tiles, cx, cy + 1) ? BUILD_TILE : b;
-        img.setCrop(x0, y0, x1 - x0, y1 - y0);
+        crop = [x0, y0, x1 - x0, y1 - y0];
       }
-      view.floor = img;
+      view.floor = addSceneArt(this.scene, r.left, r.top, `bf-${floor.kind}`, floor.color, crop).setOrigin(0).setDepth(FLOOR_DEPTH);
     }
 
     if (structure?.shape === "prop") {

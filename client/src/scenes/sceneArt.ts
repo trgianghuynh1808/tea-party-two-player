@@ -66,16 +66,24 @@ export function sceneArt(scene: Phaser.Scene, name: string, onReady?: () => void
 
 /**
  * Add a picture at its own size. While its sheet is missing it is a plain box of that size in `color`: a counter or
- * a house blocks the way, so it must never be invisible.
+ * a house blocks the way, so it must never be invisible. `crop` shows only that part of the picture (or of the box).
  */
-export function addSceneArt(scene: Phaser.Scene, x: number, y: number, name: string, color: number): Phaser.GameObjects.Image {
+export function addSceneArt(scene: Phaser.Scene, x: number, y: number, name: string, color: number, crop?: Rect): Phaser.GameObjects.Image {
   const [, , width, height] = PICTURES.get(name)!.rect;
   const image = scene.add.image(x, y, "__WHITE").setDisplaySize(width, height).setTint(color);
+  // Phaser counts a crop in the pixels of the texture being shown: measure it again for each.
+  const applyCrop = () => {
+    if (!crop) return;
+    const [kx, ky] = [image.frame.realWidth / width, image.frame.realHeight / height];
+    image.setCrop(crop[0] * kx, crop[1] * ky, crop[2] * kx, crop[3] * ky);
+  };
+  applyCrop();
   const show = () => {
     const art = sceneArt(scene, name, show);
     if (!art || !image.scene) return;
     const { displayWidth, displayHeight } = image;
     image.setTexture(...art).clearTint().setDisplaySize(displayWidth, displayHeight);
+    applyCrop();
   };
   show();
   return image;
