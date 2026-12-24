@@ -1,0 +1,64 @@
+import { rm } from "node:fs/promises";
+import { expect, test, type Page } from "@playwright/test";
+import { userFile } from "./helpers";
+
+/**
+ * The name form before the game's script runs (slow phones):
+ * - T1: a press on "Tiếp tục", or Enter, keeps the page and the name, and goes through by itself once the script is there.
+ * - T2: the same with an unusable name: the usual message, and the name can be corrected.
+ */
+
+/** Open the lobby with main.ts held back; the returned function lets it load. */
+async function openSlowly(page: Page): Promise<() => void> {
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(/\/src\/main\.ts/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/?test=1", { waitUntil: "commit" });
+  await page.locator("#name-form button").waitFor();
+  return release;
+}
+
+for (const press of ["click", "Enter"] as const) {
+  test(`T1: ${press} before the script has loaded keeps the name and goes through without a second press`, async ({ page }) => {
+    const name = `early-${press[0]}-${Date.now().toString(36)}`;
+    let loads = 0;
+    page.on("domcontentloaded", () => loads++);
+    try {
+      const release = await openSlowly(page);
+      await page.locator("#username-input").fill(name);
+      if (press === "click") await page.locator("#lookup-name-btn").click();
+      else await page.locator("#username-input").press("Enter");
+      await page.waitForTimeout(500);
+      expect(new URL(page.url()).search).toBe("?test=1");
+      await expect(page.locator("#username-input")).toHaveValue(name);
+      await expect(page.locator("#lookup-name-btn")).toHaveText("Đang tải…");
+      release();
+      // A new name goes on to picking a character.
+      await expect(page.locator("#character-step")).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator("#character-username")).toHaveText(name);
+      expect(loads).toBe(1);
+    } finally {
+      await rm(userFile(name), { force: true });
+    }
+  });
+}
+
+test("T2: an unusable name pressed early gets the usual message and can be corrected", async ({ page }) => {
+  const name = `early-x-${Date.now().toString(36)}`;
+  try {
+    const release = await openSlowly(page);
+    await page.locator("#username-input").fill("!!");
+    await page.locator("#lookup-name-btn").click();
+    release();
+    await expect(page.locator("#lobby-error")).toContainText("Tên dài", { timeout: 30_000 });
+    await expect(page.locator("#lookup-name-btn")).toHaveText("Tiếp tục");
+    await page.locator("#username-input").fill(name);
+    await page.locator("#lookup-name-btn").click();
+    await expect(page.locator("#character-username")).toHaveText(name);
+  } finally {
+    await rm(userFile(name), { force: true });
+  }
+});

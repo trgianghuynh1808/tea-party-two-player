@@ -14,7 +14,9 @@
       <p class="subtitle">Quán chung của cả nhóm · mỗi phòng tối đa 2 người</p>
 
       <!-- Step 1: username (remembered by the browser) -->
-      <form id="name-form" class="name-form" novalidate>
+      <!-- Pressed before main.ts runs (slow phones): the browser must not send the form itself, which reloads the page and
+           loses the name. The press is remembered and main.ts carries it out. -->
+      <form id="name-form" class="name-form" novalidate onsubmit="this.dataset.early = '1'; this.querySelector('button').textContent = 'Đang tải…'; return false">
         <label for="username-input">Tên của bạn</label>
         <input id="username-input" type="text" autocomplete="nickname" spellcheck="false" placeholder="vd: Giang" />
         <button id="lookup-name-btn" class="btn primary" type="submit">Tiếp tục</button>
