@@ -274,8 +274,8 @@ export function decorProp(d: DecorationDef): BuildTileDef {
     decor: d.kind,
     category: d.category,
     ...(d.retired ? { retired: true } : {}),
-    // The floor footprint blocks players, capped to the cell.
-    block: { w: Math.min(d.width, BUILD_TILE - 4), h: Math.min(d.height, 16) },
+    // The floor footprint blocks players, capped to the cell. Atlas pets walk about: nothing stands on their cell.
+    block: d.pet?.life ? undefined : { w: Math.min(d.width, BUILD_TILE - 4), h: Math.min(d.height, 16) },
   };
 }
 

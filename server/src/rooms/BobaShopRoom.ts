@@ -163,6 +163,12 @@ import {
   EVENT_IDS,
   type EventGiftEvent,
   type EventGiftSeenMessage,
+  PET_PAT_SERVER_MS,
+  getBuildTile,
+  parsePetTileId,
+  tileKey,
+  type PatPetMessage,
+  type PetPattedEvent,
 } from "@boba/shared";
 import { StaffBot } from "../shop/StaffBot.js";
 import { ChefBot } from "../shop/ChefBot.js";
@@ -358,6 +364,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private orderSpawnTimer = FIRST_ORDER_DELAY_SECONDS;
   /** Seat id -> seconds left before a new customer may sit there (the previous one is walking out). */
   private seatCooldowns = new Map<string, number>();
+  /** When each session last patted a pet (ms). */
+  private lastPats = new Map<string, number>();
 
   // Fishing (room-internal sim state; the synced bits live in the schema, see Fish / Player fields)
   /** sessionId -> fish swimming positions (authoritative; synced to state.fish every FISH_SYNC_SECONDS). */
@@ -431,6 +439,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     },
     kiss: (client: Client) => {
       this.handleKiss(client);
+    },
+    pat_pet: (client: Client, payload: PatPetMessage) => {
+      this.handlePatPet(client, payload);
     },
     build_tiles: (client: Client, payload: BuildTilesMessage) => {
       this.handleBuildTiles(client, payload);
@@ -657,6 +668,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const sessionId = client.sessionId;
     this.reconnections.delete(sessionId);
     this.giftDueIn.delete(sessionId);
+    this.lastPats.delete(sessionId);
     if (this.replaced.delete(sessionId)) return; // the player lives on under another session (or room)
 
     const key = this.sessionNames.get(sessionId);
@@ -2885,6 +2897,26 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private handleMoveDecoration(client: Client, payload: { id: string; x: number; y: number; rotation?: number }) {
     const error = this.decorateBlockedReason(client) ?? this.hostShop!.move(payload?.id, payload?.x, payload?.y, payload?.rotation);
     if (error) client.send(ServerEvents.InteractFailed, { reason: error });
+  }
+
+  /**
+   * Someone patted a pet: the others see the hearts too (the sender already shows them). Nothing is stored or earned,
+   * so a pat that doesn't fit (too fast, no such pet, another place) is dropped without a word.
+   */
+  private handlePatPet(client: Client, payload: PatPetMessage) {
+    const id = payload?.id;
+    const player = this.state.players.get(client.sessionId);
+    if (!player || typeof id !== "string") return;
+    const now = Date.now();
+    if (now - (this.lastPats.get(client.sessionId) ?? 0) < PET_PAT_SERVER_MS) return;
+    this.lastPats.set(client.sessionId, now);
+    const cell = parsePetTileId(id);
+    const piece = cell ? undefined : this.state.decorations.find((d) => d.id === id);
+    const kind = cell ? getBuildTile(this.state.tiles.get(tileKey(cell.cx, cell.cy, "structure")))?.decor : piece?.kind;
+    if (!kind || !getDecorationDef(kind)?.pet) return;
+    const r = cell && cellRect(cell.cx, cell.cy);
+    if (areaOf(player) !== areaOf(r ? { x: r.left, y: r.top } : piece!)) return;
+    this.broadcast(ServerEvents.PetPatted, { id } satisfies PetPattedEvent, { except: client });
   }
 
   private handleSellDecoration(client: Client, payload: { id: string }) {

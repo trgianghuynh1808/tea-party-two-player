@@ -109,6 +109,8 @@ export const Messages = {
   Hug: "hug",
   /** Toggle kissing the other player, or stop (only potion_boy with bat_girl; any move of either stops it; T137). */
   Kiss: "kiss",
+  /** Pat a pet: PatPetMessage. Hearts only, nothing is earned or saved. */
+  PatPet: "pat_pet",
   /** Get out of bed (sent when a player lying down tries to walk). */
   LeaveBed: "leave_bed",
   /** Stand up from a chair (sent when a player sitting down tries to walk). */
@@ -144,6 +146,11 @@ export const Messages = {
   /** Test-only (DEBUG_WARP=1): jump the weather clock to this slot: DebugWeatherMessage. */
   DebugWeather: "debug_weather",
 } as const;
+
+export interface PatPetMessage {
+  /** Decoration id, or petTileId of the cell the pet belongs to. */
+  id: string;
+}
 
 export interface StartShiftMessage {
   venue: Venue;
@@ -250,9 +257,16 @@ export const ServerEvents = {
   JoinRequestResult: "join_request_result",
   /** Game room: a garden tending action succeeded, payload FarmToolUsedEvent. */
   FarmToolUsed: "farm_tool_used",
+  /** Game room: another player patted a pet (not sent back to them), payload PetPattedEvent. */
+  PetPatted: "pet_patted",
   /** Game room: what the hired garden workers sowed and harvested since the last one, payload FarmStaffWorkEvent. */
   FarmStaffWork: "farm_staff_work",
 } as const;
+
+export interface PetPattedEvent {
+  /** Same id as in PatPetMessage. */
+  id: string;
+}
 
 export interface NoticeEvent {
   text: string;

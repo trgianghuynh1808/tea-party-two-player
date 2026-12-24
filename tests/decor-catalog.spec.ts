@@ -803,7 +803,7 @@ const setMoneyOf = async (request: APIRequestContext, name: string, money: numbe
 const warpTo = (page: Page, x: number, y: number) =>
   page.evaluate(([px, py]) => (window as { __GAME__?: GameHook }).__GAME__?.send("debug_warp", { x: px, y: py }), [x, y] as const);
 
-test("pet house T1: a pet_house placed by dragging from the decorate catalog roams, sleeps when nobody is near and wakes when a player returns", async ({
+test("pet house T1: a pet_house in the shop roams, sleeps when nobody is near and wakes when a player returns", async ({
   page,
   request,
 }) => {
@@ -815,12 +815,6 @@ test("pet house T1: a pet_house placed by dragging from the decorate catalog roa
     await page.locator("#create-btn").click();
     await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
     await setMoneyOf(request, name, 5000);
-    await openShopDecorate(page);
-    const card = page.locator("#decor-panel .decor-item", { hasText: "Chuồng mèo Pochi" });
-    await page.evaluate(() =>
-      document.querySelectorAll<HTMLDetailsElement>("#decor-panel details.decor-section").forEach((s) => (s.open = true)),
-    );
-    await card.scrollIntoViewIfNeeded();
     // A spot with room around it (the drop snaps to the grid, so a corner spot could round into a wall).
     const floor = DECOR_ROOMS[0].floor;
     let spot: { x: number; y: number } | undefined;
@@ -830,18 +824,10 @@ test("pet house T1: a pet_house placed by dragging from the decorate catalog roa
         if (around.every(Boolean)) spot = { x, y };
       }
     if (!spot) throw new Error("no free spot for pet_house");
-    const target = await page.evaluate(
-      ([x, y]) => (window as { __GAME__?: { worldToScreen(x: number, y: number): { x: number; y: number } | null } }).__GAME__!.worldToScreen(x, y),
-      [spot.x, spot.y] as const,
-    );
-    const box = (await card.boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(target!.x, target!.y, { steps: 8 });
-    await page.mouse.up();
+    // No longer in the catalog: placed through the room, like a piece from an older save.
+    await warpTo(page, spot.x, spot.y + 40);
+    await buyDecoration(page, spot.x, spot.y, "pet_house", 0);
     await expect.poll(async () => (await decorationsOf(page)).map((d) => d.kind)).toStrictEqual(["pet_house"]);
-    await page.locator("#build-btn").click(); // leave the mode: the cat shows up
-
     // A player right next to the cat: it roams.
     await warpTo(page, spot.x, spot.y + 40);
     await expect.poll(async () => (await petsOf(page))[0]?.mode).toBe("roam");
@@ -863,11 +849,12 @@ test("pet house T1: a pet_house placed by dragging from the decorate catalog roa
   }
 });
 
-test("pet house T3: the old pet pieces are gone from the decorate catalog and from the build panel, pet_house is in both", async ({ page }) => {
+test("pet house T3: the old pet pieces, Pochi's house too, are gone from the decorate catalog and from the build panel", async ({ page }) => {
   await joinAsHost(page, uniqueUser());
   await openShopDecorate(page);
   const decorNames = await page.locator("#decor-panel .decor-item .name").allTextContents();
-  expect(decorNames).toContain("Chuồng mèo Pochi");
+  expect(decorNames).toContain("Chó Corgi");
+  expect(decorNames).not.toContain("Chuồng mèo Pochi");
   expect(decorNames).not.toContain("Mèo Pochi");
   expect(decorNames).not.toContain("Chuồng thú cưng");
   await page.locator("#build-btn").click();
@@ -875,7 +862,8 @@ test("pet house T3: the old pet pieces are gone from the decorate catalog and fr
   await expect(page.locator("#build-btn")).toHaveAttribute("title", /Xây/);
   await page.locator("#build-btn").click();
   await expect(page.locator("#build-panel")).toBeVisible();
-  await expect(page.locator('#build-panel button[data-tool="decor_pet_house"]')).toHaveCount(1);
+  await expect(page.locator('#build-panel button[data-tool="decor_pet_corgi"]')).toHaveCount(1);
+  await expect(page.locator('#build-panel button[data-tool="decor_pet_house"]')).toHaveCount(0);
   await expect(page.locator('#build-panel button[data-tool="decor_pet_cat_pochi"]')).toHaveCount(0);
   await expect(page.locator('#build-panel button[data-tool="decor_pet_cage"]')).toHaveCount(0);
 });
