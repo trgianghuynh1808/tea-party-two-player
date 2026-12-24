@@ -24,6 +24,27 @@ export type MapFrameStats = {
  *  `cropHeight`: height in texture px of the crop a seat applied to the sprite (cropSitter); `null` when a seat sets no crop. */
 export type PlayerRenderInfo = { x: number; y: number; frame: number; moving: boolean; textureKey: string; cropHeight: number | null };
 
+/** A canvas text as drawn, in world px. */
+type TextBox = { text: string; left: number; right: number; top: number; bottom: number };
+/** Canvas texts and the action button as drawn, in world px (see ShopScene.canvasUiInfo). */
+export type CanvasUiInfo = {
+  /** CSS px per world px of the canvas. */
+  scale: number;
+  toast: TextBox & { color: unknown };
+  clock: TextBox;
+  money: TextBox;
+  /** The corner message; null while hidden. */
+  status: TextBox | null;
+  /** Signs and hints standing in the world (yard, restaurant...). */
+  signs: (TextBox & { fontSize: number })[];
+  /** Name labels of the fish in the pond. */
+  fish: (TextBox & { fontSize: number })[];
+  /** Phones only. */
+  button: { x: number; y: number; radius: number; text: string; fontSize: number; width: number; height: number } | null;
+  /** Station labels; `squeeze` = horizontal scale, 1 = not condensed. */
+  labels: (TextBox & { id: string; fontSize: number; squeeze: number })[];
+};
+
 /** Running count of scene `update` calls, and how many of them had a delta over 25 ms. */
 export type FrameStats = { updates: number; slowFrames: number };
 
@@ -35,6 +56,7 @@ export const TEST_MODE_PARAM = "test";
  * main.ts owns the Phaser game and passes in the accessor.
  */
 type StationLabelScene = {
+  canvasUiInfo(): CanvasUiInfo | null;
   stationLabelTexts(): string[];
   pondRodInfo(sessionId: string): { visible: boolean; lineColor: number } | null;
   pondRenderInfo(sessionId: string): { hookY: number | null; fish: { id: string; x: number }[]; biteFx: number } | null;
@@ -124,6 +146,8 @@ export type GameTestHook = {
   playerScreenPoint(sessionId: string): { x: number; y: number } | null;
   /** Client-pixel point of a world position (e2e drags onto a yard cell); null without a scene. */
   worldToScreen(x: number, y: number): { x: number; y: number } | null;
+  /** Canvas texts and the action button as drawn; null until the scene is built. */
+  canvasUi(): CanvasUiInfo | null;
   /** Count of scene `update` calls and of slow ones (delta > 25 ms); null without a scene. */
   frameStats(): FrameStats | null;
 };
@@ -164,6 +188,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     playerRender: (sessionId) => getShopScene()?.playerRenderInfo(sessionId) ?? null,
     playerScreenPoint: (sessionId) => getShopScene()?.playerScreenPoint(sessionId) ?? null,
     worldToScreen: (x, y) => getShopScene()?.worldScreenPoint(x, y) ?? null,
+    canvasUi: () => getShopScene()?.canvasUiInfo() ?? null,
     frameStats: () => getShopScene()?.frameStats() ?? null,
   };
 }

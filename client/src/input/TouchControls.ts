@@ -5,6 +5,10 @@ const DEAD_ZONE = 0.3;
 const STICK_RADIUS = 60;
 const KNOB_RADIUS = 26;
 const BUTTON_RADIUS = 52;
+const BUTTON_FONT = 18;
+/** Smallest action button and label on screen, in CSS px, however small the canvas is shown. */
+const BUTTON_MIN_CSS = 57;
+const BUTTON_FONT_MIN_CSS = 14;
 const UI_DEPTH = 20000;
 
 /** `?touch=1` forces touch controls on (handy for testing on a laptop with a mouse). */
@@ -26,6 +30,34 @@ export function isTouchDevice(): boolean {
 }
 
 /**
+ * Only presses that begin on the canvas reach the game. Phaser also listens on the window, and its hit test would let
+ * a press on a DOM button or in the modal hit the action button, a player or furniture drawn underneath.
+ * Moves and releases still go through: a touch keeps its start element as target, so a finger that began on the
+ * canvas is always released, wherever it lifts. Palette drags use DOM pointer events and don't need these presses.
+ */
+export function ignoreDomPresses(game: Phaser.Game) {
+  const input = game.input as Phaser.Input.InputManager & {
+    onTouchStart: (event: TouchEvent) => void;
+    onMouseDown: (event: MouseEvent) => void;
+  };
+  const touchStart = input.onTouchStart.bind(input);
+  const mouseDown = input.onMouseDown.bind(input);
+  input.onTouchStart = (event) => {
+    if (event.target === game.canvas) touchStart(event);
+  };
+  input.onMouseDown = (event) => {
+    if (event.target === game.canvas) mouseDown(event);
+  };
+}
+
+/** Shorter and shorter versions of an action label; the highlighted station already tells what it is about. */
+function shorterLabels(label: string): string[] {
+  const plain = label.replace(/^[^\p{L}]+/u, "");
+  const core = plain.replace(/\s*\(.*\)$/, "").replace(/ (vào|ra) .*$/, "");
+  return [...new Set([label, plain, core, core.split(" ")[0]])].filter(Boolean);
+}
+
+/**
  * On-screen controls for touch devices:
  * - Floating joystick: touch anywhere on the left half to spawn it under your thumb.
  *   Output is snapped to 8 directions (-1/0/1 per axis) to match the movement protocol.
@@ -42,6 +74,8 @@ export class TouchControls {
   private readonly knob: Phaser.GameObjects.Arc;
   private readonly button: Phaser.GameObjects.Arc;
   private readonly buttonLabel: Phaser.GameObjects.Text;
+  private buttonRadius = BUTTON_RADIUS;
+  private action: string | null = null;
   private actionQueued = false;
   private enabled = true;
 
@@ -63,7 +97,7 @@ export class TouchControls {
     this.buttonLabel = scene.add
       .text(bx, by, "", {
         fontFamily: "sans-serif",
-        fontSize: "18px",
+        fontSize: `${BUTTON_FONT}px`,
         fontStyle: "bold",
         color: "#ffffff",
         align: "center",
@@ -97,10 +131,35 @@ export class TouchControls {
     return hit;
   }
 
+  /** Keep the action button and its label big enough on screen; `scale` = CSS px per world px of the canvas. */
+  setDisplayScale(scale: number) {
+    const radius = Math.max(BUTTON_RADIUS, Math.ceil(BUTTON_MIN_CSS / 2 / scale));
+    this.buttonRadius = radius;
+    this.button.setRadius(radius); // same centre: there is room for it up to the canvas edge
+    (this.button.input!.hitArea as Phaser.Geom.Rectangle).setSize(radius * 2, radius * 2);
+    this.buttonLabel.setFontSize(Math.max(BUTTON_FONT, Math.ceil(BUTTON_FONT_MIN_CSS / scale)));
+    this.buttonLabel.setWordWrapWidth(radius * 1.8);
+    this.setAction(this.action);
+  }
+
+  /** The action button as drawn, in world px of the 960x600 screen (e2e). */
+  buttonInfo() {
+    const { x, y, radius } = this.button;
+    const label = this.buttonLabel;
+    return { x, y, radius, text: label.text, fontSize: parseFloat(String(label.style.fontSize)), width: label.width, height: label.height };
+  }
+
   /** Update the action button: label of what Space would do, dimmed when nothing is possible. */
   setAction(label: string | null) {
-    this.buttonLabel.setText(label ?? "•••");
+    this.action = label;
+    const limit = this.buttonRadius * 1.8;
+    for (const text of label ? shorterLabels(label) : ["•••"]) {
+      this.buttonLabel.setText(text);
+      if (this.buttonLabel.width <= limit && this.buttonLabel.height <= limit) break;
+    }
     this.button.setAlpha(label ? 0.92 : 0.45);
+    // Nothing to do: only a faint ring, so the station underneath stays visible.
+    this.button.setFillStyle(this.button.fillColor, label ? 0.92 : 0.2);
     this.buttonLabel.setAlpha(label ? 1 : 0.7);
   }
 

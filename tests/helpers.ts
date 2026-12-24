@@ -18,10 +18,26 @@ export async function writeShopSave(name: string, save: Record<string, unknown>)
   await writeFile(shopFile(name), JSON.stringify(save, null, 2), "utf8");
 }
 
-/** Submit a player name and finish first-time character confirmation, without navigating anywhere. */
+/**
+ * Submit a player name and finish first-time character confirmation, without navigating anywhere. Opened through a room
+ * link (`?room=`), the page goes on into the game by itself: the lobby is only on screen for a moment then, so waiting
+ * for it alone can miss it.
+ */
 export async function submitPlayerName(page: Page, username: string): Promise<void> {
   await page.locator("#username-input").fill(username);
+  const viaRoomLink = new URL(page.url()).searchParams.has("room");
   await page.locator("#name-form button[type=submit]").click();
+  if (viaRoomLink) {
+    const shown = (selector: string) =>
+      page.waitForFunction(
+        (s) => !!document.querySelector(s) || !!(window as { __GAME__?: unknown }).__GAME__,
+        selector,
+      );
+    await shown("#character-step:not([hidden]), #lobby-main:not([hidden])");
+    if (await page.locator("#character-step").isVisible()) await page.locator("#confirm-character-btn").click();
+    await shown("#lobby-main:not([hidden])");
+    return;
+  }
   await page.locator("#character-step:not([hidden]), #lobby-main:not([hidden])").waitFor();
   if (await page.locator("#character-step").isVisible()) {
     await page.locator("#confirm-character-btn").click();
@@ -35,6 +51,13 @@ export async function joinAsHost(page: Page, username: string): Promise<void> {
   await submitPlayerName(page, username);
   await page.locator("#create-btn").click();
   // Evaluate callbacks cannot close over Node-scope values, so the cast is inlined in each.
+  await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+}
+
+/** Join a room through its link as a second player (the e2e server has DEBUG_WARP=1, so no invite is needed). */
+export async function joinAsGuest(page: Page, roomId: string, username: string): Promise<void> {
+  await page.goto(`/?test=1&room=${encodeURIComponent(roomId)}`);
+  await submitPlayerName(page, username);
   await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
 }
 

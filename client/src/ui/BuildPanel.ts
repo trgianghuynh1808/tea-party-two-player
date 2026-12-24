@@ -2,6 +2,7 @@ import { Callbacks, type Room } from "@colyseus/sdk";
 import { BUILD_REFUND_RATE, buildTilesForSale, DECORATION_CATEGORIES, ERASE_TOOL, buildRotationCount, type BuildTileDef } from "@boba/shared";
 import { propThumbnail } from "../scenes/YardView";
 import { isTouchDevice } from "../input/TouchControls";
+import { makeCatalogBar, makeCatalogTitle, type CatalogGroup } from "./DecorPanel";
 import { addRotateBadge, makeRotateButton } from "./rotateUi";
 import { decorImageUrl } from "../customCatalog";
 import type { BobaShopState } from "@boba/shared/schema";
@@ -18,6 +19,16 @@ export interface BuildPaletteDrag {
   clientX: number;
   clientY: number;
 }
+
+/**
+ * window event (cancelable, detail: pointer id): a card of the panel was pressed, before anything changes.
+ * BuildController prevents it while another finger is dragging: the panel then ignores the press.
+ */
+export const BUILD_PANEL_PRESS = "build-panel-press";
+
+/** Whether the panel may react to this press (no other drag in progress). */
+const pressAllowed = (pointerId: number) =>
+  window.dispatchEvent(new CustomEvent<number>(BUILD_PANEL_PRESS, { detail: pointerId, cancelable: true }));
 
 const hex = (color: number) => "#" + color.toString(16).padStart(6, "0");
 
@@ -52,7 +63,6 @@ export class BuildPanel {
     onRotate: () => void,
   ) {
     root.replaceChildren();
-    const title = Object.assign(document.createElement("h2"), { textContent: "🔨 Xây nhà" });
     this.moneyLabel = Object.assign(document.createElement("p"), { className: "decor-money" });
     const help = Object.assign(document.createElement("p"), {
       className: "hint",
@@ -67,11 +77,14 @@ export class BuildPanel {
     });
     const rotateBtn = makeRotateButton(onRotate);
     const list = Object.assign(document.createElement("div"), { className: "decor-list" });
+    const groups: CatalogGroup[] = [];
 
     for (const group of GROUPS) {
       const defs = buildTilesForSale().filter(group.has);
       if (!defs.length) continue;
-      list.append(Object.assign(document.createElement("h3"), { className: "build-group", textContent: group.title }));
+      const heading = Object.assign(document.createElement("h3"), { className: "build-group", textContent: group.title });
+      list.append(heading);
+      groups.push({ title: group.title, target: heading });
       for (const def of defs) {
         const price = def.shape === "prop" ? `$${def.price}` : `$${def.price}/ô`;
         const btn = this.makeButton(def.kind, def.label, price, hex(def.color), hex(def.accent), propThumbnail(def), !def.decor);
@@ -83,6 +96,9 @@ export class BuildPanel {
     const eraseTitle = Object.assign(document.createElement("h3"), { className: "build-group", textContent: "🧽 Dỡ bỏ" });
     const eraseBtn = this.makeButton(ERASE_TOOL, "Tẩy (kéo để dỡ)", "", "#ffffff", "#e63946");
     list.append(eraseTitle, eraseBtn);
+    groups.push({ title: "🧽 Dỡ bỏ", target: eraseTitle });
+    const bar = makeCatalogBar(rotateBtn, groups);
+    const eraseTab = bar.tabs[bar.tabs.length - 1];
     // Guests build on the host's land with their own money, on empty cells only (no replacing, no eraser).
     const guestNote = Object.assign(document.createElement("p"), {
       className: "hint",
@@ -90,7 +106,10 @@ export class BuildPanel {
       textContent: `Bạn đang xây giúp ${room.state.hostName || "chủ phòng"}: tiền trừ vào ví của bạn, chỉ xây được trên ô trống (không xây đè, không dỡ).`,
     });
 
-    root.append(title, this.moneyLabel, guestNote, help, rotateBtn, list);
+    const title = makeCatalogTitle(root, "🔨 Xây nhà", [guestNote, help]);
+    root.append(title, this.moneyLabel, guestNote, help, bar.node, list);
+    bar.attach();
+    this.unsubscribers.push(bar.destroy);
 
     const $ = Callbacks.get(room);
     this.unsubscribers.push(
@@ -100,7 +119,7 @@ export class BuildPanel {
         this.unsubscribers.push(
           $.listen(player, "host", (host) => {
             guestNote.hidden = host;
-            eraseTitle.hidden = eraseBtn.hidden = !host;
+            eraseTitle.hidden = eraseBtn.hidden = eraseTab.hidden = !host;
             if (!host && this.selected === ERASE_TOOL) this.select("");
           }),
         );
@@ -130,13 +149,15 @@ export class BuildPanel {
       el.title = "Kéo vào sân để mua và đặt";
       el.addEventListener("pointerdown", (e) => {
         e.preventDefault(); // no text selection / native image drag
+        if (!pressAllowed(e.pointerId)) return; // one drag at a time, like the decorate catalog
         this.select(""); // drop a picked tool: the drag replaces it
         window.dispatchEvent(new CustomEvent<BuildPaletteDrag>(BUILD_PALETTE_DRAG, { detail: { tool, pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY } }));
       });
       this.buttons.set(tool, el);
       return el;
     }
-    el.addEventListener("click", () => {
+    el.addEventListener("click", (e) => {
+      if (!pressAllowed((e as PointerEvent).pointerId)) return;
       // Pressing the selected tool again unpicks it ("" = work on placed props instead).
       this.select(this.selected === tool ? "" : tool);
       el.blur(); // keep Space / WASD for the game

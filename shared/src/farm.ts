@@ -190,8 +190,12 @@ export const FARM_BIRD_RETURN_SECONDS = 2.5;
 /** At most this many seeds per purchase (payload cap). */
 export const FARM_SEED_BUY_MAX = 20;
 
-/** At most this many simulated events per advanceFarm call, so catch-up stays bounded. */
-export const FARM_MAX_EVENTS_PER_TICK = 500;
+/**
+ * At most this many simulated events per advanceFarm call, so one catch-up never blocks the server for long.
+ * Idle checks don't count (they are skipped in one jump): only a huge seed stock can reach this. Until the
+ * garden has caught up, farm actions are refused (see SharedShop.runFarmAction).
+ */
+export const FARM_MAX_EVENTS_PER_TICK = 20_000;
 
 // ---------------------------------------------------------------- Save shapes
 

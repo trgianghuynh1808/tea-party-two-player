@@ -7,11 +7,11 @@ import {
   WORLD_HEIGHT,
   areaOf,
   directionFromInput,
-  footprintBox,
   getCustomer,
   getMenuItem,
   isDrinkServed,
   orderDrinkIds,
+  seatSpots,
   servedItemFor,
   type CharacterDef,
   type PlacedDecoration,
@@ -27,8 +27,6 @@ const BODY_PX = CHARACTER_BODY_PX * CUSTOMER_SCALE;
 const doorY = (seat: { x: number; y: number }) =>
   (areaOf(seat) === "restaurant" ? RESTAURANT.y + RESTAURANT.height : WORLD_HEIGHT) + BODY_PX;
 const WALK_SPEED = 130; // px per second
-/** Seated: feet this far above the bottom of the seat's footprint, so they look sat on it. */
-const SEAT_LIFT = 10;
 /** Served customers enjoy their drink a moment before leaving. */
 const LEAVE_DELAY_MS = 1200;
 /** Joining while an order is already this old (seconds): its customers are shown seated straight away. */
@@ -88,16 +86,16 @@ export class CustomerController {
 
     order.seats.split(",").forEach((seatId, i) => {
       const seat = this.decoration(seatId);
-      const seatBox = seat && footprintBox(seat);
+      // The same sitting point as the players' (on the seat's picture, whichever way it faces).
+      const sit = seat && seatSpots([seat])[0]?.sit;
       const drink = getMenuItem(drinks[i]);
-      if (!seat || !seatBox || !drink) return;
+      if (!seat || !sit || !drink) return;
       // Kind badge (VIP, picky, group) on the first customer of the party.
       const badge = i === 0 && order.kind !== CustomerKind.Normal ? getCustomer(order.kind).icon : "";
       const customer = this.createCustomer(characterOf(looks[i] ?? ""), servedItemFor(drink.id), badge);
       customers.push(customer);
 
-      const seatX = seat.x;
-      const seatY = seatBox.bottom - SEAT_LIFT;
+      const { x: seatX, y: seatY } = sit;
       // Face the table. Sitting behind the chair's backrest (facing up), the chair is drawn over the customer.
       customer.seatDirection = directionFromInput(table.x - seat.x, table.y - seat.y, "down");
       customer.seatDepth = seat.y + (customer.seatDirection === "up" ? -1 : 1);

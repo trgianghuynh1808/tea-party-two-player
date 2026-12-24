@@ -3,6 +3,7 @@ import Phaser from "phaser";
 import { Callbacks, Client, CloseCode, ErrorCode, type Room } from "@colyseus/sdk";
 import {
   GamePhase,
+  JOIN_REQUEST_EXPIRES_MS,
   JoinError,
   MAX_PLAYERS,
   Messages,
@@ -30,6 +31,7 @@ import {
   type Gender,
   type InvitePayload,
   type JoinRequestEvent,
+  type JoinRequestGoneEvent,
   type JoinRequestResultEvent,
   type JoinOptions,
   type OnlinePlayer,
@@ -38,11 +40,11 @@ import {
   type RoomsResponse,
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
-import { FORCE_TOUCH_PARAM, isTouchDevice } from "./input/TouchControls";
+import { FORCE_TOUCH_PARAM, ignoreDomPresses, isTouchDevice } from "./input/TouchControls";
 import { loadCustomCatalog } from "./customCatalog";
 import { AREA_EVENT, BUILD_MODE_EVENT, BUILD_TOOL_EVENT, DECORATE_MODE_EVENT, LOAD_PROGRESS_EVENT, PLAYER_PROFILE_EVENT, SCENE_READY_EVENT, ShopScene, type ShopSceneData } from "./scenes/ShopScene";
 import { BuildPanel, BUILD_ROTATE } from "./ui/BuildPanel";
-import { initForceLandscape, patchPhaserForRotation } from "./forceLandscape";
+import { initForceLandscape, layoutRect, patchPhaserForRotation } from "./forceLandscape";
 import { DECOR_ROTATE, DecorPanel, PALETTE_DRAG_START } from "./ui/DecorPanel";
 import { OrdersPanel } from "./ui/OrdersPanel";
 import { buildRecipeGuide } from "./ui/RecipeGuide";
@@ -50,6 +52,8 @@ import { ShiftOverlay } from "./ui/ShiftOverlay";
 import { TEST_MODE_PARAM, installTestHook, isTestMode } from "./testHook";
 import { initUpdateChecker } from "./updateChecker";
 import { FishingPanel } from "./ui/FishingPanel";
+import { ActionMenu } from "./ui/ActionButton";
+import { bindPopover } from "./ui/popover";
 import { DanceButton } from "./ui/DanceButton";
 import { TantrumButton } from "./ui/TantrumButton";
 import { SleepButton } from "./ui/SleepButton";
@@ -59,6 +63,7 @@ import { HugButton } from "./ui/HugButton";
 import { KissButton } from "./ui/KissButton";
 import { FishGuide } from "./ui/FishGuide";
 import { FarmPanel } from "./ui/FarmPanel";
+import { SERVER_NOW_KEY } from "./scenes/FarmView";
 import { InvitePanel } from "./ui/InvitePanel";
 import { InvitePopup } from "./ui/InvitePopup";
 import { JoinRequestPopup } from "./ui/JoinRequestPopup";
@@ -97,6 +102,11 @@ const buildBtn = $<HTMLButtonElement>("build-btn");
 const buildRoot = $<HTMLElement>("build-panel");
 const shiftOverlayRoot = $<HTMLElement>("shift-overlay");
 const fishingPanelRoot = $<HTMLElement>("fishing-panel");
+const hudRow = $<HTMLElement>("hud-row");
+const menuBtn = $<HTMLButtonElement>("menu-btn");
+const emoteBtn = $<HTMLButtonElement>("emote-btn");
+const shiftBtn = $<HTMLButtonElement>("shift-btn");
+const stopActionBtn = $<HTMLButtonElement>("stop-action-btn");
 const danceBtn = $<HTMLButtonElement>("dance-btn");
 const tantrumBtn = $<HTMLButtonElement>("tantrum-btn");
 const sleepBtn = $<HTMLButtonElement>("sleep-btn");
@@ -128,13 +138,8 @@ let currentRoom: Room<BobaShopState> | undefined;
 let ordersPanel: OrdersPanel | undefined;
 let shiftOverlay: ShiftOverlay | undefined;
 let fishingPanel: FishingPanel | undefined;
-let danceButton: DanceButton | undefined;
-let tantrumButton: TantrumButton | undefined;
-let sleepButton: SleepButton | undefined;
-let carryButton: CarryButton | undefined;
-let cradleButton: CradleButton | undefined;
-let hugButton: HugButton | undefined;
-let kissButton: KissButton | undefined;
+/** The seven action buttons, plus the compact layout's grid toggle and stop button. */
+let actionMenu: ActionMenu | undefined;
 let fishGuide: FishGuide | undefined;
 let farmPanel: FarmPanel | undefined;
 let decorPanel: DecorPanel | undefined;
@@ -285,11 +290,17 @@ let busy = false;
 let rooms: RoomInfo[] | undefined;
 /** Server clock minus ours (ms), from the last room list: room ages use the server's time. */
 let clockOffset = 0;
+/** The server's clock now (ms): garden deadlines are absolute server times. */
+const serverNow = () => Date.now() + clockOffset;
 let lobbyPollTimer: ReturnType<typeof setTimeout> | undefined;
 /** What the room list currently shows: it is only rebuilt when this changes, so a click isn't lost mid-refresh. */
 let renderedRoomsKey = "";
 /** Room we've asked to join (waiting for the host's answer): its "Xin vào" button stays disabled. */
 let pendingJoinRoomId: string | undefined;
+/** Gives up on that request by ourselves if the server's answer never arrives. */
+let pendingJoinTimer: ReturnType<typeof setTimeout> | undefined;
+/** The server answers an expired request itself: only give up this long after it should have. */
+const PENDING_JOIN_SLACK_MS = 3000;
 /** Sticky lobby message (e.g. a declined join request) — shown until the player acts again. */
 let lobbyNotice = "";
 
@@ -309,7 +320,11 @@ function setBusy(on: boolean) {
   renderRooms();
 }
 
-const isMine = (p: { name: string }) => !!username && usernameKey(p.name) === usernameKey(username);
+const isMyName = (name: string) => !!username && usernameKey(name) === usernameKey(username);
+/** We still have a seat in that room. */
+const isSeated = (room: RoomInfo) => room.players.some((p) => isMyName(p.name));
+/** Rooms we may walk into without asking: our seat is there, or we opened it (and left while a guest stayed). */
+const isMine = (room: RoomInfo) => isSeated(room) || isMyName(room.hostName ?? "");
 
 function renderRooms() {
   createBtn.disabled = busy;
@@ -336,7 +351,8 @@ function renderRooms() {
     ...rooms.map((room) => {
       const li = document.createElement("li");
       li.className = "room-item";
-      const mine = room.players.some(isMine);
+      const mine = isMine(room);
+      const full = room.players.length >= room.maxPlayers;
 
       const info = document.createElement("div");
       info.className = "room-info";
@@ -361,12 +377,12 @@ function renderRooms() {
       btn.className = "btn small" + (mine ? " primary" : "");
       if (mine) {
         btn.textContent = "Vào lại";
-        btn.disabled = busy;
-        btn.title = "Vào lại phòng của bạn";
+        const noSeat = full && !isSeated(room);
+        btn.disabled = busy || noSeat;
+        btn.title = noSeat ? "Phòng đã đủ người" : "Vào lại phòng của bạn";
         btn.addEventListener("click", () => void enter(() => client.joinById<BobaShopState>(room.id, joinOptions())));
       } else {
         // Someone else's private room: ask its host to let us in (the request travels via presence).
-        const full = room.players.length >= room.maxPlayers;
         const pending = pendingJoinRoomId === room.id;
         btn.textContent = "Xin vào";
         btn.disabled = busy || full || pending || !presenceRoom;
@@ -386,8 +402,26 @@ function requestJoin(roomId: string) {
   const presence = presenceRoom;
   if (!presence || busy) return;
   lobbyNotice = "";
-  pendingJoinRoomId = roomId;
+  setPendingJoin(roomId);
   presence.send(Messages.RequestJoin, { roomId });
+  renderRooms();
+}
+
+/** Remember (or forget) the room whose host we are waiting for. */
+function setPendingJoin(roomId?: string) {
+  clearTimeout(pendingJoinTimer);
+  pendingJoinRoomId = roomId;
+  if (!roomId) return;
+  pendingJoinTimer = setTimeout(
+    () => endPendingJoin("Chủ phòng chưa trả lời, xin lại sau nhé"),
+    JOIN_REQUEST_EXPIRES_MS + PENDING_JOIN_SLACK_MS,
+  );
+}
+
+/** The request came to nothing: say why and open the "Xin vào" buttons again. */
+function endPendingJoin(reason: string) {
+  setPendingJoin();
+  lobbyNotice = reason;
   renderRooms();
 }
 
@@ -417,7 +451,7 @@ async function pollLobby() {
 /** Show the lobby: the name form first if we don't have a username yet. */
 function showLobby(error = "") {
   // Back at the lobby: any join request we sent is moot now.
-  pendingJoinRoomId = undefined;
+  setPendingJoin();
   lobbyNotice = "";
   document.body.classList.remove("in-game");
   closeModal();
@@ -443,7 +477,7 @@ function showLobby(error = "") {
 }
 
 /**
- * Refreshed while in a room (?room=): once the room list is in, rejoin if we still have a seat there.
+ * Refreshed while in a room (?room=): once the room list is in, rejoin if we still have a seat there or it is our own room.
  * Anyone else opening the link just stays in the lobby — rooms are invite-only now. E2e (?test=1,
  * server runs DEBUG_WARP=1) joins any room id straight away so the old specs keep working.
  */
@@ -458,7 +492,7 @@ function tryRejoinFromUrl() {
   const room = rooms.find((r) => r.id === roomId);
   if (!room) return; // not in the list (yet): decide on a later poll
   invitedRoomId = undefined;
-  if (room.players.some(isMine)) void enter(() => client.joinById<BobaShopState>(roomId, joinOptions()));
+  if (isMine(room)) void enter(() => client.joinById<BobaShopState>(roomId, joinOptions()));
   else setUrl(); // someone else's room (or our seat is gone): drop the stale link param
 }
 
@@ -488,7 +522,7 @@ function describeError(err: unknown): string {
 /** Custom furniture catalog, fetched once before the first join (panels and textures are built after it). */
 let customCatalogLoaded: Promise<void> | undefined;
 
-async function enter(action: () => Promise<Room<BobaShopState>>) {
+async function enter(action: () => Promise<Room<BobaShopState>>, onFail?: (err: unknown) => void) {
   if (busy || !username) return;
   setBusy(true);
   lobbyError.textContent = "";
@@ -515,6 +549,7 @@ async function enter(action: () => Promise<Room<BobaShopState>>) {
     setUrl();
     setBusy(false);
     void pollLobby();
+    onFail?.(err);
   }
 }
 
@@ -652,7 +687,10 @@ function startGame(room: Room<BobaShopState>) {
     // (the smoothed delta is compared with 16.67 ms and often falls just under it), which makes walking stutter.
     fps: { target: 60 },
   });
+  game.registry.set(SERVER_NOW_KEY, serverNow);
   patchPhaserForRotation(game);
+  ignoreDomPresses(game);
+  game.scale.on(Phaser.Scale.Events.RESIZE, placeHud);
   // T146: the loading overlay covers the canvas until the scene has built its first frame (reset on every start).
   gameLoadingBar.style.width = "0%";
   gameLoading.hidden = false;
@@ -660,6 +698,7 @@ function startGame(room: Room<BobaShopState>) {
     gameLoadingBar.style.width = `${Math.round(Math.min(1, Math.max(0, p)) * 100)}%`;
   });
   game.events.once(SCENE_READY_EVENT, () => {
+    placeHud();
     gameLoadingBar.style.width = "100%";
     gameLoading.hidden = true;
   });
@@ -669,37 +708,34 @@ function startGame(room: Room<BobaShopState>) {
     const guide = buildRecipeGuide(id);
     if (guide) openModal("📖 Cách làm", guide);
   });
-  shiftOverlay = new ShiftOverlay(shiftOverlayRoot, room);
+  shiftOverlay = new ShiftOverlay(shiftOverlayRoot, room, shiftBtn);
   // The pond's own overlay: clock, start button, reel bar, summary (shown while at the pond).
   fishingPanel = new FishingPanel(fishingPanelRoot, room);
-  // The "💃 Múa" button (bottom-left) for the characters that can dance.
-  danceButton = new DanceButton(danceBtn, room);
-  // The "😭 Ăn vạ" button next to it for the characters that can throw a tantrum.
-  tantrumButton = new TantrumButton(tantrumBtn, room);
-  // The "😴 Ngủ" button next to them for the characters that can sleep.
-  sleepButton = new SleepButton(sleepBtn, room);
-  // The "🫂 Cõng" button for potion_boy and bat_girl (they carry each other).
-  carryButton = new CarryButton(carryBtn, room);
-  // The "🤲 Bế" button next to it: potion_boy holds bat_girl in his arms (either of the pair may press it).
-  cradleButton = new CradleButton(cradleBtn, room);
-  // The "🤗 Ôm" button next to it: either of the pair hugs the other (moving lets go).
-  hugButton = new HugButton(hugBtn, room);
-  // The "😘 Hôn" button after it: same rules as the hug (moving stops it; hug and kiss exclude each other).
-  kissButton = new KissButton(kissBtn, room);
+  // Things the characters do (dance, sleep, carry each other...); each button shows only for those who can.
+  const actions = [
+    new DanceButton(danceBtn, room),
+    new TantrumButton(tantrumBtn, room),
+    new SleepButton(sleepBtn, room),
+    new CarryButton(carryBtn, room),
+    new CradleButton(cradleBtn, room),
+    new HugButton(hugBtn, room),
+    new KissButton(kissBtn, room),
+  ];
+  actionMenu = new ActionMenu(actions, emoteBtn, stopActionBtn, closeEmotes);
   // The pond's fish & rod guide in the sidebar (replaces the orders list there).
   fishGuide = new FishGuide(fishGuideRoot, room);
   // The garden's own panel: plots, shop and warehouse (shown while in the garden).
-  farmPanel = new FarmPanel(farmPanelRoot, room);
+  farmPanel = new FarmPanel(farmPanelRoot, room, serverNow);
   // The local player's profile HUD: corner button (avatar, level, EXP bar) + popup in the modal.
   profilePanel = new ProfilePanel(room, applySprite);
-  gameWrap.append(profilePanel.button);
+  hudRow.append(profilePanel.button);
   profilePanel.button.addEventListener("click", () => {
     openModal("👤 Hồ sơ nhân vật", profilePanel!.popup);
     profilePanel!.button.blur();
   });
   // Weather widget (T139): season, day/night and a countdown, top centre.
   weatherHud = new WeatherHud(room);
-  gameWrap.append(weatherHud.node);
+  hudRow.append(weatherHud.node);
   decorPanel = new DecorPanel(
     decorRoot,
     room,
@@ -802,15 +838,31 @@ function startGame(room: Room<BobaShopState>) {
   });
 
   // A lobby player asked to join: the host answers with Đồng ý / Từ chối (join-request popup).
-  room.onMessage(ServerEvents.JoinRequest, (payload: JoinRequestEvent) => joinRequestPopup.show(payload.from));
+  room.onMessage(ServerEvents.JoinRequest, (payload: JoinRequestEvent) => joinRequestPopup.show(payload));
+  room.onMessage(ServerEvents.JoinRequestGone, ({ from }: JoinRequestGoneEvent) => joinRequestPopup.remove(from));
   room.onLeave((code) => {
     if (room !== currentRoom) return; // already left via the "Rời" button
+    // The room we are moving to has our seat already: switchRoom takes over as soon as its join settles.
+    if (switching?.from === room && code === REPLACED_CLOSE_CODE) {
+      switching.released = true;
+      return;
+    }
     stopGame();
     setUrl();
     // CONSENTED = we clicked "Rời"; REPLACED = our name joined again from another tab / device.
     if (code === REPLACED_CLOSE_CODE) return showLobby("Bạn đã vào lại từ tab hoặc thiết bị khác.");
     showLobby(code === CloseCode.CONSENTED || code === CloseCode.NORMAL_CLOSURE ? "" : "Mất kết nối với phòng.");
   });
+}
+
+/** Where the letterboxed canvas sits in #game-wrap, as CSS variables: the compact HUD lines up with what it draws. */
+function placeHud() {
+  if (!game?.canvas) return;
+  const wrap = layoutRect(gameWrap);
+  const canvas = layoutRect(game.canvas);
+  gameWrap.style.setProperty("--canvas-x", `${canvas.left - wrap.left}px`);
+  gameWrap.style.setProperty("--canvas-y", `${canvas.top - wrap.top}px`);
+  gameWrap.style.setProperty("--world-px", `${canvas.width / WORLD_WIDTH}px`);
 }
 
 function stopGame() {
@@ -833,20 +885,9 @@ function stopGame() {
   shiftOverlay = undefined;
   fishingPanel?.destroy();
   fishingPanel = undefined;
-  danceButton?.destroy();
-  danceButton = undefined;
-  tantrumButton?.destroy();
-  tantrumButton = undefined;
-  sleepButton?.destroy();
-  sleepButton = undefined;
-  carryButton?.destroy();
-  carryButton = undefined;
-  cradleButton?.destroy();
-  cradleButton = undefined;
-  hugButton?.destroy();
-  hugButton = undefined;
-  kissButton?.destroy();
-  kissButton = undefined;
+  actionMenu?.destroy();
+  actionMenu = undefined;
+  closeMenu();
   fishGuide?.destroy();
   fishGuide = undefined;
   farmPanel?.destroy();
@@ -858,6 +899,10 @@ function stopGame() {
   ordersPanel = undefined;
   currentRoom = undefined;
 }
+
+// Compact layout: the ☰ menu (room, invite, fullscreen, leave) and the 💃 action grid open from the panel header.
+const closeMenu = bindPopover(menuBtn, $("game-menu"));
+const closeEmotes = bindPopover(emoteBtn, $("action-bar"));
 
 leaveBtn.addEventListener("click", () => {
   const room = currentRoom;
@@ -913,16 +958,57 @@ const joinRequestPopup = new JoinRequestPopup(joinRequestPopupRoot, (target, acc
   currentRoom?.send(Messages.RespondJoin, { target, accept });
 });
 
-/** The invited player agreed: leave whatever room they're in, then join with the one-time token. */
+/** Moving out of the room `from` to another; `released` = the old room already let us go (the new one took our seat). */
+let switching: { from: Room<BobaShopState>; released: boolean } | undefined;
+
+/** The invited player agreed: join with the one-time token, leaving the room they're in only once they got in. */
 function acceptInvite(payload: InvitePayload) {
   if (!username) return;
-  const old = currentRoom;
-  if (old) {
-    stopGame();
-    showLobby();
-    void old.leave().catch(() => {});
+  if (currentRoom?.roomId === payload.roomId) return; // in already
+  // Another join is still under way: keep the invite on screen instead of dropping it.
+  if (switching || (busy && !currentRoom)) return invitePopup.show(payload);
+  const join = () => client.joinById<BobaShopState>(payload.roomId, { ...joinOptions(), inviteToken: payload.token });
+  if (currentRoom) void switchRoom(currentRoom, payload, join);
+  else void enter(join, (err) => {
+    // The lobby shows the reason too, but only the popup can use the invite again.
+    if (isRoomFull(err)) showInviteFailure(payload, err);
+  });
+}
+
+const isRoomFull = (err: unknown) => (err as { code?: number })?.code === JoinError.ROOM_FULL;
+
+/** Only a full room leaves the invite usable for another try (the server hands the token back). */
+function showInviteFailure(payload: InvitePayload, err: unknown) {
+  if (!invitePopupRoot.hidden) return; // another invite came in meanwhile: it stays answerable
+  invitePopup.showFailure(payload, describeError(err), isRoomFull(err));
+}
+
+/** Move to another room: the current one (and its running shift) stays ours until the new join succeeds. */
+async function switchRoom(old: Room<BobaShopState>, payload: InvitePayload, join: () => Promise<Room<BobaShopState>>) {
+  const name = username;
+  const move = (switching = { from: old, released: false });
+  try {
+    const next = await join();
+    switching = undefined;
+    // Meanwhile we left the old room ourselves, and went on to something else: that choice wins.
+    if (currentRoom !== old && (currentRoom || busy || username !== name)) return void next.leave().catch(() => {});
+    if (currentRoom === old) {
+      stopGame();
+      if (!move.released) void old.leave().catch(() => {});
+    }
+    closeModal();
+    startGame(next);
+  } catch (err) {
+    switching = undefined;
+    console.error(err);
+    if (move.released && currentRoom === old) {
+      // The new room took our seat, then the connection broke: neither room is ours to show.
+      stopGame();
+      setUrl();
+      return showLobby(describeError(err));
+    }
+    showInviteFailure(payload, err);
   }
-  void enter(() => client.joinById<BobaShopState>(payload.roomId, { ...joinOptions(), inviteToken: payload.token }));
 }
 
 /**
@@ -958,16 +1044,19 @@ async function syncPresence() {
     });
     room.onMessage(ServerEvents.Invite, (payload: InvitePayload) => {
       if (room !== presenceRoom) return;
-      // auto = the host accepted our own join request: join straight away, no popup.
-      if (payload.auto) acceptInvite(payload);
+      // auto = the host accepted our own join request: join straight away if we still wait for that room
+      // in the lobby. An answer that comes after we moved on asks first.
+      const waiting = !currentRoom && !busy && pendingJoinRoomId === payload.roomId;
+      if (payload.auto && pendingJoinRoomId === payload.roomId) setPendingJoin();
+      if (payload.auto && waiting) acceptInvite(payload);
       else invitePopup.show(payload);
     });
     room.onMessage(ServerEvents.JoinRequestResult, (payload: JoinRequestResultEvent) => {
       // Only refusals arrive here (accepts come back as an auto invite).
-      if (payload?.ok) return;
-      pendingJoinRoomId = undefined;
-      lobbyNotice = payload?.reason || "Không xin được vào phòng, thử lại sau nhé.";
-      renderRooms();
+      if (payload.ok || !pendingJoinRoomId) return;
+      // About a request we no longer wait for. A server older than this client doesn't say which room: take it as ours.
+      if (payload.roomId && payload.roomId !== pendingJoinRoomId) return;
+      endPendingJoin(payload.reason || "Không xin được vào phòng, thử lại sau nhé.");
     });
     room.onLeave(() => {
       if (presenceRoom !== room) return; // replaced by a newer connection of ours

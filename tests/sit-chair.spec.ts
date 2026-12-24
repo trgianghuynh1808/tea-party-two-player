@@ -1,10 +1,15 @@
+import { readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
+import path from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import {
   ARRIVAL_SPAWN_POINTS,
   DECOR_GRID,
   DECOR_ROOMS,
+  DECORATION_CATALOG,
+  PROP_ART_DROP,
   RESTAURANT_ENTRY_SPAWN,
+  VIEW_ORDER,
   SHOP_ENTRY_SPAWN,
   YARD,
   YARD_COLS,
@@ -18,12 +23,13 @@ import {
   getDecorationDef,
   planSit,
   propAnchor,
+  rotationCount,
   seatSitLift,
   seatSpots,
   tileKey,
   type SeatSpot,
 } from "@boba/shared";
-import { joinAsHost, shopFile, submitPlayerName, userFile } from "./helpers";
+import { joinAsGuest, joinAsHost, shopFile, userFile } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
 
 /**
@@ -40,6 +46,8 @@ import { TEST_SERVER_URL } from "./ports";
  * - T141 T1: on an ordinary chair the sit sheet is drawn uncropped (cropHeight null).
   * - T143 T1: the sitter is lifted onto the seat top by seatSitLift while seated and returns to the floor on standing up.
   * - T144 T1: a bath tub sitter is lifted 14 px and shows more of the body (sitVisibleShare 0.75, cut line unchanged).
+  * - T15 T1-T3: sitting / lying points stay on the picture of a turned piece, indoors and in the yard.
+  * - T15 T4: only the furniture and built cells of the area the player is in are shown.
    * - T145 T1: the lilac sofa (sofa_lilac) is a seat: the action key sits the player on it at the seat point, leave_seat stands them up.
    */
 
@@ -144,13 +152,6 @@ function decorSpot(
       return { x, y };
     }
   throw new Error(`no free spot for ${kind}`);
-}
-
-/** A guest joins the host's room through its id (the e2e server has DEBUG_WARP=1). */
-async function joinAsGuest(page: Page, roomId: string, username: string): Promise<void> {
-  await page.goto(`/?test=1&room=${encodeURIComponent(roomId)}`);
-  await submitPlayerName(page, username);
-  await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
 }
 
 /** Buy a seat of `kind` (default a pink chair) at the first free spot in `venue` and return the placed decoration. */
@@ -842,6 +843,158 @@ test("T145 T1: the lilac sofa is a seat: the player sits on it at the seat point
 
     await send(page, "leave_seat");
     await expect.poll(async () => (await me(page))?.seatId).toBe("");
+  } finally {
+    await rm(shopFile(name), { force: true });
+    await rm(userFile(name), { force: true });
+  }
+});
+
+// ---------------------------------------------------------------- T15: turned pieces, and hiding the other areas
+
+/** Size of a PNG under client/public (from its header). */
+function pngSize(file: string): { width: number; height: number } {
+  const bytes = readFileSync(path.join("client/public", file));
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+}
+
+/** World box of a piece's picture: centred on `x`, standing on `bottom`, every facing at the front picture's scale. */
+function artBox(kind: string, rotation: number, x: number, bottom: number) {
+  const def = getDecorationDef(kind)!;
+  const scale = (def.imageHeight ?? def.height) / pngSize(def.image!).height;
+  const art = pngSize(def.views && rotationCount(def) > 1 ? def.views[VIEW_ORDER[rotation]!] : def.image!);
+  return { left: x - (art.width * scale) / 2, right: x + (art.width * scale) / 2, top: bottom - art.height * scale, bottom };
+}
+const inBox = (p: { x: number; y: number }, b: ReturnType<typeof artBox>) => p.x >= b.left && p.x <= b.right && p.y >= b.top && p.y <= b.bottom;
+
+const drawnAt = (page: Page) =>
+  page.evaluate(() => {
+    const g = (window as { __GAME__?: GameHook & { playerRender(s: string): { x: number; y: number } | null } }).__GAME__!;
+    const p = g.playerRender(g.room.sessionId);
+    return p && { x: p.x, y: p.y };
+  });
+
+test("T15 T1: every seat's sitting points are on its picture, whichever way it faces", () => {
+  const seats = DECORATION_CATALOG.filter((d) => d.role === "seat");
+  expect(seats.some((d) => rotationCount(d) === 4)).toBe(true);
+  const cell = { cx: 30, cy: 20 };
+  const key = tileKey(cell.cx, cell.cy, "structure");
+  for (const def of seats)
+    for (let rotation = 0; rotation < rotationCount(def); rotation++) {
+      const lift = seatSitLift(def.kind);
+      const indoor = seatSpots([{ id: "s", kind: def.kind, x: 300, y: 300, rotation }])[0]!;
+      const anchor = propAnchor(cell.cx, cell.cy);
+      const outdoor = seatSpots([], [[key, `decor_${def.kind}`]], new Map([[key, rotation]]))[0]!;
+      for (const [seat, art] of [
+        [indoor, artBox(def.kind, rotation, 300, 300 + def.height / 2)],
+        [outdoor, artBox(def.kind, rotation, anchor.x, anchor.y + PROP_ART_DROP)],
+      ] as const)
+        for (const at of seat.slots) {
+          expect(inBox(at, art), `${def.kind} rotation ${rotation}`).toBe(true);
+          expect(inBox({ x: at.x, y: at.y - lift }, art), `${def.kind} rotation ${rotation}, lifted`).toBe(true);
+        }
+    }
+});
+
+test("T15 T2: a player on a sofa turned sideways is drawn on the sofa", async ({ page, request }) => {
+  const name = uniqueUser();
+  try {
+    await joinAsHost(page, name);
+    await setMoney(request, name, 5000);
+    await send(page, "debug_warp", SHOP_ENTRY_SPAWN);
+    const spot = decorSpot("sofa_lilac", [], 1);
+    await send(page, "buy_decoration", { kind: "sofa_lilac", ...spot, rotation: 1 });
+    await expect.poll(async () => (await decorationsOf(page))[0]?.rotation).toBe(1);
+    const [sofa] = await decorationsOf(page);
+    await warpNextToSeat(page, sofa!);
+    await send(page, "interact");
+    await expect.poll(async () => (await me(page))?.seatId).toBe(sofa!.id);
+    const art = artBox("sofa_lilac", 1, sofa!.x, sofa!.y + getDecorationDef("sofa_lilac")!.height / 2);
+    await expect.poll(async () => inBox((await drawnAt(page))!, art)).toBe(true);
+    expect(inBox((await me(page))!, art)).toBe(true);
+  } finally {
+    await rm(shopFile(name), { force: true });
+    await rm(userFile(name), { force: true });
+  }
+});
+
+test("T15 T3: a sleeper in a turned yard bed lies on its pillow", async ({ page, request }) => {
+  const name = uniqueUser();
+  try {
+    await joinAsHost(page, name);
+    await setMoney(request, name, 5000);
+    const { cx, cy } = yardSeatCell();
+    const key = tileKey(cx, cy, "structure");
+    const anchor = propAnchor(cx, cy);
+    const bedId = () =>
+      page.evaluate(() => {
+        const g = (window as { __GAME__?: GameHook }).__GAME__!;
+        return (g.state.players.get(g.room.sessionId) as unknown as { bedId: string }).bedId;
+      });
+    for (const rotation of [1, 3]) {
+      // Off the cell: nothing solid is built where somebody stands.
+      await send(page, "debug_warp", { x: anchor.x, y: anchor.y + 120 });
+      await expect.poll(async () => (await me(page))?.y).toBe(anchor.y + 120);
+      await send(page, "build_tiles", { tool: "decor_bed_plaid", x0: cx, y0: cy, x1: cx, y1: cy, rotation });
+      await expect.poll(async () => (await tilesOf(page))[key]).toBe("decor_bed_plaid");
+      await warpNextToSeat(page, anchor);
+      await send(page, "interact");
+      await expect.poll(bedId).not.toBe("");
+      const art = artBox("bed_plaid", rotation, anchor.x, anchor.y + PROP_ART_DROP);
+      const pillow = getDecorationDef("bed_plaid")!.pillows![VIEW_ORDER[rotation]!];
+      const at = { x: art.left + pillow.x * (art.right - art.left), y: art.top + pillow.y * (art.bottom - art.top) };
+      await expect.poll(async () => Math.hypot((await drawnAt(page))!.x - at.x, (await drawnAt(page))!.y - at.y)).toBeLessThan(1.5);
+      expect(inBox((await drawnAt(page))!, art)).toBe(true);
+      await send(page, "sell_tile", { cx, cy });
+      await expect.poll(bedId).toBe("");
+      await expect.poll(async () => (await tilesOf(page))[key]).toBeUndefined();
+    }
+  } finally {
+    await rm(shopFile(name), { force: true });
+    await rm(userFile(name), { force: true });
+  }
+});
+
+test("T15 T4: pieces of another area are not shown, and all of them are back when the player returns", async ({ page, request }) => {
+  const name = uniqueUser();
+  type Shown = { total: number; decor: number; tiles: number };
+  const shown = () => page.evaluate(() => (window as unknown as { __GAME__: { shownObjects(): Shown } }).__GAME__.shownObjects());
+  try {
+    await joinAsHost(page, name);
+    await setMoney(request, name, 50_000);
+    // In the shop: the yard's tiles don't add anything to draw.
+    await send(page, "debug_warp", SHOP_ENTRY_SPAWN);
+    // The scene boots after __GAME__ exists: wait until it has drawn the shop.
+    await page.waitForFunction(
+      () => (window as unknown as { __GAME__: { mapFrameStats(): { area: string } | null } }).__GAME__.mapFrameStats()?.area === "shop",
+    );
+    await page.waitForTimeout(500);
+    const emptyShop = await shown();
+    const cell = yardSeatCell();
+    await send(page, "build_tiles", { tool: "floor_wood", x0: cell.cx, y0: cell.cy, x1: cell.cx + 9, y1: cell.cy, rotation: 0 });
+    await send(page, "build_tiles", { tool: "decor_plant", x0: cell.cx, y0: cell.cy, x1: cell.cx, y1: cell.cy, rotation: 0 });
+    await expect.poll(async () => Object.keys(await tilesOf(page)).length).toBe(11);
+    await page.waitForTimeout(300);
+    expect(await shown()).toStrictEqual(emptyShop);
+
+    // In the yard: its tiles are there, and furniture bought for the shop adds nothing.
+    const yardAt = { x: propAnchor(cell.cx, cell.cy).x, y: propAnchor(cell.cx, cell.cy).y + 60 };
+    await send(page, "debug_warp", yardAt);
+    await expect.poll(async () => (await shown()).tiles).toBe(11);
+    const inYard = await shown();
+    const placed: PlacedState[] = [];
+    for (let i = 0; i < 6; i++) {
+      await send(page, "buy_decoration", { kind: "chair_pink", ...decorSpot("chair_pink", placed) });
+      await expect.poll(async () => (await decorationsOf(page)).length).toBe(i + 1);
+      placed.splice(0, placed.length, ...(await decorationsOf(page)));
+    }
+    await page.waitForTimeout(300);
+    expect(await shown()).toStrictEqual(inYard);
+
+    // Back in the shop: all of its furniture, none of the yard; and the yard is complete again afterwards.
+    await send(page, "debug_warp", SHOP_ENTRY_SPAWN);
+    await expect.poll(shown).toStrictEqual({ total: emptyShop.total + 6, decor: 6, tiles: 0 });
+    await send(page, "debug_warp", yardAt);
+    await expect.poll(shown).toStrictEqual(inYard);
   } finally {
     await rm(shopFile(name), { force: true });
     await rm(userFile(name), { force: true });

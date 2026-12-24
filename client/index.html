@@ -75,6 +75,9 @@
           <div class="game-loading-text">Đang tải tiệm trà…</div>
           <div class="game-loading-track"><div id="game-loading-bar" class="game-loading-bar"></div></div>
         </div>
+        <!-- Profile chip + weather (positioned one by one on big screens, one row on phones) -->
+        <div id="hud-row" class="hud-row"></div>
+        <button id="stop-action-btn" class="action-btn stop-action-btn" type="button" hidden></button>
         <div id="shift-overlay" class="shift-overlay" hidden></div>
         <div id="fishing-panel" hidden></div>
         <div id="action-bar" class="action-bar">
@@ -90,12 +93,18 @@
 
       <aside class="side-panel">
         <header class="panel-header">
-          <div class="room-code"><span id="room-title">Tiệm Trà Bé Ngọc Giang</span> <strong id="player-count"></strong></div>
+          <!-- Phones: ☰ 🔨 💃 ☀️ in one row, #game-menu drops down. Big screens: one flat row, no ☰ 💃 ☀️. -->
           <div class="tool-row">
-            <button id="invite-btn" class="tool" type="button" title="Mời bạn bè đang online vào phòng" disabled>🤝<span>Mời</span></button>
+            <button id="menu-btn" class="tool compact-only" type="button" title="Menu">☰<span>Menu</span></button>
+            <div id="game-menu" class="game-menu">
+              <div class="room-code"><span id="room-title">Tiệm Trà Bé Ngọc Giang</span> <strong id="player-count"></strong></div>
+              <button id="invite-btn" class="tool" type="button" title="Mời bạn bè đang online vào phòng" disabled>🤝<span>Mời</span></button>
+              <button id="fullscreen-btn" class="tool" type="button" title="Toàn màn hình" hidden>⛶<span>Full</span></button>
+              <button id="leave-btn" class="tool danger" type="button" title="Rời quán">🚪<span>Rời</span></button>
+            </div>
             <button id="build-btn" class="tool" type="button" title="Xây dựng và trang trí">🔨<span>Xây</span></button>
-            <button id="fullscreen-btn" class="tool" type="button" title="Toàn màn hình" hidden>⛶<span>Full</span></button>
-            <button id="leave-btn" class="tool danger" type="button" title="Rời quán">🚪<span>Rời</span></button>
+            <button id="emote-btn" class="tool compact-only" type="button" title="Cảm xúc và hành động" disabled>💃<span>Cảm xúc</span></button>
+            <button id="shift-btn" class="tool compact-only" type="button" title="Bảng mở ca" disabled>☀️<span>Mở ca</span></button>
           </div>
         </header>
         <div id="decor-panel" class="panel-section" hidden></div>

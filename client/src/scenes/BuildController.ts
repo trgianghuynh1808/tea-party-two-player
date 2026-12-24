@@ -34,7 +34,7 @@ import type { BobaShopState } from "@boba/shared/schema";
 import { propTexture } from "./YardView";
 import { ensureDecorTextures } from "./DecorController";
 import { layoutRect, toLayout } from "../forceLandscape";
-import { BUILD_PALETTE_DRAG, type BuildPaletteDrag } from "../ui/BuildPanel";
+import { BUILD_PALETTE_DRAG, BUILD_PANEL_PRESS, type BuildPaletteDrag } from "../ui/BuildPanel";
 import { isScreenUi } from "../input/TouchControls";
 
 /** A cell on the yard grid or the garden grid (the garden's rows are negative). */
@@ -55,6 +55,8 @@ interface SelectedProp {
   key: string;
   kind: string;
   rotation: number;
+  /** A move / turn was sent and shown right away: where the prop was, and when to stop waiting for the server (scene time). */
+  pending?: { cx: number; cy: number; until: number };
 }
 
 /**
@@ -69,7 +71,7 @@ export class BuildController {
   private enabled = false;
   private tool = "";
   /** A furniture item being dragged out of the panel (the tool is set to it only while the drag lasts). */
-  private palette?: { cleanup: () => void };
+  private palette?: { pointerId: number; cleanup: () => void };
   /** Which way a prop placed with the current tool faces (R turns the ghost). */
   private ghostRotation = 0;
   private dragStart?: { cx: number; cy: number };
@@ -118,22 +120,34 @@ export class BuildController {
     scene.input.on(Phaser.Input.Events.POINTER_DOWN, this.onDown, this);
     scene.input.on(Phaser.Input.Events.POINTER_MOVE, this.onMove, this);
     scene.input.on(Phaser.Input.Events.POINTER_UP, this.onUp, this);
+    scene.input.on(Phaser.Input.Events.POINTER_UP_OUTSIDE, this.onUpOutside, this);
+    scene.events.on(Phaser.Scenes.Events.UPDATE, this.syncSelected, this);
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener(BUILD_PALETTE_DRAG, this.onPaletteEvent);
+    window.addEventListener(BUILD_PANEL_PRESS, this.onPanelPress);
   }
 
   private onPaletteEvent = (e: Event) => this.startPaletteDrag((e as CustomEvent<BuildPaletteDrag>).detail);
 
+  /** A second finger on the panel must not touch the drag in progress (nor change its tool). */
+  private onPanelPress = (e: Event) => {
+    if (this.otherDrag((e as CustomEvent<number>).detail)) e.preventDefault();
+  };
+
+  /** One drag at a time: whether a drag not started by `pointerId` on the panel is in progress. */
+  private otherDrag(pointerId: number): boolean {
+    return this.palette ? this.palette.pointerId !== pointerId : !!(this.dragProp || this.dragStart);
+  }
+
   /**
    * Drag a furniture piece out of the panel (no tool picked): the ghost follows the cell under the pointer, dropping
-   * it on a valid empty cell buys and places it (BuildTiles, one cell), dropping elsewhere or Esc cancels.
+   * it on a valid empty cell buys and places it (BuildTiles, one cell), dropping off the grid or Esc cancels.
    */
   startPaletteDrag(event: BuildPaletteDrag) {
     const def = getBuildTile(event.tool);
     if (!def || def.shape !== "prop" || !this.enabled) return;
+    if (this.otherDrag(event.pointerId)) return;
     this.cancelPalette();
-    this.dragStart = undefined;
-    this.cancelPropDrag();
     this.select(undefined);
     this.tool = event.tool;
     this.ghostRotation = 0;
@@ -151,7 +165,8 @@ export class BuildController {
       const tool = this.tool;
       const rotation = this.ghostRotation;
       this.cancelPalette();
-      if (cell && cellsForTool(tool, cell.cx, cell.cy, cell.cx, cell.cy).length && this.room.state.tiles && planCellChange(this.room.state.tiles, tool, cell.cx, cell.cy, !this.isHost())) {
+      // Sent even when it doesn't fit: nothing is bought then, and the server's answer tells the player why.
+      if (cell) {
         this.room.send(Messages.BuildTiles, { tool, x0: cell.cx, y0: cell.cy, x1: cell.cx, y1: cell.cy, rotation } satisfies BuildTilesMessage);
       }
     };
@@ -163,7 +178,7 @@ export class BuildController {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
-    this.palette = { cleanup };
+    this.palette = { pointerId: event.pointerId, cleanup };
     this.paletteUpdate(last);
   }
 
@@ -223,13 +238,16 @@ export class BuildController {
     this.scene.input.off(Phaser.Input.Events.POINTER_DOWN, this.onDown, this);
     this.scene.input.off(Phaser.Input.Events.POINTER_MOVE, this.onMove, this);
     this.scene.input.off(Phaser.Input.Events.POINTER_UP, this.onUp, this);
+    this.scene.input.off(Phaser.Input.Events.POINTER_UP_OUTSIDE, this.onUpOutside, this);
+    this.scene.events.off(Phaser.Scenes.Events.UPDATE, this.syncSelected, this);
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener(BUILD_PALETTE_DRAG, this.onPaletteEvent);
+    window.removeEventListener(BUILD_PANEL_PRESS, this.onPanelPress);
     this.cancelPalette();
   }
 
   private onDown(pointer: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[] = []) {
-    if (!this.enabled || this.dragStart || this.dragProp || isScreenUi(over)) return;
+    if (!this.enabled || this.palette || this.dragStart || this.dragProp || isScreenUi(over)) return;
     const cell = cellAt(pointer.worldX, pointer.worldY);
     if (!inGrid(cell.cx, cell.cy)) return;
     if (this.tool) {
@@ -254,7 +272,7 @@ export class BuildController {
       if (pointer.id === this.dragPointerId) this.showPreview(this.dragStart, cell);
     } else if (this.dragProp) {
       if (pointer.id === this.dragProp.pointerId) this.previewPropDrag(pointer);
-    } else if (this.tool && !pointer.isDown) {
+    } else if (this.tool && !this.palette && !pointer.isDown) {
       // Hover (with a tool picked): show what a single click would do.
       this.hoverCell = cell;
       this.showPreview(cell, cell);
@@ -284,12 +302,21 @@ export class BuildController {
       return;
     }
     const cell = cellAt(pointer.worldX, pointer.worldY);
+    if (cell.cx === selected.cx && cell.cy === selected.cy) return; // dropped on itself: keep the selection
     const plan = planTileMove(this.room.state.tiles ?? new Map(), selected.key, cell.cx, cell.cy);
-    if (!plan || plan.rotateOnly) return; // dropped on itself / an invalid cell: keep the selection
+    // Sent even when it doesn't fit: nothing moves then, and the server's answer tells the player why.
     this.room.send(Messages.MoveTile, { cx: selected.cx, cy: selected.cy, toCx: cell.cx, toCy: cell.cy });
+    if (!plan) return;
     // Optimistic: stay selected at the target cell until the server confirms (or rejects) the move.
-    this.select({ cx: cell.cx, cy: cell.cy, key: plan.to, kind: plan.kind, rotation: selected.rotation });
-    this.scene.time.delayedCall(RESYNC_MS, () => this.syncSelected());
+    this.select({ cx: cell.cx, cy: cell.cy, key: plan.to, kind: plan.kind, rotation: selected.rotation, pending: this.pendingFrom(selected) });
+  }
+
+  /** Let go off the canvas (e.g. the mouse over the panel): the drag ends and nothing changes. */
+  private onUpOutside(pointer: Phaser.Input.Pointer) {
+    if (this.dragStart ? pointer.id !== this.dragPointerId : pointer.id !== this.dragProp?.pointerId) return;
+    this.dragStart = undefined;
+    this.cancelPropDrag();
+    this.clearPreview();
   }
 
   /** Highlight the cells the drag would change and show the price (or the refund). */
@@ -389,8 +416,7 @@ export class BuildController {
     const next = (selected.rotation + 1) % buildRotationCount(def);
     // Turn in place: same cell, new facing (see moveTile's rotateOnly).
     this.room.send(Messages.MoveTile, { cx: selected.cx, cy: selected.cy, toCx: selected.cx, toCy: selected.cy, rotation: next });
-    this.select({ ...selected, rotation: next });
-    this.scene.time.delayedCall(RESYNC_MS, () => this.syncSelected());
+    this.select({ ...selected, rotation: next, pending: this.pendingFrom(selected) });
   }
 
   /** R turns, Delete sells, Esc deselects. Physical key codes, so Vietnamese IMEs don't swallow them. */
@@ -450,15 +476,30 @@ export class BuildController {
     return { cx: cell.cx, cy: cell.cy, key, kind, rotation: normalizeTileRotation(def, this.room.state.tileRotations?.get(key)) };
   }
 
-  /** Snap the optimistic selection back to the synced state (the server may have rejected the move/turn). */
+  /** Start waiting for the server's answer to a move / turn of `selected` (an earlier unanswered one keeps its origin). */
+  private pendingFrom({ cx, cy, pending }: SelectedProp): SelectedProp["pending"] {
+    return { cx: pending?.cx ?? cx, cy: pending?.cy ?? cy, until: this.scene.time.now + RESYNC_MS };
+  }
+
+  /**
+   * Every frame: keep the selection on what the synced state holds. A prop sold (or moved away) by the other player is
+   * deselected and its drag cancelled; a move / turn the server didn't accept in time goes back to where the prop is.
+   */
   private syncSelected() {
     const selected = this.selected;
     if (!selected) return;
-    const kind = this.room.state.tiles?.get(selected.key);
-    if (!kind) return; // not synced yet (or rejected): keep the optimistic selection
-    const def = getBuildTile(kind);
-    if (!def || def.shape !== "prop") return this.select(undefined);
-    this.select({ ...selected, kind, rotation: normalizeTileRotation(def, this.room.state.tileRotations?.get(selected.key)) });
+    const { kind, rotation, pending } = selected;
+    const here = this.propAt(selected);
+    if (here?.kind === kind && here.rotation === rotation) {
+      if (pending) this.select(here);
+      return;
+    }
+    if (pending && this.scene.time.now < pending.until) return; // no answer yet: keep the optimistic selection
+    const actual = here?.kind === kind ? here : pending && this.propAt(pending);
+    if (actual?.kind === kind) return this.select(actual);
+    if (this.dragProp) this.clearPreview();
+    this.cancelPropDrag();
+    this.select(undefined);
   }
 
   /** (x, y) = screen position (the zone doesn't scroll with the camera). */

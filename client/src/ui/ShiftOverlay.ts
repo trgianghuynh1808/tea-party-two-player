@@ -4,8 +4,11 @@ import {
   FISH_SECONDS,
   MISSED_ORDER_PENALTY,
   Messages,
+  SHIFT_EXP,
+  ServerEvents,
   VENUES,
   getVenue,
+  levelFromExp,
   venueStars,
   type StartShiftMessage,
   type Venue,
@@ -25,20 +28,36 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text 
 export class ShiftOverlay {
   private unsubscribers: (() => void)[] = [];
   private collapsed = false;
-  /** The player is somewhere the shift card doesn't apply (the fishing pond has its own panel). */
-  private forceHidden = false;
+  /** The card's "start a shift" buttons, off from a click until the shift starts or the server refuses. */
+  private startButtons: HTMLButtonElement[] = [];
+  /** Area of the local player: the pond has its own panel, the garden shows only a shift that ends while there. */
+  private area = "";
+  /** The shift ended while we were in the room, so its results are news. */
+  private sawShiftEnd = false;
+  /** Who was in the room when that shift ended: each of them got SHIFT_EXP. */
+  private rewarded = new Set<string>();
+  /** The level that EXP took the local player to, 0 = no level-up. */
+  private levelUp = 0;
   /** Venue suggested first: where the local player is standing (the restaurant, or else the tea shop). */
   private here: Venue = "shop";
 
   constructor(
     private readonly root: HTMLElement,
     private readonly room: Room<BobaShopState>,
+    /** Compact layout's "☀️ Mở ca" button: opens and closes the card (there is no button on the canvas there). */
+    private readonly toggleBtn: HTMLButtonElement,
   ) {
     const $ = Callbacks.get(room);
     const render = () => this.render();
     this.unsubscribers.push(
-      $.listen("phase", () => {
+      $.listen("phase", (phase, previous) => {
+        this.sawShiftEnd = phase === GamePhase.Ended && previous === GamePhase.Playing;
         this.collapsed = false;
+        this.rewarded = new Set(this.sawShiftEnd ? room.state.players.keys() : []);
+        // The reward arrives in the same patch as the phase.
+        const xp = room.state.players.get(room.sessionId)?.xp ?? 0;
+        const { level } = levelFromExp(xp);
+        this.levelUp = this.sawShiftEnd && level > levelFromExp(xp - SHIFT_EXP).level ? level : 0;
         render();
       }),
       $.onAdd("players", (player) => {
@@ -46,18 +65,33 @@ export class ShiftOverlay {
         this.unsubscribers.push($.listen(player, "shiftShare", render));
       }),
       $.onRemove("players", render),
+      room.onMessage(ServerEvents.InteractFailed, this.enableStart),
+      $.listen("fishPhase", this.enableStart),
     );
+    toggleBtn.addEventListener("click", this.onToggle);
   }
 
+  private enableStart = () => {
+    for (const b of this.startButtons) b.disabled = false;
+  };
+
+  private onToggle = () => {
+    this.collapsed = !this.collapsed;
+    this.toggleBtn.blur(); // keep Space for the game
+    this.render();
+  };
+
   destroy() {
+    this.toggleBtn.removeEventListener("click", this.onToggle);
+    this.toggleBtn.disabled = true;
     this.unsubscribers.forEach((off) => off());
     this.root.hidden = true;
     this.root.replaceChildren();
   }
 
-  /** The local player moved to another area: offer to open the place they're in first (hidden at the pond). */
+  /** The local player moved to another area: offer to open the place they're in first (hidden at the pond and in the garden). */
   setArea(area: string) {
-    this.forceHidden = area === "pond";
+    this.area = area;
     const here: Venue = area === "restaurant" ? "restaurant" : area === "shop" ? "shop" : this.here;
     this.here = here;
     this.render();
@@ -73,7 +107,9 @@ export class ShiftOverlay {
   private render() {
     const state = this.room.state;
     const phase = state.phase as GamePhase;
-    this.root.hidden = this.forceHidden || phase === GamePhase.Playing;
+    const away = this.area === "pond" || (this.area === "farm" && !(this.sawShiftEnd && !this.collapsed));
+    this.root.hidden = away || phase === GamePhase.Playing;
+    this.toggleBtn.disabled = this.root.hidden;
     if (this.root.hidden) return;
 
     const card = el("div", "shift-card");
@@ -89,14 +125,14 @@ export class ShiftOverlay {
     const players = state.players.size;
     card.append(
       el("h2", "", "☀️ Sẵn sàng mở quán?"),
-      el("p", "", "Chọn nơi mở ca, làm đúng món khách gọi trước khi họ bỏ về."),
+      el("p", "long", "Chọn nơi mở ca, làm đúng món khách gọi trước khi họ bỏ về."),
       el(
         "p",
-        "hint",
+        "hint long",
         `Khách bỏ về −$${MISSED_ORDER_PENALTY} và mất combo. Ly để quên bị tràn, đồ ăn để quên bị cháy. ` +
           "Coi chừng khách 👑 VIP, 🧐 khó tính, 👨‍👩‍👧 nhóm!",
       ),
-      el("p", "hint", `Nội thất của ${state.hostName || "chủ phòng"} · doanh thu chia đều khi hết ca (rời giữa ca thì mất phần).`),
+      el("p", "hint long", `Nội thất của ${state.hostName || "chủ phòng"} · doanh thu chia đều khi hết ca (rời giữa ca thì mất phần).`),
       ...(players >= 2 ? [el("p", "ready", "✅ Đủ 2 người rồi!")] : []),
       this.actions("Bắt đầu ca"),
     );
@@ -122,15 +158,21 @@ export class ShiftOverlay {
     state.players.forEach((player, sessionId) => {
       const me = sessionId === this.room.sessionId;
       const amount = player.shiftShare >= 0 ? `+$${player.shiftShare}` : `−$${-player.shiftShare}`;
-      shares.append(el("li", "", `${me ? "🫵 Bạn" : `👤 ${player.name}`}: ${amount} → ví $${player.money}`));
+      shares.append(el("li", "", `${me ? "🫵 Bạn" : `👤 ${player.name}`}: ${amount} → ví $${player.money}${this.rewarded.has(sessionId) ? ` · +${SHIFT_EXP} EXP` : ""}`));
     });
+
+    // Compact screens put the two lists side by side and drop the venue details, so the buttons fit.
+    card.classList.add("results");
+    const lists = el("div", "shift-lists");
+    const split = el("div");
+    split.append(el("p", "", `👥 Chia đều cho ${state.players.size} người:`), shares);
+    lists.append(stats, split);
 
     card.append(
       el("h2", "", `${venue.icon} ${stars === 3 ? "Ca làm tuyệt vời!" : stars > 0 ? "Hết ca rồi!" : "Hết ca... cố lên lần sau!"}`),
       starRow,
-      stats,
-      el("p", "", `👥 Chia đều cho ${state.players.size} người:`),
-      shares,
+      ...(this.levelUp ? [el("p", "level-up", `🎉 Lên cấp ${this.levelUp}!`)] : []),
+      lists,
       el("p", "hint", next ? `Cần $${next - state.shiftEarnings} nữa để lên ${stars + 1} sao` : "Đạt tối đa 3 sao!"),
       this.actions("Chơi ca mới"),
     );
@@ -159,6 +201,8 @@ export class ShiftOverlay {
       });
       return start;
     });
+
+    this.startButtons = buttons;
 
     // Fishing is the third pick: the server walks the player to the pond and opens a session.
     const fish = el("button", "venue-pick fish");

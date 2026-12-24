@@ -21,11 +21,16 @@ import {
 import { BobaShopRoom } from "./rooms/BobaShopRoom.js";
 import { PresenceRoom } from "./rooms/PresenceRoom.js";
 import { registerAdminRoutes } from "./admin.js";
+import { flushAllShops } from "./shop/SharedShop.js";
 import { loadCustomCatalog, registerCustomDecorRoutes } from "./customDecor.js";
 import { confirmUserCharacter, loadUser, storageName } from "./persistence/ShopStore.js";
 
-// Room state outgrew the 8 KB default encode buffer (caused "buffer overflow" lag).
-Encoder.BUFFER_SIZE = 64 * 1024;
+// Room state outgrew the 8 KB default encode buffer (caused "buffer overflow" lag),
+// and a fully furnished room outgrew 64 KB.
+Encoder.BUFFER_SIZE = 256 * 1024;
+
+/** Stopping: how long to wait for unsaved shops, on top of the closing rooms (Render kills the process after 30 s). */
+const SHUTDOWN_FLUSH_MS = 15_000;
 
 const port = Number(process.env.PORT) || SERVER_PORT;
 
@@ -63,6 +68,7 @@ const server = defineServer({
             return {
               id: room.roomId,
               name: meta?.name ?? "Phòng",
+              hostName: meta?.hostName ?? "",
               players: meta?.players ?? [],
               maxPlayers: MAX_PLAYERS,
               createdAt: Number.isFinite(createdAt) ? createdAt : now,
@@ -127,6 +133,9 @@ const server = defineServer({
 // Portal-added custom furniture must be in the catalog before any shop opens: shop saves drop
 // pieces whose kind is missing from the catalog, so this finishes before the server listens.
 const customDecors = await loadCustomCatalog();
+
+// Runs once every room is closed: shops still waiting for storage (or changed by the admin API) get a last chance.
+server.onShutdown(() => flushAllShops(SHUTDOWN_FLUSH_MS));
 
 server.listen(port);
 console.log(`[BobaShop] Colyseus server listening on ws://localhost:${port}`);

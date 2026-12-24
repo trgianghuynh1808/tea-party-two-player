@@ -21,6 +21,8 @@ import {
   decorRoomAt,
   petPose,
   petSeedOf,
+  areaOf,
+  type Area,
 } from "@boba/shared";
 import type { BobaShopState, Decoration } from "@boba/shared/schema";
 import type { LightSource } from "./LightView";
@@ -142,10 +144,10 @@ function decorArtKey(scene: Phaser.Scene, def: DecorationDef, rotation: number):
  * (bottom-aligned on the footprint like buildDecorVisual). Beds with per-facing artwork (pillows) read the
  * pillow of the current view instead.
  */
-export function bedPillowPoint(scene: Phaser.Scene, bed: { kind: string; x: number; y: number; rotation?: number }): { x: number; y: number } {
+export function bedPillowPoint(scene: Phaser.Scene, bed: { kind: string; x: number; y: number; facing?: number }): { x: number; y: number } {
   const def = getDecorationDef(bed.kind);
   if (!def?.pillow) return { x: bed.x, y: bed.y };
-  const rotation = normalizeRotation(def, bed.rotation);
+  const rotation = normalizeRotation(def, bed.facing);
   if (def.rotation === "views" && def.pillows) {
     const view = VIEW_ORDER[rotation];
     const pillow = def.pillows[view];
@@ -286,13 +288,18 @@ interface Ghost {
   visual: Phaser.GameObjects.GameObject[];
   rotation: number;
   lastClient: { x: number; y: number };
+  /** The finger / mouse that started the drag: the only one that moves or drops the ghost. */
+  pointerId: number;
+  /** Stop following that pointer. */
+  cleanup: () => void;
 }
 
 /**
  * Furniture in the shop: renders synced decorations and, in "decorate mode", lets the player
  * - drag catalog items from the DOM panel into the shop (buy + place),
  * - drag placed furniture to move it, or onto the 🗑 zone to sell it,
- * - turn pieces with R / the ⟳ button (the piece being dragged, or the last one touched).
+ * - turn pieces with R / the ⟳ button (the piece being dragged, or the last one touched),
+ * - sell the selected piece with Delete, cancel a drag / deselect with Esc (same keys as BuildController).
  * Placement is previewed with shared rules (canPlaceDecoration); the server re-validates.
  * Everyone in the room may add new pieces (paid from their own wallet) and move / turn / sell placed ones
  * (sell refunds go to the host's wallet).
@@ -300,7 +307,10 @@ interface Ghost {
 export class DecorController {
   private views = new Map<string, DecorView>();
   private enabled = false;
+  /** Where the local player is: only the furniture there is shown (undefined = not known yet, show everything). */
+  private area?: Area;
   private draggingId: string | null = null;
+  private dragPointerId = -1;
   private dragStart = { x: 0, y: 0, rotation: 0 };
   private lastDragPointer = { x: 0, y: 0 };
   /** Last placed piece the player touched: R / ⟳ turns it. */
@@ -473,6 +483,7 @@ export class DecorController {
     const view: DecorView = { state, def, container, outline, visual: visual.objects, rotation, artKey: decorArtKey(this.scene, def, rotation), label, pet };
     this.views.set(state.id, view);
     this.applyDepth(view);
+    this.applyArea(view);
     this.setDraggable(view, this.enabled);
     this.updatePet(view, Date.now());
     // A kind that was not in the first load (placed by the other player, or bought just now): fetch it, then redraw.
@@ -495,12 +506,30 @@ export class DecorController {
     }
   }
 
+  /** The local player walked into `area`: hide the furniture of the other places (nothing to draw off screen). */
+  setArea(area: Area) {
+    this.area = area;
+    for (const view of this.views.values()) this.applyArea(view);
+  }
+
+  private applyArea(view: DecorView) {
+    view.container.setVisible(!this.area || areaOf(view.state) === this.area);
+  }
+
+  /** How many placed pieces are shown right now (test hook). */
+  shownCount(): number {
+    let shown = 0;
+    for (const view of this.views.values()) if (view.container.visible) shown++;
+    return shown;
+  }
+
   /** Synced position changed (moved by us or the other player). */
   syncPosition(id: string) {
     const view = this.views.get(id);
     if (!view || this.draggingId === id) return;
     view.container.setPosition(view.state.x, view.state.y);
     this.applyDepth(view);
+    this.applyArea(view);
   }
 
   /** Synced rotation changed (or a local turn needs to snap back to the server's value). */
@@ -511,6 +540,7 @@ export class DecorController {
   }
 
   remove(id: string) {
+    if (this.draggingId === id) this.cancelDrag(); // sold by the other player while we hold it
     this.views.get(id)?.container.destroy();
     this.views.delete(id);
     if (this.selectedId === id) this.selectedId = null;
@@ -521,6 +551,7 @@ export class DecorController {
     if (this.enabled === enabled) return;
     this.enabled = enabled;
     this.grid.setVisible(enabled);
+    this.cancelDrag();
     for (const view of this.views.values()) this.setDraggable(view, enabled);
     if (!enabled) {
       this.cancelGhost();
@@ -575,18 +606,42 @@ export class DecorController {
 
   // ---------------------------------------------------------------- Selection + keyboard
 
-  /** R turns the current piece. Physical key code, so Vietnamese IMEs (Telex uses "r") don't swallow it. */
+  /**
+   * R turns, Delete sells, Esc cancels a drag and deselects (same as BuildController).
+   * Physical key codes, so Vietnamese IMEs (Telex uses "r") don't swallow them.
+   */
   private onKeyDown = (e: KeyboardEvent) => {
-    if (e.code !== "KeyR" || e.repeat || !this.enabled) return;
+    if (!this.enabled) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest("input, textarea, [contenteditable]")) return;
-    e.preventDefault();
-    this.rotate();
+    if (e.code === "KeyR" && !e.repeat) {
+      e.preventDefault();
+      this.rotate();
+      return;
+    }
+    if (e.code === "Escape" && this.ghost) {
+      e.preventDefault();
+      this.cancelGhost();
+      return;
+    }
+    if (e.code === "Escape" && this.selectedId) {
+      e.preventDefault();
+      this.cancelDrag();
+      this.select(null);
+      return;
+    }
+    if (e.code === "Delete" && !e.repeat && this.selectedId && !this.ghost) {
+      e.preventDefault();
+      const id = this.selectedId;
+      this.cancelDrag();
+      this.select(null);
+      this.room.send(Messages.SellDecoration, { id });
+    }
   };
 
   /** Clicking empty floor clears the selection. */
   private onPointerDown(_pointer: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[]) {
-    if (this.enabled && !over.some((o) => this.viewOf(o))) this.select(null);
+    if (this.enabled && !this.draggingId && !this.ghost && !over.some((o) => this.viewOf(o))) this.select(null);
   }
 
   private select(id: string | null) {
@@ -615,9 +670,12 @@ export class DecorController {
 
   private onDragStart(pointer: Phaser.Input.Pointer, obj: Phaser.GameObjects.GameObject) {
     const hit = this.viewOf(obj);
-    if (!hit || !this.enabled) return;
+    // One drag at a time: a second finger is ignored until the first one lets go.
+    if (!hit || !this.enabled || this.ghost || (this.draggingId && pointer.id !== this.dragPointerId)) return;
+    this.cancelDrag();
     this.select(hit.id);
     this.draggingId = hit.id;
+    this.dragPointerId = pointer.id;
     this.dragStart = { x: hit.view.container.x, y: hit.view.container.y, rotation: hit.view.rotation };
     this.lastDragPointer = { x: pointer.x, y: pointer.y };
     hit.view.container.setDepth(UI_DEPTH - 1);
@@ -626,7 +684,7 @@ export class DecorController {
 
   private onDrag(pointer: Phaser.Input.Pointer, obj: Phaser.GameObjects.GameObject, dragX: number, dragY: number) {
     const hit = this.viewOf(obj);
-    if (!hit || this.draggingId !== hit.id) return;
+    if (!hit || this.draggingId !== hit.id || pointer.id !== this.dragPointerId) return;
     hit.view.container.setPosition(snapToGrid(dragX), snapToGrid(dragY));
     this.lastDragPointer = { x: pointer.x, y: pointer.y };
     this.previewDrag(hit.view, pointer.x, pointer.y);
@@ -643,7 +701,9 @@ export class DecorController {
 
   private onDragEnd(pointer: Phaser.Input.Pointer, obj: Phaser.GameObjects.GameObject) {
     const hit = this.viewOf(obj);
-    if (!hit || this.draggingId !== hit.id) return;
+    if (!hit || this.draggingId !== hit.id || pointer.id !== this.dragPointerId) return;
+    // Let go off the canvas (e.g. the mouse over the panel): nothing changes, same as BuildController.onUpOutside.
+    if (pointer.upElement !== this.scene.game.canvas) return this.cancelDrag();
     const { id, view } = hit;
     this.draggingId = null;
     this.sellZone.setVisible(false);
@@ -652,14 +712,16 @@ export class DecorController {
 
     if (this.isOverSellZone(pointer.x, pointer.y)) {
       this.room.send(Messages.SellDecoration, { id });
+      this.scene.time.delayedCall(RESYNC_MS, () => this.syncPosition(id)); // refused: back to its place
       return;
     }
 
     const at = { x: view.container.x, y: view.container.y };
     const { rotation } = view;
     const changed = at.x !== this.dragStart.x || at.y !== this.dragStart.y || rotation !== this.dragStart.rotation;
+    // Sent even when it doesn't fit: nothing moves then, and the server's answer tells the player why.
+    if (changed) this.room.send(Messages.MoveDecoration, { id, x: at.x, y: at.y, rotation });
     if (changed && canPlaceDecoration(view.def.kind, at.x, at.y, this.placed(), id, rotation)) {
-      this.room.send(Messages.MoveDecoration, { id, x: at.x, y: at.y, rotation });
       this.scene.time.delayedCall(RESYNC_MS, () => {
         this.syncPosition(id);
         this.syncRotation(id);
@@ -668,9 +730,21 @@ export class DecorController {
       this.applyDepth(view);
       return;
     }
-    view.container.setPosition(this.dragStart.x, this.dragStart.y);
-    this.renderRotation(view, this.dragStart.rotation);
-    this.applyDepth(view);
+    // Back to the server's position (the other player may have moved it during the drag).
+    this.syncPosition(id);
+    this.syncRotation(id);
+  }
+
+  /** Stop dragging a placed piece without saving: it goes back to where the server has it, still selected. */
+  private cancelDrag() {
+    const id = this.draggingId;
+    if (!id) return;
+    this.draggingId = null;
+    this.sellZone.setVisible(false);
+    this.footprint.setVisible(false);
+    this.views.get(id)?.outline.setStrokeStyle(3, SELECT_COLOR);
+    this.syncPosition(id);
+    this.syncRotation(id);
   }
 
   /** (x, y) = screen position (the zone doesn't scroll with the camera). */
@@ -715,6 +789,8 @@ export class DecorController {
   startPaletteDrag(event: PaletteDragStart) {
     const def = getDecorationDef(event.kind);
     if (!def || !this.enabled) return;
+    // One drag at a time: a second finger on the panel is ignored until the first one lets go.
+    if (this.ghost ? this.ghost.pointerId !== event.pointerId : this.draggingId) return;
     this.cancelGhost();
     this.select(null);
     // Artwork of a kind that is still loading in the background: fetch it now, the ghost redraws when it lands.
@@ -723,27 +799,38 @@ export class DecorController {
     const size = footprintOf(def, 0);
     const outline = this.scene.add.rectangle(0, 0, size.width + 6, size.height + 6).setStrokeStyle(3, BAD_COLOR);
     const view = this.scene.add.container(-1000, -1000, [outline]).setDepth(UI_DEPTH).setVisible(false);
-    this.ghost = { def, view, outline, visual: [], rotation: -1, lastClient: { x: event.clientX, y: event.clientY } };
-    this.setGhostRotation(0);
-
     const move = (e: PointerEvent) => {
       if (e.pointerId !== event.pointerId) return;
       this.updateGhost(e.clientX, e.clientY);
     };
     const end = (e: PointerEvent) => {
       if (e.pointerId !== event.pointerId) return;
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
       const target = e.type === "pointerup" ? this.ghostTarget(e.clientX, e.clientY) : undefined;
-      if (target?.ok && this.ghost) {
+      // Sent even when it doesn't fit: nothing is bought then, and the server's answer tells the player why.
+      if (target && this.ghost) {
         this.room.send(Messages.BuyDecoration, { kind: def.kind, x: target.x, y: target.y, rotation: this.ghost.rotation });
       }
       this.cancelGhost();
     };
+    const cleanup = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
+    this.ghost = {
+      def,
+      view,
+      outline,
+      visual: [],
+      rotation: -1,
+      lastClient: { x: event.clientX, y: event.clientY },
+      pointerId: event.pointerId,
+      cleanup,
+    };
+    this.setGhostRotation(0);
     this.updateGhost(event.clientX, event.clientY);
   }
 
@@ -784,6 +871,7 @@ export class DecorController {
   }
 
   private cancelGhost() {
+    this.ghost?.cleanup();
     this.ghost?.view.destroy();
     this.ghost = undefined;
     this.footprint?.setVisible(false);

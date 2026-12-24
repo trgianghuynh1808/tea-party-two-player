@@ -1,5 +1,5 @@
 import type { Room } from "@colyseus/sdk";
-import { DUET_BEATS, DUET_HITS_NEEDED, DUET_LEAD, Messages, getFish, getRod, type Area } from "@boba/shared";
+import { DUET_BEATS, DUET_HITS_NEEDED, DUET_LEAD, FISHING_EXP, Messages, getFish, getRod, type Area } from "@boba/shared";
 import type { BobaShopState, Player } from "@boba/shared/schema";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
@@ -386,7 +386,7 @@ export class FishingPanel {
     if (me.catchSeq !== this.lastCatchSeq) {
       this.lastCatchSeq = me.catchSeq;
       const def = getFish(me.lastCatch);
-      this.toast(`🎉 Bắt được: ${def?.name ?? "cá gì đó"} +$${def?.price ?? 0}`);
+      this.toast(`🎉 Bắt được: ${def?.name ?? "cá gì đó"} +$${def?.price ?? 0}${me.fishCaught === 1 ? ` · +${FISHING_EXP} EXP` : ""}`);
     }
     if (me.escapeSeq !== this.lastEscapeSeq) {
       this.lastEscapeSeq = me.escapeSeq;
@@ -466,7 +466,7 @@ export class FishingPanel {
     const rows: string[] = [];
     for (const [sessionId, player] of state.players.entries()) {
       const me = sessionId === this.room.sessionId;
-      rows.push(`${me ? "🫵 Bạn" : `👤 ${player.name}`}: ${player.fishCaught} con · $${player.fishEarned}`);
+      rows.push(`${me ? "🫵 Bạn" : `👤 ${player.name}`}: ${player.fishCaught} con · $${player.fishEarned} · +${player.fishCaught > 0 ? FISHING_EXP : 0} EXP`);
       const best = getFish(player.bestCatch);
       rows.push(`🏆 Cá to nhất: ${best ? `${best.name} ($${best.price})` : "chưa bắt được con nào"}`);
     }

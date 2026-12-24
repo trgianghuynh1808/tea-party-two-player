@@ -2,12 +2,15 @@ import {
   DECOR_GRID,
   DECOR_ROOMS,
   ERASE_TOOL,
+  PLAYER_RADIUS,
   buildRefund,
   areaOf,
   cellsForTool,
   emptyFarmSave,
   getBuildTile,
   isBlocking,
+  isFarmCell,
+  isFarmExitReachable,
   normalizeTileRotation,
   planCellChange,
   planTileMove,
@@ -19,6 +22,7 @@ import {
   getRod,
   normalizeRotation,
   parseProgressSave,
+  parseTileKey,
   refundFor,
   snapToGrid,
   tileKey,
@@ -29,17 +33,26 @@ import {
   PROGRESS_FIELDS,
   type FarmAction,
   type FarmSave,
+  type FarmStaffWorkEvent,
   type PlacedDecoration,
   type ProgressSave,
   type ShopSave,
 } from "@boba/shared";
-import { loadShop, saveShop, upsertUser } from "../persistence/ShopStore.js";
+import { loadShop, mergeShopSave, saveShop, upsertUser } from "../persistence/ShopStore.js";
 import { advanceFarm, applyFarmAction, type FarmActionResult } from "./Farm.js";
 
 /** Wait this long after the last change before writing the save (batches rapid edits). */
 const SAVE_DEBOUNCE_MS = 1000;
+/** ...but never longer than this after the first unsaved change (a busy garden changes every second). */
+const SAVE_MAX_WAIT_MS = 15_000;
+/** After a failed write: wait this long before the first retry, doubling per failure up to the maximum. */
+const SAVE_RETRY_MS = 1000;
+const SAVE_RETRY_MAX_MS = 30_000;
 /** Restoring a save: how many grid steps a piece may be pushed down to fit the current layout. */
 const RESTORE_NUDGE_STEPS = 12;
+
+const CELL_TAKEN = "Ô này đã có đồ, hãy chọn ô trống";
+const FARM_EXIT_BLOCKED = "Chỗ này sẽ bịt mất lối ra cửa vườn, hãy chừa một lối đi";
 
 export type Piece = Required<PlacedDecoration>;
 
@@ -110,6 +123,11 @@ export class SharedShop {
    */
   farm: FarmSave = emptyFarmSave();
   /**
+   * What the hired workers sowed and harvested since their employer was last told, whichever room (or load) advanced
+   * the garden. A room the owner is in reports and clears it; only in memory, so a server restart drops it.
+   */
+  farmWork?: FarmStaffWorkEvent;
+  /**
    * The player's progression (see shared/src/progression.ts), saved with the shop and mirrored into
    * every room the player sits in ("progress" events); only recordProgress changes it.
    */
@@ -122,7 +140,17 @@ export class SharedShop {
 
   private seq = 0;
   private loading?: Promise<void>;
+  /** The next write: the debounce after a change, or the backoff after a failed write. */
   private saveTimer?: ReturnType<typeof setTimeout>;
+  /** Counts changes; the shop has unsaved changes while storage holds an older revision (savedRevision). */
+  private revision = 0;
+  private savedRevision = 0;
+  /** When the oldest change no write has picked up yet was made (undefined = none). */
+  private unsavedSince?: number;
+  /** Failed writes in a row (0 = storage is fine). */
+  private saveFailures = 0;
+  /** Tail of this shop's storage queue: writes run one at a time, so an older one can't land on a newer one. */
+  private storageQueue: Promise<unknown> = Promise.resolve();
   /** Set by discard(): a deleted user's shop must never be written back to storage. */
   private discarded = false;
   private readonly listeners = new Set<(event: ShopEvent) => void>();
@@ -154,12 +182,13 @@ export class SharedShop {
 
   /**
    * Retire this shop before its records are deleted: cancel any pending save and refuse all later
-   * writes, so a late flush() can never write the just-deleted save back to storage.
+   * writes, so a late flush() can never write the just-deleted save back to storage. Resolves once a
+   * write that was already on its way is over: only then is it safe to delete the records.
    */
-  discard(): void {
+  async discard(): Promise<void> {
     this.discarded = true;
-    clearTimeout(this.saveTimer);
-    this.saveTimer = undefined;
+    this.cancelSaveTimer();
+    await this.storageQueue;
   }
 
   /** Add (or take, if negative) money; never goes below zero. Returns the change actually applied. */
@@ -220,14 +249,17 @@ export class SharedShop {
 
   /**
    * Validate and apply one garden action (see applyFarmAction). The garden is advanced to now first
-   * (catch-up), then the wallet and the garden change together as one save; a refused action changes
+   * (catch-up); while it is still behind (a capped catch-up) the action is refused, so nothing is ever
+   * bought or planted at a past moment. Then the wallet and the garden change together as one save; a refused action changes
    * nothing. Returns the action's result: ok carries the new wallet and an optional player-facing
    * message, a failure carries the reason.
    */
   runFarmAction(action: FarmAction, isHost: boolean): FarmActionResult {
     const before = this.money;
-    this.tickFarm();
-    const result = applyFarmAction(this.farm, action, Date.now(), { money: this.money, isHost });
+    const now = Date.now();
+    this.tickFarm(now);
+    if (this.farm.processedAt < now) return { ok: false, reason: "Vườn đang cập nhật, thử lại sau giây lát" };
+    const result = applyFarmAction(this.farm, action, now, { money: this.money, isHost });
     if (!result.ok) return result;
     if (result.money !== this.money) {
       this.money = result.money;
@@ -248,7 +280,9 @@ export class SharedShop {
    */
   tickFarm(now: number = Date.now()): void {
     const before = this.farmFingerprint();
+    const seeds = { ...this.farm.storage.seeds };
     const harvested = advanceFarm(this.farm, now);
+    this.noteFarmWork(seeds, harvested);
     // Hired workers harvest for the garden's owner: credit this shop's progression (also on offline catch-up).
     if (harvested.length > 0) {
       this.recordProgress({
@@ -259,6 +293,20 @@ export class SharedShop {
     if (this.farmFingerprint() === before) return;
     this.emit({ type: "farm", farm: this.farm });
     this.scheduleSave();
+  }
+
+  /** Add one advance of the garden to farmWork: only workers sow there, so the seeds gone since `seedsBefore` are theirs. */
+  private noteFarmWork(seedsBefore: Record<string, number>, harvested: string[]): void {
+    const sown = Object.entries(seedsBefore)
+      .map(([id, n]): [string, number] => [id, n - (this.farm.storage.seeds[id] ?? 0)])
+      .filter(([, n]) => n > 0);
+    if (!sown.length && !harvested.length) return;
+    const work = (this.farmWork ??= { sown: {}, harvested: {}, exp: 0, away: false });
+    for (const [id, n] of sown) work.sown[id] = (work.sown[id] ?? 0) + n;
+    for (const id of harvested) {
+      work.harvested[id] = (work.harvested[id] ?? 0) + 1;
+      work.exp += farmCropExp(id);
+    }
   }
 
   /** The garden minus its processed marker: two equal fingerprints mean nothing observable changed. */
@@ -420,7 +468,9 @@ export class SharedShop {
    * tile are skipped; replacing or erasing a tile refunds part of its price. `rotation` is which way a new prop
    * faces (other shapes can't turn). `blocked` cells (a player stands there) don't get walls. `payer` is whose
    * wallet pays (default: this shop's owner); another player's wallet = a guest building on this land, who may
-   * only build on empty cells (see planCellChange's onlyEmpty). Returns an error message, or undefined on success.
+   * only build on empty cells (see planCellChange's onlyEmpty). Garden cells that would cut the way from the entry
+   * point to the exit are left out, like the blocked ones. Returns a message for the player (nothing could be built,
+   * or some cells were left out to keep the garden's exit open), or undefined on success.
    */
   build(
     tool: unknown,
@@ -438,14 +488,23 @@ export class SharedShop {
     if (!def && kind !== ERASE_TOOL) return "Không có loại này";
     if (guest && !def) return "Chỉ chủ phòng mới dỡ được";
     const solid = !!def && isBlocking(def);
-    const changes: [string, string][] = [];
-    let cost = 0;
+    let changes: [string, string][] = [];
+    let occupied = false;
     for (const { cx, cy } of cellsForTool(kind, Number(x0), Number(y0), Number(x1), Number(y1))) {
       const change = planCellChange(this.tiles, kind, cx, cy, guest);
+      if (!change && def?.decor && this.tiles.has(tileKey(cx, cy, "structure"))) occupied = true;
       if (!change || (solid && blocked(cx, cy))) continue;
-      const oldDef = getBuildTile(change.old);
-      cost += (def?.price ?? 0) - (oldDef ? buildRefund(oldDef) : 0);
       changes.push([change.key, change.kind]);
+    }
+    if (occupied) return CELL_TAKEN;
+    const wanted = changes.length;
+    changes = this.keepFarmExit(changes);
+    const notice = changes.length < wanted ? FARM_EXIT_BLOCKED : undefined;
+    if (notice && !changes.length) return notice;
+    let cost = 0;
+    for (const [key] of changes) {
+      const oldDef = getBuildTile(this.tiles.get(key));
+      cost += (def?.price ?? 0) - (oldDef ? buildRefund(oldDef) : 0);
     }
     if (!changes.length) return def ? (guest ? "Chỉ xây được trên ô trống" : "Không xây được ở đây") : undefined;
     if (cost > payer.money) return `Không đủ tiền (cần $${cost})`;
@@ -469,7 +528,34 @@ export class SharedShop {
     payer.emit({ type: "money", money: payer.money });
     this.scheduleSave();
     if (guest) payer.scheduleSave();
-    return undefined;
+    return notice;
+  }
+
+  /**
+   * The given tile changes without the ones that would cut the garden's entry point off from its exit. Removals are
+   * never refused, and a garden that is already cut off (an old save) is left alone so it can be taken apart.
+   */
+  private keepFarmExit(changes: [string, string][]): [string, string][] {
+    const inFarm = ([key, kind]: [string, string]) => {
+      const cell = parseTileKey(key);
+      return !!kind && cell?.layer === "structure" && isFarmCell(cell.cx, cell.cy);
+    };
+    if (!changes.some(inFarm) || !isFarmExitReachable(this.tiles, PLAYER_RADIUS)) return changes;
+    const after = new Map(this.tiles);
+    const apply = ([key, kind]: [string, string]) => (kind ? after.set(key, kind) : after.delete(key));
+    changes.forEach(apply);
+    if (isFarmExitReachable(after, PLAYER_RADIUS)) return changes;
+    // Add them back one by one, in drawing order, and drop each one that closes the last way out.
+    after.clear();
+    for (const [key, kind] of this.tiles) after.set(key, kind);
+    return changes.filter((change) => {
+      const [key] = change;
+      const old = after.get(key);
+      apply(change);
+      if (!inFarm(change) || isFarmExitReachable(after, PLAYER_RADIUS)) return true;
+      apply([key, old ?? ""]);
+      return false;
+    });
   }
 
   /**
@@ -487,7 +573,10 @@ export class SharedShop {
   ): string | undefined {
     const from = tileKey(Number(cx), Number(cy), "structure");
     const plan = planTileMove(this.tiles, from, Number(toCx), Number(toCy));
-    if (!plan) return "Không di chuyển được ô này";
+    if (!plan) {
+      if (!planTileSell(this.tiles, from)) return "Không di chuyển được ô này"; // no prop there (sold meanwhile)
+      return this.tiles.has(tileKey(Number(toCx), Number(toCy), "structure")) ? CELL_TAKEN : "Không đặt được ở đây";
+    }
     const def = getBuildTile(plan.kind);
     if (!def) return "Không có loại này";
     const current = this.tileRotations.get(from) ?? 0;
@@ -500,11 +589,13 @@ export class SharedShop {
       return undefined;
     }
     if (isBlocking(def) && blocked(Number(toCx), Number(toCy))) return "Có người đứng trên ô đó";
+    const moved: [string, string][] = [[from, ""], [plan.to, plan.kind]];
+    if (this.keepFarmExit(moved).length < moved.length) return FARM_EXIT_BLOCKED;
     this.tiles.delete(from);
     this.tiles.set(plan.to, plan.kind);
     this.tileRotations.delete(from);
     this.tileRotations.set(plan.to, rot);
-    this.emit({ type: "tiles", changes: [[from, ""], [plan.to, plan.kind]] });
+    this.emit({ type: "tiles", changes: moved });
     this.emit({ type: "tileRotations", changes: [[from, null], [plan.to, rot]] });
     this.scheduleSave();
     return undefined;
@@ -546,11 +637,13 @@ export class SharedShop {
   }
 
   /**
-   * Replace everything with a save (e.g. restoring a backup) and write it right away. Open rooms update live.
+   * Replace the shop with an untrusted save (e.g. restoring a backup) and write it right away. Parts the
+   * save doesn't have keep their current value (see mergeShopSave). Open rooms update live.
    * Returns how many pieces were dropped because they no longer fit the layout.
    */
-  async replace(save: ShopSave): Promise<number> {
+  async replace(data: unknown): Promise<number> {
     await this.load(); // a load finishing later must not overwrite the restored state
+    const save = mergeShopSave(data, this.snapshot());
     for (const piece of this.pieces.splice(0)) this.emit({ type: "removed", id: piece.id });
     const removedTiles = [...this.tiles.keys()].map((key): [string, string] => [key, ""]);
     this.tiles.clear();
@@ -561,23 +654,50 @@ export class SharedShop {
     this.emit({ type: "tiles", changes: [...removedTiles, ...this.tiles] });
     this.emit({ type: "tileRotations", changes: [...removedRotations, ...this.tileRotations] });
     this.emit({ type: "money", money: this.money });
+    this.emit({ type: "rodLevel", level: this.rodLevel });
+    this.emit({ type: "caught", log: encodeCaught(this.caught) });
+    this.emit({ type: "progress", progress: this.progress });
     this.emit({ type: "farm", farm: this.farm });
     this.scheduleSave();
     await this.flush();
     return dropped;
   }
 
-  /** Write pending changes now (e.g. when a room closes). Never writes a discarded shop. */
-  async flush() {
+  /**
+   * Write unsaved changes now, after any write already running. A failed write keeps the changes marked
+   * unsaved and retries in the background. Never throws, never writes a discarded shop.
+   */
+  async flush(): Promise<void> {
     if (this.discarded) return;
-    if (!this.saveTimer) return;
-    clearTimeout(this.saveTimer);
-    this.saveTimer = undefined;
+    this.cancelSaveTimer();
     try {
-      await saveShop(this.shopId, this.snapshot());
+      await this.enqueue(async () => {
+        if (!this.discarded && this.hasUnsavedChanges()) await this.writeSnapshot();
+      });
     } catch (err) {
-      console.error(`[SharedShop] failed to save shop ${this.shopId}`, err);
+      console.error(`[SharedShop] failed to save shop ${this.shopId} (${this.saveFailures} in a row), will retry`, err);
     }
+  }
+
+  /**
+   * Wait until everything changed so far is in storage, retrying failed writes, for at most `timeoutMs`
+   * (a room closing, the server stopping). Returns false when the time ran out; background retries go on.
+   */
+  async flushWithin(timeoutMs: number): Promise<boolean> {
+    const target = this.revision;
+    const deadline = Date.now() + timeoutMs;
+    const pending = () => !this.discarded && this.savedRevision < target;
+    while (pending()) {
+      await waitAtMost(this.flush(), deadline - Date.now());
+      if (!pending()) break;
+      const left = deadline - Date.now();
+      if (left <= 0) {
+        console.error(`[SharedShop] shop ${this.shopId} still has unsaved changes after ${timeoutMs} ms`);
+        return false;
+      }
+      await waitAtMost(undefined, Math.min(left, this.retryDelay()));
+    }
+    return true;
   }
 
   /**
@@ -586,22 +706,77 @@ export class SharedShop {
    */
   async persistAndVerify(): Promise<{ shopId: string; money: number }> {
     if (this.discarded) throw new Error("shop was deleted");
-    clearTimeout(this.saveTimer);
-    this.saveTimer = undefined;
+    this.cancelSaveTimer();
+    return this.enqueue(async () => {
+      if (this.discarded) throw new Error("shop was deleted");
+      const { money } = await this.writeSnapshot();
+      const stored = await loadShop(this.shopId);
+      if (!stored) throw new Error(`shop ${this.shopId} not found in storage after writing`);
+      if (stored.money !== money) {
+        throw new Error(`storage holds $${stored.money} for ${this.shopId}, expected $${money}`);
+      }
+      return { shopId: this.shopId, money };
+    });
+  }
+
+  /** True while storage holds an older state than this one (a write is pending, running or being retried). */
+  hasUnsavedChanges(): boolean {
+    return this.savedRevision < this.revision;
+  }
+
+  /** Run a storage task after the ones already queued (a failed task doesn't block the next). */
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.storageQueue.then(task);
+    this.storageQueue = run.catch(() => {});
+    return run;
+  }
+
+  /** Write the state as it is right now (call inside enqueue). A failure schedules the next retry and rethrows. */
+  private async writeSnapshot(): Promise<ShopSave> {
+    const revision = this.revision;
     const snapshot = this.snapshot();
-    await saveShop(this.shopId, snapshot);
-    const stored = await loadShop(this.shopId);
-    if (!stored) throw new Error(`shop ${this.shopId} not found in storage after writing`);
-    if (stored.money !== snapshot.money) {
-      throw new Error(`storage holds $${stored.money} for ${this.shopId}, expected $${snapshot.money}`);
+    this.unsavedSince = undefined; // changes from here on wait for the next write
+    try {
+      await saveShop(this.shopId, snapshot);
+    } catch (err) {
+      this.saveFailures++;
+      this.cancelSaveTimer();
+      this.armSaveTimer();
+      throw err;
     }
-    return { shopId: this.shopId, money: snapshot.money };
+    this.savedRevision = revision;
+    if (this.saveFailures > 0) {
+      // Storage is back: changes made meanwhile leave the backoff and use the normal debounce again.
+      this.saveFailures = 0;
+      this.cancelSaveTimer();
+      if (this.hasUnsavedChanges()) this.armSaveTimer();
+    }
+    return snapshot;
   }
 
   private scheduleSave() {
+    this.revision++;
+    this.unsavedSince ??= Date.now();
+    // While storage fails, new changes wait for the pending retry instead of hammering it.
+    if (this.saveFailures > 0 && this.saveTimer) return;
+    this.cancelSaveTimer();
+    this.armSaveTimer();
+  }
+
+  private armSaveTimer() {
     if (this.discarded) return;
+    const maxWait = (this.unsavedSince ?? Date.now()) + SAVE_MAX_WAIT_MS - Date.now();
+    const delay = this.saveFailures > 0 ? this.retryDelay() : Math.max(0, Math.min(SAVE_DEBOUNCE_MS, maxWait));
+    this.saveTimer = setTimeout(() => void this.flush(), delay);
+  }
+
+  private cancelSaveTimer() {
     clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => void this.flush(), SAVE_DEBOUNCE_MS);
+    this.saveTimer = undefined;
+  }
+
+  private retryDelay(): number {
+    return Math.min(SAVE_RETRY_MAX_MS, SAVE_RETRY_MS * 2 ** Math.max(0, this.saveFailures - 1));
   }
 
   private emit(event: ShopEvent) {
@@ -670,6 +845,14 @@ export class SharedShop {
   }
 }
 
+/** Wait for `work` (or just for the time when there is none), but never longer than `ms`. */
+async function waitAtMost(work: Promise<void> | undefined, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => (timer = setTimeout(resolve, Math.max(0, ms))));
+  await Promise.race(work ? [work, timeout] : [timeout]);
+  clearTimeout(timer);
+}
+
 /** Shops opened on this server, by username key: one instance each, so every room sees the same state. */
 const shops = new Map<string, SharedShop>();
 const opening = new Map<string, Promise<SharedShop>>();
@@ -706,8 +889,15 @@ export function shopOf(key: string): SharedShop {
 /**
  * Drop the cached shop of a player (by username key) before deleting their records: the instance is
  * discarded (no more writes) and removed from the cache, so the next openShop starts fresh ($0).
+ * Await it before deleting: a write already on its way must land first.
  */
-export function forgetShop(key: string): void {
-  shops.get(key)?.discard();
+export async function forgetShop(key: string): Promise<void> {
+  const shop = shops.get(key);
   shops.delete(key);
+  await shop?.discard();
+}
+
+/** The server is stopping: write every shop's unsaved changes, waiting at most `timeoutMs` in total. */
+export async function flushAllShops(timeoutMs: number): Promise<void> {
+  await Promise.all([...shops.values()].map((shop) => shop.flushWithin(timeoutMs)));
 }

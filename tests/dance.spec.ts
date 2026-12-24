@@ -89,6 +89,36 @@ async function framesSeen(page: Page, sessionId: string, ms: number): Promise<Se
   return seen;
 }
 
+/**
+ * The loop a sprite plays, every drawn frame of it: waits for the first frame from `first` on (the intro runs on the
+ * game's clock, which falls behind the wall clock when the machine draws only a few frames a second), then watches for
+ * at least `ms` and until a second frame is drawn. All frames must stay in `first`..`last` and the loop must move.
+ */
+async function expectLoop(page: Page, sessionId: string, first: number, last: number, ms: number): Promise<void> {
+  await expect.poll(async () => (await renderOf(page, sessionId))?.frame ?? -1, { timeout: 20_000 }).toBeGreaterThanOrEqual(first);
+  const seen = await page.evaluate(
+    ([id, minMs]) =>
+      new Promise<number[]>((resolve) => {
+        const frames = new Set<number>();
+        const start = performance.now();
+        const step = () => {
+          const info = (window as { __GAME__?: { playerRender(s: string): { frame: number } | null } }).__GAME__?.playerRender(id);
+          if (info) frames.add(info.frame);
+          const passed = performance.now() - start;
+          if ((passed >= minMs && frames.size >= 2) || passed > 10_000) resolve([...frames]);
+          else requestAnimationFrame(step);
+        };
+        step();
+      }),
+    [sessionId, ms] as const,
+  );
+  expect(seen.length).toBeGreaterThanOrEqual(2);
+  for (const f of seen) {
+    expect(f).toBeGreaterThanOrEqual(first);
+    expect(f).toBeLessThanOrEqual(last);
+  }
+}
+
 test("T1: dance is shown to the other player, and walking stops it", async ({ browser }) => {
   const hostName = uniqueUser("dh");
   const guestName = uniqueUser("dg");
@@ -218,10 +248,8 @@ test("tantrum T1: crying is shown to the other player, and dance, walking and th
     // 4. Both pages draw the tantrum sheet, and the frame advances.
     await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-tantrum-bat_girl");
     await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-tantrum-bat_girl");
-    const hostFrames = await framesSeen(host, hostId, 1000);
-    expect(hostFrames.size).toBeGreaterThanOrEqual(2);
-    const guestFrames = await framesSeen(guest, hostId, 600);
-    expect(guestFrames.size).toBeGreaterThanOrEqual(2);
+    await expectLoop(host, hostId, 0, 3, 1000);
+    await expectLoop(guest, hostId, 0, 3, 600);
 
     // The guest's own button shows for potion_boy, and the two buttons do not overlap.
     await expect(guest.locator("#tantrum-btn")).toBeVisible();
@@ -320,7 +348,16 @@ test("sleep T1: sleep is shown to the other player, and dance, crying, walking a
     await expect(host.locator("#sleep-btn")).toHaveText("😴 Ngủ");
     expect((await renderOf(host, hostId))?.textureKey).toBe("char-bat_girl");
 
-    // 2. Click to sleep.
+    // 2. Click to sleep, noting the first sleep frame drawn (the intro may be over before a poll gets to look).
+    await host.evaluate((id) => {
+      const w = window as { __GAME__?: { playerRender(s: string): { frame: number; textureKey: string } | null }; __firstSleepFrame?: number };
+      const step = () => {
+        const info = w.__GAME__?.playerRender(id);
+        if (info?.textureKey === "char-sleep-bat_girl") w.__firstSleepFrame = info.frame;
+        else requestAnimationFrame(step);
+      };
+      step();
+    }, hostId);
     await host.locator("#sleep-btn").click();
 
     // 3. The guest sees the host asleep.
@@ -329,19 +366,10 @@ test("sleep T1: sleep is shown to the other player, and dance, crying, walking a
     // 4. Both pages draw the sleep sheet. The intro frames (0-4) come first, then the loop (5-9) keeps going.
     await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-sleep-bat_girl");
     await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-sleep-bat_girl");
-    expect((await renderOf(host, hostId))?.frame).toBeLessThan(5);
-    await host.waitForTimeout(2500);
-    const hostFrames = await framesSeen(host, hostId, 1000);
-    expect(hostFrames.size).toBeGreaterThanOrEqual(2);
-    for (const f of hostFrames) {
-      expect(f).toBeGreaterThanOrEqual(5);
-      expect(f).toBeLessThanOrEqual(9);
-    }
-    const guestFrames = await framesSeen(guest, hostId, 600);
-    for (const f of guestFrames) {
-      expect(f).toBeGreaterThanOrEqual(5);
-      expect(f).toBeLessThanOrEqual(9);
-    }
+    await expect.poll(() => host.evaluate(() => (window as { __firstSleepFrame?: number }).__firstSleepFrame ?? -1)).toBeGreaterThanOrEqual(0);
+    expect(await host.evaluate(() => (window as { __firstSleepFrame?: number }).__firstSleepFrame)).toBeLessThan(5);
+    await expectLoop(host, hostId, 5, 9, 1000);
+    await expectLoop(guest, hostId, 5, 9, 600);
 
     // The guest's own button shows for potion_boy, and the three buttons in the action bar do not overlap.
     await expect(guest.locator("#sleep-btn")).toBeVisible();
@@ -477,22 +505,16 @@ test("carry T1: bat_girl carries potion_boy, both see the same sprite, the rider
     // 4. Both pages draw the carry sheet on the carrier, standing still after the intro (frame 5).
     await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-carry-bat_girl");
     await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-carry-bat_girl");
-    await host.waitForTimeout(1500);
-    await expect.poll(async () => (await renderOf(host, hostId))?.frame).toBe(5);
-    await expect.poll(async () => (await renderOf(guest, hostId))?.frame).toBe(5);
+    await expect.poll(async () => (await renderOf(host, hostId))?.frame, { timeout: 20_000 }).toBe(5);
+    await expect.poll(async () => (await renderOf(guest, hostId))?.frame, { timeout: 20_000 }).toBe(5);
     await expect(host.locator("#carry-btn")).toHaveText("⬇ Thả xuống");
     await expect(guest.locator("#carry-btn")).toHaveText("⬇ Xuống");
 
     // 5. The host walks: the carrier's frames stay in the walking cycle (6..12), and the rider follows.
     const riderBefore = (await positionOf(guest, guestId))?.x ?? 0;
     await host.keyboard.down("d");
-    const hostFrames = await framesSeen(host, hostId, 500);
+    await expectLoop(host, hostId, 6, 12, 500);
     await host.keyboard.up("d");
-    expect(hostFrames.size).toBeGreaterThanOrEqual(2);
-    for (const f of hostFrames) {
-      expect(f).toBeGreaterThanOrEqual(6);
-      expect(f).toBeLessThanOrEqual(12);
-    }
     await expect.poll(async () => (await positionOf(guest, guestId))?.x ?? 0).toBeGreaterThan(riderBefore);
     await expect
       .poll(async () => {
@@ -688,13 +710,8 @@ test("cradle T1: bat_girl asks potion_boy to hold her, both see the same sprite,
     // 5. The carrier walks: the carrier's frames stay in the walking cycle (7..14), and the held player follows.
     const heldBefore = (await positionOf(guest, hostId))?.x ?? 0;
     await guest.keyboard.down("d");
-    const carrierFrames = await framesSeen(guest, guestId, 500);
+    await expectLoop(guest, guestId, 7, 14, 500);
     await guest.keyboard.up("d");
-    expect(carrierFrames.size).toBeGreaterThanOrEqual(2);
-    for (const f of carrierFrames) {
-      expect(f).toBeGreaterThanOrEqual(7);
-      expect(f).toBeLessThanOrEqual(14);
-    }
     await expect.poll(async () => (await positionOf(host, hostId))?.x ?? 0).toBeGreaterThan(heldBefore);
     await expect
       .poll(async () => {
@@ -721,9 +738,8 @@ test("cradle T1: bat_girl asks potion_boy to hold her, both see the same sprite,
     // The held player can walk again.
     const hostBefore = (await positionOf(host, hostId))?.x ?? 0;
     await host.keyboard.down("d");
-    await host.waitForTimeout(300);
-    await host.keyboard.up("d");
     await expect.poll(async () => (await positionOf(host, hostId))?.x ?? 0).not.toBe(hostBefore);
+    await host.keyboard.up("d");
   } finally {
     await hostCtx.close();
     await guestCtx.close();
@@ -924,20 +940,8 @@ test("hug T1: bat_girl hugs potion_boy, both see the same sprite, and walking en
     // 4. Both pages draw the hug sheet on the anchor; after the intro (frames 0-7) the loop (8-15) plays.
     await expect.poll(async () => (await renderOf(host, anchorId))?.textureKey).toBe("char-hug");
     await expect.poll(async () => (await renderOf(guest, anchorId))?.textureKey).toBe("char-hug");
-    await host.waitForTimeout(2000);
-    const hugFrames = await framesSeen(host, anchorId, 1000);
-    expect(hugFrames.size).toBeGreaterThanOrEqual(2);
-    for (const f of hugFrames) {
-      expect(f).toBeGreaterThanOrEqual(8);
-      expect(f).toBeLessThanOrEqual(15);
-    }
-    // The guest page's game clock can run behind wall time under load, so wait until its intro is done too.
-    await expect.poll(async () => (await renderOf(guest, anchorId))?.frame ?? -1, { timeout: 10000 }).toBeGreaterThanOrEqual(8);
-    const guestFrames = await framesSeen(guest, anchorId, 600);
-    for (const f of guestFrames) {
-      expect(f).toBeGreaterThanOrEqual(8);
-      expect(f).toBeLessThanOrEqual(15);
-    }
+    await expectLoop(host, anchorId, 8, 15, 1000);
+    await expectLoop(guest, anchorId, 8, 15, 600);
     await expect(host.locator("#hug-btn")).toHaveText("✋ Buông ra");
     await expect(guest.locator("#hug-btn")).toHaveText("✋ Buông ra");
     await expect
@@ -955,11 +959,10 @@ test("hug T1: bat_girl hugs potion_boy, both see the same sprite, and walking en
 
     // 6. The guest walks: the server ends the hug for both.
     await guest.keyboard.down("d");
-    await guest.waitForTimeout(300);
-    await guest.keyboard.up("d");
 
     // 7. Both pages clear the pair, the sprite goes back to the walking sheet and the button shows the hug label again.
     await expect.poll(() => hugOf(host, hostId)).toBe("");
+    await guest.keyboard.up("d");
     await expect.poll(() => hugOf(guest, guestId)).toBe("");
     await expect.poll(async () => (await renderOf(host, anchorId))?.textureKey).toBe(anchorTexture);
     await expect.poll(async () => (await renderOf(guest, anchorId))?.textureKey).toBe(anchorTexture);
