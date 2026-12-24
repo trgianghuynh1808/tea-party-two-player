@@ -992,14 +992,14 @@ export class SharedShop {
       const room = area === "restaurant" || area === "house" ? DECOR_ROOMS.find((r) => r.area === area) : undefined;
       if (def && room) {
         const box = def.layer === "wall" ? room.wall : room.floor;
-        const size = footprintOf(def, rotation);
+        const size = def.savedSize ?? footprintOf(def, rotation);
         x = Math.min(Math.max(x, box.minX + size.width / 2), box.maxX - size.width / 2);
         y = Math.min(Math.max(y, box.minY + size.height / 2), box.maxY - size.height / 2);
       }
-      for (let step = 0; step < RESTORE_NUDGE_STEPS && !canPlaceDecoration(d.kind, x, y, this.pieces, undefined, rotation); step++) {
+      for (let step = 0; step < RESTORE_NUDGE_STEPS && !canPlaceDecoration(d.kind, x, y, this.pieces, undefined, rotation, true); step++) {
         y += DECOR_GRID;
       }
-      if (canPlaceDecoration(d.kind, x, y, this.pieces, undefined, rotation)) {
+      if (canPlaceDecoration(d.kind, x, y, this.pieces, undefined, rotation, true)) {
         this.place(d.kind, x, y, rotation);
         continue;
       }

@@ -29,7 +29,7 @@ import { screenToWorld } from "./HouseView";
 import { gfx } from "../graphics";
 import type { LightSource } from "./LightView";
 import type { PaletteDragStart } from "../ui/DecorPanel";
-import { ensurePetAnim, ensurePetAtlas, makeLifePet, makePetSprite, petRunAnimKey, PetActor, type LifePet, type PetSpot } from "./petArt";
+import { drawPetHome, ensurePetAnim, ensurePetAtlas, isPetHome, makeLifePet, makePetSprite, petRunAnimKey, PetActor, type LifePet, type PetSpot } from "./petArt";
 import { layoutRect, toLayout } from "../forceLandscape";
 
 const OK_COLOR = 0x2a9d8f;
@@ -320,6 +320,8 @@ export interface PetRenderInfo {
   frame?: number;
   /** Drawn by its moving sprite now (atlas pets). */
   drawn?: boolean;
+  /** Its empty home stands on the spot now (atlas pets). */
+  home?: boolean;
 }
 
 /** Add the roaming sprite of a pet piece to `visual` (no-op for other pieces or while its strip is loading). */
@@ -428,7 +430,7 @@ export class DecorController {
   /** Move every pet along its walk (called each frame with the wall clock, T3). */
   update(nowMs: number, players: readonly { x: number; y: number }[] = []) {
     for (const view of this.views.values()) {
-      if (view.life) this.updateLifePet(view, view.life, nowMs);
+      if (view.life) this.updateLifePet(view, view.life, nowMs, players);
       else if (view.pet) this.updatePet(view, nowMs, players);
     }
   }
@@ -447,15 +449,15 @@ export class DecorController {
     return out;
   }
 
-  private updateLifePet(view: DecorView, life: LifePet, nowMs: number) {
+  private updateLifePet(view: DecorView, life: LifePet, nowMs: number, players: readonly { x: number; y: number }[] = []) {
     const c = view.container;
     const home = { x: c.x, y: c.y + view.def.height / 2 };
     const floor = decorRoomAt(c)?.floor ?? { minX: home.x, maxX: home.x, minY: home.y, maxY: home.y };
     const bounds = { minX: floor.minX - home.x, maxX: floor.maxX - home.x, minY: floor.minY - home.y, maxY: floor.maxY - home.y };
-    view.petInfo = life.update({ nowMs, home, bounds, shown: !this.enabled && c.visible });
-    // The still picture stands on the spot while decorating (what the player selects and drags) or while the atlas loads.
+    view.petInfo = life.update({ nowMs, home, players, bounds, shown: !this.enabled && c.visible });
+    // Decorating (what the player selects and drags), or while the atlas loads: the still picture of the pet at its home.
     const still = this.enabled || !ensurePetAtlas(this.scene);
-    for (const o of view.visual) (o as Phaser.GameObjects.Image).setVisible(still);
+    if (view.artKey) drawPetHome(view.visual[0] as Phaser.GameObjects.Image, view.def.pet!.life!.row, view.artKey, still);
   }
 
   /** Pets as drawn right now. */
@@ -464,7 +466,7 @@ export class DecorController {
     for (const [id, view] of this.views) {
       if (!view.def.pet) continue;
       const info = view.petInfo ?? { x: view.container.x, y: view.container.y, t: 0, moving: false, facing: "right" as const, mode: "roam" };
-      out.push({ id, kind: view.def.kind, homeX: view.state.x, homeY: view.state.y, ...info, source: "decor", drawn: view.life?.visible });
+      out.push({ id, kind: view.def.kind, homeX: view.state.x, homeY: view.state.y, ...info, source: "decor", drawn: view.life?.visible, home: !!view.life && view.container.visible && isPetHome(view.visual[0] as Phaser.GameObjects.Image) });
     }
     return out;
   }

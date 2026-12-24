@@ -394,34 +394,6 @@ export class HouseView {
   }
 }
 
-/**
- * Keep a cat that lives at `home` out of the house: on its way from `home` to `p` it stops at the wall it would
- * walk through (10 px early, about half its width).
- */
-export function keepOutOfHouse(house: BobaShopState["house"], home: { x: number; y: number }, p: { x: number; y: number }): { x: number; y: number } {
-  const r = houseRect(house);
-  if (!r) return p;
-  const pad = 10;
-  const dx = p.x - home.x;
-  const dy = p.y - home.y;
-  let enter = 0;
-  let leave = 1;
-  for (const [from, d, lo, hi] of [
-    [home.x, dx, r.left - pad, r.right + pad],
-    [home.y, dy, r.top - pad, r.bottom + pad],
-  ]) {
-    if (d === 0) {
-      if (from <= lo || from >= hi) return p;
-      continue;
-    }
-    const a = (lo - from) / d;
-    const b = (hi - from) / d;
-    enter = Math.max(enter, Math.min(a, b));
-    leave = Math.min(leave, Math.max(a, b));
-  }
-  return enter < leave ? { x: home.x + dx * enter, y: home.y + dy * enter } : p;
-}
-
 // ---------------------------------------------------------------- Picking a spot
 
 /** Dragging this close to the edge of the screen (world px) scrolls the yard, after holding for a moment. */

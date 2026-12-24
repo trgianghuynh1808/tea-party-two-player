@@ -10,12 +10,18 @@ Vì sao: output test thô là phần tốn token và thời gian nhất. Script 
   3. nếu cùng lệnh chạy trên cùng trạng thái code đã chạy trước đó thì trả kết quả cache (không chạy lại).
      Dùng --force cho test flaky hoặc phụ thuộc môi trường.
   4. ghi tests.jsonl để phân tích thời gian/chi phí test.
-  5. test tuần tự: mỗi lúc chỉ MỘT lệnh test chạy trong dự án, chung cho mọi worktree. Khoá fcntl.flock nằm ở
-     <git-common-dir>/runtests.lock (không phải git repo: .claude/logs/playwright.lock); người đang giữ ghi ở
-     file cùng tên thêm đuôi .json. Chưa tới lượt thì in một dòng đang đợi ai rồi chờ.
+  5. xếp hàng test: tối đa SLOTS (2) lượt test chạy cùng lúc trong dự án, tính chung mọi worktree; một worktree
+     chỉ một lượt. Khoá fcntl.flock nằm ở <git-common-dir> (không phải git repo: .claude/logs/playwright*.lock):
+       runtests.lock, runtests.2.lock...  các chỗ chạy; người đang giữ ghi ở file cùng tên thêm đuôi .json
+       runtests.wt-<băm>.lock             khoá riêng của worktree, lấy trước khi xếp hàng
+       runtests.queue.lock                hàng đợi: chỉ người đứng đầu được lấy chỗ, nên không deadlock
+     Chưa tới lượt thì in các lượt đang giữ chỗ rồi chờ.
+       - RUNTESTS_SLOTS=<n> đổi số chỗ (tối thiểu 1). RUNTESTS_SLOTS=1: lượt đó chạy một mình, tức là lấy đủ mọi
+         chỗ và giữ luôn hàng đợi tới khi xong. Dùng khi đo hiệu năng hoặc chạy bài nhạy thời gian.
+       - Bản cũ (một khoá) chỉ biết runtests.lock: vẫn tính là một chỗ, cùng worktree thì đợi nó xong.
        - Dự án là CLAUDE_PROJECT_DIR (không đặt thì thư mục hiện tại); nếu đó là submodule thì tính theo repo cha.
        - Ngoại lệ duy nhất: lệnh chỉ gồm typecheck/build/lint thì chạy ngay, không cần khoá.
-       - Cache có sẵn thì trả ngay, không chờ. Lấy được khoá sau khi chờ thì kiểm lại cache.
+       - Cache có sẵn thì trả ngay, không chờ. Lấy được chỗ sau khi chờ thì kiểm lại cache.
        - Thời gian chờ không tính vào --timeout; ghi riêng vào "waited_s" trong tests.jsonl.
        - Chỉ tiến trình python này giữ khoá, nên nó chết là khoá nhả. Hết giờ, bị ngắt hay bị kill thì cả cây
          tiến trình test cũng bị dọn (bị kill -9 thì một tiến trình canh nhỏ dọn thay).
@@ -25,6 +31,7 @@ Vì sao: output test thô là phần tốn token và thời gian nhất. Script 
 """
 import argparse
 import fcntl
+import glob
 import hashlib
 import json
 import os
@@ -36,6 +43,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
+SLOTS = 2  # số lượt test chạy cùng lúc trong dự án; đổi tạm bằng biến môi trường RUNTESTS_SLOTS
 EXCLUDES = [":!.claude", ":!PLAN.md", ":!HANDOFF.md", ":!REVIEW.md"]
 FAIL_RE = re.compile(
     r"(FAIL|FAILED|ERROR|Error:|Traceback|AssertionError|panic:|--- FAIL|✗|✘|npm ERR|error\[)", re.I
@@ -131,63 +139,188 @@ def needs_lock(cmdline):
     return not found
 
 
-def lock_path(root, logs):
-    """Khoá chung của dự án chứa root: mọi worktree cùng một khoá, submodule dùng khoá của repo cha."""
-    def git(cwd, opt):
-        try:
-            p = sh(["git", "rev-parse", opt], cwd)
-            return p.stdout.strip() if p.returncode == 0 else ""
-        except OSError:
-            return ""
+def slot_count():
+    try:
+        return max(1, int(os.environ.get("RUNTESTS_SLOTS") or SLOTS))
+    except ValueError:
+        return SLOTS
+
+
+def git_out(cwd, opt):
+    try:
+        p = sh(["git", "rev-parse", opt], cwd)
+        return p.stdout.strip() if p.returncode == 0 else ""
+    except OSError:
+        return ""
+
+
+def worktree_top(root):
+    """Gốc worktree chứa root; root nằm trong submodule thì lấy worktree của repo cha."""
     top = os.path.abspath(root)
-    parent = git(top, "--show-superproject-working-tree")
+    parent = git_out(top, "--show-superproject-working-tree")
     while parent:
-        top, parent = parent, git(parent, "--show-superproject-working-tree")
-    common = git(top, "--git-common-dir")
+        top, parent = parent, git_out(parent, "--show-superproject-working-tree")
+    return os.path.realpath(git_out(top, "--show-toplevel") or top)
+
+
+def lock_path(top, logs):
+    """Chỗ thứ nhất, chung cho mọi worktree. Các khoá khác đặt tên theo nó."""
+    common = git_out(top, "--git-common-dir")
     if common:
         return os.path.join(os.path.realpath(os.path.join(top, common)), "runtests.lock")
     return os.path.join(logs, "playwright.lock")
 
 
-def holder_text(path):
-    """Mô tả người đang giữ khoá. File thông tin có thể chưa kịp ghi hoặc là của người đã chết."""
+def side_path(path, name):
+    return f"{path[:-len('.lock')]}.{name}.lock"
+
+
+def slot_paths(path, n):
+    return [path] + [side_path(path, i) for i in range(2, n + 1)]
+
+
+def all_slots(path):
+    """Mọi chỗ có thể đang được giữ, kể cả chỗ do lượt có RUNTESTS_SLOTS lớn hơn tạo ra."""
+    paths = slot_paths(path, SLOTS)
+    pat = re.escape(path[:-len(".lock")]) + r"\.\d+\.lock"
+    extra = glob.glob(glob.escape(path[:-len(".lock")]) + ".*.lock")
+    return paths + sorted(p for p in extra if re.fullmatch(pat, p) and p not in paths)
+
+
+def read_holder(path):
+    """Thông tin người giữ chỗ, hoặc None nếu chưa kịp ghi hay là của người đã chết."""
+    try:
+        with open(path + ".json", encoding="utf-8") as f:
+            h = json.load(f)
+        os.kill(h["pid"], 0)
+        return h
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def holders_text(path):
     for _ in range(5):
-        try:
-            with open(path + ".json", encoding="utf-8") as f:
-                h = json.load(f)
-            os.kill(h["pid"], 0)
-            s = max(0, int(time.time() - h["started"]))
-            cmd = " ".join(h["cmd"].split())
-            cmd = cmd if len(cmd) <= 120 else cmd[:117] + "..."
-            return f"{h['worktree']} ({h['by']}, pid {h['pid']}): {cmd} | đã chạy {s // 60}m{s % 60:02d}s"
-        except (OSError, ValueError, KeyError, TypeError):
-            time.sleep(0.2)
-    return "một lượt test khác (chưa rõ thông tin)"
+        held = {h["pid"]: h for h in map(read_holder, all_slots(path)) if h}
+        if held:
+            break
+        time.sleep(0.2)
+    out = []
+    for h in held.values():
+        s = max(0, int(time.time() - h.get("started", time.time())))
+        cmd = " ".join(str(h.get("cmd", "?")).split())
+        cmd = cmd if len(cmd) <= 120 else cmd[:117] + "..."
+        solo = " [chạy một mình]" if h.get("solo") else ""
+        out.append(f"{h.get('worktree', '?')} ({h.get('by', '?')}, pid {h['pid']}){solo}: {cmd}"
+                   f" | đã chạy {s // 60}m{s % 60:02d}s")
+    return " ; ".join(out) or "một lượt test khác (chưa rõ thông tin)"
 
 
-def acquire(path, info):
-    """Lấy khoá, chờ nếu cần. Trả (file khoá, số giây đã chờ). File không được tiến trình con thừa kế."""
+def try_lock(path):
+    """File đang giữ khoá, hoặc None nếu người khác giữ. Tiến trình con không thừa kế file này."""
     fh = open(path, "a", encoding="utf-8")
-    t0, waited = time.time(), 0.0
     try:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fh
     except BlockingIOError:
-        print(f"ĐANG ĐỢI lượt test, người đang chạy: {holder_text(path)}", flush=True)
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        waited = max(0.1, round(time.time() - t0, 1))
-    tmp = f"{path}.json.{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(dict(info, pid=os.getpid(), started=time.time()), f, ensure_ascii=False)
-    os.replace(tmp, path + ".json")
-    return fh, waited
+        fh.close()
+        return None
 
 
-def release(fh, path):
-    try:
-        os.unlink(path + ".json")
-    except OSError:
-        pass
-    fh.close()
+def acquire(held, path, top, info):
+    """Lấy khoá worktree, rồi tới lượt trong hàng đợi thì lấy chỗ. Trả số giây đã chờ.
+
+    held nhận dần (file khoá, đường dẫn) để người gọi luôn nhả được, kể cả khi bị ngắt lúc đang chờ.
+    """
+    n = slot_count()
+    info = dict(info, pid=os.getpid(), solo=n == 1)
+    t0, told = time.time(), set()
+
+    def tell(why):
+        if why not in told:
+            told.add(why)
+            print(f"ĐANG ĐỢI {why}, đang chạy: {holders_text(path)}", flush=True)
+
+    def wait_lock(p, why):
+        end = time.time() + 0.5  # khoá hàng đợi thường chỉ bị giữ vài ms, chưa cần báo
+        fh = try_lock(p)
+        while not fh and time.time() < end:
+            time.sleep(0.05)
+            fh = try_lock(p)
+        if not fh:
+            tell(why)
+            fh = open(p, "a", encoding="utf-8")
+            fcntl.flock(fh, fcntl.LOCK_EX)
+        held.append((fh, p))
+
+    def note(p):
+        tmp = f"{p}.json.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(dict(info, started=time.time()), f, ensure_ascii=False)
+        os.replace(tmp, p + ".json")
+
+    def waited():
+        return max(0.1, round(time.time() - t0, 1)) if told else 0.0
+
+    wt = side_path(path, "wt-" + hashlib.sha256(top.encode()).hexdigest()[:12])
+    wait_lock(wt, "lượt trước của cùng worktree")
+    queue = side_path(path, "queue")
+    if n == 1:  # chạy một mình: giữ hàng đợi suốt lượt để không ai lấy chỗ mới
+        wait_lock(queue, "lượt test")
+        paths = all_slots(path)
+        for p in paths:
+            wait_lock(p, "mọi lượt khác xong để chạy một mình")
+            note(p)
+        for p in paths:
+            note(p)
+        return waited()
+
+    while True:
+        wait_lock(queue, "lượt test")
+        unknown_until = time.time() + 2
+        while True:
+            old_same = False
+            for p in slot_paths(path, n):
+                fh = try_lock(p)
+                if fh:
+                    held.append((fh, p))
+                    note(p)
+                    drop(held, queue)
+                    return waited()
+                if p == path:
+                    # Mình đang giữ khoá worktree, nên người cùng worktree ở chỗ thứ nhất chỉ có thể là bản cũ.
+                    h = read_holder(path)
+                    if h and worktree_top(str(h.get("worktree", ""))) == top:
+                        old_same = True
+                        break
+                    if not h and time.time() < unknown_until:
+                        break  # vừa lấy khoá, chưa kịp ghi thông tin
+            else:  # đã thử hết, chỗ nào cũng có người
+                tell("lượt test")
+            if old_same:
+                break
+            time.sleep(0.2)
+        # nhả hàng đợi cho worktree khác dùng chỗ còn trống trong lúc mình đợi bản cũ
+        drop(held, queue)
+        tell("lượt trước của cùng worktree (bản cũ)")
+        time.sleep(1)
+
+
+def drop(held, path):
+    for item in [x for x in held if x[1] == path]:
+        held.remove(item)
+        item[0].close()
+
+
+def release(held):
+    while held:
+        fh, p = held.pop()
+        h = read_holder(p)
+        if h and h["pid"] == os.getpid():
+            try:
+                os.unlink(p + ".json")
+            except OSError:
+                pass
+        fh.close()
 
 
 def proc_stat(pid):
@@ -351,12 +484,13 @@ def main():
     for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(s, on_signal)
     th, key, hit = lookup()
-    lock, lpath, waited = None, None, 0.0
+    held, waited = [], 0.0
     try:
         if not hit and needs_lock(cmdline):
-            lpath = lock_path(root, logs)
+            top = worktree_top(root)
+            lpath = lock_path(top, logs)
             try:
-                lock, waited = acquire(lpath, {"worktree": os.path.abspath(root), "cmd": cmdline, "by": a.by})
+                waited = acquire(held, lpath, top, {"worktree": os.path.abspath(root), "cmd": cmdline, "by": a.by})
             except OSError as e:
                 print(f"không dùng được khoá test {lpath}: {e}. Chưa chạy lệnh.", file=sys.stderr)
                 return 2
@@ -386,8 +520,7 @@ def main():
                     json.dump(cache, f)
                 os.replace(tmp, cpath)
     finally:
-        if lock:
-            release(lock, lpath)
+        release(held)
     rec["printed_chars"] = len(text)
     with open(os.path.join(logs, "tests.jsonl"), "a", encoding="utf-8") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
