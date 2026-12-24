@@ -21,6 +21,7 @@ import {
 import { BobaShopRoom } from "./rooms/BobaShopRoom.js";
 import { PresenceRoom } from "./rooms/PresenceRoom.js";
 import { registerAdminRoutes } from "./admin.js";
+import { flushEventsWithin, isEventRunning, loadEvents, registerEventRoutes } from "./events/EventStore.js";
 import { flushAllShops } from "./shop/SharedShop.js";
 import { loadCustomCatalog, registerCustomDecorRoutes } from "./customDecor.js";
 import { confirmUserCharacter, loadUser, storageName } from "./persistence/ShopStore.js";
@@ -107,6 +108,7 @@ const server = defineServer({
       }
     });
     registerAdminRoutes(app);
+    registerEventRoutes(app);
     // Public custom-furniture catalog + artwork PNGs (fetched by the client on page load).
     registerCustomDecorRoutes(app);
     // The admin portal page (HTML, no build step): free to load, the token is entered inside.
@@ -133,13 +135,17 @@ const server = defineServer({
 // Portal-added custom furniture must be in the catalog before any shop opens: shop saves drop
 // pieces whose kind is missing from the catalog, so this finishes before the server listens.
 const customDecors = await loadCustomCatalog();
+await loadEvents();
 
 // Runs once every room is closed: shops still waiting for storage (or changed by the admin API) get a last chance.
-server.onShutdown(() => flushAllShops(SHUTDOWN_FLUSH_MS));
+server.onShutdown(async () => {
+  await Promise.all([flushAllShops(SHUTDOWN_FLUSH_MS), flushEventsWithin(SHUTDOWN_FLUSH_MS)]);
+});
 
 server.listen(port);
 console.log(`[BobaShop] Colyseus server listening on ws://localhost:${port}`);
 console.log(`[BobaShop] Saving users + shops to ${storageName}`);
 console.log(`[BobaShop] Admin API ${ADMIN_TOKEN ? "enabled" : "disabled (set ADMIN_TOKEN to enable)"}`);
 console.log(`[BobaShop] Custom furniture from the portal: ${customDecors} piece(s)`);
+console.log(`[BobaShop] Noel event: ${isEventRunning("noel") ? "running" : "off"}`);
 if (serveClient) console.log(`[BobaShop] Serving client from ${clientDist} → http://localhost:${port}`);

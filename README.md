@@ -368,6 +368,20 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - Furniture inside is never lost with the house: it is back when you buy another one. Anybody inside when the house is
   sold is put in the yard.
 
+### Noel event
+
+While the Noel event runs, the lobby and every area are dressed for Christmas (snow on the ground, trees, lights,
+wreaths, Santa hats on customers, staff and garden workers) and snow falls outdoors. It is only for the eyes: nothing blocks walking or building,
+decorations step aside for furniture placed over them, and the season and day/night clock carry on.
+
+Each player also gets a gift: a box opens at the top of the game with a message and the money, which is already in their own
+wallet ($2000 by default, not multiplied by `PRICE_SCALE`). While the "Sẵn sàng mở quán?" board is open the box waits, or
+sits below the board if there is room. It is paid once per username and gift round, whatever the
+player does with the page; the box comes back on the next visit until it is closed with **Cảm ơn!**.
+
+The event is on by default and never ends by itself; an admin switches it (see [Events via the portal](#events-via-the-portal)).
+Players in the game see a change within a few seconds, without reloading. Art credits: [CREDITS.md](CREDITS.md).
+
 ## Mobile
 
 Phones always play in landscape (`client/src/forceLandscape.ts`):
@@ -418,6 +432,8 @@ WebSocket from the same origin. Then either:
 - `WEATHER_SLOT_SECONDS=60 npm run dev` — shorter weather slots (default 600 = 10 minutes; server only; the season/day cycle is 8 slots).
 - `FISH_TEST=1 npm run dev` — test fishing mode: every fish is a Cá rô that always bites; the VIPs never appear on their own (summon one with `debug_spawn_mermaid`) (server only).
 - `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid` and `debug_order` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add an ordinary fish with its species id; `debug_reel_mode` with `miss: true` makes every ordinary fish dodge your hook, or add a take-away order `{ drinks: [...] }` during a shift, or set the weather slot with `debug_weather { slot }`; server only; used by e2e).
+- `EVENTS_DEFAULT=off npm run dev` — seasonal events start switched off while no event config is saved (server only; unset = Noel on). A saved config always wins.
+- `EVENTS_RECORD=<name>` — keep the event config in a record of its own instead of `config` (server only; the e2e server uses `e2e`).
 - `PRICE_SCALE=<n>` (server) / `VITE_PRICE_SCALE=<n>` (client) — multiplier for everything the player buys (furniture, build tiles, rods, garden land, workers, birds); default 10, so `$40` shows as `$400`. Earnings (drinks, tips, fish, crop sales) are not scaled. Playwright sets both to 1.
 - `VITE_SERVER_URL=http://host:2567` — point the client at another game server.
 - `npm run test:unit` — pure unit tests in `unit-tests/` (no browser, no server).
@@ -479,7 +495,7 @@ WebSocket from the same origin. Then either:
 - Database (`server/src/persistence/ShopStore.ts`): a **users** collection (name, createdAt, lastSeenAt, `shopId`)
   and a **shops** collection (money + furniture + house + garden + progression). A user record is created the first time a
   name joins, and links to that user's shop by `shopId`. Redis keys: `boba:user:<id>`, `boba:shop:<shopId>`; files: `data/users/`,
-  `data/shops/`. The garden's absolute deadlines are replayed on restore (`SharedShop.tickFarm` → `advanceFarm`), so
+  `data/shops/`. The event config is one more record (`boba:events:config`, `data/events/config.json`). The garden's absolute deadlines are replayed on restore (`SharedShop.tickFarm` → `advanceFarm`), so
   crops, workers and birds catch up while the shop was closed without processing the same span twice
   (`farm.processedAt`). The garden catches up to now before it accepts any action, so new seeds always need their full
   grow time; while it is still behind, actions are refused with "Vườn đang cập nhật, thử lại sau giây lát".
@@ -512,6 +528,20 @@ pieces and can delete them, unless a shop still owns one.
 
 In production the portal runs on the game server at `https://tea-party-two-player.onrender.com/portal`; `/portal` on the
 game domain redirects there (`redirects` in `vercel.json`).
+
+### Events via the portal
+
+**🎄 Event** in the admin portal (works on a phone) shows whether the Noel event is running and how many players took the
+current gift.
+
+- Switches apply at once: the whole event, **Trang trí**, **Tuyết rơi** and the gift.
+- Gift: amount (up to $100000) and message. **Phát lại quà** starts a new round, so everyone can take the gift once more.
+- Optional start and end dates; with no end the event runs until it is switched off.
+- API: `GET /events` (public) gives the config and the server time. With the admin token: `GET /admin/events`,
+  `PUT /admin/events/noel` with any part of the config (`{"enabled": false}`, `{"gift": {"amount": 500}}`, `{"endAt": null}`)
+  and `POST /admin/events/noel/replay-gift` with `{"round": <current round>}`.
+- Rolling the server back to a version without gifts loses the "already taken" marks of every shop it saves meanwhile:
+  those players get the current gift again after the next deploy.
 
 ### Setting up Upstash (free)
 

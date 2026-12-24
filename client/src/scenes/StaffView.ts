@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
 import { EMPTY_CUP, INGREDIENTS, PROCESSES, isProcess, type CharacterDef, type IngredientId } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
+import { wearNoelHat } from "../noel/noelHats";
 import { CupView } from "./CupView";
 import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, characterKey } from "./characterArt";
 
@@ -102,6 +103,7 @@ export class StaffView {
       .setScale(CHARACTER_BODY_PX / character.bodyHeight);
     this.heldCup = new CupView(scene, 0, HEAD_Y - 18, HELD_CUP_HEIGHT);
     this.container = scene.add.container(this.staff?.x ?? 0, this.staff?.y ?? 0, [shadow, this.sprite, this.heldCup]);
+    wearNoelHat(this.sprite);
 
     // Thought bubble: its own container on top of everything so furniture and players never hide it.
     const cloud = scene.add.graphics();

@@ -835,3 +835,5 @@ export function findInteractTarget(
 }
 
 export * from "./interaction";
+/** Seasonal events (Noel) switched from the admin portal. */
+export * from "./events";

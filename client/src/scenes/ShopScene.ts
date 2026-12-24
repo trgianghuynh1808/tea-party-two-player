@@ -122,6 +122,7 @@ import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } f
 import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
 import { BuildController } from "./BuildController";
 import { HOUSE_VIEW_BOX, HouseView, ZoomedView, worldToScreen, type HouseRenderInfo } from "./HouseView";
+import { NoelView } from "../noel/NoelView";
 import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, carryKey, cradleKey, sitKey, sleepKey, tantrumKey, hugKey, kissKey } from "./characterArt";
 
 import type { BobaShopState, Player } from "@boba/shared/schema";
@@ -765,6 +766,9 @@ export class ShopScene extends Phaser.Scene {
     this.lightView = new LightView(this, () =>
       [...(this.decor?.lightSources() ?? []), ...(this.yard?.lightSources() ?? [])].filter((l) => !this.area || areaOf(l) === this.area),
     );
+
+    // Noel decorations over every area while the event is on (self-contained, see client/src/noel).
+    new NoelView(this, room);
 
     $.onAdd("players", (player, sessionId) => {
       const view = this.createPlayerView(player, sessionId === room.sessionId, sessionId);
@@ -1550,7 +1554,9 @@ export class ShopScene extends Phaser.Scene {
       .setOrigin(1, 0)
       .setDepth(10000).setScrollFactor(0);
     this.shiftText = this.add
-      .text(WORLD_WIDTH - 16, 12, "", { fontFamily: "sans-serif", fontSize: "22px", color: "#3d2c29", fontStyle: "bold" })
+      // 2px outwards like the money, for the outline.
+      .text(WORLD_WIDTH - 14, 10, "", { fontFamily: "sans-serif", fontSize: "22px", color: "#3d2c29", fontStyle: "bold" })
+      .setStroke(TEXT_OUTLINE, 4)
       .setOrigin(1, 0)
       .setDepth(10000).setScrollFactor(0);
     this.toastText = this.add

@@ -3,22 +3,23 @@ import { getCharacter } from "@boba/shared";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canBuildCell, getHouse, parseHousePaid, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_CELLS_PER_LAND, FARM_PLOT_COUNT, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type PlacedHouse, type ShopSave } from "@boba/shared";
+import { canBuildCell, getHouse, parseHousePaid, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_CELLS_PER_LAND, FARM_PLOT_COUNT, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type PlacedHouse, type ShopSave, sanitizeGiftClaims, type EventGiftClaim, type EventGiftClaims, type EventId, type EventsConfig } from "@boba/shared";
 
 /**
- * The game's database: three collections.
+ * The game's database: four collections.
  * - users: one record per username (display name, timestamps, and the id of the user's shop).
  * - shops: money + furniture, linked from the user record by shopId.
  * - decor: portal-added custom furniture (definition + cut-out PNG), one record per kind.
+ * - events: one record, the seasonal-event config set in the admin portal.
  *
  * Two backends:
  * - Upstash Redis (REST API) when UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN are set
- *   (keys boba:user:<id>, boba:shop:<shopId> and boba:decor:<kind>). Use this on hosts with an
+ *   (keys boba:user:<id>, boba:shop:<shopId>, boba:decor:<kind> and boba:events:config). Use this on hosts with an
  *   ephemeral disk (Render free wipes it on every restart/sleep/deploy).
- * - Otherwise JSON files: <DATA_DIR>/users/<id>.json, <DATA_DIR>/shops/<shopId>.json and
- *   <DATA_DIR>/decor/<kind>.json (DATA_DIR defaults to server/data).
+ * - Otherwise JSON files: <DATA_DIR>/users/<id>.json, <DATA_DIR>/shops/<shopId>.json,
+ *   <DATA_DIR>/decor/<kind>.json and <DATA_DIR>/events/config.json (DATA_DIR defaults to server/data).
  */
-type Collection = "users" | "shops" | "decor";
+type Collection = "users" | "shops" | "decor" | "events";
 
 interface Backend {
   name: string;
@@ -77,7 +78,7 @@ const fileBackend: Backend = {
 // ---------------------------------------------------------------- Upstash Redis backend (cloud)
 
 const REDIS_TIMEOUT_MS = 10_000;
-const REDIS_PREFIX: Record<Collection, string> = { users: "boba:user:", shops: "boba:shop:", decor: "boba:decor:" };
+const REDIS_PREFIX: Record<Collection, string> = { users: "boba:user:", shops: "boba:shop:", decor: "boba:decor:", events: "boba:events:" };
 
 function upstashBackend(url: string, token: string): Backend {
   /** Run one Redis command through the Upstash REST API: POST ["CMD", ...args]. */
@@ -316,6 +317,7 @@ export function parseShopSave(data: unknown): ShopSave {
     progress: parseProgressSave(save.progress),
     // Old saves have no house. Whether it still fits the yard is checked when the shop loads (SharedShop.apply).
     house: parseHouse(save.house) ?? null,
+    eventGifts: sanitizeGiftClaims(save.eventGifts),
   };
 }
 
@@ -358,6 +360,12 @@ export function mergeShopSave(data: unknown, current: ShopSave): ShopSave {
     const numbers = Object.entries(given.progress).filter(([, value]) => Number.isFinite(value));
     merged.progress = { ...current.progress, ...Object.fromEntries(numbers) };
   }
+  // Gifts already taken stay taken: an older backup must not let the player claim the same round again.
+  const gifts: EventGiftClaims = { ...current.eventGifts };
+  for (const [id, claim] of Object.entries(sanitizeGiftClaims(given.eventGifts)) as [EventId, EventGiftClaim][]) {
+    if (claim.round > (gifts[id]?.round ?? 0)) gifts[id] = claim;
+  }
+  merged.eventGifts = gifts;
   return parseShopSave(merged);
 }
 
@@ -601,6 +609,21 @@ export async function saveShop(shopId: string, save: ShopSave): Promise<void> {
   await backend.write("shops", shopId, JSON.stringify(save, null, 2));
 }
 
+/** The event gifts taken in every saved shop, by shop id. Unreadable saves are skipped. */
+export async function loadAllGiftClaims(): Promise<[string, EventGiftClaims][]> {
+  const ids = await backend.list("shops");
+  return Promise.all(
+    ids.map(async (id): Promise<[string, EventGiftClaims]> => {
+      const raw = await backend.read("shops", id);
+      try {
+        return [id, sanitizeGiftClaims((JSON.parse(raw ?? "{}") as Partial<ShopSave> | null)?.eventGifts)];
+      } catch {
+        return [id, {}];
+      }
+    }),
+  );
+}
+
 // ---------------------------------------------------------------- Custom furniture (admin portal)
 
 /** A portal-added furniture piece as stored: its catalog definition plus the cut-out PNG (base64). */
@@ -632,4 +655,25 @@ export async function loadCustomDecors(): Promise<CustomDecorRecord[]> {
 
 export async function deleteCustomDecor(kind: string): Promise<void> {
   await backend.delete("decor", kind);
+}
+
+// ---------------------------------------------------------------- Seasonal events (admin portal)
+
+/** Record id; EVENTS_RECORD gives the e2e server its own, so tests never touch a dev server's config. */
+const EVENTS_RECORD = /^[\w-]+$/.test(process.env.EVENTS_RECORD ?? "") ? process.env.EVENTS_RECORD! : "config";
+
+/** The saved event config, not validated; undefined when nothing (or nothing readable as JSON) is saved. */
+export async function loadEventsRecord(): Promise<unknown> {
+  const raw = await backend.read("events", EVENTS_RECORD);
+  if (raw === undefined) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    console.warn("[ShopStore] ignored a corrupt event config record");
+    return undefined;
+  }
+}
+
+export async function saveEventsRecord(events: EventsConfig): Promise<void> {
+  await backend.write("events", EVENTS_RECORD, JSON.stringify(events, null, 2));
 }

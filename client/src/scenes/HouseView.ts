@@ -123,6 +123,13 @@ function pictureBox(def: HouseDef, rect: Rect): Rect {
   return { left: x - img.width / 2, right: x + img.width / 2, top: bottom - img.height, bottom };
 }
 
+/** The same for the house standing in the yard; undefined = no house. */
+export function houseBox(house: BobaShopState["house"]): Rect | undefined {
+  const def = houseDefOf(house);
+  const rect = houseRect(house);
+  return def && rect ? pictureBox(def, rect) : undefined;
+}
+
 /** Draw `def` into `box`, a container standing on the footprint's bottom-left corner. */
 function drawHouse(scene: Phaser.Scene, box: Phaser.GameObjects.Container, def: HouseDef) {
   box.removeAll(true);

@@ -17,6 +17,7 @@ import {
   type PlacedDecoration,
 } from "@boba/shared";
 import type { BobaShopState, Order } from "@boba/shared/schema";
+import { wearNoelHat } from "../noel/noelHats";
 import { CupView } from "./CupView";
 import { CHARACTER_BODY_PX, DIRECTION_ROW, WALK_COLUMNS, WALK_FPS, characterKey, characterOf } from "./characterArt";
 
@@ -218,6 +219,7 @@ export class CustomerController {
     const bubble = scene.add.container(0, bubbleY, bubbleParts).setVisible(false);
 
     const container = scene.add.container(0, 0, [sprite, bubble]).setAlpha(0);
+    wearNoelHat(sprite);
     scene.tweens.add({ targets: container, alpha: 1, duration: 250 });
     const tableCup = new CupView(scene, 0, 0, TABLE_CUP_HEIGHT);
 

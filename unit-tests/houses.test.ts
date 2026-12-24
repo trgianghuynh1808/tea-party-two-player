@@ -293,6 +293,41 @@ test("save round trip keeps the house, the money and the furniture, sold or not"
   assert.equal(inHouse(sold).length, 1);
 });
 
+test("a save carries the house with its price, its furniture and the event gifts together, and loads with any of them missing", async () => {
+  run(buy());
+  shop.buy(CHAIR, chairAt.x, chairAt.y, 0);
+  shop.claimEventGift("noel", { round: 2, amount: 2000 });
+  const paid = shop.house!.paid! + 7; // not today's price
+  await shop.replace({ house: { ...shop.house!, paid } });
+  await shop.flush();
+  const key = `boba:shop:${shop.shopId}`;
+  const saved = JSON.parse(stored.get(key)!) as Record<string, unknown>;
+  const claim = { round: 2, amount: 2000, seen: false };
+  assert.deepEqual([saved.house, saved.eventGifts], [{ kind: cheap.id, ...AT, paid }, { noel: claim }]);
+
+  const load = async (change: Record<string, unknown>) => {
+    const id = `unit-house-${seq++}`;
+    stored.set(`boba:shop:${id}`, JSON.stringify({ ...saved, ...change })); // undefined = the field is missing
+    return open(id);
+  };
+  const { paid: _paid, ...unpriced } = saved.house as PlacedHouse;
+  for (const [change, house, furniture, gift] of [
+    [{}, saved.house, 1, claim],
+    [{ house: undefined }, undefined, 1, claim],
+    [{ house: unpriced }, { ...unpriced, paid: cheap.price }, 1, claim],
+    [{ decorations: undefined }, saved.house, 0, claim],
+    [{ eventGifts: undefined }, saved.house, 1, undefined],
+    [{ house: undefined, decorations: undefined, eventGifts: undefined }, undefined, 0, undefined],
+  ] as const) {
+    const s = await load(change);
+    const got = s.snapshot();
+    assert.equal(s.money, shop.money);
+    assert.deepEqual(s.house && { ...s.house, paid: live.housePaid(s.house) }, house);
+    assert.equal(inHouse(s).length, furniture);
+    assert.deepEqual(got.eventGifts!.noel, gift);
+  }
+});
+
 test("old and damaged saves: no house, money untouched", () => {
   assert.equal(store.parseShopSave({ version: 1, money: 70, decorations: [] }).house, null);
   for (const house of ["x", {}, { kind: "nope", cx: 1, cy: 1 }]) {
