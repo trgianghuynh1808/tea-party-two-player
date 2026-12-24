@@ -14,7 +14,7 @@ Detailed per-feature notes and the full codebase map, moved out of `AGENTS.md` s
 - Pets: a decor piece with a `pet: PetDef` (`shared/src/pets.ts`). Three kinds; only (3) is on sale. (1) Old free-roaming pets (`pet_cat_pochi`,
   `retired`, still drawn for saves that hold them): `petPose(seed, nowMs, def)` is pure, rest at the spot, walk to a
   target within `PET_ROAM_RADIUS` (80 px), rest, walk back; `seed` = `petSeedOf(id)` and time = wall clock, so every
-  client draws the same pose and nothing is synced. `pet_cage` is retired too (plain piece). (2) `pet_house` (`retired`, `pet.house`
+  client draws the same pose and nothing is synced. `pet_cage` is retired too (plain piece). `SharedShop.buy` / `build` refuse `retired` pieces; moving, turning, selling and erasing placed ones still work. (2) `pet_house` (`retired`, `pet.house`
   = `PetHouseDef`: `sleep` point in front of the cage and `foot` footprint; the placed spot is the centre of the cage
   footprint): a cat living in a cage, driven by a client-side state machine, nothing synced. `stepPet(state, dtMs,
   nearestPlayerDist, def, opts?)` mutates a `PetState` (`initPetState(seed, house)`) with modes `PetMode` = `roam`
@@ -47,7 +47,8 @@ Detailed per-feature notes and the full codebase map, moved out of `AGENTS.md` s
 - Patting (every pet, old cats included): `PetCare` (`petArt.ts`, made in `ShopScene.bindRoom`). Pets are not interactive
   objects: a press counts when it hit no interactive object (action button, player, piece), stayed short and still, and
   neither mode is on; `petSpots()` of both views says where pets are. The sender shows hearts at once and sends `pat_pet
-  { id }` (decoration id or `petTileId`), at most every `PET_PAT_MS`; the server checks the pet exists in the sender's area,
+  { id }` (decoration id or `petTileId`), at most every `PET_PAT_MS`, only when `state.petPats` is true (an older server has no
+  such field and would disconnect the client over the unknown message: hearts stay local); the server checks the pet exists in the sender's area,
   lets one per `PET_PAT_SERVER_MS` through and broadcasts `pet_patted` to the others. Nothing is stored or earned. Hearts are
   one image per patted pet, following it. `PetCare` cleans up on SHUTDOWN and on DESTROY (leaving a room only sends the
   latter) and drops the atlas. Test hook `petHearts()`.

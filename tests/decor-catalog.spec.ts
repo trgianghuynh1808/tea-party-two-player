@@ -20,7 +20,7 @@ import {
   SHOP_ENTRY_SPAWN,
   type PlacedDecoration,
 } from "@boba/shared";
-import { joinAsHost, openShopDecorate, shopFile, submitPlayerName, userFile } from "./helpers";
+import { joinAsHost, openShopDecorate, shopFile, submitPlayerName, userFile, writeShopSave } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
 
 test("T1: bed_pink is gone from the catalog, its art file is deleted, and other beds remain", () => {
@@ -740,6 +740,10 @@ const petsOf = (page: Page) =>
 test("PET T1: a pet cat roams by petPose, stands still while decorating, and the cage is placed too", async ({ page, request }) => {
   const name = uniqueUser();
   try {
+    // Neither is sold any more: they come from an older save.
+    const saved: PlacedState[] = [];
+    for (const kind of ["pet_cat_pochi", "pet_cage"]) saved.push({ id: kind, kind, ...decorSpot(kind, saved), rotation: 0 });
+    await writeShopSave(name, { version: 1, money: 0, decorations: saved.map(({ id: _id, ...piece }) => piece) });
     await joinAsHost(page, name);
     const patch = await request.patch(`${SERVER}/admin/users/${encodeURIComponent(name)}/money`, {
       headers: AUTH,
@@ -751,13 +755,8 @@ test("PET T1: a pet cat roams by petPose, stands still while decorating, and the
       SHOP_ENTRY_SPAWN,
     );
 
-    const placedKinds: PlacedState[] = [];
-    for (const kind of ["pet_cat_pochi", "pet_cage"]) {
-      const spot = decorSpot(kind, placedKinds);
-      await buyDecoration(page, spot.x, spot.y, kind, 0);
-      await expect.poll(async () => (await decorationsOf(page)).length).toBe(placedKinds.length + 1);
-      placedKinds.splice(0, placedKinds.length, ...(await decorationsOf(page)));
-    }
+    await expect.poll(async () => (await decorationsOf(page)).length).toBe(2);
+    const placedKinds = await decorationsOf(page);
     expect(placedKinds.map((d) => d.kind).sort()).toStrictEqual(["pet_cage", "pet_cat_pochi"]);
 
     // Step 1: decorating -> the cat stands on its spot.
@@ -809,12 +808,6 @@ test("pet house T1: a pet_house in the shop roams, sleeps when nobody is near an
 }) => {
   const name = uniqueUser();
   try {
-    // petSleepSeconds shortens the 20 s idle time (test mode only).
-    await page.goto("/?test=1&petSleepSeconds=2");
-    await submitPlayerName(page, name);
-    await page.locator("#create-btn").click();
-    await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
-    await setMoneyOf(request, name, 5000);
     // A spot with room around it (the drop snaps to the grid, so a corner spot could round into a wall).
     const floor = DECOR_ROOMS[0].floor;
     let spot: { x: number; y: number } | undefined;
@@ -824,9 +817,15 @@ test("pet house T1: a pet_house in the shop roams, sleeps when nobody is near an
         if (around.every(Boolean)) spot = { x, y };
       }
     if (!spot) throw new Error("no free spot for pet_house");
-    // No longer in the catalog: placed through the room, like a piece from an older save.
+    // No longer sold: it comes from an older save.
+    await writeShopSave(name, { version: 1, money: 0, decorations: [{ kind: "pet_house", ...spot, rotation: 0 }] });
+    // petSleepSeconds shortens the 20 s idle time (test mode only).
+    await page.goto("/?test=1&petSleepSeconds=2");
+    await submitPlayerName(page, name);
+    await page.locator("#create-btn").click();
+    await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    await setMoneyOf(request, name, 5000);
     await warpTo(page, spot.x, spot.y + 40);
-    await buyDecoration(page, spot.x, spot.y, "pet_house", 0);
     await expect.poll(async () => (await decorationsOf(page)).map((d) => d.kind)).toStrictEqual(["pet_house"]);
     // A player right next to the cat: it roams.
     await warpTo(page, spot.x, spot.y + 40);

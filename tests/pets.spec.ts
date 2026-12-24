@@ -30,6 +30,8 @@ import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
  * - T4: every kind can be patted, old ones from a save and sleeping ones too.
  * - T5: 640x360 phone: a tap pats; a tap on the action button, or a walk, never does.
  * - T6: decorating and building keep their presses.
+ * - T7: on a server without `petPats` (an older one) hearts stay on this screen and nothing is sent.
+ * - T8: retired pieces can't be bought by message; those of a save move and sell.
  */
 
 const AUTH = { Authorization: "Bearer test-admin-token" };
@@ -500,6 +502,98 @@ test("T6: decorating and building keep their presses: a click selects the pet's 
     await page.keyboard.press("Delete");
     await expect.poll(() => page.evaluate((k) => (window as unknown as W).__GAME__.tiles()[k], key)).toBeUndefined();
     await expect.poll(async () => (await petsOf(page)).length).toBe(0);
+  } finally {
+    await cleanup(name);
+  }
+});
+
+test("T7: a server that does not say it takes pats is never sent one, and the hearts still show", async ({ page }) => {
+  const name = uniqueUser("t7");
+  try {
+    await writeShopSave(name, { version: 1, money: 0, decorations: [{ kind: "pet_rabbit", ...spots(0, 1)[0], rotation: 0 }] });
+    await joinAsHost(page, name);
+    await hideBoard(page);
+    await send(page, "debug_warp", SHOP_ENTRY_SPAWN);
+    await areaIs(page, "shop");
+    await expect.poll(async () => (await petsOf(page)).filter((p) => p.drawn).length).toBe(1);
+    // What the state reads as when the server's schema has no such field.
+    const before = await page.evaluate(() => {
+      const w = window as unknown as W & { sent: string[]; left: number };
+      const room = w.__GAME__.room as unknown as { state: { petPats?: boolean }; onLeave(cb: () => void): unknown } & Hook["room"];
+      const flag = room.state.petPats;
+      Object.defineProperty(room.state, "petPats", { configurable: true, get: () => undefined });
+      w.left = 0;
+      room.onLeave(() => w.left++);
+      w.sent = [];
+      const real = room.send.bind(room);
+      room.send = (type: string, payload?: unknown) => (w.sent.push(type), real(type, payload));
+      return flag;
+    });
+    expect(before).toBe(true); // this server does take them
+    const sent = () => page.evaluate(() => (window as unknown as { sent: string[] }).sent.filter((t) => t === "pat_pet").length);
+    const [rabbit] = await petsOf(page);
+    await pat(page, rabbit.id);
+    await heartsGone(page);
+    expect(await sent()).toBe(0);
+    expect(await page.evaluate(() => (window as unknown as { left: number }).left)).toBe(0);
+
+    // The same tap goes out once the flag is there.
+    await page.evaluate(() => {
+      const { state } = (window as unknown as W).__GAME__.room as unknown as { state: object };
+      Object.defineProperty(state, "petPats", { configurable: true, get: () => true });
+    });
+    await pat(page, rabbit.id);
+    expect(await sent()).toBeGreaterThan(0);
+  } finally {
+    await cleanup(name);
+  }
+});
+
+test("T8: retired pieces are refused by message in both modes, and those of a save still move and sell", async ({ page, request }) => {
+  const name = uniqueUser("t8");
+  const [from, to, other] = spots(0, 3, 200);
+  const [cell, free, empty] = yardCells(3);
+  const key = (c: { cx: number; cy: number }) => tileKey(c.cx, c.cy, "structure");
+  const tiles = () => page.evaluate(() => (window as unknown as W).__GAME__.tiles());
+  try {
+    await writeShopSave(name, {
+      version: 1,
+      money: 0,
+      decorations: [{ kind: "pet_house", ...from, rotation: 0 }],
+      tiles: { [key(cell)]: "decor_pet_house" },
+    });
+    await joinAsHost(page, name);
+    await setMoney(request, name, 5000);
+    await expect.poll(() => moneyOf(page)).toBe(5000);
+    await page.evaluate(() => {
+      const w = window as unknown as W & { refused: string[] };
+      w.refused = [];
+      w.__GAME__.room.onMessage("interact_failed", (m) => w.refused.push((m as { reason: string }).reason));
+    });
+    const refused = () => page.evaluate(() => (window as unknown as { refused: string[] }).refused);
+    await send(page, "buy_decoration", { kind: "pet_house", x: other.x, y: other.y, rotation: 0 });
+    await expect.poll(refused).toEqual(["Món này không còn bán"]);
+    await send(page, "build_tiles", { tool: "decor_pet_house", x0: empty.cx, y0: empty.cy, x1: empty.cx, y1: empty.cy, rotation: 0 });
+    await expect.poll(refused).toEqual(["Món này không còn bán", "Món này không còn bán"]);
+    expect((await piecesOf(page)).length).toBe(1);
+    expect((await tiles())[key(empty)]).toBeUndefined();
+    expect(await moneyOf(page)).toBe(5000);
+
+    const [{ id }] = await piecesOf(page);
+    await send(page, "move_decoration", { id, x: to.x, y: to.y, rotation: 0 });
+    await expect
+      .poll(async () => {
+        const [p] = await piecesOf(page);
+        return Math.hypot(p.x - to.x, p.y - to.y); // drops snap to the grid
+      })
+      .toBeLessThan(15);
+    await send(page, "sell_decoration", { id });
+    await expect.poll(async () => (await piecesOf(page)).length).toBe(0);
+    await send(page, "move_tile", { cx: cell.cx, cy: cell.cy, toCx: free.cx, toCy: free.cy, rotation: 0 });
+    await expect.poll(async () => (await tiles())[key(free)]).toBe("decor_pet_house");
+    await send(page, "sell_tile", { cx: free.cx, cy: free.cy });
+    await expect.poll(async () => (await tiles())[key(free)]).toBeUndefined();
+    expect(await moneyOf(page)).toBeGreaterThan(5000);
   } finally {
     await cleanup(name);
   }

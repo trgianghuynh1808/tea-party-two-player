@@ -429,7 +429,8 @@ export class PetCare {
     if (now - this.lastPat < PET_PAT_MS) return;
     this.lastPat = now;
     this.showHeart(press.id);
-    this.room.send(Messages.PatPet, { id: press.id } satisfies PatPetMessage);
+    // An older server would drop the connection over a message it doesn't know: the hearts stay on this screen.
+    if (this.room.state.petPats === true) this.room.send(Messages.PatPet, { id: press.id } satisfies PatPetMessage);
   }
 
   private showHeart(id: string) {
