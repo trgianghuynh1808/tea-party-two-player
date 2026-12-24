@@ -1,6 +1,7 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { Client } from "@colyseus/sdk";
-import { CHARACTERS, FARM_ENTRY_SPAWN, PLAYER_CHARACTER_PATH, ROOM_NAME, SHOP_ENTRY_SPAWN, emptyFarmSave, getFarmCrop, type FarmSave } from "@boba/shared";
+import { CHARACTERS, FARM, FARM_BIRD_NEST, FARM_ENTRY_SPAWN, FARM_WORKER_HOME, PLAYER_CHARACTER_PATH, ROOM_NAME, SHOP_ENTRY_SPAWN, emptyFarmSave, farmLandSpot, getFarmCrop, type FarmSave } from "@boba/shared";
 import { joinAsGuest, joinAsHost, writeShopSave } from "./helpers";
 import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
 
@@ -13,6 +14,8 @@ import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
  * - T5: garden texts are >= 11 CSS px on a 640x360 phone and not on top of each other.
  * - T6: offline work is told even if the owner first played in someone else's room (their garden loaded there).
  * - T7: work done while only a guest was in the room is told after that room closed.
+ * - T8: the scenery pictures are on screen, and buying a land swaps its picture for both players.
+ * - T9: with the scenery blocked the garden is plain but playable, and the pictures come once they can be fetched.
  */
 
 type Box = { left: number; top: number; right: number; bottom: number };
@@ -255,4 +258,105 @@ test("T7: work done while only a guest was around is told after the room closed"
   });
   const log = page.locator("#farm-staff-log");
   await expect(log).toHaveText(`Lúc bạn vắng, nhân viên đã 🧺 thu hoạch 1 ${carrot.name} (+${carrot.exp} EXP)`, { timeout: 15_000 });
+});
+
+/** Scenery pictures and where their top-left corner goes, relative to the garden box. */
+const home = { x: FARM_WORKER_HOME.x - FARM.x - 64, y: FARM_WORKER_HOME.y - FARM.y - 130 };
+const nest = { x: FARM_BIRD_NEST.x - FARM.x - 32, y: FARM_BIRD_NEST.y - FARM.y - 32 };
+const landAt = (land: number, height: number) => ({ x: farmLandSpot(land).x - FARM.x - 166, y: farmLandSpot(land).y - FARM.y - height / 2 });
+
+/** Share (0..1) of a scenery picture's solid pixels that the game canvas really shows at `at` (weather tint allowed for). */
+async function shownShare(page: Page, art: string, at: { x: number; y: number }): Promise<number> {
+  const png = (await readFile(`client/public/assets/farm/scene/${art}.png`)).toString("base64");
+  return page.evaluate(
+    async ({ png, at }) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${png}`;
+      await img.decode();
+      const read = (source: CanvasImageSource, x: number, y: number) => {
+        const copy = document.createElement("canvas");
+        copy.width = img.width;
+        copy.height = img.height;
+        const ctx = copy.getContext("2d", { willReadFrequently: true })!;
+        ctx.drawImage(source, -x, -y);
+        return ctx.getImageData(0, 0, img.width, img.height).data;
+      };
+      const want = read(img, 0, 0);
+      const game = document.querySelector<HTMLCanvasElement>("#game canvas")!;
+      // Inside a frame, after Phaser drew it: the WebGL buffer is only readable until the frame is shown.
+      const got = await new Promise<Uint8ClampedArray>((done) => requestAnimationFrame(() => done(read(game, at.x, at.y))));
+      let solid = 0;
+      let same = 0;
+      for (let i = 0; i < want.length; i += 4) {
+        if (want[i + 3] < 255) continue;
+        solid += 1;
+        if ([0, 1, 2].every((c) => Math.abs(want[i + c] - got[i + c]) <= 32)) same += 1;
+      }
+      return same / solid;
+    },
+    { png, at },
+  );
+}
+
+test("T8: the scenery pictures are shown, and buying a land swaps its picture for both players", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const hostCtx = await browser.newContext({ baseURL: TEST_CLIENT_URL });
+  const guestCtx = await browser.newContext({ baseURL: TEST_CLIENT_URL });
+  try {
+    const host = await hostCtx.newPage();
+    const guest = await guestCtx.newPage();
+    const user = uniqueUser();
+    await writeShopSave(user, saveOf(emptyFarmSave(Date.now())));
+    await joinAsHost(host, user);
+    const roomId = await host.evaluate(() => (window as unknown as { __GAME__: { room: { roomId: string } } }).__GAME__.room.roomId);
+    await joinAsGuest(guest, roomId, `${user}g`);
+    await send(host, "debug_weather", { slot: 0 }); // a spring day: a light tint and a few petals
+    for (const page of [host, guest]) {
+      await enterFarm(page);
+      // The weather tint is still fading in (longer on a slow machine), so every picture is polled.
+      const share = (art: string, at: { x: number; y: number }, message = art) =>
+        expect.poll(() => shownShare(page, art, at), { message, timeout: 20_000 });
+      await share("background", { x: 0, y: 0 }).toBeGreaterThan(0.6);
+      await share("worker-house", home).toBeGreaterThan(0.6); // the money text covers part of the roof
+      await share("bird-nest", nest).toBeGreaterThan(0.85);
+      for (const land of [0, 1, 2, 3]) {
+        await share(`land-wild-${land % 2}`, landAt(land, 224), `land ${land}`).toBeGreaterThan(0.85);
+      }
+      // Last: a "not shown" share only means something once the tint has faded enough for the ones above.
+      await share("land-owned-0", landAt(0, 194)).toBeLessThan(0.5);
+    }
+
+    await host.locator('.farm-tab[data-tab="shop"]').click();
+    await host.locator("#farm-buy-plot").click();
+    for (const page of [host, guest]) {
+      await expect.poll(() => shownShare(page, "land-owned-0", landAt(0, 194)), { timeout: 20_000 }).toBeGreaterThan(0.85);
+      await expect.poll(() => shownShare(page, "land-wild-1", landAt(1, 224)), { timeout: 20_000 }).toBeGreaterThan(0.85);
+      await expect.poll(() => shownShare(page, "land-wild-0", landAt(0, 224)), { timeout: 20_000 }).toBeLessThan(0.5);
+    }
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});
+
+test("T9: without the scenery pictures the garden still works, and they show once they load", async ({ page }) => {
+  test.setTimeout(90_000);
+  const user = uniqueUser();
+  await writeShopSave(user, saveOf(emptyFarmSave(Date.now())));
+  const blocked = /\/farm\/scene\/[a-z0-9-]+\.png/;
+  await page.route(blocked, (route) => route.abort());
+  await joinAsHost(page, user);
+  await send(page, "debug_weather", { slot: 0 });
+  await enterFarm(page);
+  // Plain grass is most of the background: the stand-in matches that part, a missing-texture box would not.
+  await expect.poll(() => shownShare(page, "background", { x: 0, y: 0 })).toBeGreaterThan(0.25);
+  expect(await shownShare(page, "worker-house", home)).toBeLessThan(0.5);
+  await page.locator('.farm-tab[data-tab="shop"]').click();
+  await page.locator("#farm-buy-plot").click();
+  await expect.poll(async () => (await ui(page)).signs.filter((s) => s.text === "Đã mua").length).toBe(1);
+
+  await page.unroute(blocked);
+  await expect.poll(() => shownShare(page, "background", { x: 0, y: 0 }), { timeout: 40_000 }).toBeGreaterThan(0.6);
+  await expect.poll(() => shownShare(page, "land-owned-0", landAt(0, 194)), { timeout: 40_000 }).toBeGreaterThan(0.85);
+  await expect.poll(() => shownShare(page, "worker-house", home), { timeout: 40_000 }).toBeGreaterThan(0.6);
 });

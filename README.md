@@ -263,7 +263,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - A green line in the panel tells what the workers just sowed and harvested, with the EXP the host got
   (`+N EXP`), in batches at least 5 s apart. What they did while the host was offline, or while you were outside the
   garden, comes as one "Lúc bạn vắng..." summary when you walk in.
-- A little pixel-art **workers' wooden house** (stepped roof, a clear door) stands on the left of the garden,
+- A little pixel-art **workers' wooden house** (thatched roof, a clear door) stands on the left of the garden,
   facing the open lawn in front of the plots. It is always there and never covers the plots, their labels or the
   exit; its door's foot is where every hired worker starts and ends each trip.
 - There are no pots: a plot only needs to be bought (with its land) and tilled before sowing. Seeds are sold per
@@ -347,6 +347,8 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - The crop sprites in `client/public/assets/farm/crops/<id>-<young|mature|ripe|item>.png` are cut from the source
   sheet `client/assets-src/sheets/farm-crops.jpg` by `client/assets-src/tools/cut_farm_crops.py`. The six pest
   insects are `client/public/assets/farm/pest-*.png`.
+- The scenery pictures in `client/public/assets/farm/scene/` are built from `client/assets-src/farm-country/` by
+  `client/assets-src/tools/build_farm_country.py`. They come from third-party packs: see [CREDITS.md](CREDITS.md).
 
 ## Mobile
 
