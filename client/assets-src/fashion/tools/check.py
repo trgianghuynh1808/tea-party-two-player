@@ -58,7 +58,7 @@ def main(out, procs):
     # 3. every item x build x pose
     marks = {tuple(c) for g in export.MARKS.values() for c in g}; n = 0
     for id, e in M['items'].items():
-        for var in ('files', 'flat'):
+        for var in ('files', 'flat', 'deep'):
             for b, name in e.get(var, {}).items():
                 img, fr = W_.file(name); a = img[..., 3]
                 if not np.isin(a, (0, 255)).all(): err('ALPHA', name)
@@ -116,7 +116,7 @@ def main(out, procs):
             if d: err('GHEP DOI KHAC VE', pn, f, L['hairstyle'], L['items'], L2['hairstyle'], L2['items'], d)
     print('5. ghep lop so voi ve thang:', n, 'hinh')
     # sizes
-    per = {id: sum(len(new[x+e_]) for x in {v for k in ('files', 'flat') for v in e.get(k, {}).values()} for e_ in ('.png', '.json')) for id, e in M['items'].items()}
+    per = {id: sum(len(new[x+e_]) for x in {v for k in ('files', 'flat', 'deep') for v in e.get(k, {}).values()} for e_ in ('.png', '.json')) for id, e in M['items'].items()}
     big = sorted(per, key=per.get)[-5:][::-1]
     print('dung luong: tong %.0f KB, trung binh moi mon %.1f KB (ca hai dang), lon nhat %s' % (sum(map(len, new.values()))/1024, sum(per.values())/len(per)/1024, ', '.join('%s %.1f' % (i, per[i]/1024) for i in big)))
     kinds = Counter(b.split(' ')[0]+' '+b.split(' ')[1] for b in bad)

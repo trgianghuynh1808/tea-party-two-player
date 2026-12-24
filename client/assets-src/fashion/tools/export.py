@@ -29,7 +29,7 @@ def jobs():
     yield 'than', ''
     for i in I:
         yield i, ''
-        if I[i][0] == 'toc': yield i, '-flat'
+        if I[i][0] == 'toc': yield i, '-flat'; yield i, '-deep'
     yield 'fx_tim', ''
 def pieces(id, variant, fem):
     """{pose: [(z, dx, dy, rgba)]}"""
@@ -42,7 +42,7 @@ def pieces(id, variant, fem):
             setup(c, p, L, id == 'than' or I[id][0] == 'toc'); n = len(c.items)  # only hair looks at the head (cast)
             if id == 'than': its = c.items
             else:
-                if variant: c.hairclip = flat_clip(c, p.head)
+                if variant: c.hairclip = flat_clip(c, p.head, variant[1:])
                 wear_on(c, p, L, id); its = c.items[n:]
         levels = {}
         for q in its: levels.setdefault(round(q[0], 4), []).append(q)
@@ -90,8 +90,8 @@ def export(out, procs=1, only=None):
         f, m = done[(id, var)]; names = {'f': f'items/{id}-f{var}', 'm': f'items/{id}-m{var}' if m != f else f'items/{id}-f{var}'}
         for n, (png, js) in ((names['f'], f), (names['m'], m)): files[n+'.png'] = png; files[n+'.json'] = js
         e = items.setdefault(id, {'slot': {'than': 'than', 'fx_tim': 'fx'}.get(id) or I[id][0]})
-        e['flat' if var else 'files'] = names
-        if id in FLAT: e['flatHair'] = True
+        e[var[1:] or 'files'] = names
+        if id in FLAT: e['flatHair'] = FLAT[id]
         if id in NPC: e['npc'] = True
     h = hashlib.sha256()
     for n in sorted(files): h.update(n.encode()); h.update(files[n])

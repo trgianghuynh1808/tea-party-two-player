@@ -1,5 +1,5 @@
 """Review pictures, put together from the exported files only."""
-import os
+import os, re
 from PIL import Image, ImageDraw, ImageFont
 from check import exported
 from catalog import *
@@ -15,20 +15,48 @@ def up(a, z):
     im = Image.fromarray(np.ascontiguousarray(a)); return im.resize((im.width*z, im.height*z), 0)
 BASE = {'ao': ['short_jean', 'sneaker'], 'quan': ['ao_thun_tron', 'sneaker'], 'bo': [], 'giay': ['ao_thun_tron', 'short_jean'], 'mu': ['ao_soc', 'jean', 'sneaker'], 'kinh': ['ao_soc', 'jean', 'sneaker'],
         'co': ['ao_thun_tron', 'jean', 'sneaker'], 'lung': ['ao_soc', 'jean', 'sneaker'], 'duoi': ['ao_soc', 'short_jean', 'sneaker'], 'toc': ['ao_soc', 'jean', 'sneaker']}
+WHO = {'Mai': (True, 'sang', 'toc_dai_thang', 'nau', 'nau'), 'Linh': (True, 'ngam', 'toc_bob', 'den', 'xanh_la'), 'Khoa': (False, 'hong', 'toc_ngan_roi', 'hat_de', 'xanh_duong'), 'Tuấn': (False, 'nau', 'toc_re_ngoi', 'den', 'vang')}
+def person(name, *items, hair=None, hc=None):
+    fem, sk, h, c, ec = WHO[name]; return look(fem, *items, hair=hair or h, hc=hc or c, ec=ec, skin_=sk)
+def page(path, title, rows, cw=120, head=26, cols=None):
+    """rows: [(caption, [pictures])]; every picture is doubled, centred in its cell and stands on the bottom of its row."""
+    cols = cols or max(len(r) for _, r in rows); rh = [max(a.shape[0] for a in r)*2+head for _, r in rows]
+    S = Image.new('RGB', (cols*cw+16, 44+sum(rh)), BG); d = ImageDraw.Draw(S); d.text((14, 10), title, font=F(20, True), fill='white'); y = 42
+    for (t, r), h in zip(rows, rh):
+        d.rounded_rectangle((4, y+1, S.width-4, y+h-3), 8, fill=BG2); d.text((14, y+4), t, font=F(15, True), fill='white')
+        for j, a in enumerate(r): im = up(a, 2); S.paste(im, (8+j*cw+(cw-im.width)//2, y+h-4-im.height), im)
+        y += h
+    S.save(path)
 def all_items(W, out):
-    ids = [i for s in SLOT_NAMES for i in I if I[i][0] == s]; C, Rw, cw, ch = 4, 7, 492, 222; pages = -(-len(ids)//(C*Rw)); cols = list(HAIR_COLS)
+    """Every item on all four characters, from all four sides."""
     for f in os.listdir(out):
-        if f.startswith('fashion-tat-ca-mon'): os.remove(f'{out}/{f}')
-    for pg in range(pages):
-        part = ids[pg*C*Rw:(pg+1)*C*Rw]; S = Image.new('RGB', (C*cw+16, 56-(-len(part)//C)*ch), BG); d = ImageDraw.Draw(S)
-        d.text((14, 12), f'TẤT CẢ {len(ids)} MÓN ĐANG MẶC - trang {pg+1}/{pages} (nữ trước, nữ nghiêng, nam trước, nam sau; phóng 2 lần)', font=F(20, True), fill='white')
-        for n, i in enumerate(part):
-            x, y = 8+n % C*cw, 50+n//C*ch; s = I[i][0]; d.rounded_rectangle((x+2, y+2, x+cw-4, y+ch-4), 8, fill=BG2); q = ids.index(i)
-            for j, (fem, v) in enumerate(((True, 'walk_down_1'), (True, 'walk_left_0'), (False, 'walk_down_1'), (False, 'walk_up_1'))):
-                h = i if s == 'toc' else 'toc_bui_cao' if fem and s in ('ao', 'bo', 'co') else None
-                im = up(W.one(look(fem, *BASE[s], *([] if s == 'toc' else [i]), hair=h, hc=cols[q % 10] if s == 'toc' else None), v), 2); S.paste(im, (x-8+j*116, y+24), im)
-            d.text((x+10, y+6), I[i][1], font=F(13, True), fill='white'); d.text((x+cw-12, y+8), SLOT_NAMES[s], font=F(9), fill='#fffbd0', anchor='ra')
-        S.save(f'{out}/fashion-tat-ca-mon-{pg+1}.png')
+        if re.match(r'fashion-(tat-ca-mon|mon)-', f): os.remove(f'{out}/{f}')
+    cols = list(HAIR_COLS)
+    for s, title in SLOT_NAMES.items():
+        ids = [i for i in I if I[i][0] == s]; pages = -(-len(ids)//8)
+        for pg in range(pages):
+            rows = [(f'{I[i][1]}  ({i})', [W.one(person(w, *BASE[s], *([] if s == 'toc' else [i]), hair=i if s == 'toc' else None, hc=cols[(n+k) % 10] if s == 'toc' else None), f'walk_{v}_1') for k, w in enumerate(WHO) for v in ('down', 'left', 'right', 'up')]) for n, i in enumerate(ids[pg*8:(pg+1)*8])]
+            page(f'{out}/fashion-mon-{s}-{pg+1}.png', f'{title} {pg+1}/{pages}: Mai, Linh, Khoa, Tuấn, mỗi người bốn hướng', rows)
+def crossings(W, out):
+    """Combinations that go wrong easily: hats on every hairstyle, skirts on a chair, things on the back when carried."""
+    by = lambda *ss: [i for i in I if I[i][0] in ss and i not in NPC]; hairs = by('toc'); hats = by('mu'); n = 9
+    for k, v in enumerate(('down', 'left', 'up')):
+        for pg in range(-(-len(hats)//n)):
+            page(f'{out}/fashion-cheo-mu-toc-{v}-{pg+1}.png', f'Mũ x tóc, nhìn {("trước", "nghiêng", "sau")[k]} {pg+1}', [(I[m][1], [W.one(person('Mai' if q % 2 else 'Tuấn', 'ao_soc', 'jean', m, hair=h, hc='hat_de'), f'walk_{v}_1') for q, h in enumerate(hairs)]) for m in hats[pg*n:(pg+1)*n]], cw=112)
+    low = [i for i in by('quan', 'bo')]
+    for pg in range(-(-len(low)//8)):
+        page(f'{out}/fashion-cheo-ngoi-{pg+1}.png', f'Quần, váy, nguyên bộ khi ngồi {pg+1}', [(I[i][1], [W.one(person(w, *(['ao_thun_tron'] if I[i][0] == 'quan' else []), i, 'sneaker'), f'sit_{v}') for w in WHO for v in ('down', 'left', 'right', 'up')]) for i in low[pg*8:(pg+1)*8]])
+    back = by('lung', 'duoi'); partner = person('Khoa', 'hoodie_xanh', 'jean', 'sneaker'); fem = person('Linh', 'thuy_thu', 'xep_ly', 'tat_cao', hair='toc_hai_chum')
+    rows = []
+    for i in back:
+        a, b = person('Mai', 'ao_soc', 'jean', i), person('Tuấn', 'so_mi', 'kaki', i)
+        rows.append((f'{I[i][1]}: cõng, được cõng, bế, được bế, ôm, hôn, ngồi, múa', [W.pair('carry', a, partner), W.pair('carry', partner, a), W.pair('carry', b, fem), W.pair('carry', fem, b), W.pair('cradle', a, partner), W.pair('cradle', partner, a), W.pair('hug', a, partner), W.pair('hug', fem, b), W.pair('kiss', a, partner), W.pair('kiss', fem, b), W.one(a, 'sit_left'), W.one(a, 'sit_up'), W.one(a, 'dance_2'), W.one(b, 'dance_5')]))
+    for pg in range(-(-len(rows)//5)): page(f'{out}/fashion-cheo-lung-{pg+1}.png', f'Đồ đeo lưng và đuôi trong động tác đôi {pg+1}', rows[pg*5:(pg+1)*5], cw=200)
+    skirts = [i for i in low if i not in ('jean', 'kaki', 'tay_den', 'jogger')]; rows = []
+    for i in skirts:
+        t = ['ao_thun_tron'] if I[i][0] == 'quan' else []; a, b = person('Mai', *t, i, 'sneaker'), person('Tuấn', *t, i, 'giay_tay')
+        rows.append((f'{I[i][1]}: cõng, được cõng, bế, được bế, ôm, hôn, ngủ, ăn vạ', [W.pair('carry', a, partner), W.pair('carry', partner, a), W.pair('carry', fem, b), W.pair('cradle', a, partner), W.pair('cradle', partner, a), W.pair('cradle', fem, b), W.pair('hug', a, b), W.pair('kiss', a, b), W.one(a, 'sleep_0'), W.one(b, 'sleep_0'), W.one(a, 'cry_0'), W.one(b, 'cry_1')]))
+    for pg in range(-(-len(rows)//6)): page(f'{out}/fashion-cheo-vay-{pg+1}.png', f'Váy và nguyên bộ trong động tác {pg+1}', rows[pg*6:(pg+1)*6], cw=212)
 def actions(W, out):
     A = [look(True, 'cong_chua', 'tat_cao', 'vuong_mien', 'canh_buom', hair='toc_dai_thang'), look(False, 'hoodie_xanh', 'kaki', 'sneaker_do', 'ba_lo'),
          look(True, 'ao_dai_trang', 'bup_be', 'non_la', hair='toc_dai_thang', hc='den', ec='xanh_la', skin_='ngam'), look(False, 'vest', 'giay_tay', 'kinh_tron', hair='toc_re_ngoi', hc='den', ec='vang', skin_='nau'),
@@ -48,4 +76,4 @@ def actions(W, out):
         y += h
     S.save(out+'/fashion-dong-tac.png')
 def main(src, out):
-    os.makedirs(out, exist_ok=True); W = Wardrobe(src); all_items(W, out); actions(W, out); print('saved in', out)
+    os.makedirs(out, exist_ok=True); W = Wardrobe(src); all_items(W, out); crossings(W, out); actions(W, out); print('saved in', out)

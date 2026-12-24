@@ -197,7 +197,7 @@ export class FashionComposer {
   async preload(): Promise<void> {
     const m = await this.assets.manifest();
     const free = Object.keys(FASHION_ITEMS).filter((id) => FASHION_ITEMS[id].free);
-    const files = ["than", ...free].flatMap((id) => [m.items[id]?.files, m.items[id]?.flat].flatMap((f) => Object.values(f ?? {})));
+    const files = ["than", ...free].flatMap((id) => [m.items[id]?.files, m.items[id]?.flat, m.items[id]?.deep].flatMap((f) => Object.values(f ?? {})));
     this.assets.pin(files);
     await Promise.allSettled(files.map((f) => this.assets.atlas(f)));
   }
@@ -391,10 +391,10 @@ export class FashionComposer {
     let wait = waitMs;
     for (;;) {
       const ids = layersOf(current);
-      const flat = ids.some((id) => m.items[id]?.flatHair);
+      const pressed = ids.map((id) => m.items[id]?.flatHair).find(Boolean);
       const jobs = ["than", ...ids].map((id) => {
         const item = m.items[id];
-        const file = (flat && item?.flat?.[build]) || item?.files[build];
+        const file = (pressed && item?.[pressed]?.[build]) || item?.files[build];
         return { id, job: file ? this.assets.atlas(file) : Promise.reject<Atlas>(new Error(`fashion: no art for ${id}`)) };
       });
       const got: (Atlas | undefined)[] = jobs.map(() => undefined);

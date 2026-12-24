@@ -1,5 +1,6 @@
 """Shop catalogue: id -> (slot, Vietnamese name, function, options), see ../CONTRACT.md for the ids and slots.
-add(slot, id, name, fn, flatHair=False, npc=False, **options): flatHair = a hat that needs the pressed-down hair."""
+add(slot, id, name, fn, flatHair=False, npc=False, **options): flatHair = a hat that needs pressed-down hair:
+'flat' (True) for hats that hug the head, 'deep' for a brim or cone that hides everything above it."""
 from functools import partial
 import clothes as K, hair as HA
 from engine import *
@@ -7,10 +8,10 @@ from body import *
 
 # drawing order of pieces with the same z
 SLOTS = ['than', 'toc', 'ao', 'quan', 'bo', 'giay', 'mu', 'kinh', 'co', 'lung', 'duoi']
-I = {}; FLAT = set(); NPC = set()
+I = {}; FLAT = {}; NPC = set()
 def add(slot, id, name, fn, flatHair=False, npc=False, **k):
     assert slot in SLOTS[1:] and id not in I, (slot, id)
-    I[id] = (slot, name, fn, k); FLAT.update([id] if flatHair else []); NPC.update([id] if npc else [])
+    I[id] = (slot, name, fn, k); FLAT.update({id: 'flat' if flatHair is True else flatHair} if flatHair else {}); NPC.update([id] if npc else [])
 A = partial(add, 'ao'); Q = V = partial(add, 'quan'); B = partial(add, 'bo'); G = partial(add, 'giay'); M = partial(add, 'mu'); MF = partial(add, 'mu', flatHair=True)
 N = partial(add, 'kinh'); C = partial(add, 'co'); P = partial(add, 'lung'); D = partial(add, 'duoi')
 A('ba_lo_trang', 'Áo ba lỗ', K.ba_lo); A('ao_thun_tron', 'Áo thun trơn', K.ao_thun, col='#f6f2ea')
@@ -32,7 +33,7 @@ B('yem_jean', 'Quần yếm jean', K.yem_jean); B('yem_hong', 'Yếm hồng áo 
 B('kimono', 'Kimono hoa', K.kimono); B('barista', 'Tạp dề trà sữa', K.tap_de); B('phu_thuy', 'Áo choàng phù thuỷ', K.phu_thuy); B('the_thao', 'Đồ thể thao', K.the_thao); B('ao_mua', 'Áo mưa vàng', K.ao_mua)
 G('sneaker', 'Giày thể thao trắng', K.giay, day='#ff8aa0'); G('sneaker_do', 'Giày thể thao đỏ', K.giay, col='#e04a50', de='#ffffff', day='#ffffff'); G('bup_be', 'Giày búp bê', K.giay, col='#f28cb0', de='#b8507c', kieu='bupbe', vo=('#ffffff', 'ngan')); G('tat_cao', 'Giày đen tất cao', K.giay, col='#3a3444', de='#241f2c', kieu='bupbe', vo=('#f4f0f8', 'cao'))
 G('boot', 'Bốt nâu', K.giay, col='#9a6238', de='#5a3620', kieu='boot', day='#e8c890'); G('ung', 'Ủng đi mưa', K.giay, col='#ffcf3a', de='#c8901e', kieu='ung'); G('giay_tay', 'Giày da nâu', K.giay, col='#6a4230', de='#3a221a', kieu='da'); G('dep_tho', 'Dép bông tai thỏ', K.giay, col='#ffc8d8', de='#ffffff', kieu='tho'); G('dep', 'Dép lê', K.dep)
-MF('non_la', 'Nón lá', K.non_la); MF('beret', 'Mũ nồi đỏ', K.beret); MF('luoi_trai', 'Mũ lưỡi trai', K.luoi_trai); MF('mu_len', 'Mũ len quả bông', K.len_bong); MF('mu_rom', 'Mũ rơm nơ', K.rom); MF('mu_phu_thuy', 'Mũ phù thuỷ', K.phu_thuy_mu); M('vuong_mien', 'Vương miện', K.vuong_mien); MF('mu_bep', 'Mũ đầu bếp', K.bep)
+MF('non_la', 'Nón lá', K.non_la, flatHair='deep'); MF('beret', 'Mũ nồi đỏ', K.beret); MF('luoi_trai', 'Mũ lưỡi trai', K.luoi_trai); MF('mu_len', 'Mũ len quả bông', K.len_bong); MF('mu_rom', 'Mũ rơm nơ', K.rom, flatHair='deep'); MF('mu_phu_thuy', 'Mũ phù thuỷ', K.phu_thuy_mu, flatHair='deep'); M('vuong_mien', 'Vương miện', K.vuong_mien); MF('mu_bep', 'Mũ đầu bếp', K.bep)
 N('kinh_tron', 'Kính tròn', K.kinh); N('kinh_vuong', 'Kính vuông', K.kinh, col='#b04848', kieu='vuong'); N('kinh_ram', 'Kính râm', K.kinh, kieu='ram'); N('kinh_tim', 'Kính trái tim', K.kinh, kieu='tim', col='#d83a68', tr='#ff8ab0')
 M('tai_meo', 'Tai mèo', K.tai); M('tai_tho', 'Tai thỏ', K.tai, kieu='tho', col='#fff6f8'); M('tai_gau', 'Tai gấu', K.tai, kieu='gau', col='#b87a4c', trong='#f6deba'); M('no_toc', 'Nơ cài tóc', K.no_toc); M('hoa_toc', 'Hoa cài tóc', K.hoa_toc); M('tai_nghe', 'Tai nghe', K.tai_nghe)
 C('khan', 'Khăn quàng đỏ', K.khan, soc='#ffffff'); C('vong_co', 'Vòng cổ', K.vong_co); P('canh_thien', 'Cánh thiên thần', K.canh); P('canh_doi', 'Cánh dơi', K.canh, kieu='doi', col='#6a4a88'); P('canh_buom', 'Cánh bướm', K.canh, kieu='buom', col='#8ad0f4'); P('ba_lo', 'Ba lô', K.ba_lo_deo); P('ba_lo_meo', 'Ba lô mèo', K.ba_lo_deo, col='#8a7ac0', kieu='meo'); D('duoi_meo', 'Đuôi mèo', K.duoi)
@@ -62,10 +63,12 @@ def setup(c, pose, look, bare=True):
     """Bare character on the canvas; the clothes go on with wear_on()."""
     c.head = pose.head; r = pose.body.rot; c.turn = 0 if abs(r) < 45 else (1 if r > 0 else -1); c.hairclip = None
     if bare: mannequin(c, pose, look)
-def flat_clip(c, H):
-    """A hat flattens spikes and buns under it."""
+def flat_clip(c, H, kind='flat'):
+    """A hat flattens spikes and buns under it. Pigtails start in a slope beside the hat, not in a square corner.
+    'deep': only what is below the brim is left, or hair would show on both sides of a cone."""
+    if kind == 'deep': return c.mask([[H(q) for q in ((-60, 22), (-27, -.6), (-20, -6), (20, -6), (27, -.6), (60, 22), (60, 70), (-60, 70))]])
     dome = spline([(-18.6, 6), (-18, -8), (-10.5, -17.6), (0, -19.6), (10.5, -17.6), (18, -8), (18.6, 6), (0, 10)])
-    return c.mask([[H(q) for q in dome], [H(q) for q in ((-60, -9), (60, -9), (60, 70), (-60, 70))]])
+    return c.mask([[H(q) for q in dome], [H(q) for q in ((-60, 18), (-27, -3.6), (-19, -9), (19, -9), (27, -3.6), (60, 18), (60, 70), (-60, 70))]])
 def wear_on(c, pose, look, i):
     s, n, f, k = I[i]
     if s in BACK and getattr(pose, 'noback', False): return
@@ -74,7 +77,8 @@ def draw(look, pose, c=None, only=None, **kw):
     """Direct drawing, the reference the exported layers are checked against."""
     c = c or Canvas(); L = {'brow': shift(look['hair'], .75), **look}; todo = full(L)
     setup(c, pose, L)
-    if any(i in FLAT for i in todo): c.hairclip = flat_clip(c, pose.head)
+    for i in todo:
+        if i in FLAT: c.hairclip = flat_clip(c, pose.head, FLAT[i])
     for i in todo: wear_on(c, pose, L, i)
     return c.render(only, **kw)
 def wear(look, *items, **k): return {**look, 'items': list(items), **k}

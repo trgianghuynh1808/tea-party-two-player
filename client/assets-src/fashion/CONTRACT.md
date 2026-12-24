@@ -57,7 +57,7 @@ Thư mục `client/public/assets/fashion/`, đường dẫn tương đối, khô
 
 - `manifest.json`
 - `items/<id>-<f|m>.png` và `.json`. Thân (đầu trọc, mặt, tay chân) là món id `than`. Tim của hôn là `fx_tim`.
-- Tóc có thêm bản đội mũ: `items/<id>-<f|m>-flat.png` và `.json`.
+- Tóc có thêm hai bản đội mũ: `items/<id>-<f|m>-flat` (ép dưới mũ ôm đầu) và `-deep` (chỉ còn phần dưới vành, cho nón lá, mũ rơm, mũ phù thuỷ, mũ tai bèo).
 - Hai dáng giống hệt nhau thì manifest trỏ chung một file.
 
 `manifest.json`:
@@ -66,8 +66,8 @@ Thư mục `client/public/assets/fashion/`, đường dẫn tương đối, khô
 {
   "version": "<hash nội dung, để phá cache: thêm ?v=version khi tải>",
   "items": { "ao_tim": { "slot": "ao", "files": { "f": "items/ao_tim-f", "m": "items/ao_tim-m" } },
-             "toc_bob": { "slot": "toc", "files": {...}, "flat": {...} },
-             "mu_len": { "slot": "mu", "files": {...}, "flatHair": true } },   // flatHair: dùng bản tóc `flat`
+             "toc_bob": { "slot": "toc", "files": {...}, "flat": {...}, "deep": {...} },
+             "mu_len": { "slot": "mu", "files": {...}, "flatHair": "flat" } },   // flatHair: dùng bản tóc `flat` hoặc `deep`
   "colors": {                       // đổi màu: thay đúng RGB placeholders[k][i] bằng tables[k][chọn][i]
     "placeholders": { "skin": ["#..."], "hair": ["#..."], "eye": ["#..."] },
     "tables": { "skin": { "sang": ["#..."] }, "hair": { "den": ["#..."] }, "eye": { "nau": ["#..."] } }

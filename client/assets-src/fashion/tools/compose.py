@@ -23,9 +23,9 @@ class Wardrobe:
         return s.tint[k]
     def layers(s, look, pose):
         """look: {'female', 'colors', 'items': [ids, hairstyle included]} -> [(z, order, n, dx, dy, picture)]"""
-        M = s.m['items']; b = 'f' if look['female'] else 'm'; flat = any(M[i].get('flatHair') for i in look['items']); out = []
+        M = s.m['items']; b = 'f' if look['female'] else 'm'; press = next((M[i]['flatHair'] for i in look['items'] if M[i].get('flatHair')), 'files'); out = []
         for id in ['than']+list(look['items']):
-            e = M[id]; name = (e['flat'] if flat and e['slot'] == 'toc' else e['files'])[b]; img = s.coloured(name, look['colors'])
+            e = M[id]; name = (e[press] if e['slot'] == 'toc' else e['files'])[b]; img = s.coloured(name, look['colors'])
             for n, (z, x, y, w, h, dx, dy) in enumerate(s.file(name)[1].get(pose, [])): out.append((z, ORDER.index(e['slot']), n, dx, dy, img[y:y+h, x:x+w]))
         return out
     @staticmethod

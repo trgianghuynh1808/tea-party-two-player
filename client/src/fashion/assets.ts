@@ -11,10 +11,11 @@ type Files = Partial<Record<Build, string>>;
 export interface ManifestItem {
   slot: string;
   files: Files;
-  /** Hair only: the version worn under a hat. */
+  /** Hair only: the versions worn under a hat. */
   flat?: Files;
-  /** Hats: use the `flat` hair below this one. */
-  flatHair?: boolean;
+  deep?: Files;
+  /** Hats: which of them to use below this one (`deep` = only what hangs out below a wide brim). */
+  flatHair?: "flat" | "deep";
 }
 export interface PoseBox {
   w: number;
