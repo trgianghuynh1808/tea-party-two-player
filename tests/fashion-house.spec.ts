@@ -365,9 +365,10 @@ test("T3: Noel: Santa hats on customers and staff come and go with the event, Ch
     await host.waitForTimeout(1000);
     await shot(host, "noel-trong-nha");
 
-    // The event ends: NPC hats go, the bought hat stays on, nothing more is sold.
+    // The event ends: NPC hats go (the plain picture may be composed again, under a new key), the bought hat stays on, nothing more is sold.
+    const inHats = await people(host);
     await setNoel(request, false);
-    await expect.poll(async () => await people(host), { timeout: 90_000 }).toEqual(plain);
+    await expect.poll(async () => (await people(host)).every((k, i) => !!k && k !== inHats[i]), { timeout: 90_000 }).toBe(true);
     await expect.poll(async () => (await hats(host)).includes("non_noel"), { timeout: 20_000 }).toBe(false);
     expect((await render(host, ids.host))!.look.items.mu).toBe("non_noel");
     const after = (await player(host, ids.host)).money;

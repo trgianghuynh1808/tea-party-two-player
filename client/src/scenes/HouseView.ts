@@ -33,6 +33,7 @@ import {
   type Rect,
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
+import { bake } from "./bake";
 import { HOUSE_PLACING, type HousePlaceRequest, type HousePlacing } from "../ui/BuildPanel";
 
 const FLOOR_DEPTH = -1000;
@@ -98,6 +99,10 @@ export class ZoomedView {
     this.hud = scene.cameras.add(0, 0, width, height, false, "hud").setVisible(false);
     // After everything of this frame was created and moved, right before it is drawn.
     scene.events.on(Phaser.Scenes.Events.POST_UPDATE, this.split, this);
+  }
+
+  destroy() {
+    this.scene.events.off(Phaser.Scenes.Events.POST_UPDATE, this.split, this);
   }
 
   setZoom(zoom: number) {
@@ -342,20 +347,24 @@ export class HouseView {
         g.fillRect(x, py, width, 2);
         for (let px = x + 60 + (row % 3) * 70; px < x + width; px += 210) g.fillRect(px, py, 2, Math.min(30, y + height - py));
       }
-      this.roomArt.push(g);
+      this.roomArt.push(bake(g, `house-floor-${def.id}`));
     }
     const wall = scene.add.graphics().setDepth(WALL_DEPTH + 1);
-    if (!picture(look.wallImage, y, HOUSE_WALL_BOTTOM, WALL_DEPTH)) {
+    const hasArt = picture(look.wallImage, y, HOUSE_WALL_BOTTOM, WALL_DEPTH);
+    if (!hasArt) {
       const paper = HOUSE_WALL_BOTTOM - WALL_SKIRTING;
       wall.fillStyle(look.wall).fillRect(x, y, width, paper);
       wall.fillStyle(look.wallAccent);
       for (let px = x + 12; px < x + width; px += 34) wall.fillRect(px, y, 8, paper);
       wall.fillStyle(0x9c7457).fillRect(x, y, width, 6).fillRect(x, y + paper, width, WALL_SKIRTING);
     }
-    wall.fillGradientStyle(0x3d2c29, 0x3d2c29, 0x3d2c29, 0x3d2c29, 0.28, 0.28, 0, 0).fillRect(x, floorTop, width, 8);
     // The view is a little taller than the room: the front wall's top edge fills the rest.
     wall.fillStyle(FRONT_COLOR).fillRect(x, y + height, width, FRONT_EDGE).fillStyle(0x3d2c29, 0.45).fillRect(x, y + height, width, 2);
-    this.roomArt.push(wall);
+    this.roomArt.push(bake(wall, `house-wall-${def.id}-${hasArt ? "art" : "plain"}`));
+    // On its own: bake() can't take gradients.
+    const shadow = scene.add.graphics().setDepth(WALL_DEPTH + 1);
+    shadow.fillGradientStyle(0x3d2c29, 0x3d2c29, 0x3d2c29, 0x3d2c29, 0.28, 0.28, 0, 0).fillRect(x, floorTop, width, 8);
+    this.roomArt.push(shadow);
   }
 
   info(): Omit<HouseRenderInfo, "placing"> {

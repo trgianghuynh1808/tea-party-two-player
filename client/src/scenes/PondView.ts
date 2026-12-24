@@ -14,6 +14,7 @@ import {
   rodLineColor,
 } from "@boba/shared";
 import type { BobaShopState, Fish as FishState, Player } from "@boba/shared/schema";
+import { Ticker, gfx, graphicsLevel, type GraphicsLevel } from "../graphics";
 import { isTouchDevice } from "../input/TouchControls";
 import { FEET_Y } from "./characterArt";
 import { FISH_ART, FISH_SWIM_FRAMES, ROD_ART, ROD_SCALE, VIP_SPRITES, VIP_SWIM_FRAMES } from "./pondArt";
@@ -195,6 +196,9 @@ export class PondView {
   private lastMissAt = -1;
   private missStack = 0;
   private readonly scenery: SceneryView[] = [];
+  private readonly sceneryTick = new Ticker();
+  /** Graphics level the scenery was last set up for. */
+  private sceneryLevel?: GraphicsLevel;
   /** Background and signs, only kept to be destroyed with the view. */
   private readonly ground: Phaser.GameObjects.GameObject[] = [];
   private readonly unsubscribers: (() => void)[] = [];
@@ -242,7 +246,7 @@ export class PondView {
   /** Swim the fish and sink the hooks between the schema's patches, then draw everyone's lines. */
   update(dt: number) {
     this.time += dt;
-    this.updateScenery();
+    this.updateScenery(dt);
     this.howTo.setVisible(!COMPACT.matches || this.room.state.fishPhase !== "fishing");
 
     // Fish: swim on our own between the schema's FISH_SYNC_SECONDS updates (speed * dir, bounced at
@@ -337,7 +341,25 @@ export class PondView {
     });
   }
 
-  private updateScenery() {
+  /** Bubbles and glints come and go, the plants stay whatever the level. */
+  private applySceneryLevel() {
+    const { pondExtras } = gfx();
+    let extras = 0;
+    for (const { item, img } of this.scenery) {
+      const extra = item.motion === "rise" || item.key === "pond_glint";
+      // Spread evenly over the pond: every second one at 0.5.
+      img.setVisible(!extra || Math.floor(++extras * pondExtras) > Math.floor((extras - 1) * pondExtras));
+    }
+  }
+
+  private updateScenery(dt: number) {
+    const changed = this.sceneryLevel !== graphicsLevel();
+    if (changed) {
+      this.sceneryLevel = graphicsLevel();
+      this.applySceneryLevel();
+    }
+    // A still background keeps the pose it has when the level changes.
+    if (!this.sceneryTick.due(dt, gfx().backgroundFps) && !changed) return;
     for (const { item, img, phase } of this.scenery) {
       const cycle = this.time / item.period + phase;
       const wave = Math.sin(cycle * Math.PI * 2);

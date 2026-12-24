@@ -5,6 +5,7 @@
 // A character never disappears and is never drawn without clothes: an item that is late or broken is replaced by the
 // default outfit until it arrives, and if even the body or the default clothes are missing a drawn stand-in is used.
 import { BASES, FASHION_ITEMS, layersOf, unequip, type Look } from "../../../shared/src/fashion";
+import { gfx } from "../graphics";
 import { FashionAssets, makeCanvas, type Atlas, type Build, type Manifest, type PairPass, type Piece, type Tint } from "./assets";
 
 /** Which poses a sheet holds: previews only walk, guests walk, carry a cup and sit, players do everything. */
@@ -63,7 +64,13 @@ export interface ComposerLimits {
   idleSheets: number;
   idleBytes: number;
 }
-export const DEFAULT_COMPOSER_LIMITS: ComposerLimits = { idleSheets: 6, idleBytes: 8 * 1024 * 1024 };
+export const DEFAULT_COMPOSER_LIMITS: ComposerLimits = {
+  idleSheets: 6,
+  /** Follows the graphics level (0 = nothing is kept). Sheets somebody wears are never dropped. */
+  get idleBytes() {
+    return gfx().idleCharacterMB * 1024 * 1024;
+  },
+};
 
 const buildOf = (look: Look): Build => (BASES.find((b) => b.id === look.base)?.female === false ? "m" : "f");
 const skinOf = (look: Look) => BASES.find((b) => b.id === look.base)?.skin ?? BASES[0].skin;

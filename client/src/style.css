@@ -445,6 +445,7 @@ h1 {
   order: 1;
 }
 
+#graphics-btn,
 #fullscreen-btn {
   order: 2;
 }
@@ -1997,6 +1998,70 @@ h1 {
 
 .modal-card .tool {
   min-height: 36px;
+}
+
+/* ---------------------------------------------------------------- Graphics levels */
+
+.graphics-panel {
+  display: grid;
+  gap: 8px;
+}
+
+.graphics-level {
+  display: grid;
+  gap: 2px;
+  min-height: 48px;
+  padding: 7px 40px 7px 12px;
+  border: 2px solid #d8cbb9;
+  border-radius: 10px;
+  background: #fff;
+  color: #3d2c29;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.graphics-level strong {
+  font-size: 15px;
+}
+
+.graphics-level[aria-checked="true"] {
+  position: relative;
+  border-color: #2a9d8f;
+  background: #e4f4f1;
+}
+
+.graphics-level[aria-checked="true"]::after {
+  content: "✓";
+  position: absolute;
+  top: 50%;
+  right: 14px;
+  color: #1f7a6f;
+  font-size: 18px;
+  font-weight: 700;
+  transform: translateY(-50%);
+}
+
+/* Under the top row and the toasts: the lower edge belongs to the joystick, the action button and the pond's controls. */
+.graphics-hint {
+  position: absolute;
+  top: calc(var(--canvas-y, 0px) + 66px);
+  left: 50%;
+  z-index: 39;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1.5px solid #d8cbb9;
+  border-radius: 16px;
+  background: #fdf6ecf0;
+  color: #3d2c29;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  transform: translateX(-50%);
+  touch-action: manipulation;
 }
 
 /* ---------------------------------------------------------------- Profile (top-left identity HUD) */

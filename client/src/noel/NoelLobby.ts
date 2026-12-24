@@ -1,4 +1,5 @@
 import "./noel.css";
+import { onGraphicsChange } from "../graphics";
 import { onNoelChange, startEventStore } from "./eventStore";
 import { noelEffects } from "./noelEffects";
 import { isNoelSnowOn, isNoelThemeOn } from "./noelRules";
@@ -25,6 +26,7 @@ const PIECES: [name: string, distance: number, scale: number, bottom: number][] 
 export function initNoelLobby(): void {
   startEventStore();
   onNoelChange(refreshNoelLobby);
+  onGraphicsChange(refreshNoelLobby);
   refreshNoelLobby();
 }
 
