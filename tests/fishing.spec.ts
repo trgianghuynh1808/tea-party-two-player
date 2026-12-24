@@ -4,7 +4,6 @@ import {
   DOCK,
   FISH,
   FISH_COUNT,
-  HOOK_RADIUS,
   HOOK_SPEED,
   PLAYER_RADIUS,
   POND,
@@ -16,6 +15,7 @@ import {
   WATER,
   YARD,
   getFish,
+  hookTouches,
 } from "@boba/shared";
 import { joinAsHost, shopFile, submitPlayerName, writeShopSave } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
@@ -124,26 +124,54 @@ const send = (page: Page, type: string, payload?: unknown) =>
 /** Test-only teleport (server env DEBUG_WARP=1). */
 const warp = (page: Page, x: number, y: number) => send(page, "debug_warp", { x, y });
 
-/** The local player's rod sprite at the pond (must be idle before casting). */
-const pondRod = (page: Page): Promise<{ visible: boolean; lineColor: number } | null> =>
+type RodRender = { visible: boolean; lineColor: number; texture: string | null; bent: boolean };
+type FishRender = {
+  id: string;
+  x: number;
+  y: number;
+  mouth: { x: number; y: number } | null;
+  dodging: boolean;
+  species: string;
+  texture: string;
+  frame: number;
+};
+type PondRender = { hookY: number | null; fish: FishRender[]; biteFx: number; missFx: number };
+
+/** A player's rod as `page` draws it at the pond, by default its own player's (must be idle before casting). */
+const pondRod = (page: Page, sessionId?: string): Promise<RodRender | null> =>
   page.evaluate(
-    () =>
+    (id) =>
       (
         window as unknown as {
-          __GAME__: { pondRod(): { visible: boolean; lineColor: number } | null };
+          __GAME__: { pondRod(sessionId?: string): RodRender | null };
         }
-      ).__GAME__.pondRod(),
+      ).__GAME__.pondRod(id),
+    sessionId,
   );
 
+const sessionIdOf = (page: Page): Promise<string> =>
+  page.evaluate(() => (window as unknown as { __GAME__: { room: { sessionId: string } } }).__GAME__.room.sessionId);
+
+/** `host` opens a room, `guest` joins it, both walk into the pond (no session started yet). */
+async function twoAtThePond(host: Page, guest: Page, hostName: string, guestName: string): Promise<void> {
+  await joinAsHost(host, hostName);
+  const roomId = await host.evaluate(
+    () => (window as unknown as { __GAME__: { room: { roomId: string } } }).__GAME__.room.roomId,
+  );
+  await guest.goto(`/?test=1&room=${encodeURIComponent(roomId)}`);
+  await submitPlayerName(guest, guestName);
+  await guest.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+  await enterPond(host);
+  await enterPond(guest);
+}
+
 /** What the pond view drew this frame: the local hook, the fish and the running bite-effect count. */
-const pondRender = (page: Page): Promise<{ hookY: number | null; fish: { id: string; x: number }[]; biteFx: number } | null> =>
+const pondRender = (page: Page): Promise<PondRender | null> =>
   page.evaluate(
     () =>
       (
         window as unknown as {
-          __GAME__: {
-            pondRender(): { hookY: number | null; fish: { id: string; x: number }[]; biteFx: number } | null;
-          };
+          __GAME__: { pondRender(): PondRender | null };
         }
       ).__GAME__.pondRender(),
   );
@@ -335,13 +363,17 @@ test("T4: the sidebar fish/rod guide only lives at the pond, replacing the order
   await expect(orders).toBeVisible();
 });
 
-test("T1: T22 every fish species has a PNG sprite and a FishGuide icon", async ({ page }) => {
+test("T1: T22 every fish species has its sprites and a FishGuide icon, every rod level its two poses", async ({ page }) => {
   await joinAsHost(page, uniqueUser());
 
-  for (const f of FISH) {
-    const res = await page.request.get(new URL(`assets/fish/${f.id}.png`, page.url()).href);
-    expect(res.status(), `${f.id} status`).toBe(200);
-    expect(res.headers()["content-type"], `${f.id} content-type`).toContain("image/png");
+  const files = [
+    ...FISH.flatMap((f) => [`fish/${f.id}.png`, `fish/${f.id}_swim.png`]),
+    ...RODS.flatMap((r) => [`rod/rod-${r.level}.png`, `rod/rod-${r.level}-bent.png`]),
+  ];
+  for (const file of files) {
+    const res = await page.request.get(new URL(`assets/${file}`, page.url()).href);
+    expect(res.status(), `${file} status`).toBe(200);
+    expect(res.headers()["content-type"], `${file} content-type`).toContain("image/png");
   }
 
   await send(page, "start_fishing");
@@ -548,6 +580,9 @@ test("T1: T27 the sinking hook moves smoothly every frame (no stalls, no jumps)"
   await enterPond(page);
   await send(page, "start_fishing");
   await expect.poll(async () => (await snap(page)).fishPhase).toBe("fishing");
+
+  // No bites: one would end the sinking before enough frames are sampled.
+  await send(page, "debug_reel_mode", { real: false, miss: true });
 
   // 1. Cast from the dock: the hook sinks.
   await warp(page, (HOOK_SAFE_LEFT + HOOK_SAFE_RIGHT) / 2, DOCK_CAST_Y);
@@ -875,10 +910,12 @@ test("T31 T2: a fish that touches the rising hook still bites", async ({ page })
         .map((f) => {
           const speed = getFish(f.species)?.speed ?? 40;
           const lead = (h - f.y) / HOOK_SPEED;
-          return { f, lead, x: f.x + f.dir * speed * lead, now: Math.hypot(f.x - cur.me.hookX, f.y - h) };
+          // Touching now, or within 8 px of it?
+          const near = [-8, 0, 8].some((x) => [-8, 0, 8].some((y) => hookTouches(f.species, f.dir, cur.me.hookX + x - f.x, h + y - f.y)));
+          return { f, lead, x: f.x + f.dir * speed * lead, near };
         })
         // The fish must be clear now (no bite on the way down) and still inside the water at the crossing.
-        .filter((o) => o.now > HOOK_RADIUS + 8 && o.x >= WATER.left + 15 && o.x <= WATER.right - 15)
+        .filter((o) => !o.near && o.x >= WATER.left + 15 && o.x <= WATER.right - 15)
         .filter((o) => Math.abs(o.x - cur.me.hookX) <= 10)
         .sort((a, b) => Math.abs(a.x - cur.me.hookX) - Math.abs(b.x - cur.me.hookX));
       if (plan[0]) {
@@ -1488,4 +1525,354 @@ test("T127 T2: the quiet pond sends few state patches and the session clock is w
     return w.__patches ?? 0;
   });
   expect(patches).toBeLessThanOrEqual(50);
+});
+
+// ------------------------------------------------- Pond art: swim frames, rods per level, guide icons, missing pictures
+
+test("Pond art T1: every fish plays its own swim strip, the mermaid keeps hers", async ({ page }) => {
+  await joinAsHost(page, uniqueUser());
+  await enterPond(page);
+  await send(page, "start_fishing");
+  await expect.poll(async () => (await snap(page)).fishPhase).toBe("fishing");
+  await send(page, "debug_spawn_mermaid");
+  // The test pond only holds Cá rô: add one fish of every other species.
+  const others = FISH.filter((f) => !f.vip && f.id !== "ca_ro").map((f) => f.id);
+  for (const species of others) await send(page, "debug_spawn_mermaid", { species });
+  const total = FISH_COUNT + 1 + others.length;
+  await expect.poll(async () => (await snap(page)).fishSize).toBe(total);
+
+  // The strips may still be loading: wait until every fish is drawn from its own one.
+  await expect
+    .poll(async () => (await pondRender(page))?.fish.filter((f) => f.texture === `fish_${f.species}_swim`).length ?? 0, {
+      timeout: 20_000,
+    })
+    .toBe(total);
+
+  // Collect the frames each fish shows for 3 s.
+  const seen = await page.evaluate(
+    () =>
+      new Promise<{ species: string; frames: number[] }[]>((resolve) => {
+        const g = (window as unknown as { __GAME__: { pondRender(): PondRender | null } }).__GAME__;
+        const byId = new Map<string, { species: string; frames: Set<number> }>();
+        const end = performance.now() + 3_000;
+        const tick = () => {
+          for (const f of g.pondRender()?.fish ?? []) {
+            const entry = byId.get(f.id) ?? { species: f.species, frames: new Set<number>() };
+            entry.frames.add(f.frame);
+            byId.set(f.id, entry);
+          }
+          if (performance.now() < end) requestAnimationFrame(tick);
+          else resolve([...byId.values()].map((e) => ({ species: e.species, frames: [...e.frames].sort() })));
+        };
+        tick();
+      }),
+  );
+  const everyOrdinary = FISH.filter((f) => !f.vip).map((f) => f.id);
+  expect([...new Set(seen.map((s) => s.species))].sort()).toEqual([...everyOrdinary, "nang_tien_ca"].sort());
+  for (const { species, frames } of seen) {
+    const count = getFish(species)?.vip ? 4 : 6;
+    expect(frames.length, `${species} frames ${frames.join(",")}`).toBeGreaterThanOrEqual(3);
+    expect(frames[0], `${species} first frame`).toBeGreaterThanOrEqual(0);
+    expect(frames[frames.length - 1], `${species} last frame`).toBeLessThan(count);
+  }
+});
+
+test("Pond art T2: the rod in hand changes with every level", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const user = uniqueUser();
+  const put = await request.put(`${TEST_SERVER_URL}/admin/users/${encodeURIComponent(user)}/shop`, {
+    headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
+    data: { money: RODS.reduce((sum, r) => sum + r.price, 0), decorations: [] },
+  });
+  expect(put.status()).toBe(200);
+  await joinAsHost(page, user);
+  await enterPond(page);
+
+  for (const { level } of RODS) {
+    if (level > 1) {
+      await send(page, "upgrade_rod");
+      await expect.poll(async () => (await snap(page)).me.rodLevel).toBe(level);
+    }
+    // The test session is short (FISH_SECONDS=20): start a fresh one if it ran out.
+    if ((await snap(page)).fishPhase !== "fishing") {
+      await send(page, "start_fishing");
+      await expect.poll(async () => (await snap(page)).fishPhase).toBe("fishing");
+    }
+    await warp(page, (HOOK_SAFE_LEFT + HOOK_SAFE_RIGHT) / 2, DOCK_CAST_Y);
+    await send(page, "cast");
+    // A fish may take the hook at once, so either pose of this level is right.
+    await expect
+      .poll(async () => (await pondRod(page))?.texture ?? "", { timeout: 10_000, intervals: [50] })
+      .toMatch(new RegExp(`^rod_${level}(_bent)?$`));
+
+    await send(page, "retract");
+    await expect.poll(async () => (await snap(page)).me.hookState, { timeout: 10_000 }).not.toMatch(/^(drop|rise)$/);
+    if ((await snap(page)).me.hookState === "reel") await quickCatch(page);
+    await expect.poll(async () => (await snap(page)).me.hookState, { timeout: 10_000 }).toBe("");
+  }
+});
+
+test("Pond art T3: the rod bends while a fish is on the line and is put away after the catch", async ({ page }) => {
+  test.setTimeout(90_000);
+  await joinAsHost(page, uniqueUser());
+  await enterPond(page);
+  await send(page, "start_fishing");
+  await expect.poll(async () => (await snap(page)).fishPhase).toBe("fishing");
+
+  // Nobody holds the reel, so the fish is gone after 3 s: on a slow machine that can be before the rod is read.
+  // Then cast again; only a rod read while the fish was still on the line counts.
+  let caught: RodRender | null = null;
+  for (let attempt = 0; attempt < 6 && !caught; attempt++) {
+    if ((await snap(page)).fishPhase !== "fishing") {
+      await send(page, "start_fishing");
+      await expect.poll(async () => (await snap(page)).fishPhase).toBe("fishing");
+    }
+    await castUntilBite(page);
+    const seen = await pondRod(page);
+    if ((await snap(page)).me.hookState === "reel") caught = seen;
+  }
+  expect(caught && { visible: caught.visible, texture: caught.texture, bent: caught.bent }).toEqual({
+    visible: true,
+    texture: "rod_1_bent",
+    bent: true,
+  });
+
+  await quickCatch(page);
+  await expect.poll(async () => (await pondRod(page))?.visible ?? false).toBe(false);
+});
+
+for (const [index, { name, blocked }] of [
+  { name: "the background", blocked: /\/assets\/pond\/background\.png/ },
+  { name: "every pond, fish and rod picture", blocked: /\/assets\/(pond|fish|rod)\// },
+].entries()) {
+  test(`Pond art T${4 + index}: a fish can still be landed when ${name} cannot load`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+    let refused = 0;
+    await page.route(blocked, (route) => {
+      refused++;
+      return route.abort();
+    });
+
+    await joinAsHost(page, uniqueUser());
+    await enterPond(page);
+    await expect.poll(() => refused, { timeout: 20_000 }).toBeGreaterThan(0);
+    await send(page, "start_fishing");
+    await expect.poll(async () => (await snap(page)).fishPhase).toBe("fishing");
+
+    await castUntilBite(page);
+    await send(page, "reel", { holding: true });
+    await expect.poll(async () => (await snap(page)).me.fishCaught, { timeout: 20_000 }).toBe(1);
+    await send(page, "reel", { holding: false });
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+for (const [index, viewport] of [
+  { width: 1280, height: 800 },
+  { width: 740, height: 360 },
+].entries()) {
+  test(`Pond art T${6 + index}: the guide's pictures load undistorted and its rows fit (${viewport.width}x${viewport.height})`, async ({
+    page,
+    request,
+  }) => {
+    await page.setViewportSize(viewport);
+    const user = uniqueUser();
+    // Every species caught many times: the widest rows the guide can show.
+    const put = await request.put(`${TEST_SERVER_URL}/admin/users/${encodeURIComponent(user)}/shop`, {
+      headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
+      data: { money: 0, decorations: [], caught: Object.fromEntries(FISH.map((f) => [f.id, 88])) },
+    });
+    expect(put.status()).toBe(200);
+    await joinAsHost(page, user);
+    await enterPond(page);
+    await expect(page.locator('#fish-guide [data-fish="ca_ro"] .fish-guide-count')).toHaveText("×88");
+
+    const icons = page.locator("#fish-guide img.fish-guide-icon");
+    await expect
+      .poll(() => icons.evaluateAll((all) => all.filter((n) => (n as HTMLImageElement).naturalWidth > 0).length))
+      .toBe(FISH.length);
+    const rows = await page.locator("#fish-guide [data-fish]").evaluateAll((all) =>
+      all.map((row) => {
+        const icon = row.querySelector("img") as HTMLImageElement;
+        const box = icon.getBoundingClientRect();
+        return {
+          id: (row as HTMLElement).dataset.fish,
+          iconWidth: box.width,
+          iconHeight: box.height,
+          fit: getComputedStyle(icon).objectFit,
+          overflow: row.scrollWidth - row.clientWidth,
+          height: row.getBoundingClientRect().height,
+        };
+      }),
+    );
+    for (const row of rows) {
+      expect(row.iconHeight, `${row.id} icon height`).toBe(32);
+      expect(row.iconWidth, `${row.id} icon width`).toBe(viewport.width === 1280 ? 48 : 32);
+      expect(row.fit, `${row.id} object-fit`).toBe("scale-down");
+      expect(row.overflow, `${row.id} overflow`).toBeLessThanOrEqual(0);
+      expect(row.height, `${row.id} row height`).toBeLessThanOrEqual(56);
+    }
+    const guide = await page.locator("#fish-guide").evaluate((n) => n.scrollWidth - n.clientWidth);
+    expect(guide, "guide overflows sideways").toBeLessThanOrEqual(0);
+    await page.locator(".side-panel").screenshot({ path: `.agents/screenshots/fish-guide-${viewport.width}.png` });
+    await page.locator('#fish-guide [data-fish="chang_tien_ca"]').evaluate((n) => n.scrollIntoView({ block: "end" }));
+    await page.locator(".side-panel").screenshot({ path: `.agents/screenshots/fish-guide-${viewport.width}-end.png` });
+  });
+}
+
+test("Pond art T8: each player sees the other's rod level, also after an upgrade", async ({ browser, request }) => {
+  test.setTimeout(120_000);
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    const guestName = uniqueUser();
+    const put = await request.put(`${TEST_SERVER_URL}/admin/users/${encodeURIComponent(guestName)}/shop`, {
+      headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
+      data: { money: RODS[1].price + RODS[2].price, decorations: [] },
+    });
+    expect(put.status()).toBe(200);
+    await twoAtThePond(host, guest, uniqueUser(), guestName);
+    const hostId = await sessionIdOf(host);
+    const guestId = await sessionIdOf(guest);
+
+    /** `angler` casts; `watcher` must see their rod of this level (straight, or bent if a fish bites at once). */
+    const castSeenBy = async (watcher: Page, angler: Page, anglerId: string, level: number) => {
+      if ((await snap(angler)).fishPhase !== "fishing") {
+        await send(angler, "start_fishing");
+        await expect.poll(async () => (await snap(angler)).fishPhase).toBe("fishing");
+      }
+      await warp(angler, (HOOK_SAFE_LEFT + HOOK_SAFE_RIGHT) / 2, DOCK_CAST_Y);
+      await send(angler, "cast");
+      await expect
+        .poll(async () => (await pondRod(watcher, anglerId))?.texture ?? "", { timeout: 10_000, intervals: [50] })
+        .toMatch(new RegExp(`^rod_${level}(_bent)?$`));
+      expect((await pondRod(watcher, anglerId))?.lineColor).toBe(RODS[level - 1].lineColor);
+      await send(angler, "retract");
+      await expect.poll(async () => (await snap(angler)).me.hookState, { timeout: 10_000 }).not.toMatch(/^(drop|rise)$/);
+      if ((await snap(angler)).me.hookState === "reel") await quickCatch(angler);
+      await expect.poll(async () => (await snap(angler)).me.hookState, { timeout: 10_000 }).toBe("");
+    };
+
+    await castSeenBy(guest, host, hostId, 1);
+    for (const level of [2, 3]) {
+      await send(guest, "upgrade_rod");
+      await expect.poll(async () => (await snap(guest)).me.rodLevel).toBe(level);
+      await castSeenBy(host, guest, guestId, level);
+    }
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});
+
+test("Hook T1: a fish that shakes the hook off dodges with a Hụt! that both players see", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const host = await hostCtx.newPage();
+  const guest = await guestCtx.newPage();
+  try {
+    await twoAtThePond(host, guest, uniqueUser(), uniqueUser());
+    await send(host, "debug_reel_mode", { real: false, miss: true });
+    await send(host, "start_fishing");
+    await expect.poll(async () => (await snap(guest)).fishPhase, { timeout: 10_000 }).toBe("fishing");
+    // Remember on each page whether any fish was drawn dodging: it only lasts 0.7 s.
+    for (const page of [host, guest]) {
+      await page.evaluate(() => {
+        const w = window as unknown as { __GAME__: { pondRender(): PondRender | null }; __dodged?: boolean };
+        const tick = () => {
+          if (w.__GAME__.pondRender()?.fish.some((f) => f.dodging)) w.__dodged = true;
+          requestAnimationFrame(tick);
+        };
+        tick();
+      });
+    }
+
+    for (let attempt = 0; attempt < 8 && ((await pondRender(host))?.missFx ?? 0) === 0; attempt++) {
+      const state = await snap(host);
+      if (state.fishPhase !== "fishing") {
+        await send(host, "start_fishing");
+        await expect.poll(async () => (await snap(host)).fishPhase).toBe("fishing");
+      }
+      const x = aimAt((await snap(host)).fish);
+      if (x !== undefined) await warp(host, x, DOCK_CAST_Y);
+      await send(host, "cast");
+      await expect.poll(async () => (await snap(host)).me.hookState).not.toBe("");
+      await expect.poll(async () => (await snap(host)).me.hookState, { timeout: 15_000 }).toBe("");
+    }
+    for (const page of [host, guest]) {
+      await expect.poll(async () => (await pondRender(page))?.missFx ?? 0).toBeGreaterThan(0);
+      await expect.poll(() => page.evaluate(() => (window as unknown as { __dodged?: boolean }).__dodged === true)).toBe(true);
+      expect((await pondRender(page))?.biteFx).toBe(0);
+    }
+    expect((await snap(host)).me.fishCaught).toBe(0);
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});
+
+test("Hook T2: a caught fish glides until its mouth is on the hook, without a jump", async ({ page }) => {
+  test.setTimeout(90_000);
+  await joinAsHost(page, uniqueUser());
+  await enterPond(page);
+  await send(page, "start_fishing");
+  await expect.poll(async () => (await snap(page)).fishPhase).toBe("fishing");
+
+  // Record the caught fish frame by frame, from the frame before the bite to 1 s after it.
+  const recording = page.evaluate(
+    () =>
+      new Promise<{ t: number; x: number; y: number; gap: number }[]>((resolve) => {
+        const g = (
+          window as unknown as {
+            __GAME__: {
+              room: { sessionId: string };
+              state: {
+                players: { get(id: string): { hookState: string; hookX: number; hookY: number } };
+                fish: { forEach(cb: (f: { id: string; hooked: boolean }) => void): void };
+              };
+              pondRender(): PondRender | null;
+            };
+          }
+        ).__GAME__;
+        let before: { t: number; fish: FishRender[] } | undefined;
+        let id = "";
+        const out: { t: number; x: number; y: number; gap: number }[] = [];
+        const tick = (t: number) => {
+          const me = g.state.players.get(g.room.sessionId);
+          const fish = g.pondRender()?.fish ?? [];
+          if (!id) {
+            g.state.fish.forEach((f) => {
+              if (f.hooked) id = f.id;
+            });
+            const last = before?.fish.find((f) => f.id === id);
+            if (before && last) out.push({ t: before.t, x: last.x, y: last.y, gap: Infinity });
+            before = { t, fish };
+          }
+          const now = fish.find((f) => f.id === id);
+          if (now?.mouth && me.hookState === "reel") {
+            out.push({ t, x: now.x, y: now.y, gap: Math.hypot(now.mouth.x - me.hookX, now.mouth.y - me.hookY) });
+          }
+          if (id && (me.hookState !== "reel" || t - out[0].t > 1_000)) return resolve(out);
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+  await castUntilBite(page);
+  const frames = await recording;
+
+  expect(frames.length).toBeGreaterThan(5);
+  for (let i = 1; i < frames.length; i++) {
+    const [a, b] = [frames[i - 1], frames[i]];
+    const moved = Math.hypot(b.x - a.x, b.y - a.y);
+    expect(moved, `frame ${i} moved ${moved.toFixed(1)} px in ${(b.t - a.t).toFixed(0)} ms`).toBeLessThanOrEqual(
+      12 + 0.4 * (b.t - a.t),
+    );
+  }
+  expect(frames[frames.length - 1].gap, "mouth to hook").toBeLessThanOrEqual(2);
 });

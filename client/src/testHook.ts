@@ -5,6 +5,7 @@ import type { BirdRenderInfo, BirdTripRenderInfo } from "./scenes/FarmView";
 import type { StaffRenderInfo } from "./scenes/StaffView";
 import type { PetRenderInfo } from "./scenes/DecorController";
 import type { LightRenderInfo } from "./scenes/LightView";
+import type { PondRenderInfo, PondRodInfo } from "./scenes/PondView";
 import type { WeatherRenderInfo } from "./scenes/WeatherView";
 
 /**
@@ -58,7 +59,8 @@ export const TEST_MODE_PARAM = "test";
 type StationLabelScene = {
   canvasUiInfo(): CanvasUiInfo | null;
   stationLabelTexts(): string[];
-  pondRodInfo(sessionId: string): { visible: boolean; lineColor: number } | null;
+  /** ShopScene declares only part of what PondView returns; the hook below gives them their full types. */
+  pondRodInfo(sessionId: string): Pick<PondRodInfo, "visible" | "lineColor"> | null;
   pondRenderInfo(sessionId: string): { hookY: number | null; fish: { id: string; x: number }[]; biteFx: number } | null;
   farmToolInfo(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null;
   umbrellaInfo(sessionId: string): { visible: boolean; onRider: boolean; textureKey: string } | null;
@@ -105,12 +107,13 @@ export type GameTestHook = {
   tileRotations(): Record<string, number>;
   /** Label text of every station currently showing one; [] until the scene has booted. */
   stationLabels(): string[];
-  /** The local player's rod at the pond: whether it is held out and its line colour; null off-pond. */
-  pondRod(): { visible: boolean; lineColor: number } | null;
+  /** A player's rod as drawn here at the pond (default: the local player's): whether it is held out, its line
+   *  colour and its picture; null off-pond. */
+  pondRod(sessionId?: string): PondRodInfo | null;
   /** The pond's rendered state for the local player: the hook's drawn y (null with no hook out),
-   *  every fish's drawn x and how many bite effects have fired, so tests can assert smooth motion
+   *  every fish's drawn place and swim frame and how many bite and miss effects have fired, so tests can assert smooth motion
    *  frame by frame. */
-  pondRender(): { hookY: number | null; fish: { id: string; x: number }[]; biteFx: number } | null;
+  pondRender(): PondRenderInfo | null;
   /** The garden tool a player (any session) is holding right now, from the sprite actually shown;
    *  null while hidden, without a scene or for an unknown sessionId. */
   farmTool(sessionId: string): { action: FarmToolAction; textureKey: string; displayWidth: number; displayHeight: number } | null;
@@ -171,8 +174,8 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     tiles: () => Object.fromEntries(room.state.tiles ?? []),
     tileRotations: () => Object.fromEntries(room.state.tileRotations ?? []),
     stationLabels: () => getShopScene()?.stationLabelTexts() ?? [],
-    pondRod: () => getShopScene()?.pondRodInfo(room.sessionId) ?? null,
-    pondRender: () => getShopScene()?.pondRenderInfo(room.sessionId) ?? null,
+    pondRod: (sessionId = room.sessionId) => (getShopScene()?.pondRodInfo(sessionId) ?? null) as PondRodInfo | null,
+    pondRender: () => (getShopScene()?.pondRenderInfo(room.sessionId) ?? null) as PondRenderInfo | null,
     farmTool: (sessionId) => getShopScene()?.farmToolInfo(sessionId) ?? null,
     umbrella: (sessionId) => getShopScene()?.umbrellaInfo(sessionId) ?? null,
     farmWorkers: () => getShopScene()?.farmWorkerRenderInfo() ?? [],

@@ -128,8 +128,91 @@ export const FISH_SECONDS = 600;
 export const FISH_COUNT = 10;
 /** The hook falls straight down at this speed (px/s). */
 export const HOOK_SPEED = 160;
-/** A fish this close to the hook may take it. */
+/** A hook this close to a fish's centre always touches it, whatever its shape. */
 export const HOOK_RADIUS = 18;
+
+// Touch areas: the body as drawn, so a hook seen going through a fish always counts as touching it.
+
+/** Visible body of a species in world px from the fish's centre, nose to the right: vertical slices `FISH_SLICE` wide. */
+export interface FishBody {
+  /** x of the first slice's left edge. */
+  left: number;
+  /** [top, bottom] of each slice, tail to nose; covers every frame of the swim strip. */
+  slices: readonly (readonly [number, number])[];
+}
+
+export const FISH_SLICE = 4;
+/** Half the size of the drawn hook, added around the body. */
+export const HOOK_PAD = 6;
+
+/** Measured from the opaque pixels of assets/fish/<id>_swim.png at display scale; unit-tests/fish-hit.test.ts checks
+ *  the table and prints the right line for a changed strip. Edges that fall between two px are rounded outwards. */
+export const FISH_BODIES: Readonly<Record<string, FishBody>> = {
+  ca_ro: { left: -27, slices: [[-7, 11], [-7, 11], [-5, 11], [-11, 15], [-11, 15], [-7, 9], [-11, 9], [-13, 13], [-13, 13], [-11, 11], [-5, 9], [-3, 9], [-1, 7], [1, 5]] },
+  ca_chep: { left: -30, slices: [[2, 10], [-2, 14], [-4, 16], [-6, 12], [-8, 12], [-12, 12], [-12, 10], [-14, 8], [-14, 8], [-14, 12], [-12, 12], [-8, 10], [-8, 6], [-6, 6], [-4, 4]] },
+  ca_thu: { left: -28, slices: [[-14, 14], [-14, 14], [-10, 10], [-14, 6], [-14, 14], [-10, 12], [-8, 8], [-12, 8], [-12, 12], [-10, 10], [-8, 6], [-6, 6], [-6, 4], [-4, 4]] },
+  ca_tre: { left: -34, slices: [[-5, 11], [-7, 13], [-7, 13], [-9, 11], [-11, 15], [-11, 15], [-9, 13], [-15, 13], [-15, 13], [-13, 13], [-7, 13], [-7, 13], [-5, 13], [-3, 11], [-3, 5], [-3, 7], [-5, 11]] },
+  ca_bon: { left: -30, slices: [[-10, 10], [-12, 12], [-10, 10], [-10, 8], [-16, 14], [-24, 18], [-24, 22], [-22, 24], [-18, 20], [-16, 18], [-14, 14], [-12, 14], [-8, 12], [-6, 10], [-4, 6]] },
+  ca_he: { left: -27, slices: [[-12, 14], [-12, 14], [-10, 12], [-12, 12], [-16, 16], [-14, 12], [-12, 10], [-12, 14], [-10, 14], [-8, 12], [-6, 10], [-4, 10], [-2, 10], [2, 8]] },
+  luon: { left: -48, slices: [[-9, 9], [-11, 11], [-11, 11], [-11, 11], [-13, 13], [-13, 13], [-13, 13], [-13, 13], [-13, 13], [-13, 13], [-13, 13], [-13, 13], [-13, 13], [-13, 13], [-13, 13], [-13, 13], [-11, 11], [-11, 11], [-11, 11], [-11, 11], [-11, 11], [-11, 11], [-9, 9], [-9, 9]] },
+  ca_tram: { left: -30, slices: [[-12, 14], [-12, 14], [-10, 12], [-8, 10], [-14, 14], [-16, 16], [-14, 14], [-14, 12], [-12, 10], [-10, 10], [-10, 10], [-8, 10], [-8, 10], [-6, 8], [-2, 8]] },
+  ca_loc: { left: -46, slices: [[-10, 14], [-14, 14], [-14, 14], [-12, 10], [-8, 8], [-10, 12], [-16, 16], [-16, 16], [-14, 14], [-14, 12], [-10, 14], [-8, 14], [-8, 14], [-8, 10], [-8, 14], [-8, 14], [-8, 10], [-8, 10], [-6, 8], [-6, 8], [-6, 8], [-4, 6], [-2, 6]] },
+  ca_nuc: { left: -26, slices: [[-12, 10], [-12, 10], [-10, 8], [-14, 12], [-16, 16], [-22, 22], [-22, 22], [-26, 26], [-22, 22], [-22, 22], [-24, 24], [-20, 20], [-20, 20], [-10, 12]] },
+  ca_koi: { left: -30, slices: [[-11, 11], [-11, 11], [-9, 9], [-11, 9], [-13, 13], [-15, 15], [-13, 11], [-13, 9], [-13, 13], [-9, 13], [-9, 11], [-7, 9], [-7, 9], [-5, 9], [-3, 5]] },
+  ca_duoi: { left: -39, slices: [[-1, 7], [-1, 7], [-1, 7], [-3, 7], [-3, 5], [-3, 5], [-1, 3], [-7, 7], [-9, 9], [-13, 13], [-19, 19], [-23, 23], [-33, 33], [-37, 37], [-31, 31], [-13, 13], [-7, 7], [-7, 7], [-3, 3], [-1, 1]] },
+  ca_mat_trang: { left: -29, slices: [[-9, 13], [-11, 17], [-13, 37], [-39, 39], [-39, 39], [-39, 37], [-39, 39], [-37, 39], [-15, 19], [-15, 17], [-13, 17], [-13, 15], [-11, 13], [-9, 9], [-5, -1]] },
+  ca_rong: { left: -46, slices: [[-12, 18], [-14, 18], [-14, 16], [-10, 12], [-6, 16], [-6, 16], [-8, 16], [-8, 12], [-8, 12], [-14, 12], [-14, 12], [-10, 14], [-8, 12], [-8, 12], [-8, 14], [-6, 14], [-6, 12], [-6, 12], [-4, 10], [-4, 10], [-2, 8], [2, 4], [4, 6]] },
+  ca_map: { left: -59, slices: [[-22, -6], [-22, -2], [-18, 26], [-14, 26], [-8, 24], [-2, 22], [0, 18], [-2, 18], [-6, 24], [-8, 22], [-4, 18], [-6, 18], [-4, 20], [-6, 22], [-6, 20], [-14, 18], [-22, 16], [-22, 16], [-18, 16], [-14, 22], [-10, 22], [-8, 20], [-8, 18], [-6, 14], [-6, 14], [-4, 12], [-4, 12], [-2, 10], [0, 8], [2, 6]] },
+  nang_tien_ca: { left: -29, slices: [[12, 32], [13, 32], [-13, 31], [-28, 30], [-30, 31], [-31, 31], [-31, 31], [-31, 30], [-29, 28], [-26, 24], [-23, 12], [-20, 12], [-20, 10], [-16, 9]] },
+  chang_tien_ca: { left: -26, slices: [[13, 25], [15, 26], [-25, 30], [-26, 31], [-29, 32], [-29, 32], [-30, 32], [-30, 32], [-28, 32], [-26, 26], [-19, 13], [-22, 0], [-22, -3], [-15, -9]] },
+};
+
+/** Whether a hook at (dx, dy) from the centre of a `species` fish facing `dir` touches it. */
+export function hookTouches(species: string, dir: number, dx: number, dy: number): boolean {
+  if (Math.hypot(dx, dy) <= HOOK_RADIUS) return true;
+  const body = FISH_BODIES[species];
+  if (!body) return false;
+  const x = dir >= 0 ? dx : -dx;
+  return body.slices.some(([top, bottom], i) => {
+    const left = body.left + i * FISH_SLICE;
+    const outX = Math.max(left - x, 0, x - left - FISH_SLICE);
+    const outY = Math.max(top - dy, 0, dy - bottom);
+    return Math.hypot(outX, outY) <= HOOK_PAD;
+  });
+}
+
+/** Longest step (px) between two checked points of a sweep: thinner than any body plus its padding. */
+const SWEEP_STEP = 2;
+
+/**
+ * Follow the hook from one tick to the next, `from` and `to` being its positions relative to the fish's centre
+ * (so the fish's own move counts too). Returns the first point that touches the fish, undefined for none.
+ */
+export function sweepTouch(
+  species: string,
+  dir: number,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+): { x: number; y: number } | undefined {
+  const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / SWEEP_STEP));
+  for (let i = 0; i <= steps; i++) {
+    const x = from.x + ((to.x - from.x) * i) / steps;
+    const y = from.y + ((to.y - from.y) * i) / steps;
+    if (hookTouches(species, dir, x, y)) return { x, y };
+  }
+  return undefined;
+}
+
+/** Where a fish's mouth is, from its centre with the nose to the right (undefined for a VIP, who stays upright on the hook). */
+export function fishMouth(species: string): { x: number; y: number } | undefined {
+  const body = FISH_BODIES[species];
+  if (!body || getFish(species)?.vip) return undefined;
+  const [top, bottom] = body.slices[body.slices.length - 1];
+  return { x: body.left + body.slices.length * FISH_SLICE - 2, y: (top + bottom) / 2 };
+}
+
+/** Seconds a fish takes to turn around on screen; while it turns, the side it just left still counts as touched. */
+export const FISH_TURN_SECONDS = 0.2;
 /** reelProgress starts here once a fish bites. */
 export const REEL_START = 0.3;
 /** reelProgress lost per second while the player isn't holding. */

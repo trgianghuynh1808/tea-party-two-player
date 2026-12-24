@@ -1,6 +1,6 @@
 """Cut the mermaid (Nàng tiên cá, T112) out of the user sheet.
 
-    python3 cut_mermaid.py          # mermaid (nang_tien_ca); needs pillow, numpy, scipy (see cut_fish.py for a venv)
+    python3 cut_mermaid.py          # mermaid (nang_tien_ca); needs pillow, numpy, scipy (python3 -m venv /tmp/sprite-venv)
 
     python3 cut_mermaid.py merman   # merman (Chàng tiên cá, T114, ../sheets/merman-t114.jpg, same layout)
 

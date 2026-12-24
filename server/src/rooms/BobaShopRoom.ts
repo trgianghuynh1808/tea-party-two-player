@@ -32,7 +32,7 @@ import {
   GamePhase,
   farmCropExp,
   getFarmCrop,
-  HOOK_RADIUS,
+  FISH_TURN_SECONDS,
   HOOK_SPEED,
   JoinError,
   MAX_PLAYERS,
@@ -51,6 +51,7 @@ import {
   VIP_PRICE_MULTIPLIER,
   WATER,
   biteChance,
+  sweepTouch,
   comboBonusRate,
   getCustomer,
   getFish,
@@ -244,6 +245,8 @@ interface DuetSim {
 interface FishSim {
   x: number;
   y: number;
+  /** x one tick earlier (hook sweeps are relative to the fish). */
+  prevX: number;
   dir: 1 | -1;
   species: string;
 }
@@ -355,7 +358,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   /** sessionId -> seconds since the fish took the hook (it escapes after REEL_TIMEOUT). */
   private hookTimer = new Map<string, number>();
   /** sessionId -> fish that already rolled on this player's current drop (one roll per drop each). */
-  private biteRolled = new Map<string, Set<string>>();
+  private biteRolled = new Map<string, Map<string, boolean>>();
+  /** Test-only (debug_reel_mode `{ miss: true }`): sessions whose hook every ordinary fish dodges. */
+  private biteNever = new Set<string>();
   /** sessionId -> safe-zone drift direction and seconds since the last jerk (see updateHookReel). */
   private reelZone = new Map<string, { dir: 1 | -1; jerkTimer: number }>();
   /** Test-only (debug_reel_mode, DEBUG_WARP=1): sessions whose reel uses the real safe zone. */
@@ -647,6 +652,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.moveBudgets.delete(sessionId);
     // The debug reel flag outlives clearHook (it must survive hook resets between casts); drop it here.
     this.reelReal.delete(sessionId);
+    this.biteNever.delete(sessionId);
     if (key) this.unwatchWallet(key);
     if (key === this.hostKey) this.refuseAllJoinRequests("Chủ phòng đã rời phòng");
     this.updateListing();
@@ -1481,6 +1487,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       if (!fish || fish.hooked) continue;
       const def = getFish(sim.species);
       if (!def) continue;
+      sim.prevX = sim.x;
       // In FISH_TEST the mermaid holds still so tests can hit her with a fixed cast.
       sim.x += sim.dir * (FISH_TEST && def.vip ? 0 : def.speed) * dt;
       if (sim.x <= WATER.left) {
@@ -1528,14 +1535,14 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     console.log(`[BobaShopRoom] ${this.roomId} fishing session ended`);
   }
 
-  /** Put a new fish in the pond: random species (weighted), lane and direction. */
-  private spawnFish() {
-    const def = FISH_TEST ? getFish("ca_ro")! : pickFishSpecies();
+  /** Put a new fish in the pond: random species (weighted, unless given), lane and direction. */
+  private spawnFish(species?: string) {
+    const def = (species && getFish(species)) || (FISH_TEST ? getFish("ca_ro")! : pickFishSpecies());
     const id = `fish_${++this.fishSeq}`;
     const y = WATER.top + 40 + Math.random() * (WATER.bottom - WATER.top - 80);
     const x = WATER.left + Math.random() * (WATER.right - WATER.left);
     const dir: 1 | -1 = Math.random() < 0.5 ? -1 : 1;
-    this.fishSim.set(id, { x, y, dir, species: def.id });
+    this.fishSim.set(id, { x, y, prevX: x, dir, species: def.id });
 
     const fish = new Fish();
     fish.id = id;
@@ -1581,7 +1588,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const fx = x ?? WATER.left + Math.random() * (WATER.right - WATER.left);
     const fy = y ?? WATER.top + 40 + Math.random() * (WATER.bottom - WATER.top - 80);
     const dir: 1 | -1 = Math.random() < 0.5 ? -1 : 1;
-    this.fishSim.set(id, { x: fx, y: fy, dir, species: def.id });
+    this.fishSim.set(id, { x: fx, y: fy, prevX: fx, dir, species: def.id });
     const fish = new Fish();
     fish.id = id;
     fish.species = def.id;
@@ -1609,8 +1616,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
   /** A dropped hook sinks; the first fish it touches may take it (one roll per drop each), the floor sends it back up. */
   private updateHookDrop(sessionId: string, player: Player, dt: number) {
+    const fromY = player.hookY;
     player.hookY += HOOK_SPEED * dt;
-    if (this.tryHookFish(sessionId, player)) return;
+    if (this.tryHookFish(sessionId, player, fromY)) return;
     if (player.hookY >= WATER.bottom) player.hookState = "rise";
   }
 
@@ -1619,34 +1627,56 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
    * reaches the surface the line is cleared.
    */
   private updateHookRise(sessionId: string, player: Player, dt: number) {
+    const fromY = player.hookY;
     player.hookY -= HOOK_SPEED * dt;
-    if (this.tryHookFish(sessionId, player)) return;
+    if (this.tryHookFish(sessionId, player, fromY)) return;
     if (player.hookY <= WATER.top) this.clearHook(sessionId, player);
   }
 
   /**
-   * Roll the hook against nearby fish (one roll per fish per cast). Returns true when a fish took
-   * the hook (the player switches to "reel").
+   * Roll the hook against every fish it touched on its way from `fromY` this tick, nearest first (one roll per
+   * fish per cast). Returns true when a fish took the hook (the player switches to "reel"). A fish that is touched
+   * but not caught dodges (Fish.missSeq), again without a new roll when the hook leaves it and comes back.
    */
-  private tryHookFish(sessionId: string, player: Player): boolean {
-    const rolled = this.biteRolled.get(sessionId) ?? new Set<string>();
+  private tryHookFish(sessionId: string, player: Player, fromY: number): boolean {
+    // Fish id -> whether the hook was still in it last tick.
+    const rolled = this.biteRolled.get(sessionId) ?? new Map<string, boolean>();
     this.biteRolled.set(sessionId, rolled);
+    const touched: { id: string; sim: FishSim; fish: Fish; def: FishDef; distance: number }[] = [];
     for (const [id, sim] of this.fishSim) {
-      if (rolled.has(id)) continue;
       const fish = this.state.fish.get(id);
-      if (!fish || fish.hooked) continue;
-      if (Math.hypot(sim.x - player.hookX, sim.y - player.hookY) > HOOK_RADIUS) continue;
-      const def = getFish(fish.species);
-      if (!def) continue;
-      rolled.add(id);
-      // Rare fish shake hooks off: the rod's bite table decides (tests force the bite). The mermaid
+      const def = getFish(sim.species);
+      if (!fish || !def || fish.hooked) continue;
+      const from = { x: player.hookX - sim.prevX, y: fromY - sim.y };
+      const to = { x: player.hookX - sim.x, y: player.hookY - sim.y };
+      // Just turned at a bank: it is still drawn partly facing the other way.
+      const turning = (sim.dir > 0 ? sim.x - WATER.left : WATER.right - sim.x) < def.speed * FISH_TURN_SECONDS;
+      const at = sweepTouch(sim.species, sim.dir, from, to) ?? (turning ? sweepTouch(sim.species, -sim.dir, from, to) : undefined);
+      if (at) touched.push({ id, sim, fish, def, distance: Math.hypot(at.x, at.y) });
+      else if (rolled.has(id)) rolled.set(id, false);
+    }
+    touched.sort((a, b) => a.distance - b.distance);
+    for (const { id, sim, fish, def } of touched) {
+      const inside = rolled.get(id);
+      rolled.set(id, true);
+      if (inside) continue;
+      // Rare fish shake hooks off: the rod's bite table decides (tests force the result). The mermaid
       // always bites; the rod only matters for the ordinary fish.
-      if (!FISH_TEST && !def.vip && Math.random() >= biteChance(player.rodLevel, def.tier)) continue;
+      const bites =
+        inside === undefined &&
+        (def.vip || (!this.biteNever.has(sessionId) && (FISH_TEST || Math.random() < biteChance(player.rodLevel, def.tier))));
+      if (!bites) {
+        fish.missBy = sessionId;
+        fish.missSeq++;
+        continue;
+      }
       // On the line: the fish freezes at the hook and reeling starts part-way through.
       sim.x = player.hookX;
       sim.y = player.hookY;
+      sim.prevX = sim.x;
       fish.x = sim.x;
       fish.y = sim.y;
+      fish.dir = sim.dir;
       fish.hooked = true;
       this.hookedFish.set(sessionId, id);
       this.hookTimer.set(sessionId, 0);
@@ -1900,7 +1930,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.hookX = player.x;
     player.hookY = WATER.top;
     player.hookState = "drop";
-    this.biteRolled.set(client.sessionId, new Set());
+    this.biteRolled.set(client.sessionId, new Map());
     const key = this.sessionNames.get(client.sessionId);
     if (key) this.fishingParticipants.add(key);
   }
@@ -1987,22 +2017,27 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
    * minigame (a fixed 0..0.3 zone); real=false returns to the FISH_TEST easy bar. The flag lives
    * until they leave, so it survives the hook resets between casts.
    */
-  private handleDebugReelMode(client: Client, payload: DebugReelModeMessage) {
+  private handleDebugReelMode(client: Client, payload: DebugReelModeMessage & { miss?: boolean }) {
     if (!this.state.players.has(client.sessionId)) return;
     if (payload?.real === true) this.reelReal.add(client.sessionId);
     else this.reelReal.delete(client.sessionId);
+    if (payload?.miss === true) this.biteNever.add(client.sessionId);
+    else this.biteNever.delete(client.sessionId);
   }
 
   /**
    * Test-only (DEBUG_WARP=1): put the mermaid right under the sender's hook line (x = player.x,
    * just below the surface) so an immediate cast touches her. Payload `{ species }` picks the VIP
-   * (must have `vip`; default `nang_tien_ca`). Ignored when a VIP is already there.
+   * (default `nang_tien_ca`; ignored when a VIP is already there). An ordinary species id adds one
+   * more fish of that species at a random spot.
    */
   private handleDebugSpawnMermaid(client: Client, payload?: DebugSpawnMermaidMessage) {
     const player = this.state.players.get(client.sessionId);
     if (!player || this.state.fishPhase !== "fishing") return;
     const species = typeof payload?.species === "string" ? payload.species : "nang_tien_ca";
-    if (!getFish(species)?.vip) return;
+    const def = getFish(species);
+    if (!def) return;
+    if (!def.vip) return this.spawnFish(species);
     this.spawnMermaid(player.x, WATER.top + 10, species);
   }
 
