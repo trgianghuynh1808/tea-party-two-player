@@ -803,6 +803,7 @@ h1 {
 
 .fish-guide-row {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 6px;
   padding: 3px 8px;
@@ -816,12 +817,18 @@ h1 {
   flex: 1;
 }
 
+/* Pictures that fit the slot are drawn 1:1, bigger ones shrink to fit (never stretched). The slot size is mirrored in
+   FishGuide.ts, which marks the shrunk ones. */
 .fish-guide-icon {
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 48px;
+  height: 32px;
   image-rendering: pixelated;
-  object-fit: contain;
+  object-fit: scale-down;
+}
+
+.fish-guide-icon[data-shrunk="always"] {
+  image-rendering: auto;
 }
 
 .fish-guide-row .fish-guide-price {
@@ -3233,6 +3240,25 @@ body.force-landscape .rotate-hint {
   .fish-guide h2 .fish-guide-progress {
     display: block;
     font-size: 12px;
+  }
+
+  /* Narrow panel: a square slot, and no room kept for the count of a species not caught yet. */
+  .fish-guide-row {
+    gap: 4px;
+    padding: 2px 5px;
+    font-size: 12px;
+  }
+
+  .fish-guide-icon {
+    width: 32px;
+  }
+
+  .fish-guide-icon[data-shrunk] {
+    image-rendering: auto;
+  }
+
+  .fish-guide-row .fish-guide-count {
+    min-width: 0;
   }
 
   /* Action grid, opened with 💃. */

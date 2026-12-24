@@ -180,15 +180,19 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 
 - Outside, walk further left past the restaurant to the **🎣 Khu câu cá** gate; its doormat leads into a pond.
   The wooden dock at the top is where you walk, and fish swim back and forth in the water below (both players
-  see the same fish, drawn as pixel-art sprites). The pond bed is decorated with seaweed, starfish, shells and a
-  crab. Every fish shows its name in a small label above it (rare and better add their rarity).
+  see the same fish, each species with its own swimming animation). The pond is drawn as a cutaway view, with
+  swaying weeds, rising bubbles and drifting lily pads. Every fish shows its name in a small label above it (rare
+  and better add their rarity).
 - From the yard, the **🎣 Câu cá** card in the **☀️ Sẵn sàng mở quán?** picker walks you into the pond and
   opens a 10-minute fishing session for the room (`FISH_SECONDS` overrides it); once at the pond, **Bắt đầu câu**
   does the same. When the time is up, a summary shows every player's fish count, fishing money and the
   biggest (priciest) fish they landed during the session.
-- Space drops the hook straight down from where you stand. A pixel-art rod appears in your hand with the line
-  running down to the hook. Space again pulls it back up (a hook that reaches the pond floor also rises); it
-  climbs back at the same speed, and fish can still take it on the way up. When a fish bites, ripples spread
+- Space drops the hook straight down from where you stand. The rod you own appears in your hand (each level
+  has its own look, and it bends while a fish is on the line), with the line running through the float down to the
+  hook. Space again pulls it back up (a hook that reaches the pond floor also rises); it
+  climbs back at the same speed, and fish can still take it on the way up. A hook that touches any part of a
+  fish's body gets one try at it per cast (the chance depends on your rod and the fish's rarity). A fish that
+  shakes it off darts away with a **Hụt!** beside the hook, which both players see. When a fish bites, ripples spread
   around the float with a ❗ and a **Cá cắn câu!**
   toast; hold Space, the **🤜 GIỮ để kéo** button, or press-and-hold directly on the control bar to reel it in.
   The reel panel has two separate bars: **🐟 Tiến độ kéo cá (chỉ tăng trong vùng xanh)** fills as the fish gets
@@ -220,11 +224,11 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   you have never caught, and shows "Đã bắt X/Y loài"; the log is saved with the shop and survives restarts.
 - Fishing is not a shift: a shift can't start during a session, and a session can't start during a shift.
   The pond has no furniture, so decorate mode is off there. Numbers live in `shared/src/fishing.ts`; rendering
-  and UI in `client/src/scenes/PondView.ts` and `client/src/ui/FishingPanel.ts`; species and decor sprites are cut
-  from `client/assets-src/sheets/fish-sheet-1.jpg` / `fish-sheet-2.jpg` by `client/assets-src/tools/cut_fish.py`
-  into `client/public/assets/fish/<id>.png` (long fish rotated level, head facing right) and
-  `client/public/assets/pond/<name>.png`; the rod sprite comes from `client/assets-src/tools/cut_rod.py` into
-  `client/public/assets/rod.png`.
+  and UI in `client/src/scenes/PondView.ts` and `client/src/ui/FishingPanel.ts`; the pictures are built by scripts in
+  `client/assets-src/tools/`: `build_fishing_art.py` (15 fish in `client/public/assets/fish/`, 5 rods in
+  `client/public/assets/rod/`; sizes in `client/src/scenes/pondArt.ts`), `build_pond_scene.py`
+  (`client/public/assets/pond/`; placement in `client/src/scenes/pondScenery.ts`) and `cut_mermaid.py` (the two VIPs).
+  The third-party packs they use are listed in [CREDITS.md](CREDITS.md).
 
 ### Kinh nghiệm & hồ sơ nhân vật
 
@@ -399,7 +403,7 @@ WebSocket from the same origin. Then either:
 - `FISH_SECONDS=20 npm run dev` — shorter fishing sessions for testing (server only; default 600).
 - `WEATHER_SLOT_SECONDS=60 npm run dev` — shorter weather slots (default 600 = 10 minutes; server only; the season/day cycle is 8 slots).
 - `FISH_TEST=1 npm run dev` — test fishing mode: every fish is a Cá rô that always bites; the VIPs never appear on their own (summon one with `debug_spawn_mermaid`) (server only).
-- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid` and `debug_order` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add a take-away order `{ drinks: [...] }` during a shift, or set the weather slot with `debug_weather { slot }`; server only; used by e2e).
+- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid` and `debug_order` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add an ordinary fish with its species id; `debug_reel_mode` with `miss: true` makes every ordinary fish dodge your hook, or add a take-away order `{ drinks: [...] }` during a shift, or set the weather slot with `debug_weather { slot }`; server only; used by e2e).
 - `PRICE_SCALE=<n>` (server) / `VITE_PRICE_SCALE=<n>` (client) — multiplier for everything the player buys (furniture, build tiles, rods, garden land, workers, birds); default 10, so `$40` shows as `$400`. Earnings (drinks, tips, fish, crop sales) are not scaled. Playwright sets both to 1.
 - `VITE_SERVER_URL=http://host:2567` — point the client at another game server.
 - `npm run test:unit` — pure unit tests in `unit-tests/` (no browser, no server).

@@ -8,6 +8,20 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text 
 /** How often the guide re-reads the player's rod level and caught log (marks follow upgrades / catches). */
 const UPDATE_MS = 300;
 
+/** Largest picture (px) the icon slot of the roomy / the compact layout shows 1:1; keep in step with `.fish-guide-icon`. */
+const ICON_SLOT = { width: 48, height: 32 };
+const ICON_SLOT_COMPACT_WIDTH = 32;
+
+/**
+ * Pixel art stays crisp at its own size, but shrinking it with nearest-neighbour drops whole pixels.
+ * Mark the pictures a slot has to shrink, so the CSS smooths only those.
+ */
+const markShrunk = (icon: HTMLImageElement) => {
+  const { naturalWidth: width, naturalHeight: height } = icon;
+  if (width > ICON_SLOT.width || height > ICON_SLOT.height) icon.dataset.shrunk = "always";
+  else if (width > ICON_SLOT_COMPACT_WIDTH) icon.dataset.shrunk = "compact";
+};
+
 /**
  * Sidebar section while the local player is at the pond: every fish species grouped by
  * rarity (icon + name + price; caught species marked with their catch count), then every rod
@@ -44,8 +58,9 @@ export class FishGuide {
         const row = el("div", "fish-guide-row");
         row.dataset.fish = fish.id;
         const icon = el("img", "fish-guide-icon");
-        icon.src = `assets/fish/${fish.id}.png`;
         icon.alt = "";
+        icon.addEventListener("load", () => markShrunk(icon));
+        icon.src = `${import.meta.env.BASE_URL}assets/fish/${fish.id}.png`;
         const count = el("span", "fish-guide-count");
         row.append(icon, el("span", "fish-guide-name", fish.name), el("span", "fish-guide-price", `$${fish.price}`), count);
         this.fishRows.set(fish.id, { row, count });

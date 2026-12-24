@@ -143,6 +143,10 @@ export class Fish extends Schema {
   @type("number") dir: number = 1;
   /** A player's hook is in this fish (it stays at the hook). */
   @type("boolean") hooked: boolean = false;
+  /** Bumped every time a hook touches this fish without catching it; the client shows the fish dodging. */
+  @type("number") missSeq: number = 0;
+  /** sessionId of the player whose hook it dodged last. */
+  @type("string") missBy: string = "";
 }
 
 // ---------------------------------------------------------------- Garden (see FARM_CROPS / FarmSave in @boba/shared)
