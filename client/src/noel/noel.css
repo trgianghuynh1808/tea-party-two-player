@@ -1,0 +1,183 @@
+/* Noel in the lobby. The layer (#noel-lobby, built by NoelLobby.ts) only exists while the event's decorations are on;
+ * its pictures come in through custom properties, so nothing is fetched otherwise. */
+
+body.noel-theme:not(.in-game) {
+  background: #22365f;
+}
+
+#noel-lobby {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: linear-gradient(#14203f 0%, #22365f 55%, #4a6796 100%);
+}
+
+body.in-game #noel-lobby {
+  display: none;
+}
+
+#noel-lobby div {
+  position: absolute;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
+/* The fir hills at the bottom, one seamless strip. */
+#noel-lobby .noel-hills {
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 260px;
+  background-image: var(--noel-hills);
+  background-position: center bottom;
+  background-repeat: repeat-x;
+  background-size: 960px 260px;
+}
+
+/* The bulbs: the four frames side by side repeat seamlessly, so shifting by one frame makes them blink. */
+#noel-lobby .noel-lights {
+  top: -2px;
+  right: 0;
+  left: 0;
+  height: 48px;
+  background-image: var(--noel-lights);
+  background-repeat: repeat-x;
+  background-size: 432px 48px;
+  animation: noel-lights 1.6s steps(4) infinite;
+}
+
+@keyframes noel-lights {
+  to {
+    background-position-x: -432px;
+  }
+}
+
+/* Soft light around the bulbs and the tree (noelEffects.ts, `lobbyGlow`). */
+#noel-lobby.glowing .noel-lights {
+  filter: drop-shadow(0 0 7px rgba(255, 214, 140, 0.55));
+}
+
+#noel-lobby.glowing .noel-tree {
+  filter: drop-shadow(0 0 22px rgba(255, 208, 138, 0.45));
+}
+
+/* Trees and friends flank the card. `--d` = distance of the piece's middle from the page's middle. */
+#noel-lobby .noel-tree,
+#noel-lobby .noel-cane,
+#noel-lobby .noel-snowman,
+#noel-lobby .noel-gifts {
+  bottom: var(--b, 40px);
+  left: calc(50% + var(--d));
+  width: calc(var(--w) * var(--s) * 1px);
+  height: calc(var(--h) * var(--s) * 1px);
+  background-size: 100% 100%;
+  transform: translateX(-50%);
+}
+
+#noel-lobby .noel-tree {
+  --w: 96;
+  --h: 120;
+  background-image: var(--noel-tree);
+  background-size: 400% 100%;
+  animation: noel-tree 1.4s steps(4) infinite;
+}
+
+@keyframes noel-tree {
+  to {
+    background-position-x: calc(var(--w) * var(--s) * -4px);
+  }
+}
+
+#noel-lobby .noel-snowman {
+  --w: 64;
+  --h: 80;
+  background-image: var(--noel-snowman);
+}
+
+#noel-lobby .noel-gifts {
+  --w: 96;
+  --h: 64;
+  background-image: var(--noel-gifts);
+}
+
+#noel-lobby .noel-cane {
+  --w: 28;
+  --h: 60;
+  background-image: var(--noel-cane);
+}
+
+/* Falling snow: three sheets of dots sliding down by exactly one tile. */
+#noel-lobby .noel-snow {
+  inset: -220px 0 0;
+  background-image:
+    radial-gradient(circle, #fff 1.5px, transparent 2.2px),
+    radial-gradient(circle, rgba(255, 255, 255, 0.9) 2.2px, transparent 3px),
+    radial-gradient(circle, rgba(255, 255, 255, 0.8) 1px, transparent 1.8px);
+  background-position:
+    20px 30px,
+    90px 120px,
+    60px 80px;
+  background-repeat: repeat;
+  background-size:
+    130px 110px,
+    210px 220px,
+    90px 73.333px;
+  image-rendering: auto;
+  animation: noel-snow 9s linear infinite;
+  will-change: transform;
+}
+
+@keyframes noel-snow {
+  to {
+    transform: translateY(220px);
+  }
+}
+
+/* The card itself: a fir garland over its top edge, clear of the title. */
+body.noel-theme #lobby {
+  position: relative;
+  z-index: 1;
+  padding-top: 40px;
+}
+
+body.noel-theme #lobby::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  right: 0;
+  left: 0;
+  height: 36px;
+  background: var(--noel-garland) center top / 288px 36px repeat-x;
+  image-rendering: pixelated;
+  pointer-events: none;
+  animation: noel-garland 1.6s steps(4) infinite;
+}
+
+@keyframes noel-garland {
+  to {
+    background-position-x: calc(50% - 288px);
+  }
+}
+
+@media (max-height: 560px) {
+  #noel-lobby .noel-hills {
+    height: 130px;
+    background-size: 480px 130px;
+  }
+
+  #noel-lobby .noel-tree,
+  #noel-lobby .noel-cane,
+  #noel-lobby .noel-snowman,
+  #noel-lobby .noel-gifts {
+    bottom: calc(var(--b, 40px) * 0.45);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #noel-lobby div,
+  body.noel-theme #lobby::before {
+    animation: none;
+  }
+}

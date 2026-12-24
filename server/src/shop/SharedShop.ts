@@ -31,6 +31,11 @@ import {
   getFish,
   parseCaught,
   PROGRESS_FIELDS,
+  sanitizeGiftClaims,
+  type EventGiftClaim,
+  type EventGiftClaims,
+  type EventGiftConfig,
+  type EventId,
   type FarmAction,
   type FarmSave,
   type FarmStaffWorkEvent,
@@ -39,6 +44,7 @@ import {
   type ShopSave,
 } from "@boba/shared";
 import { loadShop, mergeShopSave, saveShop, upsertUser } from "../persistence/ShopStore.js";
+import { noteGiftClaims } from "../events/giftClaims.js";
 import { advanceFarm, applyFarmAction, type FarmActionResult } from "./Farm.js";
 
 /** Wait this long after the last change before writing the save (batches rapid edits). */
@@ -132,6 +138,8 @@ export class SharedShop {
    * every room the player sits in ("progress" events); changed by recordProgress, and by setExp (admin).
    */
   progress: ProgressSave = parseProgressSave(undefined);
+  /** Event gifts this player took, saved with the shop (see claimEventGift). */
+  private eventGifts: EventGiftClaims = {};
   readonly pieces: Piece[] = [];
   /** Yard buildings: tileKey -> tile kind. */
   readonly tiles = new Map<string, string>();
@@ -188,6 +196,7 @@ export class SharedShop {
   async discard(): Promise<void> {
     this.discarded = true;
     this.cancelSaveTimer();
+    noteGiftClaims(this.shopId, {});
     await this.storageQueue;
   }
 
@@ -200,6 +209,30 @@ export class SharedShop {
     this.emit({ type: "money", money: this.money });
     this.scheduleSave();
     return delta;
+  }
+
+  /**
+   * Take an event gift: once per round, whatever rooms or tabs ask. The money and the claim are changed together
+   * and written in the same save, so a crash keeps both or neither. Returns the claim while its card still has to
+   * be shown (just paid, or not seen yet), undefined when there is nothing (more) to show for this round.
+   */
+  claimEventGift(id: EventId, gift: Pick<EventGiftConfig, "round" | "amount">): Readonly<EventGiftClaim> | undefined {
+    const last = this.eventGifts[id];
+    if (last && last.round >= gift.round) return last.round === gift.round && !last.seen ? last : undefined;
+    const claim: EventGiftClaim = { round: gift.round, amount: gift.amount, seen: false };
+    this.eventGifts = { ...this.eventGifts, [id]: claim };
+    noteGiftClaims(this.shopId, this.eventGifts);
+    this.scheduleSave();
+    this.earn(gift.amount);
+    return claim;
+  }
+
+  /** The player closed the card of this gift: don't show it again. */
+  markEventGiftSeen(id: EventId, round: unknown): void {
+    const last = this.eventGifts[id];
+    if (!last || last.seen || last.round !== round) return;
+    this.eventGifts = { ...this.eventGifts, [id]: { ...last, seen: true } };
+    this.scheduleSave();
   }
 
   /**
@@ -641,6 +674,7 @@ export class SharedShop {
       caught: { ...this.caught },
       farm: this.farm,
       progress: { ...this.progress },
+      eventGifts: this.eventGifts,
     };
   }
 
@@ -821,6 +855,8 @@ export class SharedShop {
     // Old saves have no progression: starts at level 1 with zero stats (fields re-clamped here
     // to guard saves that bypassed parseShopSave).
     this.progress = parseProgressSave(save.progress);
+    this.eventGifts = sanitizeGiftClaims(save.eventGifts);
+    noteGiftClaims(this.shopId, this.eventGifts);
     for (const [key, kind] of Object.entries(save.tiles ?? {})) this.tiles.set(key, kind);
     // Old saves have no facings: props keep facing front (rotation 0).
     for (const [key, rot] of Object.entries(save.tileRotations ?? {})) {

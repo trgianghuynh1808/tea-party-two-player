@@ -6,6 +6,9 @@ import {
   CUSTOM_DECOR_MAX_ITEMS,
   CUSTOM_DECOR_PREFIX,
   DECORATION_CATALOG,
+  EVENT_IDS,
+  MAX_GIFT_AMOUNT,
+  MAX_GIFT_MESSAGE_LENGTH,
   addCustomDecoration,
   areaOf,
   decorPropKind,
@@ -16,9 +19,12 @@ import {
   parseCustomDecoration,
   removeCustomDecoration,
   usernameKey,
+  type EventId,
 } from "@boba/shared";
 import { deleteCustomDecor, deleteUserRecords, listUsers, loadUser, saveCustomDecor, storageName, type CustomDecorRecord } from "./persistence/ShopStore.js";
 import { forgetShop, openShop, type Piece, type RefundMode } from "./shop/SharedShop.js";
+import { EVENT_PARTS, eventConfig, hasUnsavedEvents, isEventRunning, replayGift, updateEvent } from "./events/EventStore.js";
+import { countGiftClaims } from "./events/giftClaims.js";
 import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from "./customDecor.js";
 
 /**
@@ -50,6 +56,14 @@ import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from
  *   a PNG, signature-checked and <= CUSTOM_DECOR_MAX_IMAGE_BYTES; 409 over CUSTOM_DECOR_MAX_ITEMS)
  * - DELETE /admin/custom-decor/:kind        -> removes the piece; 404 if unknown, 409 while any user's
  *   furniture or yard still uses it
+ * - GET    /admin/events                    -> { events: { <id>: { config, running, claimed } }, parts, now, saved, storage,
+ *   maxGiftAmount, maxGiftMessageLength }; `claimed` = players who took the current gift round
+ *   (null = could not be counted right now), `parts` = the EVENT_PARTS this server has
+ * - PUT    /admin/events/:id                -> body = any part of an EventConfig; missing or invalid fields keep their
+ *   value, numbers are clamped, startAt / endAt: null clears the date, gift.round is ignored. 400 if it would end
+ *   before it starts. Applies at once; `saved: false` = the storage write failed and is being retried.
+ * - POST   /admin/events/:id/replay-gift    -> body { round } (the current one): starts the next gift round; 409 if it moved on
+ *   (both answer like GET)
  */
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN ?? "";
 const JSON_BODY = express.json({ limit: "100kb" });
@@ -434,6 +448,73 @@ export function registerAdminRoutes(app: Application): void {
       res.json({ ok: true });
     } catch (err) {
       console.error("[admin] delete custom decor failed", err);
+      res.status(500).json({ error: String(err) });
+    }
+  });
+
+  // ---------------------------------------------------------------- Seasonal events
+
+  const eventsAnswer = async () => {
+    const entries = EVENT_IDS.map(async (id) => {
+      const config = eventConfig(id);
+      // The switches must keep working while the saves can't be read.
+      const claimed = await countGiftClaims(id, config.gift.round).catch((err) => {
+        console.error("[admin] counting gift claims failed", err);
+        return null;
+      });
+      return [id, { config, running: isEventRunning(id), claimed }] as const;
+    });
+    return {
+      events: Object.fromEntries(await Promise.all(entries)),
+      parts: EVENT_PARTS,
+      now: Date.now(),
+      saved: !hasUnsavedEvents(),
+      storage: storageName,
+      maxGiftAmount: MAX_GIFT_AMOUNT,
+      maxGiftMessageLength: MAX_GIFT_MESSAGE_LENGTH,
+    };
+  };
+  const eventIdOf = (raw: unknown): EventId | undefined => EVENT_IDS.find((id) => id === raw);
+
+  app.get("/admin/events", async (_req, res) => {
+    try {
+      res.json(await eventsAnswer());
+    } catch (err) {
+      console.error("[admin] read events failed", err);
+      res.status(500).json({ error: String(err) });
+    }
+  });
+
+  app.put("/admin/events/:id", JSON_BODY, async (req, res) => {
+    const id = eventIdOf(req.params.id);
+    if (!id) return void res.status(404).json({ error: "không có event này" });
+    const change: unknown = req.body;
+    if (typeof change !== "object" || change === null || Array.isArray(change)) {
+      return void res.status(400).json({ error: "body must be an event config object" });
+    }
+    try {
+      const config = await updateEvent(id, change as Record<string, unknown>);
+      if (!config) return void res.status(400).json({ error: "Ngày kết thúc phải sau ngày bắt đầu" });
+      console.log(`[admin] event ${id} ${config.enabled ? "on" : "off"}: ${JSON.stringify(config)}`);
+      res.json(await eventsAnswer());
+    } catch (err) {
+      console.error("[admin] event update failed", err);
+      res.status(500).json({ error: String(err) });
+    }
+  });
+
+  app.post("/admin/events/:id/replay-gift", JSON_BODY, async (req, res) => {
+    const id = eventIdOf(req.params.id);
+    if (!id) return void res.status(404).json({ error: "không có event này" });
+    const round = ((req.body ?? {}) as { round?: unknown }).round;
+    if (typeof round !== "number") return void res.status(400).json({ error: "body must be { round } (the current round)" });
+    try {
+      const config = await replayGift(id, round);
+      if (!config) return void res.status(409).json({ error: "Quà vừa được phát lại rồi" });
+      console.log(`[admin] event ${id}: gift round ${config.gift.round}`);
+      res.json(await eventsAnswer());
+    } catch (err) {
+      console.error("[admin] gift replay failed", err);
       res.status(500).json({ error: String(err) });
     }
   });

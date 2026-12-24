@@ -60,7 +60,8 @@ export default defineConfig({
      Không dùng lại dev server của người dùng (2567/5173). */
   webServer: [
     {
-      command: 'npm run dev:server',
+      /* The e2e event config (EVENTS_RECORD below) starts empty, even if an earlier run was killed half way. */
+      command: `node -e "fs.rmSync('server/data/events/e2e.json', { force: true })" && npm run dev:server`,
       url: `${TEST_SERVER_URL}/health`,
       reuseExistingServer: false,
       timeout: 120_000,
@@ -74,6 +75,9 @@ export default defineConfig({
         FISH_SECONDS: '20',
         FISH_TEST: '1',
         DEBUG_WARP: '1',
+        /* Seasonal events start off (gift money and snow would disturb the other specs) and live in their own record. */
+        EVENTS_DEFAULT: 'off',
+        EVENTS_RECORD: 'e2e',
       },
     },
     {

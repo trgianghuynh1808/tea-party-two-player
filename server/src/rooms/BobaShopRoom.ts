@@ -158,10 +158,16 @@ import {
   type JoinOptions,
   type PositionMessage,
   type RoomMetadata,
+  EVENT_GIFT,
+  EVENT_GIFT_SEEN,
+  EVENT_IDS,
+  type EventGiftEvent,
+  type EventGiftSeenMessage,
 } from "@boba/shared";
 import { StaffBot } from "../shop/StaffBot.js";
 import { ChefBot } from "../shop/ChefBot.js";
 import { BobaShopState, Decoration, FarmBird, FarmPlot, FarmWorker, Fish, Order, Player, Station } from "@boba/shared/schema";
+import { eventConfig, isEventRunning } from "../events/EventStore.js";
 import { openShop, shopOf, type Piece, type SharedShop, type ShopEvent } from "../shop/SharedShop.js";
 import { loadUser } from "../persistence/ShopStore.js";
 import { registerJoinRequestHandler, registerSeatLookup, sendInvite, sendToPlayer } from "./PresenceRoom.js";
@@ -230,6 +236,9 @@ interface MoveBudget {
 }
 
 /** A fish as simulated (its synced body lives in the schema; this is the authoritative position). */
+/** How often each player is checked for an event gift to receive (or a gift card to be shown again). */
+const GIFT_CHECK_SECONDS = 3;
+
 /** One mermaid duet in progress (room-internal; the synced bits are Player.duet*). */
 interface DuetSim {
   /** Seconds since the bite. */
@@ -257,6 +266,8 @@ interface JoinAuth {
   name: string;
   key: string;
   deviceId: string;
+  /** The client can show event gifts (JoinOptions.eventGifts). */
+  eventGifts: boolean;
   /** The invite spent to get here: handed back if the last seat goes to someone else before onJoin. */
   invite?: Invite;
 }
@@ -339,6 +350,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   /** The restaurant's chef NPC (mirrored into state.chef by syncChef). */
   private chef = new ChefBot();
 
+  /** Sessions whose client can show event gifts -> seconds until they are next checked for one (see giveEventGifts). */
+  private giftDueIn = new Map<string, number>();
   private moveBudgets = new Map<string, MoveBudget>();
   private deliveryTimers = new Map<string, number>();
   private orderSeq = 0;
@@ -427,6 +440,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     },
     sell_tile: (client: Client, payload: SellTileMessage) => {
       this.handleSellTile(client, payload);
+    },
+    [EVENT_GIFT_SEEN]: (client: Client, payload?: Partial<EventGiftSeenMessage>) => {
+      const key = this.sessionNames.get(client.sessionId);
+      const id = EVENT_IDS.find((event) => event === payload?.event);
+      if (key && id) shopOf(key).markEventGiftSeen(id, payload?.round);
     },
     leave_bed: (client: Client) => {
       const player = this.state.players.get(client.sessionId);
@@ -557,7 +575,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       // The player's own wallet: their share of each shift goes there.
       const character = await this.requireCharacter(key);
       await this.openShop(name, key);
-      return { name, key, deviceId, character, invite };
+      return { name, key, deviceId, character, invite, eventGifts: options.eventGifts === true };
     } catch (err) {
       this.returnInvite(key, invite);
       throw err;
@@ -570,7 +588,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   onJoin(client: Client) {
-    const { name, key, deviceId, character, invite } = client.auth as JoinAuth;
+    const { name, key, deviceId, character, invite, eventGifts } = client.auth as JoinAuth;
     // onAuth awaited storage since its check: another guest may have taken the last seat meanwhile. Nothing
     // below awaits, so this check and taking the seat can't be interleaved with another join.
     if (this.isFullFor(key)) {
@@ -603,6 +621,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.sessionNames.set(client.sessionId, key);
     this.watchWallet(key);
     seats.set(key, { room: this, sessionId: client.sessionId, deviceId, online: true });
+    if (eventGifts) this.giftDueIn.set(client.sessionId, 0);
     this.resetMoveBudget(client.sessionId);
     this.closeJoinRequest(key); // in already, nothing left to ask
     // A host coming back (page refreshed) lost the popups: show the requests still waiting again.
@@ -637,6 +656,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   onLeave(client: Client) {
     const sessionId = client.sessionId;
     this.reconnections.delete(sessionId);
+    this.giftDueIn.delete(sessionId);
     if (this.replaced.delete(sessionId)) return; // the player lives on under another session (or room)
 
     const key = this.sessionNames.get(sessionId);
@@ -925,6 +945,33 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.walletSubs.set(key, off);
   }
 
+  /**
+   * Running events hand their gift to everyone in the room, also when the admin switches it on or sends it again
+   * mid-game. The shop pays once per round; the card is sent again until the player closed it (EVENT_GIFT_SEEN),
+   * so one lost on the way or to a page reload still shows up.
+   */
+  private giveEventGifts(dt: number) {
+    for (const client of this.clients) {
+      const dueIn = this.giftDueIn.get(client.sessionId);
+      if (dueIn === undefined) continue;
+      if (dueIn > 0) {
+        this.giftDueIn.set(client.sessionId, dueIn - dt);
+        continue;
+      }
+      this.giftDueIn.set(client.sessionId, GIFT_CHECK_SECONDS);
+      const key = this.sessionNames.get(client.sessionId);
+      if (!key || !this.state.players.get(client.sessionId)?.online) continue;
+      for (const id of EVENT_IDS) {
+        const { gift } = eventConfig(id);
+        if (!gift.enabled || !isEventRunning(id)) continue;
+        const claim = shopOf(key).claimEventGift(id, gift);
+        if (!claim) continue;
+        const event: EventGiftEvent = { event: id, round: claim.round, amount: claim.amount, message: gift.message };
+        client.send(EVENT_GIFT, event);
+      }
+    }
+  }
+
   /** Copy a player's saved progression into their synced Player (level is derived client-side). */
   private mirrorProgress(player: Player, progress: ProgressSave) {
     player.xp = progress.xp;
@@ -1096,6 +1143,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       this.hostShop?.tickFarm();
     }
     this.sendFarmWork(dt);
+    this.giveEventGifts(dt);
 
     // Delivered drinks disappear from the counter after a short delay.
     for (const [stationId, remaining] of this.deliveryTimers) {
