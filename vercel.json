@@ -4,5 +4,9 @@
   "buildCommand": "npm run build",
   "outputDirectory": "client/dist",
   "framework": null,
+  "redirects": [
+    { "source": "/portal", "destination": "https://tea-party-two-player.onrender.com/portal", "permanent": false },
+    { "source": "/portal/", "destination": "https://tea-party-two-player.onrender.com/portal", "permanent": false }
+  ],
   "git": { "deploymentEnabled": { "main": true, "staging": false } }
 }

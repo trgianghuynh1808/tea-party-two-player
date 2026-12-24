@@ -13,7 +13,7 @@
   main { max-width: 1240px; margin: 0 auto; padding: 20px 24px; }
   section { margin-bottom: 28px; }
   h2 { font-size: 17px; margin: 0 0 12px; }
-  #msg { margin: 0 0 16px; padding: 10px 14px; border-radius: 8px; display: none; }
+  #msg { position: sticky; top: 8px; z-index: 10; margin: 0 0 16px; padding: 10px 14px; border-radius: 8px; box-shadow: 0 2px 8px #0003; display: none; }
   #msg.success { display: block; background: #dff2dd; color: #256b2a; }
   #msg.error { display: block; background: #f8dcdc; color: #8f2424; }
   table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px #0002; }
@@ -28,6 +28,7 @@
   button:hover:not(:disabled) { background: #8a6d55; }
   button:disabled { opacity: 0.45; cursor: not-allowed; }
   button.ghost { background: #fdf6ec; color: #5a3d2b; }
+  button.ghost:hover:not(:disabled) { background: #efe0cc; color: #3a2f28; }
   button.danger { background: #8f2424; border-color: #6e1b1b; }
   .card { background: #fff; border-radius: 8px; padding: 16px 20px; box-shadow: 0 1px 3px #0002; }
   .muted { color: #8d7f70; }
@@ -78,7 +79,7 @@
       <table>
         <thead>
           <tr>
-            <th>Tên</th><th>Tiền</th><th>Số món Tiệm trà</th><th>Số món Nhà hàng</th><th>Ô xây</th><th>Lần cuối</th><th>Thao tác</th>
+            <th>Tên</th><th>Tiền</th><th>Level</th><th>Số món Tiệm trà</th><th>Số món Nhà hàng</th><th>Ô xây</th><th>Lần cuối</th><th>Thao tác</th>
           </tr>
         </thead>
         <tbody id="usersBody"></tbody>
@@ -106,7 +107,7 @@
     </div>
 
     <div class="card" style="margin-bottom: 20px">
-      <h2>Sửa tiền</h2>
+      <h2>Sửa tiền và level</h2>
       <div>Tiền hiện tại: <span id="detailMoney" class="money"></span></div>
       <div class="row">
         <input id="setMoneyInput" type="number" min="0" step="1" placeholder="Số tiền mới">
@@ -115,6 +116,12 @@
         <input id="deltaMoneyInput" type="number" step="1" placeholder="Cộng/trừ (vd -50)">
         <button id="deltaMoneyBtn" class="ghost">Cộng/trừ</button>
       </div>
+      <div style="margin-top: 16px">Level hiện tại: <strong id="detailLevel"></strong></div>
+      <div class="row">
+        <input id="setLevelInput" type="number" min="1" step="1" placeholder="Level mới" style="width: 130px">
+        <button id="setLevelBtn" class="ghost">Đặt level</button>
+      </div>
+      <div class="muted">Đặt level sẽ đưa EXP trong level về 0, kể cả khi đặt lại đúng level hiện tại. Tiền và các số liệu khác giữ nguyên.</div>
     </div>
 
     <div class="card pieces-card">
@@ -185,6 +192,7 @@ const TOKEN_KEY = "bobaAdminToken";
 let token = sessionStorage.getItem(TOKEN_KEY) ?? "";
 let users = [];
 let detailName = "";
+let detailMaxLevel = 0;
 
 class UnauthorizedError extends Error {}
 
@@ -240,7 +248,7 @@ function renderUsers() {
     if (term && !u.name.toLowerCase().includes(term)) continue;
     const tr = document.createElement("tr");
     tr.className = "clickable";
-    for (const text of [u.name, fmtMoney(u.money), String(u.counts.shop), String(u.counts.restaurant), String(u.counts.tiles ?? 0), fmtDate(u.lastSeenAt)]) {
+    for (const text of [u.name, fmtMoney(u.money), String(u.level), String(u.counts.shop), String(u.counts.restaurant), String(u.counts.tiles ?? 0), fmtDate(u.lastSeenAt)]) {
       const td = document.createElement("td");
       td.textContent = text;
       tr.append(td);
@@ -261,7 +269,7 @@ function renderUsers() {
   if (!body.firstElementChild) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 7;
+    td.colSpan = 8;
     td.textContent = "Không có user nào";
     tr.append(td);
     body.append(tr);
@@ -374,6 +382,9 @@ async function loadDetail(name) {
   detailName = name;
   $("detailTitle").textContent = "User: " + name;
   $("detailMoney").textContent = fmtMoney(data.money);
+  $("detailLevel").textContent = data.level + " (" + data.into + "/" + data.needed + " EXP)";
+  detailMaxLevel = data.maxLevel;
+  $("setLevelInput").max = String(detailMaxLevel);
   const shop = data.pieces.filter((p) => p.venue === "shop");
   const restaurant = data.pieces.filter((p) => p.venue === "restaurant");
   $("shopCount").textContent = "(" + shop.length + " món)";
@@ -387,6 +398,8 @@ async function openDetail(name) {
   setMsg("", "success");
   await loadDetail(name);
   showView("detailView");
+  // The list's scroll offset would otherwise carry over; reloads after an edit keep their place (loadDetail).
+  window.scrollTo(0, 0);
 }
 
 function checkedPieceIds() {
@@ -892,6 +905,21 @@ $("deltaMoneyBtn").addEventListener("click", async () => {
       body: JSON.stringify({ delta: value }),
     });
     setMsg("Đã cộng/trừ " + value + " cho " + detailName + ": còn " + fmtMoney(data.money) + " (đã ghi vào " + data.storage + ", shop " + data.shopId + ")", "success");
+    await loadDetail(detailName);
+  } catch (err) { handleError(err); }
+});
+
+$("setLevelBtn").addEventListener("click", async () => {
+  const value = Number($("setLevelInput").value);
+  if (!Number.isInteger(value) || value < 1 || value > detailMaxLevel) {
+    return setMsg("Level phải là số nguyên từ 1 đến " + detailMaxLevel + ".", "error");
+  }
+  try {
+    const data = await api("/admin/users/" + encodeURIComponent(detailName) + "/level", {
+      method: "PATCH",
+      body: JSON.stringify({ set: value }),
+    });
+    setMsg("Đã đặt level của " + detailName + ": " + data.level + " (đã ghi vào " + data.storage + ", shop " + data.shopId + ")", "success");
     await loadDetail(detailName);
   } catch (err) { handleError(err); }
 });

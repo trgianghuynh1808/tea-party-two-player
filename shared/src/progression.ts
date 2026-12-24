@@ -12,6 +12,16 @@ export const HARVEST_EXP = 5;
 /** EXP needed to go from level L to L+1; everyone starts at level 1 with 0 xp. */
 export const expForLevel = (level: number) => 50 * level;
 
+/** Highest level the admin portal may set (playing on past it is not capped). */
+export const ADMIN_MAX_LEVEL = 999;
+
+/** Smallest xp total that is exactly at `level` (its xp bar is empty): the sum of expForLevel from 1 to level - 1. */
+export function minExpForLevel(level: number): number {
+  let total = 0;
+  for (let l = 1; l < level; l++) total += expForLevel(l);
+  return total;
+}
+
 /**
  * What is saved of a player's progression: non-negative integers only (level is derived from xp,
  * see levelFromExp). Missing in saves from before the feature existed = all zeros

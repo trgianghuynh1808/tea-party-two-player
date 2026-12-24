@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import express, { type Application, type NextFunction, type Request, type Response } from "express";
 import {
+  ADMIN_MAX_LEVEL,
   CUSTOM_DECOR_MAX_IMAGE_BYTES,
   CUSTOM_DECOR_MAX_ITEMS,
   CUSTOM_DECOR_PREFIX,
@@ -9,6 +10,8 @@ import {
   areaOf,
   decorPropKind,
   isCustomDecoration,
+  levelFromExp,
+  minExpForLevel,
   normalizeUsername,
   parseCustomDecoration,
   removeCustomDecoration,
@@ -21,7 +24,7 @@ import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from
 /**
  * Admin API (backups / restores / the /portal admin page), enabled only when ADMIN_TOKEN is set.
  * Send the token as "Authorization: Bearer <ADMIN_TOKEN>"; the token is never logged or put in URLs.
- * - GET    /admin/users                     -> all users with money and furniture counts per venue
+ * - GET    /admin/users                     -> all users with money, level, xp and furniture counts per venue
  * - GET    /admin/users/:name               -> the user record + their shop (money + furniture), live from the server
  * - PUT    /admin/users/:name/shop          -> body = a shop save ({ money, decorations }): replaces that user's shop
  *   (creates the user if they never played); fields missing from the body keep their current value.
@@ -29,8 +32,11 @@ import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from
  * - DELETE /admin/users/:name               -> body { confirm: true }: deletes the user's record and shop save
  *   (money + furniture) from storage, no backup. 409 while the user is in a room; the shop's late
  *   saves are blocked, so a deleted user can't be written back.
- * - GET    /admin/users/:name/decorations   -> that user's furniture with venue (tea shop / restaurant)
+ * - GET    /admin/users/:name/decorations   -> that user's furniture with venue (tea shop / restaurant), plus
+ *   their money and level (level, xp, xp inside the level `into` / `needed`, and the settable `maxLevel`)
  * - PATCH  /admin/users/:name/money        -> body { set } (new total, >= 0) or { delta } (add/remove)
+ * - PATCH  /admin/users/:name/level        -> body { set } (level, 1..ADMIN_MAX_LEVEL): sets xp to that level's
+ *   minimum, so the xp bar restarts at 0; money and the other stats stay
  * - DELETE /admin/users/:name/decorations -> body { ids } or { venue } ("shop" | "restaurant"),
  *   optional { refund: "full" | "none" } (default full): removed pieces refund their FULL price
  * - GET    /admin/users/:name/tiles     -> that user's yard tiles grouped by kind (label, shape, price, count)
@@ -118,6 +124,8 @@ export function registerAdminRoutes(app: Application): void {
             name: user.name,
             key: user.key,
             money: shop.money,
+            level: levelFromExp(shop.progress.xp).level,
+            xp: shop.progress.xp,
             lastSeenAt: user.lastSeenAt,
             counts: {
               shop: pieces.filter((p) => p.venue === "shop").length,
@@ -192,7 +200,8 @@ export function registerAdminRoutes(app: Application): void {
     try {
       const found = await shopOfUser(name);
       if ("error" in found) return void res.status(404).json({ error: "user not found" });
-      res.json({ name, money: found.shop.money, pieces: found.shop.piecesByVenue() });
+      const { money, progress } = found.shop;
+      res.json({ name, money, xp: progress.xp, ...levelFromExp(progress.xp), maxLevel: ADMIN_MAX_LEVEL, pieces: found.shop.piecesByVenue() });
     } catch (err) {
       console.error("[admin] read decorations failed", err);
       res.status(500).json({ error: String(err) });
@@ -221,6 +230,28 @@ export function registerAdminRoutes(app: Application): void {
     } catch (err) {
       console.error("[admin] money update failed", err);
       res.status(500).json({ error: `Không ghi được tiền vào ${storageName}: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  });
+
+  app.patch("/admin/users/:name/level", JSON_BODY, async (req, res) => {
+    const name = normalizeUsername(req.params.name);
+    if (!name) return void res.status(400).json({ error: "bad name" });
+    const level = ((req.body ?? {}) as { set?: unknown }).set;
+    if (typeof level !== "number" || !Number.isInteger(level) || level < 1 || level > ADMIN_MAX_LEVEL) {
+      return void res.status(400).json({ error: `body must be { set } with an integer level from 1 to ${ADMIN_MAX_LEVEL}` });
+    }
+    try {
+      const found = await shopOfUser(name);
+      if ("error" in found) return void res.status(404).json({ error: "user not found" });
+      const shop = found.shop;
+      shop.setExp(minExpForLevel(level));
+      console.log(`[admin] level of ${name} set to ${level} (${shop.progress.xp} xp)`);
+      // Report ok only once storage holds the new value (written, read back and compared).
+      const stored = await shop.persistAndVerify();
+      res.json({ ok: true, level: levelFromExp(stored.xp).level, xp: stored.xp, shopId: stored.shopId, storage: storageName });
+    } catch (err) {
+      console.error("[admin] level update failed", err);
+      res.status(500).json({ error: `Không ghi được level vào ${storageName}: ${err instanceof Error ? err.message : String(err)}` });
     }
   });
 

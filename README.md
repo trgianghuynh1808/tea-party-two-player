@@ -473,6 +473,9 @@ WebSocket from the same origin. Then either:
   - `PATCH /admin/users/<name>/money` with `{"set": 300000}` or `{"delta": -50}`: writes the shop to storage right away, reads
     it back and compares the money, then answers `{ok, money, applied, shopId, storage}` (`storage` = backend name, e.g.
     "Upstash Redis"). A failed write or read-back mismatch answers HTTP 500 with a message, never `ok: true`.
+  - `PATCH /admin/users/<name>/level` with `{"set": 5}` (integer, 1 to 999): sets the EXP total to the minimum of that level, so
+    the EXP inside the level restarts at 0 (also when setting the current level); money and the other stats stay. Written,
+    read back and compared like the money, then answers `{ok, level, xp, shopId, storage}`. Players in a room see it right away.
 - If the save can't be read (storage down), rooms can't be opened ("Không tải được quán") until it can, so an
   empty shop never overwrites the real save.
 - Catalog and placement rules: `shared/src/decor.ts`.
@@ -486,6 +489,9 @@ and press **Lưu**. Saved pieces apply to both decorate and build mode for every
 must reload the page to see them. Definitions and cut-out PNGs are stored with the same backend as the shops
 (Upstash Redis or `server/data/`, see below) and served at `/custom-decor/<kind>.png`. The portal also lists the added
 pieces and can delete them, unless a shop still owns one.
+
+In production the portal runs on the game server at `https://tea-party-two-player.onrender.com/portal`; `/portal` on the
+game domain redirects there (`redirects` in `vercel.json`).
 
 ### Setting up Upstash (free)
 
