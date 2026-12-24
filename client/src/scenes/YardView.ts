@@ -42,8 +42,8 @@ import {
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { decorTextureKey, ensureDecorTextures, type DrawnPiece, type PetRenderInfo } from "./DecorController";
-import { PetActor, makePetSprite } from "./petArt";
-import { petSeedOf } from "@boba/shared";
+import { PetActor, ensurePetAtlas, makeLifePet, makePetSprite, type LifePet, type PetSpot } from "./petArt";
+import { petSeedOf, petTileId } from "@boba/shared";
 import type { LightSource } from "./LightView";
 import { bake } from "./bake";
 
@@ -155,6 +155,10 @@ export class YardView {
   private unsubscribers: (() => void)[] = [];
   /** House cats of `decor_pet_house` tiles, by cell id (kept across redraws so a neighbour's change does not reset the cat). */
   private pets = new Map<string, { actor: PetActor; sprite: Phaser.GameObjects.Sprite; home: { x: number; y: number } }>();
+  /** Other pets built in a cell: atlas pets (`life`), or the old free cat, a still picture here. `home` = feet. */
+  private freePets = new Map<string, { kind: string; life?: LifePet; home: { x: number; y: number }; height: number }>();
+  /** Build mode: pets are the still pictures on their cells, so they can be selected and dragged. */
+  private building = false;
   /** Where the local player is: only the cells there are shown (undefined = not known yet, show everything). */
   private area?: Area;
   /** What redraws the props of a kind whose artwork was missing, by catalog kind (one each: redraws ask again and again). */
@@ -235,7 +239,8 @@ export class YardView {
     const r = cellRect(cx, cy);
     const shown = this.isShown({ x: r.left, y: r.top });
     view.floor?.setVisible(shown);
-    view.structure?.setVisible(shown);
+    // The still picture of a moving pet only shows when `update` says so (no flash of it in between).
+    view.structure?.setVisible(shown && !this.freePets.get(`${cx},${cy}`)?.life);
   }
 
   /** How many floors and structures are shown right now (test hook). */
@@ -271,6 +276,40 @@ export class YardView {
       }
       void pose;
     }
+    for (const [id, p] of this.freePets) {
+      if (!p.life) continue;
+      const { home } = p;
+      const box = areaOf(home) === "farm" ? FARM : YARD;
+      const bounds = {
+        minX: box.x + 8 - home.x,
+        maxX: box.x + box.width - 8 - home.x,
+        minY: box.y + 8 - home.y,
+        maxY: box.y + box.height - 2 - home.y,
+      };
+      const shown = this.isShown(home);
+      const still = this.building || !ensurePetAtlas(this.scene);
+      p.life.update({ nowMs, home, bounds, shown: shown && !still });
+      this.cells.get(id)?.structure?.setVisible(shown && still);
+    }
+  }
+
+  setBuilding(building: boolean) {
+    this.building = building;
+  }
+
+  /** Pets on screen that can be patted. */
+  petSpots(): PetSpot[] {
+    const out: PetSpot[] = [];
+    if (this.building) return out;
+    for (const [id, p] of this.pets) {
+      if (p.sprite.visible) out.push({ id: `tile:${id}`, x: p.sprite.x, y: p.sprite.y, height: p.sprite.displayHeight });
+    }
+    for (const [id, p] of this.freePets) {
+      if (!this.isShown(p.home)) continue;
+      const at = p.life?.pose ?? p.home;
+      out.push({ id: `tile:${id}`, x: at.x, y: at.y, height: p.life?.height ?? p.height });
+    }
+    return out;
   }
 
   /** Yard house cats as drawn right now (test hook `pets()`). */
@@ -280,7 +319,15 @@ export class YardView {
       const pose = p.actor.pose ?? { x: p.home.x, y: p.home.y, t: 0, moving: false, facing: "right" as const, mode: p.actor.mode };
       out.push({ id: `tile:${id}`, kind: "pet_house", homeX: p.home.x, homeY: p.home.y, ...pose, source: "tile" });
     }
+    for (const [id, { kind, life, home }] of this.freePets) {
+      if (life?.pose) out.push({ id: `tile:${id}`, kind, homeX: home.x, homeY: home.y, ...life.pose, source: "tile", drawn: life.visible });
+    }
     return out;
+  }
+
+  private removeFreePet(id: string) {
+    this.freePets.get(id)?.life?.destroy();
+    this.freePets.delete(id);
   }
 
   private removePet(id: string) {
@@ -294,6 +341,7 @@ export class YardView {
   destroy() {
     this.destroyed = true;
     for (const id of [...this.pets.keys()]) this.removePet(id);
+    for (const id of [...this.freePets.keys()]) this.removeFreePet(id);
     this.unsubscribers.forEach((off) => off());
     this.cells.clear();
   }
@@ -322,6 +370,7 @@ export class YardView {
     this.cells.delete(id);
     const petDef = getBuildTile(structureAt(this.tiles, cx, cy)?.kind);
     if (petDef?.decor !== "pet_house") this.removePet(id);
+    if (petDef?.decor !== this.freePets.get(id)?.kind) this.removeFreePet(id);
 
     const floor = floorAt(this.tiles, cx, cy);
     const structure = structureAt(this.tiles, cx, cy);
@@ -354,6 +403,7 @@ export class YardView {
         view.structure = this.scene.add.image(at.x, at.y + PROP_ART_DROP, tex.key).setOrigin(0.5, 1).setScale(tex.scale).setDepth(at.y);
         if (structure.decor && decorLight(structure.decor)) view.lightKind = structure.decor;
         if (structure.decor === "pet_house") this.syncPet(id, view.structure, structure.decor);
+        else if (structure.decor) this.syncFreePet(id, view.structure, structure.decor);
       } else if (structure.decor) {
         view.structure = this.placeholder(structure.decor, cx, cy);
         view.placeholder = true;
@@ -371,6 +421,20 @@ export class YardView {
     }
     this.cells.set(id, view);
     this.applyArea(view, cx, cy);
+  }
+
+  /** Keep track of a pet other than the house cat; its spot is the foot of its picture. */
+  private syncFreePet(id: string, img: Phaser.GameObjects.Image, kind: string) {
+    const def = getDecorationDef(kind);
+    if (!def?.pet) return;
+    const home = { x: img.x, y: img.y };
+    const existing = this.freePets.get(id);
+    if (existing) existing.home = home;
+    else {
+      const [cx, cy] = id.split(",").map(Number);
+      ensurePetAtlas(this.scene);
+      this.freePets.set(id, { kind, life: makeLifePet(this.scene, def, petSeedOf(petTileId(cx, cy))), home, height: img.displayHeight });
+    }
   }
 
   /** A box as big as the footprint, like in Decorate mode: a prop blocks the way, so it is never invisible. */
@@ -424,6 +488,7 @@ export class YardView {
       return;
     }
     if (!def?.pet?.house) return;
+    ensurePetAtlas(this.scene); // hearts
     const sprite = makePetSprite(this.scene, def);
     if (!sprite) return;
     const actor = new PetActor(this.scene, def.kind, def.pet as typeof def.pet & { house: NonNullable<typeof def.pet.house> }, petSeedOf(`tile:${id}`), sprite);
