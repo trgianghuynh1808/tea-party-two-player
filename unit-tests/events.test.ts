@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { before, beforeEach, test } from "node:test";
 import { DEFAULT_EVENTS, MAX_GIFT_AMOUNT, MAX_GIFT_MESSAGE_LENGTH } from "../shared/src/events.ts";
+import { NOEL_ACTIVE, NOEL_ALL_PARTS, NOEL_GIFT_BOXES, NOEL_SPECIAL_MENU } from "../shared/src/noelExtras.ts";
 
 process.env.UPSTASH_REDIS_REST_URL = "http://fake-storage.invalid";
 process.env.UPSTASH_REDIS_REST_TOKEN = "test";
@@ -54,6 +55,27 @@ test("a change is stored and read back on the next start, a corrupt record falls
   stored.set(KEY, "{oops");
   await store.loadEvents();
   assert.deepEqual(store.eventConfig("noel"), DEFAULT_EVENTS.noel);
+});
+
+test("a config saved before the menu and gift box switches existed has both on", async () => {
+  const { specialMenu: _menu, giftBoxes: _boxes, ...older } = DEFAULT_EVENTS.noel;
+  stored.set(KEY, JSON.stringify({ noel: { ...older, theme: false } }));
+  await store.loadEvents();
+  const { theme, specialMenu, giftBoxes } = store.eventConfig("noel");
+  assert.deepEqual([theme, specialMenu, giftBoxes], [false, true, true]);
+  const { noelParts } = await import("../server/src/noelExtras/eventState.ts");
+  assert.equal(noelParts(Date.now()), NOEL_ALL_PARTS);
+});
+
+test("the menu and gift box switches reach the rooms' event bits at once", async () => {
+  const { noelParts } = await import("../server/src/noelExtras/eventState.ts");
+  assert.ok(["specialMenu", "giftBoxes"].every((part) => (store.EVENT_PARTS as readonly string[]).includes(part)));
+  await store.updateEvent("noel", { specialMenu: false });
+  assert.equal(noelParts(Date.now()), NOEL_ACTIVE | NOEL_GIFT_BOXES);
+  await store.updateEvent("noel", { specialMenu: true, giftBoxes: false });
+  assert.equal(noelParts(Date.now()), NOEL_ACTIVE | NOEL_SPECIAL_MENU);
+  await store.updateEvent("noel", { enabled: false });
+  assert.equal(noelParts(Date.now()), 0);
 });
 
 test("bad values keep the current ones, numbers are clamped, the round cannot be set", async () => {

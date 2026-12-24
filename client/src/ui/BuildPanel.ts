@@ -5,6 +5,7 @@ import { isTouchDevice } from "../input/TouchControls";
 import { makeCatalogBar, makeCatalogTitle, type CatalogGroup } from "./DecorPanel";
 import { addRotateBadge, makeRotateButton } from "./rotateUi";
 import { decorImageUrl } from "../customCatalog";
+import { markEventItem, watchEventItems, type EventGroup } from "../noelExtras/eventItems";
 import type { BobaShopState } from "@boba/shared/schema";
 
 /** game.events event: turn the prop being placed / the selected prop (⟳ button, build mode). */
@@ -78,6 +79,7 @@ export class BuildPanel {
     const rotateBtn = makeRotateButton(onRotate);
     const list = Object.assign(document.createElement("div"), { className: "decor-list" });
     const groups: CatalogGroup[] = [];
+    const eventGroups: Omit<EventGroup, "tab">[] = [];
 
     for (const group of GROUPS) {
       const defs = buildTilesForSale().filter(group.has);
@@ -85,12 +87,16 @@ export class BuildPanel {
       const heading = Object.assign(document.createElement("h3"), { className: "build-group", textContent: group.title });
       list.append(heading);
       groups.push({ title: group.title, target: heading });
+      const items: HTMLElement[] = [];
+      eventGroups.push({ target: heading, items });
       for (const def of defs) {
         const price = def.shape === "prop" ? `$${def.price}` : `$${def.price}/ô`;
         const btn = this.makeButton(def.kind, def.label, price, hex(def.color), hex(def.accent), propThumbnail(def), !def.decor);
         if (!def.decor) btn.title = "Đặt lên một ô trống";
         addRotateBadge(btn, buildRotationCount(def) > 1);
+        markEventItem(btn, def.event);
         list.append(btn);
+        items.push(btn);
       }
     }
     const eraseTitle = Object.assign(document.createElement("h3"), { className: "build-group", textContent: "🧽 Dỡ bỏ" });
@@ -110,6 +116,7 @@ export class BuildPanel {
     root.append(title, this.moneyLabel, guestNote, help, bar.node, list);
     bar.attach();
     this.unsubscribers.push(bar.destroy);
+    this.unsubscribers.push(watchEventItems(room, eventGroups.map((g, i) => ({ ...g, tab: bar.tabs[i] }))));
 
     const $ = Callbacks.get(room);
     this.unsubscribers.push(
@@ -135,7 +142,7 @@ export class BuildPanel {
     const el = Object.assign(document.createElement("button"), { type: "button", className: "decor-item build-item" });
     let swatch: HTMLElement;
     if (image) {
-      swatch = Object.assign(document.createElement("img"), { className: pixelArt ? "swatch-img pixel" : "swatch-img", src: decorImageUrl(image), alt: "" });
+      swatch = Object.assign(document.createElement("img"), { className: pixelArt ? "swatch-img pixel" : "swatch-img", loading: "lazy", src: decorImageUrl(image), alt: "" });
     } else {
       swatch = Object.assign(document.createElement("span"), { className: "swatch" });
       swatch.style.background = `linear-gradient(135deg, ${color} 60%, ${accent} 60%)`;

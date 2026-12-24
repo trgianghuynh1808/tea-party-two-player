@@ -13,6 +13,9 @@ import {
   FARM_BUILD_ROWS,
   FARM_CROPS,
   FARM_WORKER_MAX,
+  GIFT_BOX_MAX,
+  NOEL_ACTIVE,
+  NOEL_ALL_PARTS,
   RESTAURANT,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -43,6 +46,9 @@ const PLACES: { name: string; area: Area; x: number; y: number }[] = [
   { name: "garden", area: "farm", x: 4680, y: 200 },
   { name: "pond", area: "pond", x: 3480, y: 110 },
 ];
+const NOEL_FURNITURE = DECORATION_CATALOG.filter((d) => d.event === "noel");
+/** On the open ground left of the built land, in view from "yard, shop front". */
+const GIFT_BOXES = [-180, -100, -20].map((x) => ({ x, y: 1660 }));
 const DAY = 0;
 const NIGHT = 1;
 
@@ -55,7 +61,13 @@ const PHONE = {
 };
 
 type Probe = { draws: number; vertices: number; frames: number; contexts: WeakRef<object>[]; listeners(): Record<string, number> };
-type Hook = { send(type: string, payload?: unknown): void; mapFrameStats(): { area: Area } | null; textureStats(): { pending: boolean } | null };
+type Hook = {
+  send(type: string, payload?: unknown): void;
+  state: { giftBoxes: { size: number } };
+  furniture(): { kind: string; textureKey?: string }[];
+  mapFrameStats(): { area: Area } | null;
+  textureStats(): { pending: boolean } | null;
+};
 type ProbedWindow = { __PROBE__: Probe; __GAME__?: Hook };
 
 /** Runs in the page before anything else: counts what reaches WebGL, live WebGL contexts, and window / document listeners. */
@@ -126,16 +138,18 @@ function fullSave(): Record<string, unknown> {
   const random = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
   const decorations: { id: string; kind: string; x: number; y: number; rotation: number }[] = [];
   const catalog = DECORATION_CATALOG.filter((d) => d.image && !d.retired);
-  const furnish = (box: { x: number; y: number; width: number; height: number }, count: number) => {
+  const furnish = (box: { x: number; y: number; width: number; height: number }, count: number, only?: string) => {
     const until = decorations.length + count;
     for (let tries = 0; tries < 60_000 && decorations.length < until; tries++) {
-      const { kind } = catalog[Math.floor(random() * catalog.length)];
+      const kind = only ?? catalog[Math.floor(random() * catalog.length)].kind;
       const x = Math.round((box.x + random() * box.width) / 10) * 10;
       const y = Math.round((box.y + random() * box.height) / 10) * 10;
       if (canPlaceDecoration(kind, x, y, decorations, undefined, 0)) decorations.push({ id: `d${decorations.length}`, kind, x, y, rotation: 0 });
     }
   };
-  furnish({ x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT }, 25);
+  const shop = { x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT };
+  for (const { kind } of NOEL_FURNITURE) furnish(shop, 1, kind);
+  furnish(shop, 25 - NOEL_FURNITURE.length);
   furnish(RESTAURANT, 25);
 
   const tiles: Record<string, string> = {};
@@ -257,12 +271,36 @@ async function frameCost(page: Page, cdp: CDPSession) {
 const send = (page: Page, type: string, payload: unknown) =>
   page.evaluate(([t, p]) => (window as unknown as ProbedWindow).__GAME__!.send(t as string, p), [type, payload] as const);
 
+/** Three gift boxes at GIFT_BOXES; clears the yard first, one may have fallen by itself. */
+async function dropGiftBoxes(page: Page) {
+  const boxes = () => page.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.state.giftBoxes.size);
+  await send(page, "debug_noel", { parts: NOEL_ACTIVE });
+  await expect.poll(boxes, { timeout: 15_000 }).toBe(0);
+  await send(page, "debug_noel", { parts: NOEL_ALL_PARTS });
+  for (const at of GIFT_BOXES) await send(page, "debug_gift_box", at);
+  await page.waitForTimeout(500); // long enough for the server to take away one that can't lie there
+  expect(await boxes()).toBe(GIFT_BOX_MAX);
+}
+
+/** Every piece of Noel furniture is drawn with its artwork. */
+async function noelFurnitureDrawn(page: Page) {
+  const missing = async () => {
+    const drawn = await page.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.furniture().filter((f) => f.textureKey).map((f) => f.kind));
+    return NOEL_FURNITURE.map((d) => d.kind).filter((kind) => !drawn.includes(kind));
+  };
+  await expect.poll(missing, { message: "Noel furniture without its artwork", timeout: 30_000 }).toEqual([]);
+}
+
 for (const noel of [false, true]) {
   test(`T${noel ? 2 : 1}: every place stays within the frame budget, day and night${noel ? ", with Noel on" : ""}`, async ({ browser }, testInfo) => {
     test.setTimeout(240_000);
     await setNoel(noel);
     const { page, cdp, errors } = await openPhone(browser);
     await enterRoom(page);
+    if (noel) {
+      await dropGiftBoxes(page);
+      await noelFurnitureDrawn(page);
+    }
     const report: Record<string, unknown>[] = [];
     for (const slot of [DAY, NIGHT]) {
       await send(page, "debug_weather", { slot });
@@ -376,4 +414,64 @@ test("T5: Noel follows the graphics level: all of it on a computer at Bình thư
     expect(errors).toEqual([]);
     await page.context().close();
   }
+});
+
+test("T6: nothing in view is left out: gift boxes, their pointer, and furniture whose artwork is missing", async ({ browser }) => {
+  test.setTimeout(180_000);
+  await setNoel(true);
+  const { page, errors } = await openPhone(browser);
+  await page.route(/\/assets\/decor\/.*noel/, (route) => route.fulfill({ status: 404, body: "" }));
+  await enterRoom(page);
+  await page.evaluate(async () => {
+    const { GiftBoxes } = await import(/* @vite-ignore */ `${location.origin}/src/noel/GiftBoxes.ts`);
+    const { updatePointer } = GiftBoxes.prototype;
+    GiftBoxes.prototype.updatePointer = function (time: number) {
+      (window as unknown as { __BOXES__: unknown }).__BOXES__ = this;
+      updatePointer.call(this, time);
+    };
+  });
+  await send(page, "debug_weather", { slot: DAY });
+  await dropGiftBoxes(page);
+
+  /** Objects whose box touches the view but which the camera would not draw, and what it does draw. */
+  const look = () =>
+    page.evaluate(() => {
+      type Piece = { type: string; visible: boolean; scrollFactorX: number; x: number; y: number; texture?: { key: string }; getBounds?(): { x: number; y: number; right: number; bottom: number } };
+      type Boxes = { scene: { cameras: { main: { worldView: { x: number; y: number; right: number; bottom: number } }; getVisibleChildren(list: Piece[], camera: unknown): Piece[] }; children: { list: Piece[] } } };
+      const { scene } = (window as unknown as { __BOXES__: Boxes }).__BOXES__;
+      const { main } = scene.cameras;
+      const view = main.worldView;
+      const drawn = new Set(scene.cameras.getVisibleChildren(scene.children.list, main));
+      const left = scene.children.list.filter((o) => {
+        if (!o.visible || drawn.has(o) || !o.getBounds || (o as unknown as { alpha: number }).alpha === 0) return false;
+        const b = o.getBounds();
+        return b.right > view.x && b.x < view.right && b.bottom > view.y && b.y < view.bottom;
+      });
+      const count = (key: string, fixed: boolean) => [...drawn].filter((o) => o.texture?.key === key && o.visible && (o.scrollFactorX === 0) === fixed).length;
+      return {
+        leftOut: left.map((o) => `${o.type} ${o.texture?.key ?? ""} ${Math.round(o.x)},${Math.round(o.y)}`),
+        boxes: count("noel-gift-boxes", false),
+        pointer: count("noel-gift-boxes", true),
+        placeholders: count("__WHITE", false),
+      };
+    });
+
+  // Next to the boxes: each is a picture, its shine and its shadow, and no pointer.
+  await send(page, "debug_warp", { x: 260, y: 1500 });
+  await expect.poll(async () => { const { boxes, pointer } = await look(); return { boxes, pointer }; }, { timeout: 20_000 }).toEqual({ boxes: 9, pointer: 0 });
+  // Too far to see one: the pointer at the edge shows.
+  await send(page, "debug_warp", { x: -1500, y: 1500 });
+  await expect.poll(async () => { const { boxes, pointer } = await look(); return { boxes, pointer }; }, { timeout: 20_000 }).toEqual({ boxes: 0, pointer: 3 });
+  // On the built land: props without artwork stand there as plain boxes.
+  await send(page, "debug_warp", { x: 1080, y: 1980 });
+  await expect.poll(async () => (await look()).placeholders, { timeout: 20_000 }).toBeGreaterThan(0);
+
+  for (const { name, area, x, y } of PLACES) {
+    await send(page, "debug_warp", { x, y });
+    await expect.poll(() => page.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.mapFrameStats()?.area), { timeout: 20_000 }).toBe(area);
+    await page.waitForTimeout(700);
+    expect((await look()).leftOut, `${name}: in view but not drawn`).toEqual([]);
+  }
+  expect(errors).toEqual([]);
+  await page.context().close();
 });

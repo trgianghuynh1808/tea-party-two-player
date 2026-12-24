@@ -4,7 +4,7 @@ import type { BobaShopState } from "@boba/shared/schema";
 import type { BirdRenderInfo, BirdTripRenderInfo } from "./scenes/FarmView";
 import type { GraphicsStats } from "./graphics";
 import type { StaffRenderInfo } from "./scenes/StaffView";
-import type { PetRenderInfo } from "./scenes/DecorController";
+import type { DrawnPiece, PetRenderInfo } from "./scenes/DecorController";
 import type { LightRenderInfo } from "./scenes/LightView";
 import type { PondRenderInfo, PondRodInfo } from "./scenes/PondView";
 import type { WeatherRenderInfo } from "./scenes/WeatherView";
@@ -75,6 +75,7 @@ type StationLabelScene = {
   farmBirdsRenderInfo(): BirdTripRenderInfo[];
   mapFrameStats(): MapFrameStats | null;
   textureStats(): { total: number; loaded: number; pending: boolean };
+  drawnFurniture(): DrawnPiece[];
   playerRenderInfo(sessionId: string): PlayerRenderInfo | null;
   playerScreenPoint(sessionId: string): { x: number; y: number } | null;
   worldScreenPoint(x: number, y: number): { x: number; y: number };
@@ -144,6 +145,9 @@ export type GameTestHook = {
   /** Decor textures: `total` = every key of DECORATION_CATALOG (views included), `loaded` = keys already in the
    *  texture manager, `pending` = the background load after create() is still running; null without a scene. */
   textureStats(): { total: number; loaded: number; pending: boolean } | null;
+  /** Placed furniture as drawn (Decorate pieces, `decor_<kind>` and other props built outdoors): kind, place, texture key
+   *  (undefined = placeholder, its artwork is not there) and whether it is shown; [] without a scene. */
+  furniture(): DrawnPiece[];
   /** A player's sprite as drawn (any session): feet x/y, frame index and the walking-pose flag
    *  (after the WALK_GRACE_S grace period); null for an unknown sessionId or without a scene. */
   playerRender(sessionId: string): PlayerRenderInfo | null;
@@ -194,6 +198,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     farmBirds: () => getShopScene()?.farmBirdsRenderInfo() ?? [],
     mapFrameStats: () => getShopScene()?.mapFrameStats() ?? null,
     textureStats: () => getShopScene()?.textureStats() ?? null,
+    furniture: () => getShopScene()?.drawnFurniture() ?? [],
     playerRender: (sessionId) => getShopScene()?.playerRenderInfo(sessionId) ?? null,
     playerScreenPoint: (sessionId) => getShopScene()?.playerScreenPoint(sessionId) ?? null,
     worldToScreen: (x, y) => getShopScene()?.worldScreenPoint(x, y) ?? null,

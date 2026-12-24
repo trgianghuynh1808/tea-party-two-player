@@ -1066,8 +1066,8 @@ test("T58 T1 · T81 T3: both venues clear every held item when the shift ends, k
   }
 });
 
-test("T3: the menu is 11 dishes, every ingredient and cooking step has a crate and a machine, no spare crates", () => {
-  expect(DISHES.map((d) => d.id), "the 11 kept dishes").toEqual([
+test("T3: the menu is 11 dishes plus the Noel one, every ingredient and cooking step has a crate and a machine, no spare crates", () => {
+  expect(DISHES.map((d) => d.id), "the 11 kept dishes and the Noel yule log").toEqual([
     "fries",
     "omurice",
     "sushi",
@@ -1079,6 +1079,7 @@ test("T3: the menu is 11 dishes, every ingredient and cooking step has a crate a
     "orange_juice",
     "black_coffee",
     "latte",
+    "yule_log",
   ]);
 
   const crates = RESTAURANT_STATIONS.filter((s) => s.type === StationType.Crate);
