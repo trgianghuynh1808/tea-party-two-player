@@ -21,6 +21,7 @@ import {
   WORLD_WIDTH,
   canBuildCell,
   canPlaceDecoration,
+  decorationsForSale,
   emptyFarmSave,
   tileKey,
   type Area,
@@ -47,6 +48,9 @@ const PLACES: { name: string; area: Area; x: number; y: number }[] = [
   { name: "pond", area: "pond", x: 3480, y: 110 },
 ];
 const NOEL_FURNITURE = DECORATION_CATALOG.filter((d) => d.event === "noel");
+const PETS = decorationsForSale().filter((d) => d.pet).map((d) => d.kind);
+/** No longer sold, still in older saves: it sleeps in its house under a "z z" text. */
+const HOUSE_CAT = "pet_house";
 /** On the open ground left of the built land, in view from "yard, shop front". */
 const GIFT_BOXES = [-180, -100, -20].map((x) => ({ x, y: 1660 }));
 const DAY = 0;
@@ -65,6 +69,7 @@ type Hook = {
   send(type: string, payload?: unknown): void;
   state: { giftBoxes: { size: number } };
   furniture(): { kind: string; textureKey?: string }[];
+  pets(): { id: string; kind: string; mode: string; source: string; drawn?: boolean }[];
   mapFrameStats(): { area: Area } | null;
   textureStats(): { pending: boolean } | null;
 };
@@ -149,7 +154,8 @@ function fullSave(): Record<string, unknown> {
   };
   const shop = { x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT };
   for (const { kind } of NOEL_FURNITURE) furnish(shop, 1, kind);
-  furnish(shop, 25 - NOEL_FURNITURE.length);
+  for (const kind of [...PETS, HOUSE_CAT]) furnish(shop, 1, kind);
+  furnish(shop, 25 - decorations.length);
   furnish(RESTAURANT, 25);
 
   const tiles: Record<string, string> = {};
@@ -242,7 +248,7 @@ async function openPhone(browser: Browser, device: BrowserContextOptions = PHONE
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(err.message));
   await page.addInitScript(probe);
-  await page.goto(`${client!.url}/?test=1`);
+  await page.goto(`${client!.url}/?test=1&petSleepSeconds=2`);
   await submitPlayerName(page, user);
   return { page, cdp: await page.context().newCDPSession(page), errors };
 }
@@ -282,6 +288,12 @@ async function dropGiftBoxes(page: Page) {
   expect(await boxes()).toBe(GIFT_BOX_MAX);
 }
 
+/** All the pets on sale walk about in the tea shop. */
+async function petsDrawn(page: Page) {
+  const drawn = () => page.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.pets().filter((p) => p.source === "decor" && p.drawn).map((p) => p.kind));
+  await expect.poll(async () => { const kinds = await drawn(); return PETS.filter((kind) => !kinds.includes(kind)); }, { message: "pets not drawn", timeout: 30_000 }).toEqual([]);
+}
+
 /** Every piece of Noel furniture is drawn with its artwork. */
 async function noelFurnitureDrawn(page: Page) {
   const missing = async () => {
@@ -297,6 +309,8 @@ for (const noel of [false, true]) {
     await setNoel(noel);
     const { page, cdp, errors } = await openPhone(browser);
     await enterRoom(page);
+    await send(page, "debug_warp", { x: PLACES[0].x, y: PLACES[0].y });
+    await petsDrawn(page);
     if (noel) {
       await dropGiftBoxes(page);
       await noelFurnitureDrawn(page);
@@ -416,7 +430,7 @@ test("T5: Noel follows the graphics level: all of it on a computer at Bình thư
   }
 });
 
-test("T6: nothing in view is left out: gift boxes, their pointer, and furniture whose artwork is missing", async ({ browser }) => {
+test("T6: nothing in view is left out: gift boxes and their pointer, pets and their hearts, furniture whose artwork is missing", async ({ browser }) => {
   test.setTimeout(180_000);
   await setNoel(true);
   const { page, errors } = await openPhone(browser);
@@ -424,6 +438,12 @@ test("T6: nothing in view is left out: gift boxes, their pointer, and furniture 
   await enterRoom(page);
   await page.evaluate(async () => {
     const { GiftBoxes } = await import(/* @vite-ignore */ `${location.origin}/src/noel/GiftBoxes.ts`);
+    const { PetCare } = await import(/* @vite-ignore */ `${location.origin}/src/scenes/petArt.ts`);
+    const { update } = PetCare.prototype;
+    PetCare.prototype.update = function () {
+      (window as unknown as { __CARE__: unknown }).__CARE__ = this;
+      update.call(this);
+    };
     const { updatePointer } = GiftBoxes.prototype;
     GiftBoxes.prototype.updatePointer = function (time: number) {
       (window as unknown as { __BOXES__: unknown }).__BOXES__ = this;
@@ -453,6 +473,8 @@ test("T6: nothing in view is left out: gift boxes, their pointer, and furniture 
         boxes: count("noel-gift-boxes", false),
         pointer: count("noel-gift-boxes", true),
         placeholders: count("__WHITE", false),
+        petPieces: count("pets-atlas", false),
+        asleep: [...drawn].flatMap((o) => (o as unknown as { list?: { text?: string; visible: boolean }[] }).list ?? []).filter((o) => o.text === "z z" && o.visible).length,
       };
     });
 
@@ -465,6 +487,20 @@ test("T6: nothing in view is left out: gift boxes, their pointer, and furniture 
   // On the built land: props without artwork stand there as plain boxes.
   await send(page, "debug_warp", { x: 1080, y: 1980 });
   await expect.poll(async () => (await look()).placeholders, { timeout: 20_000 }).toBeGreaterThan(0);
+
+  // In the shop: every pet, a heart over each, and the "z z" of the cat in its house once it is left alone.
+  await send(page, "debug_warp", { x: PLACES[0].x, y: PLACES[0].y });
+  await petsDrawn(page);
+  const pets = await page.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.pets().filter((p) => p.drawn && p.source === "decor").length);
+  expect(pets).toBeGreaterThanOrEqual(PETS.length);
+  await expect.poll(async () => (await look()).petPieces, { timeout: 20_000 }).toBe(pets);
+  const withHearts = await page.evaluate(() => {
+    const care = (window as unknown as { __CARE__: { showHeart(id: string): void } }).__CARE__;
+    for (const pet of (window as unknown as ProbedWindow).__GAME__!.pets()) if (pet.drawn && pet.source === "decor") care.showHeart(pet.id);
+  }).then(look);
+  expect(withHearts.petPieces).toBe(pets * 2);
+  expect(withHearts.leftOut).toEqual([]);
+  await expect.poll(async () => (await look()).asleep, { timeout: 40_000 }).toBe(1);
 
   for (const { name, area, x, y } of PLACES) {
     await send(page, "debug_warp", { x, y });

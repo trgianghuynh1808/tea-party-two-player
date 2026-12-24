@@ -108,7 +108,7 @@ import { FarmView, preloadFarmSceneTextures, type BirdRenderInfo, type BirdTripR
 import { preloadFarmTextures } from "./farmArt";
 import { preloadFarmBirdTexture } from "./farmBirdArt";
 import { preloadFarmWorkerTextures } from "./farmWorkerArt";
-import { preloadPetTextures } from "./petArt";
+import { PetCare, preloadPetTextures } from "./petArt";
 import type { PetRenderInfo } from "./DecorController";
 import { UMBRELLA_PLACEMENT, UMBRELLA_TEXTURE_KEY, UMBRELLA_WIDTH_PX, preloadUmbrellaTexture, type UmbrellaMode } from "./umbrellaArt";
 import { FARM_TOOL_LONG_EDGE_PX, FARM_TOOL_SECONDS, farmToolTextureKey, preloadFarmToolTextures } from "./farmToolArt";
@@ -376,6 +376,7 @@ export class ShopScene extends Phaser.Scene {
   private decor?: DecorController;
   private customers?: CustomerController;
   private yard?: YardView;
+  private petCare?: PetCare;
   /** True from create() until the background load of the rest of the decor catalog has finished (T146). */
   private decorLoadPending = false;
   private pond?: PondView;
@@ -568,6 +569,7 @@ export class ShopScene extends Phaser.Scene {
     const onBuildRotate = () => this.build?.rotate();
     const onBuildMode = (enabled: boolean) => {
       this.building = enabled;
+      this.yard?.setBuilding(enabled);
       this.buildWalking = false;
       this.applyBuildInput();
     };
@@ -694,6 +696,12 @@ export class ShopScene extends Phaser.Scene {
 
     const decor = new DecorController(this, room, fs);
     this.decor = decor;
+    this.petCare = new PetCare(
+      this,
+      room,
+      () => [...(this.yard?.petSpots() ?? []), ...decor.petSpots()],
+      () => !this.building && !decor.isEnabled,
+    );
     $.onAdd("decorations", (deco) => {
       decor.add(deco);
       $.listen(deco, "x", () => decor.syncPosition(deco.id));
@@ -811,6 +819,7 @@ export class ShopScene extends Phaser.Scene {
       });
       this.decor?.update(Date.now(), people);
       this.yard?.update(Date.now(), people);
+      this.petCare?.update();
     }
     this.customers?.update(dt);
     this.staffView?.update(dt);
@@ -1171,6 +1180,11 @@ export class ShopScene extends Phaser.Scene {
   /** Every pet as drawn right now (position, walking, facing). */
   petRenderInfo(): PetRenderInfo[] {
     return [...(this.decor?.petInfos() ?? []), ...(this.yard?.petInfos() ?? [])];
+  }
+
+  /** Ids of the pets with hearts over them right now. */
+  petHearts(): string[] {
+    return this.petCare?.hearted() ?? [];
   }
 
   /** Every lamp glow as drawn right now (alpha 0 by day). */
