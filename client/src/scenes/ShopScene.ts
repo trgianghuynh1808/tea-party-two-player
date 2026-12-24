@@ -148,6 +148,19 @@ const FONT_SCALE = isTouchDevice() ? 1.3 : 1;
 /** Same breakpoint as the compact layout in style.css, where .hud-row covers the canvas down to this many CSS px. */
 const COMPACT = window.matchMedia("(max-height: 560px), (max-width: 820px)");
 const HUD_ROW_BOTTOM_CSS = 38;
+/** Money at the top left of the canvas: 2 px up-left of (16, 12), the outline pushes the glyphs in by half its width. */
+const MONEY_X = 14;
+const MONEY_Y = 10;
+const TOAST_Y = 20;
+/** The restaurant's sign board ends here (px under the top of the view). */
+const RESTAURANT_SIGN_BOTTOM = 62;
+/** The restaurant is wider than the view: it is shown from this far in, so that both walls lose the same. */
+const RESTAURANT_VIEW_INSET = (RESTAURANT.width - WORLD_WIDTH) / 2;
+/** Nearer than this to a side wall of the restaurant, the view moves along with the player. */
+const RESTAURANT_WALL_NEAR = RESTAURANT_VIEW_INSET + 24;
+/** `x` moved as little as needed for something `width` wide to stay inside the usual view of the restaurant. */
+const insideRestaurantView = (x: number, width: number, margin: number): number =>
+  Phaser.Math.Clamp(x, RESTAURANT.x + RESTAURANT_VIEW_INSET + margin + width / 2, RESTAURANT.x + RESTAURANT.width - RESTAURANT_VIEW_INSET - margin - width / 2);
 /** Smallest in-game text and touch target on phones, in CSS px. */
 const MIN_TEXT_CSS = 11;
 const MIN_TOUCH_CSS = 40;
@@ -421,6 +434,8 @@ export class ShopScene extends Phaser.Scene {
   private localDirection: Direction = "down";
 
   private moneyText!: Phaser.GameObjects.Text;
+  /** Left edge of the restaurant's view (see updateRestaurantView). */
+  private restaurantViewX = Number.NaN;
   private shiftText!: Phaser.GameObjects.Text;
   private statusText!: Phaser.GameObjects.Text;
   /** Real time, not the scene's clock: that one runs slow while a phone drops frames. */
@@ -825,6 +840,7 @@ export class ShopScene extends Phaser.Scene {
     this.staffView?.update(dt);
     this.chefView?.update(dt);
     const areaChanged = this.updateArea();
+    if (this.area === "restaurant") this.updateRestaurantView();
     if (this.weatherView && this.room) {
       this.weatherView.setWeather(this.room.state.weatherSlot);
       this.weatherView.update(dt);
@@ -937,6 +953,7 @@ export class ShopScene extends Phaser.Scene {
     if (area !== "farm") this.farmView?.hideBird();
     this.showStatus();
     const cam = this.cameras.main;
+    this.restaurantViewX = Number.NaN;
     const box =
       area === "yard"
         ? OUTDOOR
@@ -953,6 +970,18 @@ export class ShopScene extends Phaser.Scene {
     if (this.shiftText && this.room) this.updateShiftText(this.room.state);
     this.game.events.emit(AREA_EVENT, area);
     return true;
+  }
+
+  /** The restaurant is a little wider than the view: show its middle, and the strip along a wall only to a player standing there. */
+  private updateRestaurantView() {
+    const local = this.room && this.players.get(this.room.sessionId);
+    if (!local) return;
+    const x = local.container.x - RESTAURANT.x;
+    const past = x - Phaser.Math.Clamp(x, RESTAURANT_WALL_NEAR, RESTAURANT.width - RESTAURANT_WALL_NEAR);
+    const left = RESTAURANT.x + Phaser.Math.Clamp(RESTAURANT_VIEW_INSET + past, 0, 2 * RESTAURANT_VIEW_INSET);
+    if (left === this.restaurantViewX) return;
+    this.restaurantViewX = left;
+    this.cameras.main.setBounds(left, RESTAURANT.y, WORLD_WIDTH, RESTAURANT.height);
   }
 
 
@@ -1000,6 +1029,7 @@ export class ShopScene extends Phaser.Scene {
       if (missing > 0) this.buildToggle.setPadding(12, 8 + Math.ceil(missing / 2));
     }
     for (const def of ALL_STATIONS) this.fitStationLabel(def);
+    this.placeMoney();
     this.touch?.setDisplayScale(scale);
   }
 
@@ -1028,6 +1058,12 @@ export class ShopScene extends Phaser.Scene {
       if (squeeze >= LABEL_MIN_SQUEEZE) break;
     }
     text.setText(best.label).setScale(best.squeeze, 1);
+    this.keepLabelInView(def, text);
+  }
+
+  /** Labels wider than a station at the restaurant's side walls move inwards. */
+  private keepLabelInView(def: StationDef, text: Phaser.GameObjects.Text) {
+    if (def.id.startsWith("r_")) text.setX(insideRestaurantView(def.x, text.displayWidth, 2));
   }
 
   /** Station labels, HUD texts and the action button as drawn, in world px, plus the canvas scale they were sized for (e2e). */
@@ -1088,6 +1124,7 @@ export class ShopScene extends Phaser.Scene {
             .setOrigin(0.5, touch ? 1 : 0.5)
             .setDepth(def.y + def.height / 2 + 1),
         );
+        this.keepLabelInView(def, this.stationLabels.get(def.id)!);
       }
       // Cups stand on the table top, not on the counter's front face.
       const table = tableArt(def);
@@ -1098,12 +1135,12 @@ export class ShopScene extends Phaser.Scene {
           : Infinity;
       // Restaurant stations: smaller items so the station itself stays visible.
       const itemHeight = counter || def.id.startsWith("r_counter_") ? KITCHEN_STATION_ITEM_HEIGHT : STATION_CUP_HEIGHT;
-      const itemCup = new CupView(this, def.x, Math.min(def.y + itemHeight / 2, topSurfaceBottom), itemHeight);
+      const itemCup = new CupView(this, body.x, Math.min(def.y + itemHeight / 2, topSurfaceBottom), itemHeight);
       const inset = BAR_INSET;
       const visibleWidth = body.displayWidth;
       const progressMaxWidth = visibleWidth - inset.x * 2;
       const progressBar = this.add
-        .rectangle(def.x - visibleWidth / 2 + inset.x, def.y + def.height / 2 - inset.bottom, 0, 6, 0x2a9d8f)
+        .rectangle(body.x - visibleWidth / 2 + inset.x, def.y + def.height / 2 - inset.bottom, 0, 6, 0x2a9d8f)
         .setOrigin(0, 0.5);
       const readyLabel = this.add
         .text(def.x, def.y + def.height / 2 + 10, READY_TEXT, {
@@ -1129,6 +1166,7 @@ export class ShopScene extends Phaser.Scene {
       id: def.id,
       art: body instanceof Phaser.GameObjects.Image && body.texture.key !== "__WHITE" ? body.frame.name : undefined,
       visible: body.visible && body.alpha === 1,
+      left: body.getBounds().left,
       width: body.displayWidth,
       height: body.displayHeight,
     }));
@@ -1317,7 +1355,8 @@ export class ShopScene extends Phaser.Scene {
     const counter = counterArt(def);
     if (counter) {
       // Standing on the bottom of the station box, rising above it.
-      return addSceneArt(this, def.x, def.y + def.height / 2 + (def.type === StationType.Crate ? 2 : 0), counter, def.color).setOrigin(0.5, 1);
+      const art = addSceneArt(this, def.x, def.y + def.height / 2 + (def.type === StationType.Crate ? 2 : 0), counter, def.color).setOrigin(0.5, 1);
+      return def.id.startsWith("r_") ? art.setX(insideRestaurantView(def.x, art.displayWidth, 1)) : art;
     }
     const table = def.type === StationType.Trash ? "trash" : tableArt(def)?.art;
     if (table) return addSceneArt(this, def.x, def.y, table, def.color);
@@ -1326,8 +1365,7 @@ export class ShopScene extends Phaser.Scene {
 
   private createHud() {
     this.moneyText = this.add
-      // 2px up-left of (16, 12): the outline pushes the glyphs in by half its width.
-      .text(14, 10, "💰 $0", { fontFamily: "sans-serif", fontSize: "22px", color: "#3d2c29", fontStyle: "bold" })
+      .text(MONEY_X, MONEY_Y, "💰 $0", { fontFamily: "sans-serif", fontSize: "22px", color: "#3d2c29", fontStyle: "bold" })
       .setStroke(TEXT_OUTLINE, 4)
       .setDepth(10000).setScrollFactor(0);
     this.statusText = this.add
@@ -1381,7 +1419,7 @@ export class ShopScene extends Phaser.Scene {
       .setOrigin(1, 0)
       .setDepth(10000).setScrollFactor(0);
     this.toastText = this.add
-      .text(WORLD_WIDTH / 2, 20, "", { fontFamily: "sans-serif", fontSize: fs(18), color: "#2a9d8f", fontStyle: "bold", align: "center" })
+      .text(WORLD_WIDTH / 2, TOAST_Y, "", { fontFamily: "sans-serif", fontSize: fs(18), color: "#2a9d8f", fontStyle: "bold", align: "center" })
       .setOrigin(0.5, 0)
       .setDepth(10000).setScrollFactor(0)
       .setAlpha(0);
@@ -1391,6 +1429,28 @@ export class ShopScene extends Phaser.Scene {
     // Money and clock: 22 px as designed on every device, enlarged only where that is too small to read.
     this.sized(22 / FONT_SCALE, this.moneyText);
     this.sized(22 / FONT_SCALE, this.shiftText);
+
+    // The profile chip lies over the canvas' corner on some screens, and changes width with the name and level.
+    const chips = new ResizeObserver(() => this.placeMoney());
+    for (const el of document.querySelectorAll("#game-wrap, .profile-button")) chips.observe(el);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => chips.disconnect());
+  }
+
+  /** Box of a DOM element over the canvas, in canvas px; undefined while it is not shown. */
+  private domBox(selector: string): { left: number; right: number; top: number; bottom: number } | undefined {
+    const el = document.querySelector<HTMLElement>(selector);
+    if (!el?.offsetParent) return undefined;
+    const canvas = layoutRect(this.game.canvas);
+    const box = layoutRect(el);
+    const px = this.scale.gameSize.width / canvas.width;
+    return { left: (box.left - canvas.left) * px, right: (box.right - canvas.left) * px, top: (box.top - canvas.top) * px, bottom: (box.bottom - canvas.top) * px };
+  }
+
+  /** The money sits in the corner, or right of the profile chip where that would cover it. (Phones leave room for it in the HUD row.) */
+  private placeMoney() {
+    const chip = COMPACT.matches ? undefined : this.domBox(".profile-button");
+    const covered = chip && chip.bottom > MONEY_Y && chip.top < MONEY_Y + this.moneyText.height && chip.right > MONEY_X;
+    this.moneyText.setX(covered ? Math.ceil(chip.right) + 8 : MONEY_X);
   }
 
   private createPlayerView(state: Player, isLocal: boolean, sessionId: string): PlayerView {
@@ -2303,9 +2363,9 @@ export class ShopScene extends Phaser.Scene {
       const cssPx = this.scale.gameSize.width / this.scale.displaySize.width;
       this.toastText.setY(HUD_ROW_BOTTOM_CSS * cssPx).setWordWrapWidth(WORLD_WIDTH - 60).setBackgroundColor("#fdf6ece6").setPadding(6, 2);
     } else {
-      // Centred, so the wider of its two neighbours (money, clock) decides how wide it may be.
-      const side = Math.max(this.moneyText.getBounds().right, WORLD_WIDTH - this.shiftText.getBounds().left);
-      this.toastText.setY(20).setWordWrapWidth(WORLD_WIDTH - 2 * (side + 12)).setBackgroundColor("").setPadding(0);
+      // Under the weather chip, and in the restaurant under its sign.
+      const y = Math.max(TOAST_Y, (this.domBox(".weather-hud")?.bottom ?? 0) + 6, this.area === "restaurant" ? RESTAURANT_SIGN_BOTTOM : 0);
+      this.toastText.setY(y).setWordWrapWidth(WORLD_WIDTH - 60).setBackgroundColor("#fdf6ece6").setPadding(6, 2);
     }
     this.toastText.setText(message).setColor(color).setAlpha(1);
     this.tweens.add({ targets: this.toastText, alpha: 0, delay: holdMs, duration: 400 });

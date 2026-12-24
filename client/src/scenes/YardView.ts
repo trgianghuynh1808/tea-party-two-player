@@ -601,7 +601,7 @@ export class YardView {
         .setOrigin(0.5, 0)
         .setAlign("center")
         .setWordWrapWidth(DOOR_HINT_WIDTH)
-        .setDepth(FLOOR_DEPTH + 3),
+        .setDepth(b.bottom + 0.6), // over the little pond (and its winter ice): on phones the hint has two lines
     );
 
     // Signpost on the restaurant's side pointing to the pond.

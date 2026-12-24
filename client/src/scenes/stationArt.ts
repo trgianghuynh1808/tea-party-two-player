@@ -29,6 +29,8 @@ export interface StationBodyInfo {
   id: string;
   art: string | undefined;
   visible: boolean;
+  /** Left edge, world px. */
+  left: number;
   width: number;
   height: number;
 }
