@@ -107,7 +107,12 @@ export const FOODS: Record<FoodId, FoodDef> = {
 for (const [id, def] of Object.entries(FOODS)) if (!def.image) def.image = `assets/food/ing_${id}.png`;
 FOODS.rice.cooked = { boil: "assets/food/ing_rice_cooked.png" };
 FOODS.noodles.cooked = { boil: "assets/food/ing_noodles_cooked.png" };
-FOODS.egg.cooked = { fry: "assets/food/ing_egg_fried.png" };
+FOODS.egg.cooked = {
+  fry: "assets/food/ing_egg_fried.png",
+  // Yule log: beaten into batter, then steamed into a sponge roll.
+  blend: "assets/items/noel/egg_batter.png",
+  boil: "assets/items/noel/egg_sponge.png",
+};
 export const isFoodId = (id: string): id is FoodId => id in FOODS;
 
 /** Artwork of a food in a given state: the last step with its own image wins, else the raw ingredient's. */
@@ -168,6 +173,8 @@ export const DISHES: DishDef[] = [
   dish("orange_juice", "Nước cam ép", 15, "glass", ["orange.blend"]),
   dish("black_coffee", "Cà phê đen đá", 15, "glass", ["coffee.brew"]),
   dish("latte", "Cà phê latte", 20, "glass", ["coffee.brew", "milk"], 0.1),
+  // Noel: a sponge roll with coffee cream.
+  { ...dish("yule_log", "Bánh khúc cây", 58, "plate", ["egg.blend.boil", "coffee.brew"], 0.2, "assets/items/noel/yule_log.png"), event: "noel" },
 ];
 
 export const getDish = (id: string) => DISHES.find((d) => d.id === id);

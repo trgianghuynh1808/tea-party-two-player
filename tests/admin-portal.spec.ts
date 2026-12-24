@@ -763,9 +763,7 @@ test("T16: portal events on a phone — switches apply at once, gift and dates a
     await expect(status).toContainText("Đang chạy");
     await expect(status).toContainText("Chạy tới khi bạn tắt");
     await expect(page.locator("#evClaimed")).toHaveText("0 người đã nhận quà");
-    // Parts this server does not have yet have no switch.
-    await expect(page.locator(".ev-switch:visible")).toHaveCount(4);
-    for (const label of ["Menu Noel", "Hộp quà ngoài sân"]) await expect(page.getByLabel(label)).toBeHidden();
+    await expect(page.locator(".ev-switch:visible")).toHaveCount(6);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(await page.evaluate(() => window.innerWidth)).toBe(360);
 
@@ -773,7 +771,13 @@ test("T16: portal events on a phone — switches apply at once, gift and dates a
     await page.getByLabel("Bật event Noel").uncheck();
     await expect(status).toContainText("Đang tắt");
     expect((await noel()).enabled).toBe(false);
-    for (const [label, field] of [["Trang trí", "theme"], ["Tuyết rơi", "snow"]] as const) {
+    for (const [label, field] of [
+      ["Trang trí", "theme"],
+      ["Tuyết rơi", "snow"],
+      ["Menu Noel", "specialMenu"],
+      ["Hộp quà ngoài sân", "giftBoxes"],
+    ] as const) {
+      await expect(page.getByLabel(label)).toBeChecked();
       await page.getByLabel(label).uncheck();
       await expect.poll(async () => (await noel())[field]).toBe(false);
     }
@@ -808,8 +812,8 @@ test("T16: portal events on a phone — switches apply at once, gift and dates a
     await page.click("#evReplayBtn");
     await expect(page.locator("#evRound")).toHaveText("(đợt 2)");
     expect((await noel()).gift.round).toBe(2);
-    // Nothing done on the page touched the hidden parts.
-    expect(await noel()).toMatchObject({ specialMenu: true, giftBoxes: true });
+    // Saving the gift left the switches alone.
+    expect(await noel()).toMatchObject({ specialMenu: false, giftBoxes: false });
 
     await page.fill("#evStartAt", "2099-12-20T08:00");
     await page.fill("#evEndAt", "2099-12-19T08:00");

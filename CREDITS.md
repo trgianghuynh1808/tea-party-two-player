@@ -228,3 +228,11 @@ Everything in `client/public/assets/noel/` is built by `client/assets-src/noel/b
   `client/assets-src/noel/lpcr-terrain/` with their `Credits.txt` files (OGA-BY 3.0).
 - **Drawn for this game** by the same script (no third-party art): Santa hats, lights, garland, wreath, snowman, gifts,
   candy cane, stockings, snowflakes, roof snow, street ice, lobby ground, and the lights and star on the tree.
+
+## Noel menu
+
+The pictures in `client/public/assets/items/noel/` are original art drawn by
+`client/assets-src/noel-extras/draw_noel_food.py` and `draw_gift_box.py`; no outside sources.
+
+The furniture in `client/public/assets/decor/noel/` is original art drawn by
+`client/assets-src/noel-extras/draw_noel_furniture.py`; no outside sources.

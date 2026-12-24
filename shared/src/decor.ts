@@ -1,9 +1,10 @@
 // Decorations (furniture): catalog + placement rules shared by server (validation) and client (drag preview).
 
 import type { PlacedHouse } from "./houses";
-import type { EventGiftClaims } from "./events";
 import type { FarmSave } from "./farm";
 import type { ProgressSave } from "./progression";
+import type { EventGiftClaims, EventId } from "./events";
+import { NOEL_ACTIVE, hasNoelPart, type GiftBoxDay } from "./noelExtras";
 import { scaled } from "./pricing";
 import { PET_ROAM_RADIUS, PET_SPEED, type PetDef } from "./pets";
 
@@ -66,6 +67,8 @@ export interface DecorationDef {
   sitLift?: number;
   /** Retired pieces are no longer sold (hidden from the Decorate and Build palettes) but saved ones still draw. */
   retired?: boolean;
+  /** Seasonal piece: only sold while this event runs (see eventSaleOpen). Placed ones stay and can be moved and sold any time. */
+  event?: EventId;
   /** Pet decorations: the artwork it runs around with (T1, see pets.ts); `image` is the idle picture on the spot. */
   pet?: PetDef;
   /** Beds: where the sleeper's head goes, as a fraction of the artwork (0..1 from its top-left, as drawn). */
@@ -184,6 +187,8 @@ const viewsBed = (def: DecorationDef, pillows: Record<DecorationView, { x: numbe
 /** Catalog groups, in display order (decorate panel sections). */
 export const DECORATION_CATEGORIES = [
   { id: "plants", title: "🌿 Cây cảnh" },
+  // Second, not first: the first group is the one opened by default, and this one hides when the event is off.
+  { id: "noel", title: "🎄 Noel" },
   { id: "seating", title: "🪑 Bàn ghế" },
   { id: "living", title: "🛋️ Phòng khách" },
   { id: "bedroom", title: "🛏️ Nội thất" },
@@ -198,6 +203,9 @@ export const DECORATION_CATEGORIES = [
 export type DecorationCategory = (typeof DECORATION_CATEGORIES)[number]["id"];
 
 const inCategory = (category: DecorationCategory, defs: DecorationDef[]): DecorationDef[] => defs.map((d) => ({ ...d, category }));
+
+/** Christmas pieces: only sold while the Noel event runs. */
+const noelOnly = (defs: DecorationDef[]): DecorationDef[] => defs.map((d) => ({ ...d, event: "noel" }));
 
 /** Wall art fills its box on the wall (width/height = on-screen size, keep the artwork's aspect ratio). */
 const wallArt = (kind: string, label: string, price: number, image: string, width: number, height: number, color = 0xd4a373): DecorationDef => ({
@@ -237,6 +245,23 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     wallArt("hanging_pothos", "Trầu bà treo", 65, "hanging_pothos", 44, 96, 0x2a9d8f),
     decor("plant_snake_grey", "Lưỡi hổ chậu xám", 70, "furniture/plant_snake_grey", 20, 16, 48, 0x4a8a3a), // T125, cut_cream_set.py
   ]),
+  // Christmas set (T28), drawn by client/assets-src/noel-extras/draw_noel_furniture.py at one art pixel = one world
+  // pixel: imageHeight (rug / wall art: width and height) is the artwork's own size, so it stays crisp.
+  ...inCategory(
+    "noel",
+    noelOnly([
+      decor("noel_tree_small", "Cây thông Noel nhỏ", 120, "noel/tree_small", 30, 22, 91, 0x23754a),
+      decor("noel_tree_large", "Cây thông Noel lớn", 250, "noel/tree_large", 68, 30, 149, 0x23754a),
+      decor("noel_fireplace", "Lò sưởi Noel", 200, "noel/fireplace", 90, 26, 107, 0xb5523c),
+      decor("noel_snowman", "Người tuyết", 90, "noel/snowman", 46, 24, 100, 0xdbe6f3),
+      decor("noel_gifts", "Chồng quà Noel", 60, "noel/gifts", 76, 24, 66, 0xc92f35),
+      { ...decor("noel_reindeer_chair", "Ghế tuần lộc", 100, "noel/reindeer_chair", 52, 26, 93, 0x955a36), role: "seat" },
+      wallArt("noel_wreath", "Vòng nguyệt quế", 70, "noel/wreath", 67, 75, 0x23754a),
+      wallArt("noel_stockings", "Tất Noel treo", 80, "noel/stockings", 100, 57, 0xc92f35),
+      wallArt("noel_lights", "Dây đèn Noel", 90, "noel/lights", 184, 41, 0xf0b02f),
+      rug("noel_rug", "Thảm Noel", 130, "noel/rug", 0xc92f35, 176, 69),
+    ]),
+  ),
   ...inCategory("seating", [
     {
       ...decor("chair", "Ghế mây", 40, "woven_chair_front", 30, 26, 58, 0xa1887f, "views"),
@@ -470,6 +495,10 @@ export const DECORATION_CATALOG: DecorationDef[] = [
 /** Pieces on sale in the Decorate palette (retired ones are hidden but still resolve via getDecorationDef). */
 export const decorationsForSale = (): DecorationDef[] => DECORATION_CATALOG.filter((d) => !d.retired);
 
+/** May this piece be bought right now? Seasonal ones only while their event runs. `noelParts` = BobaShopState.noelParts. */
+export const eventSaleOpen = (def: { event?: EventId }, noelParts: number): boolean =>
+  def.event === undefined || hasNoelPart(noelParts, NOEL_ACTIVE);
+
 export const getDecorationDef = (kind: string) => DECORATION_CATALOG.find((d) => d.kind === kind);
 
 /** Default share of a seat's artwork height that a sitter (with a sit sheet) is lifted onto the seat surface. */
@@ -527,6 +556,8 @@ export interface ShopSave {
   house?: PlacedHouse | null;
   /** Event gifts taken (missing in old saves = none, see sanitizeGiftClaims). */
   eventGifts?: EventGiftClaims;
+  /** Noel gift boxes opened today (missing = none, see sanitizeGiftBoxDay). */
+  giftBoxDay?: GiftBoxDay;
 }
 
 /** Shop ids are generated by the host's browser; keep them filename-safe. */

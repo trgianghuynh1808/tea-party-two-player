@@ -4,6 +4,7 @@ import type { BobaShopState } from "@boba/shared/schema";
 import { addRotateBadge, makeRotateButton } from "./rotateUi";
 import { decorImageUrl } from "../customCatalog";
 import { layoutRect } from "../forceLandscape";
+import { markEventItem, watchEventItems, type EventGroup } from "../noelExtras/eventItems";
 
 /** game.events event: the player started dragging a catalog item out of the panel. */
 export const PALETTE_DRAG_START = "palette-drag-start";
@@ -166,6 +167,7 @@ export class DecorPanel {
     const open = loadOpenSections();
     const groups = [...DECORATION_CATEGORIES, { id: "other", title: "📦 Khác" }];
     const sections: CatalogGroup[] = [];
+    const eventGroups: Omit<EventGroup, "tab">[] = [];
     for (const group of groups) {
       const defs = decorationsForSale().filter((d) => (d.category ?? "other") === group.id);
       if (defs.length === 0) continue;
@@ -190,12 +192,14 @@ export class DecorPanel {
       });
       list.append(section);
       sections.push({ title: group.title, target: section });
+      eventGroups.push({ target: section, items: [...items.children] as HTMLElement[], count });
     }
 
     const bar = makeCatalogBar(rotateBtn, sections);
     root.append(title, this.moneyLabel, guestNote, help, bar.node, list);
     bar.attach();
     this.unsubscribers.push(bar.destroy);
+    this.unsubscribers.push(watchEventItems(room, eventGroups.map((g, i) => ({ ...g, tab: bar.tabs[i] }))));
 
     const $ = Callbacks.get(room);
     // Furniture bought here is paid from the buyer's own wallet (host or guest helping out).
@@ -229,6 +233,7 @@ export class DecorPanel {
     if (def.image) {
       const img = document.createElement("img");
       img.className = "swatch-img";
+      if (def.event) img.loading = "lazy"; // nothing is fetched for a hidden card
       img.src = decorImageUrl(def.image);
       img.alt = "";
       img.draggable = false;
@@ -245,6 +250,7 @@ export class DecorPanel {
     price.textContent = `$${def.price}`;
     el.append(swatch, name, price);
     addRotateBadge(el, rotationCount(def) > 1);
+    markEventItem(el, def.event);
 
     el.addEventListener("pointerdown", (e) => {
       if (el.classList.contains("disabled")) return;

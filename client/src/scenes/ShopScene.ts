@@ -97,6 +97,7 @@ import { CupView, foodTextureKey, preloadCupTextures } from "./CupView";
 import {
   DecorController,
   allDecorTextureKeys,
+  type DrawnPiece,
   bedPillowPoint,
   ensureDecorTextures,
   loadRemainingDecorTextures,
@@ -123,6 +124,7 @@ import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
 import { BuildController } from "./BuildController";
 import { HOUSE_VIEW_BOX, HouseView, ZoomedView, worldToScreen, type HouseRenderInfo } from "./HouseView";
 import { NoelView } from "../noel/NoelView";
+import { GiftBoxes } from "../noel/GiftBoxes";
 import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, carryKey, cradleKey, sitKey, sleepKey, tantrumKey, hugKey, kissKey } from "./characterArt";
 
 import type { BobaShopState, Player } from "@boba/shared/schema";
@@ -744,6 +746,8 @@ export class ShopScene extends Phaser.Scene {
     this.yard = new YardView(this, room, (px, text) => this.sized(px / FONT_SCALE, text));
     this.houseView = new HouseView(this, room, (px, text) => this.sized(px / FONT_SCALE, text));
     this.build = new BuildController(this, room);
+    // Noel gift boxes in the yard (self-contained, see client/src/noel/GiftBoxes.ts).
+    new GiftBoxes(this, room, (text, color) => this.toast(text, color, 2500));
     // The fishing pond's interior (fish + hook lines), drawn from the synced state; the rod and
     // line follow each player's rendered position so they don't lag a patch behind the walking angler.
     this.pond = new PondView(
@@ -1429,6 +1433,11 @@ export class ShopScene extends Phaser.Scene {
   /** Number of `update` calls so far and how many of them had a delta over 25 ms (e2e smoothness check). */
   frameStats(): FrameStats {
     return { updates: this.updateCount, slowFrames: this.slowFrameCount };
+  }
+
+  /** Furniture as drawn: Decorate pieces and the props built outdoors (test hook). */
+  drawnFurniture(): DrawnPiece[] {
+    return [...(this.decor?.drawnPieces() ?? []), ...(this.yard?.drawnProps() ?? [])];
   }
 
   /** Decor artwork loaded so far versus the whole catalog, and whether the background load is still running (test hook). */

@@ -53,6 +53,7 @@ import {
   type ProgressSave,
   type ShopSave,
 } from "@boba/shared";
+import { GIFT_BOX_DAILY_LIMIT, sanitizeGiftBoxDay, vietnamDay, type GiftBoxDay } from "@boba/shared";
 import { loadShop, mergeShopSave, saveShop, upsertUser } from "../persistence/ShopStore.js";
 import { noteGiftClaims } from "../events/giftClaims.js";
 import { advanceFarm, applyFarmAction, type FarmActionResult } from "./Farm.js";
@@ -156,6 +157,8 @@ export class SharedShop {
   /** Event gifts this player took, saved with the shop (see claimEventGift). */
   private eventGifts: EventGiftClaims = {};
   readonly pieces: Piece[] = [];
+  /** Noel gift boxes this player opened today, saved with the shop (see openGiftBox). */
+  private giftBoxDay?: GiftBoxDay;
   /** Yard buildings: tileKey -> tile kind. */
   readonly tiles = new Map<string, string>();
   /** Facings of yard props: structure tileKey -> rotation index (see buildRotationCount). */
@@ -731,6 +734,21 @@ export class SharedShop {
     return undefined;
   }
 
+  /**
+   * Open a Noel gift box: `amount` goes into this wallet unless the player had their boxes for today. Rooms and tabs
+   * share this one instance, and the money and the count are written in the same save. Returns how many boxes they
+   * opened today, this one included, or undefined when nothing was paid.
+   */
+  openGiftBox(amount: number, now: number = Date.now()): number | undefined {
+    const day = vietnamDay(now);
+    const count = this.giftBoxDay?.day === day ? this.giftBoxDay.count : 0;
+    if (count >= GIFT_BOX_DAILY_LIMIT) return undefined;
+    this.giftBoxDay = { day, count: count + 1 };
+    this.scheduleSave();
+    this.earn(amount);
+    return count + 1;
+  }
+
   /** Current money + furniture + garden + progression, in the save format (e.g. for a backup). */
   snapshot(): ShopSave {
     return {
@@ -740,6 +758,7 @@ export class SharedShop {
       decorations: this.pieces.map(({ kind, x, y, rotation }) => ({ kind, x, y, rotation })),
       tiles: Object.fromEntries(this.tiles),
       tileRotations: Object.fromEntries(this.tileRotations),
+      giftBoxDay: this.giftBoxDay,
       caught: { ...this.caught },
       farm: this.farm,
       progress: { ...this.progress },
@@ -929,6 +948,7 @@ export class SharedShop {
   /** Load a save's money + rod + furniture + garden into memory (pieces must be empty). Returns how many pieces were dropped. */
   private apply(save: ShopSave): number {
     this.money = save.money;
+    this.giftBoxDay = sanitizeGiftBoxDay(save.giftBoxDay);
     // Old saves have no rod level: the starting rod (level 1).
     this.rodLevel = save.rodLevel ?? 1;
     // Old saves have no garden: starts empty (parseShopSave already rebuilt and filtered it).

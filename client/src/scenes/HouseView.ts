@@ -3,6 +3,8 @@ import type { Room } from "@colyseus/sdk";
 import {
   BUILD_TILE,
   HOUSE,
+  HOUSE_EAVES,
+  HOUSE_ROOF_RISE,
   HOUSE_WALL_BOTTOM,
   HOUSE_ZOOM,
   OUTDOOR,
@@ -17,6 +19,7 @@ import {
   getHouse,
   houseDefOf,
   houseDoor,
+  housePictureBox,
   houseFitsGrid,
   houseFrontCells,
   housePlaceError,
@@ -39,9 +42,6 @@ const MAT_DEPTH = -898;
 const GHOST_DEPTH = 14990;
 const OK_COLOR = 0x2a9d8f;
 const BAD_COLOR = 0xe63946;
-/** Placeholder art: how far the roof rises above the footprint, and its eaves. */
-const ROOF_RISE = 34;
-const EAVES = 8;
 /** See-through share of a house that hides somebody, and of the placed one while its new spot is being picked. */
 const COVERING_ALPHA = 0.45;
 const MOVING_ALPHA = 0.35;
@@ -114,22 +114,6 @@ export class ZoomedView {
   }
 }
 
-/** What a house covers on screen when its footprint is `rect` (picture included, taller than the footprint). */
-function pictureBox(def: HouseDef, rect: Rect): Rect {
-  const img = def.image;
-  if (!img) return { left: rect.left - EAVES, right: rect.right + EAVES, top: rect.top - ROOF_RISE, bottom: rect.bottom };
-  const x = (rect.left + rect.right) / 2 + (img.dx ?? 0);
-  const bottom = rect.bottom + (img.dy ?? 0);
-  return { left: x - img.width / 2, right: x + img.width / 2, top: bottom - img.height, bottom };
-}
-
-/** The same for the house standing in the yard; undefined = no house. */
-export function houseBox(house: BobaShopState["house"]): Rect | undefined {
-  const def = houseDefOf(house);
-  const rect = houseRect(house);
-  return def && rect ? pictureBox(def, rect) : undefined;
-}
-
 /** Draw `def` into `box`, a container standing on the footprint's bottom-left corner. */
 function drawHouse(scene: Phaser.Scene, box: Phaser.GameObjects.Container, def: HouseDef) {
   box.removeAll(true);
@@ -150,10 +134,10 @@ function drawHouse(scene: Phaser.Scene, box: Phaser.GameObjects.Container, def: 
   g.fillStyle(0x3d2c29, 0.25).fillRect(0, -8, w, 8);
   g.lineStyle(2, 0x3d2c29).strokeRect(1, -wall, w - 2, wall - 1);
   const roof = [
-    { x: 24, y: -h - ROOF_RISE },
-    { x: w - 24, y: -h - ROOF_RISE },
-    { x: w + EAVES, y: -wall + 8 },
-    { x: -EAVES, y: -wall + 8 },
+    { x: 24, y: -h - HOUSE_ROOF_RISE },
+    { x: w - 24, y: -h - HOUSE_ROOF_RISE },
+    { x: w + HOUSE_EAVES, y: -wall + 8 },
+    { x: -HOUSE_EAVES, y: -wall + 8 },
   ];
   g.fillStyle(def.roof).fillPoints(roof, true);
   g.lineStyle(2, 0x3d2c29).strokePoints(roof, true, true);
@@ -316,7 +300,7 @@ export class HouseView {
     this.drawn = key;
     const rect = houseRect(house);
     const door = houseDoor(house);
-    this.box = def && rect ? pictureBox(def, rect) : undefined;
+    this.box = def && rect ? housePictureBox(def, rect) : undefined;
     if (def && rect && door) {
       this.outside.setPosition(rect.left, rect.bottom).setDepth(rect.bottom);
       if (this.outside.getData("kind") !== def.id) drawHouse(this.scene, this.outside, def);
@@ -503,7 +487,7 @@ export class HousePlacer {
     const rect = houseRect(placing);
     if (!placing || !rect || this.drag) return;
     const { worldX: x, worldY: y } = pointer;
-    const box = pictureBox(getHouse(placing.kind)!, rect);
+    const box = housePictureBox(getHouse(placing.kind)!, rect);
     // On the house: carry it by that point. Elsewhere: it comes to the finger.
     const grabbed = x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
     this.drag = {
@@ -585,7 +569,7 @@ export class HousePlacer {
     const def = getHouse(this.placing?.kind);
     const me = this.me();
     if (!rect || !def || !me) return;
-    const pic = pictureBox(def, rect);
+    const pic = housePictureBox(def, rect);
     const left = Math.min(pic.left, rect.left);
     const right = Math.max(pic.right, rect.right);
     const top = Math.min(pic.top, rect.top);

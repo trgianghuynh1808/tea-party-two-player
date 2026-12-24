@@ -293,15 +293,18 @@ test("save round trip keeps the house, the money and the furniture, sold or not"
   assert.equal(inHouse(sold).length, 1);
 });
 
-test("a save carries the house with its price, its furniture and the event gifts together, and loads with any of them missing", async () => {
+test("a save carries the house with its price, its furniture the event gifts and the day's gift boxes together, and loads with any of them missing", async () => {
   run(buy());
   shop.buy(CHAIR, chairAt.x, chairAt.y, 0);
   shop.claimEventGift("noel", { round: 2, amount: 2000 });
+  assert.equal(shop.openGiftBox(20), 1);
   const paid = shop.house!.paid! + 7; // not today's price
   await shop.replace({ house: { ...shop.house!, paid } });
   await shop.flush();
   const key = `boba:shop:${shop.shopId}`;
   const saved = JSON.parse(stored.get(key)!) as Record<string, unknown>;
+  const boxes = saved.giftBoxDay as { count: number };
+  assert.equal(boxes.count, 1);
   const claim = { round: 2, amount: 2000, seen: false };
   assert.deepEqual([saved.house, saved.eventGifts], [{ kind: cheap.id, ...AT, paid }, { noel: claim }]);
 
@@ -317,7 +320,8 @@ test("a save carries the house with its price, its furniture and the event gifts
     [{ house: unpriced }, { ...unpriced, paid: cheap.price }, 1, claim],
     [{ decorations: undefined }, saved.house, 0, claim],
     [{ eventGifts: undefined }, saved.house, 1, undefined],
-    [{ house: undefined, decorations: undefined, eventGifts: undefined }, undefined, 0, undefined],
+    [{ house: undefined, decorations: undefined, eventGifts: undefined, giftBoxDay: undefined }, undefined, 0, undefined],
+    [{ giftBoxDay: undefined }, saved.house, 1, claim],
   ] as const) {
     const s = await load(change);
     const got = s.snapshot();
@@ -325,6 +329,7 @@ test("a save carries the house with its price, its furniture and the event gifts
     assert.deepEqual(s.house && { ...s.house, paid: live.housePaid(s.house) }, house);
     assert.equal(inHouse(s).length, furniture);
     assert.deepEqual(got.eventGifts!.noel, gift);
+    assert.deepEqual(got.giftBoxDay, "giftBoxDay" in change ? undefined : boxes);
   }
 });
 

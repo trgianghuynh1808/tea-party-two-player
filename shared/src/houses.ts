@@ -302,6 +302,26 @@ export function houseRect(house: HouseLike): Rect | undefined {
   return { left, top, right: left + def.w * BUILD_TILE, bottom: top + def.h * BUILD_TILE };
 }
 
+/** Drawing without a picture: how far the roof rises above the footprint, and its eaves (px). */
+export const HOUSE_ROOF_RISE = 34;
+export const HOUSE_EAVES = 8;
+
+/** What `def` covers on screen when its footprint is `rect` (its picture is taller than the footprint). */
+export function housePictureBox(def: HouseDef, rect: Rect): Rect {
+  const img = def.image;
+  if (!img) return { left: rect.left - HOUSE_EAVES, right: rect.right + HOUSE_EAVES, top: rect.top - HOUSE_ROOF_RISE, bottom: rect.bottom };
+  const x = (rect.left + rect.right) / 2 + (img.dx ?? 0);
+  const bottom = rect.bottom + (img.dy ?? 0);
+  return { left: x - img.width / 2, right: x + img.width / 2, top: bottom - img.height, bottom };
+}
+
+/** The same for the house standing in the yard; undefined = no house. */
+export function houseBox(house: HouseLike): Rect | undefined {
+  const def = houseDefOf(house);
+  const rect = houseRect(house);
+  return def && rect ? housePictureBox(def, rect) : undefined;
+}
+
 /** The doormat: half its width and its depth (px), like the other buildings' mats. */
 const MAT_HALF = 26;
 const MAT_DEPTH = 28;

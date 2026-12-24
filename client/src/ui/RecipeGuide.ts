@@ -107,7 +107,7 @@ function dishGuide(dish: DishDef): HTMLElement {
 
 function drinkGuide(drink: DrinkDef): HTMLElement {
   const root = el("div", "guide");
-  root.append(header(drink.name, drink.price, undefined, "Ly · thêm theo đúng thứ tự"));
+  root.append(header(drink.name, drink.price, drink.image ? image(drink.image, "guide-dish") : undefined, "Ly · thêm theo đúng thứ tự"));
   const steps = el("ol", "guide-steps");
   steps.append(stepRow(1, box("🥤", "Lấy ly ở Kệ ly")));
   const machines = drink.steps.map((id) => {

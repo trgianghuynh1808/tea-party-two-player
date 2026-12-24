@@ -5,12 +5,12 @@ import {
   cellRect,
   getBuildTile,
   getDecorationDef,
+  houseBox,
   parseTileKey,
   weatherOfSlot,
   type Area,
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
-import { houseBox } from "../scenes/HouseView";
 import { SnowFall } from "./SnowFall";
 import { onNoelChange, startEventStore } from "./eventStore";
 import { ATLAS_KEY, animKey, artFrame, hasArt, loadAreaArt } from "./noelArt";

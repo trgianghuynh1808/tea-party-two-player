@@ -2,7 +2,18 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test, type APIRequestContext, type Browser, type Page } from "@playwright/test";
-import { FARM_ENTRY_SPAWN, HOUSE_ENTRY_SPAWN, SHOP_ENTRY_SPAWN, housesForSale } from "@boba/shared";
+import {
+  DEBUG_GIFT_BOX,
+  FARM_ENTRY_SPAWN,
+  GIFT_BOX_DAILY_LIMIT,
+  HOUSE_ENTRY_SPAWN,
+  NOEL_ACTIVE,
+  NOEL_ALL_PARTS,
+  NOEL_GIFT_BOXES,
+  NOEL_SPECIAL_MENU,
+  SHOP_ENTRY_SPAWN,
+  housesForSale,
+} from "@boba/shared";
 import { submitPlayerName } from "./helpers";
 import { OWN_ADMIN_TOKEN, startOwnClient, startOwnServer, type OwnServer } from "./ownServer";
 
@@ -283,7 +294,8 @@ test("T5: decorations and snow appear for someone playing and disappear complete
   page.on("pageerror", (err) => errors.push(err.message));
   const art: string[] = [];
   page.on("request", (req) => req.url().includes("/assets/noel/") && art.push(req.url()));
-  await setNoel(request, { enabled: false, theme: true, snow: true, gift: { enabled: false } });
+  // Boxes falling in the yard would change the object counts (noel-gift-boxes.spec has them).
+  await setNoel(request, { enabled: false, theme: true, snow: true, giftBoxes: false, gift: { enabled: false } });
   const lobbyContext = await browser.newContext();
   try {
     const lobby = await lobbyContext.newPage();
@@ -333,7 +345,7 @@ test("T5: decorations and snow appear for someone playing and disappear complete
     expect(errors).toEqual([]);
   } finally {
     await lobbyContext.close();
-    await setNoel(request, { theme: true, snow: true });
+    await setNoel(request, { theme: true, snow: true, giftBoxes: true });
   }
 });
 
@@ -388,8 +400,10 @@ test("T7: leaving a room takes its Noel visuals and gift card along; nothing pil
   test.setTimeout(240_000);
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(err.message));
-  await setNoel(request, { theme: true, snow: true });
+  // Only the box dropped below, once the objects were counted.
+  await setNoel(request, { theme: true, snow: true, giftBoxes: false });
   const kept = async () => ({
+    boxes: await alive(page, "/src/noel/GiftBoxes.ts", "GiftBoxes"),
     view: await alive(page, "/src/noel/NoelView.ts", "NoelView"),
     snow: await alive(page, "/src/noel/SnowFall.ts", "SnowFall"),
     gift: await alive(page, "/src/ui/EventGift.ts", "EventGift"),
@@ -401,14 +415,23 @@ test("T7: leaving a room takes its Noel visuals and gift card along; nothing pil
     else await page.locator("#create-btn").click();
     await inGame(page);
     await expect.poll(async () => (await sceneStats(page))?.area, { timeout: 30_000 }).toBe("yard");
-    await expect.poll(kept, { message: `room ${round}`, timeout: 30_000 }).toEqual({ view: 1, snow: 1, gift: 1 });
+    await expect.poll(kept, { message: `room ${round}`, timeout: 30_000 }).toEqual({ boxes: 1, view: 1, snow: 1, gift: 1 });
     // The same decorations every time.
     const now = await steadyObjects(page);
     if (round > 1) expect(Math.abs(now - decorated)).toBeLessThanOrEqual(2);
     decorated = now;
+    await page.evaluate(
+      ([parts, message]) => {
+        const { send } = (window as unknown as { __GAME__: { send(type: string, payload?: unknown): void } }).__GAME__;
+        send("debug_noel", { parts });
+        send(message as string);
+      },
+      [NOEL_ALL_PARTS, DEBUG_GIFT_BOX] as const,
+    );
+    await expect.poll(() => objects(page), { timeout: 20_000 }).toBeGreaterThanOrEqual(now + 3); // box, shine, shadow
     await page.evaluate(() => document.querySelector<HTMLButtonElement>("#leave-btn")!.click());
     await expect(page.locator("#create-btn")).toBeVisible();
-    await expect.poll(kept, { message: `lobby after room ${round}`, timeout: 30_000 }).toEqual({ view: 0, snow: 0, gift: 0 });
+    await expect.poll(kept, { message: `lobby after room ${round}`, timeout: 30_000 }).toEqual({ boxes: 0, view: 0, snow: 0, gift: 0 });
     // The event still reaches the page: old rooms must not answer it (they would throw), the lobby must.
     await setNoel(request, { theme: false });
     await expect(page.locator("#noel-lobby")).toHaveCount(0, { timeout: 15_000 });
@@ -418,7 +441,65 @@ test("T7: leaving a room takes its Noel visuals and gift card along; nothing pil
   expect(errors).toEqual([]);
 });
 
-test("T8: no snow and no decorations inside the player's house", async ({ page, request }) => {
+test("T8: the portal's menu and gift box switches reach a player at once; the day's gift boxes stay counted over a restart", async ({ page, request }) => {
+  test.setTimeout(240_000);
+  type Hook = {
+    send(type: string, payload?: unknown): void;
+    room: { sessionId: string };
+    state: {
+      noelParts: number;
+      giftBoxes: { size: number; values(): Iterable<{ x: number; y: number }> };
+      players: { get(id: string): { x: number; y: number; money: number } | undefined };
+    };
+  };
+  const BOX = { x: 260, y: 1620 };
+  const send = (type: string, payload?: unknown) =>
+    page.evaluate(([t, p]) => (window as unknown as { __GAME__: Hook }).__GAME__.send(t as string, p), [type, payload] as const);
+  const look = () =>
+    page.evaluate(({ x, y }) => {
+      const { state, room } = (window as unknown as { __GAME__: Hook }).__GAME__;
+      const me = state.players.get(room.sessionId);
+      const here = [...state.giftBoxes.values()].some((b) => b.x === x && b.y === y);
+      return { parts: state.noelParts, boxes: state.giftBoxes.size, here, money: me?.money ?? -1, far: me ? Math.hypot(me.x - x, me.y - y) : Infinity };
+    }, BOX);
+  const enter = async (user: string) => {
+    await openRoom(page, user);
+    await expect.poll(async () => (await sceneStats(page))?.area, { timeout: 30_000 }).toBe("yard");
+    await send("debug_warp", BOX);
+    await expect.poll(async () => (await look()).far, { timeout: 15_000 }).toBeLessThan(6);
+  };
+  await setNoel(request, { specialMenu: true, giftBoxes: true, gift: { enabled: false } });
+  const user = uniqueUser();
+  await enter(user);
+  expect((await look()).parts).toBe(NOEL_ALL_PARTS);
+  for (let i = 0; i < GIFT_BOX_DAILY_LIMIT; i++) {
+    const { money } = await look();
+    await send(DEBUG_GIFT_BOX, BOX);
+    await expect.poll(async () => (await look()).money, { timeout: 15_000 }).toBeGreaterThan(money);
+  }
+  const { money } = await look();
+  const refused = async () => {
+    await send(DEBUG_GIFT_BOX, BOX);
+    await expect.poll(async () => (await look()).here, { timeout: 15_000 }).toBe(true);
+    await page.waitForTimeout(1500);
+    expect(await look()).toMatchObject({ here: true, money });
+  };
+  await refused();
+
+  await setNoel(request, { giftBoxes: false });
+  await expect.poll(async () => { const { parts, boxes } = await look(); return [parts, boxes]; }, { timeout: 5000 }).toEqual([NOEL_ACTIVE | NOEL_SPECIAL_MENU, 0]);
+  await setNoel(request, { specialMenu: false, giftBoxes: true });
+  await expect.poll(async () => (await look()).parts, { timeout: 5000 }).toBe(NOEL_ACTIVE | NOEL_GIFT_BOXES);
+  await setNoel(request, { specialMenu: true });
+
+  await server.stop();
+  server = await startOwnServer(dataDir, server.port);
+  await enter(user);
+  await refused();
+  expect(await moneyOf(request, user)).toBe(money);
+});
+
+test("T9: no snow and no decorations inside the player's house", async ({ page, request }) => {
   test.setTimeout(120_000);
   await setNoel(request, { enabled: false, theme: true, snow: true, gift: { enabled: false } });
   const user = uniqueUser();
