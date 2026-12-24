@@ -233,6 +233,12 @@ export class Staff extends Schema {
   @type("string") want: string = "";
 }
 
+/** A Noel gift box lying in the yard (world position of its foot); see shared/src/noelExtras.ts. */
+export class GiftBox extends Schema {
+  @type("number") x: number = 0;
+  @type("number") y: number = 0;
+}
+
 export class BobaShopState extends Schema {
   /** Room title shown in the lobby and the side panel. */
   @type("string") roomName: string = "";
@@ -278,4 +284,9 @@ export class BobaShopState extends Schema {
   @type(Staff) staff = new Staff();
   /** The restaurant's chef NPC (works only during a restaurant shift). */
   @type(Staff) chef = new Staff();
+
+  /** Running parts of the Noel event (NOEL_* bits in shared/src/noelExtras.ts); 0 = off. */
+  @type("uint8") noelParts: number = 0;
+  /** Noel gift boxes in the yard, by id. */
+  @type({ map: GiftBox }) giftBoxes = new MapSchema<GiftBox>();
 }

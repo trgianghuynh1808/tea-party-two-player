@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { getCharacter } from "@boba/shared";
+import { getCharacter, sanitizeGiftBoxDay } from "@boba/shared";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -307,6 +307,8 @@ export function parseShopSave(data: unknown): ShopSave {
     decorations: (Array.isArray(save.decorations) ? save.decorations : [])
       .filter((d) => d && getDecorationDef(d.kind) && Number.isFinite(d.x) && Number.isFinite(d.y))
       .map(({ kind, x, y, rotation }) => ({ kind, x, y, rotation: Number.isFinite(rotation) ? rotation : 0 })),
+    // A restored backup never brings its own: mergeShopSave keeps the current day's count.
+    giftBoxDay: sanitizeGiftBoxDay(save.giftBoxDay),
     tiles: parseTiles(save.tiles),
     tileRotations: parseTileRotations(save.tileRotations),
     // Old saves have no caught log: starts empty. Only species in FISH with integer counts >= 1 are kept.

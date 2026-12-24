@@ -1,7 +1,9 @@
+import { loadImages } from "../noelExtras/lazyImages";
 import Phaser from "phaser";
 import {
   BURNT,
   DISHES,
+  DRINKS,
   EMPTY_HAND,
   FOODS,
   PROCESSES,
@@ -42,6 +44,8 @@ const textureKey = (name: CupTexture) => `cup-${name}`;
 /** Height of the plain cup art (the drinks with a straw are taller and stick out above). */
 const CUP_ART_HEIGHT = 108;
 const CUP_ART_WIDTH = 87;
+/** Texture of a drink with its own `image` in the menu. */
+const drinkTextureKey = (id: string) => `drink-${id}`;
 
 // ---------------------------------------------------------------- Restaurant items (food, plates, dishes)
 
@@ -56,18 +60,51 @@ export const dishTextureKey = (id: string) => `dish-${id}`;
 const containerTextureKey = (id: ContainerId) => `container-${id}`;
 const BURNT_KEY = "food-burnt";
 
+/** Texture key -> url of the seasonal pictures: not loaded with the game, but when a CupView first shows one. */
+const seasonalArt = new Map<string, string>();
+const seasonalAsked = new WeakMap<Phaser.Textures.TextureManager, Map<string, Set<() => void>>>();
+
+function preloadItemArt(scene: Phaser.Scene, key: string, url: string) {
+  if (url.startsWith("assets/items/noel/")) seasonalArt.set(key, url);
+  else scene.load.image(key, url);
+}
+
+/** Is this picture there? If it is a seasonal one still to be fetched, `onReady` runs when it is. */
+function hasItemArt(scene: Phaser.Scene, key: string, onReady: () => void): boolean {
+  const { textures } = scene;
+  if (textures.exists(key)) return true;
+  const url = seasonalArt.get(key);
+  if (!url) return false;
+  let asked = seasonalAsked.get(textures);
+  if (!asked) seasonalAsked.set(textures, (asked = new Map()));
+  const waiting = asked.get(key);
+  if (waiting) {
+    waiting.add(onReady);
+    return false;
+  }
+  const callbacks = new Set([onReady]);
+  asked.set(key, callbacks);
+  loadImages(scene, [`${import.meta.env.BASE_URL}${url}`], ([img]) => {
+    if (!textures.exists(key)) textures.addImage(key, img);
+    for (const done of callbacks) done();
+    callbacks.clear();
+  });
+  return false;
+}
+
 export function preloadCupTextures(scene: Phaser.Scene) {
   for (const [name, url] of Object.entries(CUP_TEXTURES)) scene.load.image(textureKey(name as CupTexture), url);
   for (const [id, def] of Object.entries(FOODS)) {
-    scene.load.image(foodTextureKey(id), def.image);
+    preloadItemArt(scene, foodTextureKey(id), def.image);
     const cooked = def.cooked;
     if (cooked)
       for (const step of Object.keys(cooked) as ProcessId[]) {
         const image = cooked[step];
-        if (image) scene.load.image(foodTextureKey(id, [step]), image);
+        if (image) preloadItemArt(scene, foodTextureKey(id, [step]), image);
       }
   }
-  for (const dish of DISHES) scene.load.image(dishTextureKey(dish.id), dish.image);
+  for (const drink of DRINKS) if (drink.image) preloadItemArt(scene, drinkTextureKey(drink.id), drink.image);
+  for (const dish of DISHES) preloadItemArt(scene, dishTextureKey(dish.id), dish.image);
 }
 
 /** Empty plate / bowl / glass and burnt food, drawn with code (once per game). */
@@ -102,19 +139,22 @@ function makeKitchenTextures(scene: Phaser.Scene) {
   g.destroy();
 }
 
-/** Which art shows a cup item: base cup + optional topping, optionally tinted (fruit juices). */
-function cupLook(item: string): { base: CupTexture; topping?: CupTexture; tint?: number } | undefined {
+/** Which art shows a cup item: base cup + optional topping, optionally tinted (fruit juices), or the drink's own picture. */
+function cupLook(item: string): { base: CupTexture; own?: string; topping?: CupTexture; tint?: number } | undefined {
   if (!isCup(item)) return undefined;
   const contents = cupContents(item);
   const drink = matchDrink(contents);
   if (drink?.id === "milk_tea_pearl" || drink?.id === "green_milk_tea") return { base: drink.id };
 
   const has = (id: string) => contents.includes(id as never);
-  // Fruit juice cups: the plain cup tinted with the juice / drink colour, no topping.
-  if (has("orange") || has("watermelon") || has("lemon")) return { base: "empty", tint: cupColor(item) };
+  const topping: CupTexture | undefined = has("cheese_foam") ? "cheese_foam" : has("passion") ? "passion" : undefined;
+  // Until its own picture is there (or if it never comes): a cup in the drink's colour with its topping.
+  if (drink?.image) return { base: "empty", own: drinkTextureKey(drink.id), tint: drink.color, topping };
+
+  // Fruit juice cups and cocoa in the making: the plain cup tinted with the juice / drink colour, no topping.
+  if (has("orange") || has("watermelon") || has("lemon") || contents[0] === "milk") return { base: "empty", tint: cupColor(item) };
 
   const base: CupTexture = has("black_tea") ? (has("milk") ? "milk_tea" : "black_tea") : has("green_tea") ? "green_tea" : "empty";
-  const topping: CupTexture | undefined = has("cheese_foam") ? "cheese_foam" : has("passion") ? "passion" : undefined;
   return { base, topping };
 }
 
@@ -156,7 +196,23 @@ export class CupView extends Phaser.GameObjects.Container {
     scene.add.existing(this);
   }
 
+  private item = EMPTY_HAND as string;
+  /** A picture that was missing has arrived. */
+  private readonly redraw = () => {
+    if (this.scene) this.setItem(this.item);
+  };
+
+  private hasArt(key: string): boolean {
+    return hasItemArt(this.scene, key, this.redraw);
+  }
+
+  /** The cooked picture of an ingredient; the raw one while that is being fetched. */
+  private foodArt(id: string, steps: ProcessId[]): string | undefined {
+    return [foodTextureKey(id, steps), foodTextureKey(id)].find((key) => this.hasArt(key));
+  }
+
   setItem(item: string) {
+    this.item = item;
     const kitchen = item !== EMPTY_HAND && isKitchenItem(item);
     this.base.setVisible(!kitchen);
     this.food.setVisible(kitchen);
@@ -170,11 +226,12 @@ export class CupView extends Phaser.GameObjects.Container {
     const look = item === EMPTY_HAND ? undefined : cupLook(item);
     this.setVisible(!!look);
     if (!look) return;
-    this.base.setTexture(textureKey(look.base));
-    if (look.tint === undefined) this.base.clearTint();
+    const own = look.own !== undefined && this.hasArt(look.own);
+    this.base.setTexture(own ? look.own! : textureKey(look.base));
+    if (own || look.tint === undefined) this.base.clearTint();
     else this.base.setTint(look.tint);
-    this.topping.setVisible(!!look.topping);
-    if (look.topping) {
+    this.topping.setVisible(!own && !!look.topping);
+    if (!own && look.topping) {
       this.topping.setTexture(textureKey(look.topping));
       this.topping.setScale((CUP_ART_WIDTH * this.cupScale * 0.9) / this.topping.width);
     }
@@ -201,8 +258,9 @@ export class CupView extends Phaser.GameObjects.Container {
         return true;
       }
       const parsed = parseFood(key);
-      if (!parsed || !this.scene.textures.exists(foodTextureKey(parsed.food, parsed.steps))) return false;
-      this.food.setTexture(foodTextureKey(parsed.food, parsed.steps));
+      const art = parsed && this.foodArt(parsed.food, parsed.steps);
+      if (!parsed || !art) return false;
+      this.food.setTexture(art);
       this.fit(this.food, h * 1.2, h * 1.2);
       const last = parsed.steps[parsed.steps.length - 1];
       if (last) this.badge.setText(PROCESSES[last].icon).setPosition(h * 0.5, -h * 1.05).setVisible(true);
@@ -213,7 +271,7 @@ export class CupView extends Phaser.GameObjects.Container {
     if (!container) return false;
     // A finished dish: its own artwork.
     const dish = matchDish(item);
-    if (dish && this.scene.textures.exists(dishTextureKey(dish.id))) {
+    if (dish && this.hasArt(dishTextureKey(dish.id))) {
       this.food.setTexture(dishTextureKey(dish.id));
       if (container === "glass") this.fit(this.food, h * 1.1, h * 1.3);
       else this.fit(this.food, h * 1.7, h * 1.4);
@@ -229,8 +287,9 @@ export class CupView extends Phaser.GameObjects.Container {
     parts.forEach((part, i) => {
       const parsed = parseFood(part);
       const img = this.parts[i];
-      if (!parsed || !this.scene.textures.exists(foodTextureKey(parsed.food, parsed.steps))) return;
-      img.setTexture(foodTextureKey(parsed.food, parsed.steps)).setVisible(true);
+      const art = parsed && this.foodArt(parsed.food, parsed.steps);
+      if (!art) return;
+      img.setTexture(art).setVisible(true);
       this.fit(img, h * 0.7, h * 0.7);
       img.setPosition((i - (parts.length - 1) / 2) * step, baseY - (i % 2) * h * 0.12);
     });

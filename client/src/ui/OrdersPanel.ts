@@ -143,12 +143,12 @@ export class OrdersPanel {
       const item = Object.assign(document.createElement("div"), { className: "order-drink" });
       const title = Object.assign(document.createElement("div"), { className: "title" });
       const price = kind === CustomerKind.Vip ? drink.price * VIP_PRICE_MULTIPLIER : drink.price;
-      // Restaurant dishes: a small picture so the order reads at a glance.
-      const dish = getDish(drink.id);
+      // Restaurant dishes and event drinks: a small picture so the order reads at a glance.
+      const picture = (getDish(drink.id) ?? getDrink(drink.id))?.image;
       const name = Object.assign(document.createElement("span"), { className: "name" });
-      if (dish) {
+      if (picture) {
         const img = Object.assign(document.createElement("img"), { className: "thumb", alt: "", draggable: false });
-        img.src = `${import.meta.env.BASE_URL}${dish.image}`;
+        img.src = `${import.meta.env.BASE_URL}${picture}`;
         name.append(img);
       }
       name.append(drink.name);

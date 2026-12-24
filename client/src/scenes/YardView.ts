@@ -41,7 +41,7 @@ import {
   type Area,
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
-import { decorTextureKey, type PetRenderInfo } from "./DecorController";
+import { decorTextureKey, ensureDecorTextures, type DrawnPiece, type PetRenderInfo } from "./DecorController";
 import { PetActor, makePetSprite } from "./petArt";
 import { petSeedOf } from "@boba/shared";
 import type { LightSource } from "./LightView";
@@ -127,6 +127,8 @@ const darken = (color: number, k: number) => {
 interface CellView {
   floor?: Phaser.GameObjects.Image;
   structure?: Phaser.GameObjects.Image;
+  /** The prop is drawn as a plain box because its artwork is not there. */
+  placeholder?: boolean;
   /** Set for a prop that is a lamp from the decorate catalog (read by lightSources). */
   lightKind?: string;
 }
@@ -151,6 +153,9 @@ export class YardView {
   private pets = new Map<string, { actor: PetActor; sprite: Phaser.GameObjects.Sprite; home: { x: number; y: number } }>();
   /** Where the local player is: only the cells there are shown (undefined = not known yet, show everything). */
   private area?: Area;
+  /** What redraws the props of a kind whose artwork was missing, by catalog kind (one each: redraws ask again and again). */
+  private readonly artWaits = new Map<string, () => void>();
+  private destroyed = false;
   private readonly tiles: TileGetter;
   private readonly rotations: RotationGetter;
 
@@ -278,6 +283,7 @@ export class YardView {
   }
 
   destroy() {
+    this.destroyed = true;
     for (const id of [...this.pets.keys()]) this.removePet(id);
     this.unsubscribers.forEach((off) => off());
     this.cells.clear();
@@ -339,6 +345,10 @@ export class YardView {
         view.structure = this.scene.add.image(at.x, at.y + PROP_ART_DROP, tex.key).setOrigin(0.5, 1).setScale(tex.scale).setDepth(at.y);
         if (structure.decor && decorLight(structure.decor)) view.lightKind = structure.decor;
         if (structure.decor === "pet_house") this.syncPet(id, view.structure, structure.decor);
+      } else if (structure.decor) {
+        view.structure = this.placeholder(structure.decor, cx, cy);
+        view.placeholder = true;
+        this.fetchArt(structure, rotation);
       }
     } else if (structure) {
       const key = pieceKey(pieceName(this.tiles, structure, cx, cy));
@@ -352,6 +362,47 @@ export class YardView {
     }
     this.cells.set(id, view);
     this.applyArea(view, cx, cy);
+  }
+
+  /** A box as big as the footprint, like in Decorate mode: a prop blocks the way, so it is never invisible. */
+  private placeholder(decorKind: string, cx: number, cy: number): Phaser.GameObjects.Image {
+    const def = getDecorationDef(decorKind);
+    const at = propAnchor(cx, cy);
+    return this.scene.add
+      .image(at.x, at.y + PROP_ART_DROP, "__WHITE")
+      .setOrigin(0.5, 1)
+      .setDisplaySize(def?.width ?? BUILD_TILE, def?.height ?? BUILD_TILE)
+      .setTint(def?.color ?? 0xffffff)
+      .setAlpha(0.75)
+      .setDepth(at.y);
+  }
+
+  /** Fetch the missing artwork of a prop (seasonal, or placed just now), then redraw the props of that kind. */
+  private fetchArt(def: BuildTileDef, rotation: number) {
+    let redraw = this.artWaits.get(def.kind);
+    if (!redraw) {
+      redraw = () => {
+        // Still missing (it failed): redrawing would only ask once more.
+        if (this.destroyed || !propTexture(this.scene, def, rotation)) return;
+        for (const [id, view] of [...this.cells]) {
+          const [cx, cy] = id.split(",").map(Number);
+          if (view.placeholder && structureAt(this.tiles, cx, cy)?.kind === def.kind) this.redrawCell(cx, cy);
+        }
+      };
+      this.artWaits.set(def.kind, redraw);
+    }
+    ensureDecorTextures(this.scene, def.decor!, redraw);
+  }
+
+  /** Every prop as drawn: its texture, undefined while it is a placeholder (test hook). */
+  drawnProps(): DrawnPiece[] {
+    const out: DrawnPiece[] = [];
+    for (const [id, { structure: img, placeholder }] of this.cells) {
+      const [cx, cy] = id.split(",").map(Number);
+      const def = structureAt(this.tiles, cx, cy);
+      if (def?.shape === "prop" && img) out.push({ kind: def.kind, x: img.x, y: img.y, textureKey: placeholder ? undefined : img.texture.key, visible: img.visible });
+    }
+    return out;
   }
 
   /** Create (once) the cat of a pet_house tile; its spot is the centre of the cage footprint (cage image bottom minus half the footprint). */
