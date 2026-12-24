@@ -58,6 +58,8 @@ export * from "./venues";
 export * from "./fishing";
 /** The vegetable garden: crops, pests, workers and birds. */
 export * from "./farm";
+/** The livestock farm: animals, feed mill, workers and their simulation. */
+export * from "./livestock";
 /** Player progression: EXP, level and lifetime stats (T81). */
 export * from "./progression";
 import { RESTAURANT_STATIONS } from "./restaurant";

@@ -33,6 +33,12 @@ import {
   type FarmSave,
   type FarmWorkerSave,
   type FarmWorkerTask,
+  emptyLivestockWork,
+  LIVESTOCK_MAX_EVENTS_PER_TICK,
+  runLivestock,
+  shiftLivestock,
+  type LivestockSave,
+  type LivestockWork,
 } from "@boba/shared";
 
 /** Who is acting: the host's wallet (transactions charge through it) and their rights. */
@@ -197,12 +203,39 @@ const precedes = (a: FarmEvent, b: FarmEvent): boolean =>
  * span is skipped). processedAt < now after the call means the garden is still behind: apply no action yet.
  */
 export function advanceFarm(save: FarmSave, now: number): string[] {
+  return advanceTimeline(save, undefined, now, emptyLivestockWork());
+}
+
+/**
+ * advanceFarm for a garden and its livestock on one timeline: whatever is due first happens first, so animals only
+ * eat what was already harvested by then (a harvest at the same moment counts). The garden itself never depends on
+ * the livestock. When either part reaches its event cap both stop at that moment and the next call continues:
+ * processedAt < now on the garden means neither accepts an action yet.
+ */
+export function advanceFarmAndLivestock(farm: FarmSave, livestock: LivestockSave, now: number): { harvested: string[]; livestock: LivestockWork } {
+  // A marker behind the garden's (a new farm, or one restored from an older save) resumes from the garden's moment.
+  if (livestock.processedAt < farm.processedAt) shiftLivestock(livestock, farm.processedAt - livestock.processedAt);
+  const work = emptyLivestockWork();
+  return { harvested: advanceTimeline(farm, livestock, now, work), livestock: work };
+}
+
+function advanceTimeline(save: FarmSave, livestock: LivestockSave | undefined, now: number, work: LivestockWork): string[] {
   // Species harvested by hired workers during this call (one entry per harvest), for the caller's EXP.
   const harvested: string[] = [];
   // Nothing new since the marker (or clock skew): never re-process the same span.
   if (now <= save.processedAt) return harvested;
+  let budget = LIVESTOCK_MAX_EVENTS_PER_TICK;
   for (let events = 0; events < FARM_MAX_EVENTS_PER_TICK; events++) {
     const next = nextFarmEvent(save, now);
+    if (livestock) {
+      budget = runLivestock(livestock, save.storage.vegetables, next ? next.at : now, !next, work, budget);
+      if (budget <= 0) {
+        // The garden has nothing due before this moment, so both wait here.
+        save.processedAt = Math.max(save.processedAt, Math.min(now, livestock.processedAt));
+        return harvested;
+      }
+      livestock.processedAt = Math.max(livestock.processedAt, next ? next.at : now);
+    }
     if (!next) {
       save.processedAt = now;
       return harvested;
