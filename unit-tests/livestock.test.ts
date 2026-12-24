@@ -449,34 +449,60 @@ test("nothing is lost or made up: every crop and portion is accounted for", () =
   }
 });
 
-test("a full farm and garden catch up a week in under 200 ms", () => {
-  const load = () => {
+/** CPU time of this process, in ms: waiting for a busy machine does not count. */
+function cpuMs(run: () => void): number {
+  const before = process.cpuUsage();
+  run();
+  const { user, system } = process.cpuUsage(before);
+  return (user + system) / 1000;
+}
+
+/** Work that never changes, of the kind the catch-up does (small lists, sums per kind, a minimum): how fast the machine is right now. */
+function yardstick(): void {
+  let total = 0;
+  for (let round = 0; round < 25_000; round++) {
+    const list = Array.from({ length: 24 }, (_, i) => ({ at: (i * 7919 + round) % 1000, kind: `k${i % 6}` }));
+    const sums: Record<string, number> = {};
+    for (const { kind, at } of list.filter((x) => x.at > 100)) sums[kind] = (sums[kind] ?? 0) + at;
+    let least = Infinity;
+    for (const sum of Object.values(sums)) least = Math.min(least, sum);
+    total += least;
+  }
+  assert.ok(total > 0);
+}
+
+/**
+ * A week of a full farm and garden costs 1.7 to 1.9 yardsticks, on an idle machine (110 ms) as with 30 other busy
+ * processes (CPU time alone doubles there). Reaching this limit takes code that is really slower.
+ */
+const WEEK_LIMIT = 2.4;
+
+test("a full farm and garden catch up a week without costing more than they should", () => {
+  let week = Infinity;
+  let yard = Infinity;
+  // Taken in turns, the best of each: both meet the same machine.
+  for (let round = 0; round < 6; round++) {
+    yard = Math.min(yard, cpuMs(yardstick));
     const live = ranch(NOW - 7 * 24 * HOUR, 3, FULL);
     // Enough crops that the animals eat all week; the garden sows and harvests 600 plants on top.
     const farm = busyGarden(pantry(NOW - 7 * 24 * HOUR, 8000), Object.fromEntries(LIVESTOCK_FEED_CROPS.map((c) => [c, 100])));
-    return { live, farm };
-  };
-  // The best of five: another test run on the same machine must not fail this one.
-  let best = Infinity;
-  for (let round = 0; round < 5; round++) {
-    const { live, farm } = load();
     const work = emptyLivestockWork();
     let harvests = 0;
-    let elapsed = 0;
-    while (farm.processedAt < NOW) {
-      const started = performance.now();
-      const done = advanceFarmAndLivestock(farm, live, NOW);
-      elapsed += performance.now() - started;
-      harvests += done.harvested.length;
-      mergeLivestockWork(work, done.livestock);
-    }
+    const spent = cpuMs(() => {
+      while (farm.processedAt < NOW) {
+        const done = advanceFarmAndLivestock(farm, live, NOW);
+        harvests += done.harvested.length;
+        mergeLivestockWork(work, done.livestock);
+      }
+    });
     checkSound(farm, live);
     assert.equal(harvests, 600);
     assert.ok(work.collected.egg > 10_000);
-    best = Math.min(best, elapsed);
+    week = Math.min(week, spent);
   }
-  console.log(`one week: ${best.toFixed(0)} ms`);
-  assert.ok(best < 200, `${best} ms`);
+  const cost = week / yard;
+  console.log(`one week: ${cost.toFixed(2)} yardsticks (${week.toFixed(0)} / ${yard.toFixed(0)} ms CPU)`);
+  assert.ok(cost < WEEK_LIMIT, `${cost.toFixed(2)} yardsticks`);
 });
 
 test("a backlog over the event caps continues call by call without losing or repeating anything", () => {

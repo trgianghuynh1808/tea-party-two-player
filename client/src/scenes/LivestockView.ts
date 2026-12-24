@@ -134,6 +134,8 @@ export class LivestockView {
   private farm: LivestockSave = emptyLivestockSave();
   private byId: ReadonlyMap<number, LivestockAnimal> = new Map();
   private seats: ReadonlyMap<number, number> = new Map();
+  /** Sold, but still in the synced state: the news travels ahead of the change. Ids are never used again. */
+  private readonly sold = new Set<number>();
   private readonly reading = new Ticker();
   private readonly herd = new Map<number, AnimalView>();
   private readonly pool: SpritePool;
@@ -235,7 +237,9 @@ export class LivestockView {
 
   /** The synced farm in the shape of the rules, and what follows from it. */
   private read(): void {
-    this.farm = livestockFromState(this.room.state.livestock);
+    const farm = livestockFromState(this.room.state.livestock);
+    for (const id of this.sold) if (!farm.animals.some((a) => a.id === id)) this.sold.delete(id);
+    this.farm = this.sold.size ? { ...farm, animals: farm.animals.filter((a) => !this.sold.has(a.id)) } : farm;
     this.byId = new Map(this.farm.animals.map((a) => [a.id, a]));
     this.seats = seatsOf(this.farm.animals);
     const owned = new Set(this.farm.barns);
@@ -423,9 +427,8 @@ export class LivestockView {
     const set = view?.set ?? animalSet(ART_KIND[event.species], ART_AGE[livestockStage(event.level)], { weight: event.kg });
     this.truck.add({ id: event.id, set, barn: def.barn, price: event.price, x: at.x, y: at.y });
     if (view) this.drop(view);
-    // The change of the state may still be on its way.
-    this.farm = { ...this.farm, animals: this.farm.animals.filter((a) => a.id !== event.id) };
-    this.byId = new Map(this.farm.animals.map((a) => [a.id, a]));
+    this.sold.add(event.id);
+    this.read();
   }
 
   // ---------------------------------------------------------------- Petting and opening the panel
@@ -552,7 +555,7 @@ export class LivestockView {
       const label = add
         .text(X + LABEL_AT[id].x, LABEL_AT[id].y, "", { fontFamily: "sans-serif", fontSize: "12px", fontStyle: "bold", color: "#3d2c29", backgroundColor: "#fdf6ece6", padding: { x: 5, y: 2 } })
         .setOrigin(0, 0.5)
-        .setDepth(LABEL_AT[id].y + 12); // hangs on the rails: whoever walks past is in front of it
+        .setDepth(LABEL_AT[id].y + 14); // hangs on the rails and over the gate in them: whoever walks past is in front of it
       this.sized(12, label);
       this.labels.set(id, label);
       this.fixed.push(label);

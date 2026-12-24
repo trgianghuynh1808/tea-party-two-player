@@ -20,6 +20,7 @@ import { fullLivestock, makeAnimal } from "./livestockSave";
  * - T9: farm and panel together on phones: a tapped animal opens on its card, a sale in the panel starts the truck, and
  *   the panel covers neither the farm nor the action button.
  * - T10: the signs in the street around the gate are clear of each other and of the Noel pieces, on phones too.
+ * - T11: a sold animal never shows up in its pen again, however late the change of the state arrives.
  */
 
 type Hook = {
@@ -276,6 +277,49 @@ test("T6: a sold animal is led to the truck and driven off, on both screens", as
   await send(a, "debug_warp", LIVESTOCK_YARD_SPAWN);
   await expect.poll(async () => (await farm(a)).truck).toEqual({ phase: "idle", cargo: [], waiting: 0 });
   await close(a, b);
+});
+
+test("T11: a sold animal does not come back when the state arrives after the news", async ({ browser }) => {
+  const LATE_MS = 1000;
+  const STATE_PATCH = 15; // Colyseus Protocol.ROOM_STATE_PATCH
+  const name = user("lsh");
+  await writeShopSave(name, { version: 1, money: 100_000, decorations: [], tiles: {}, livestock: fullLivestock() });
+  const page = await (await browser.newContext()).newPage();
+  let late = 0;
+  await page.routeWebSocket(/sessionId=/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      if (typeof message === "string" || message[0] !== STATE_PATCH) return ws.send(message);
+      late += 1;
+      setTimeout(() => ws.send(message), LATE_MS);
+    });
+  });
+  await joinAsHost(page, name, "Linh");
+  await ready(page);
+  await enter(page);
+  // Every frame from the news of the sale until well after the state followed.
+  const seen = await page.evaluate(async () => {
+    const g = (window as Win).__GAME__!;
+    g.send("livestock_action", { action: "sell_animal", id: 21 });
+    const result = { inState: 0, drawnAgain: 0, gone: false };
+    let from = 0;
+    const started = performance.now();
+    while (performance.now() - started < 15_000 && !(from && performance.now() - from > 4000)) {
+      await new Promise(requestAnimationFrame);
+      const { truck, animals } = g.livestock()!;
+      if (!from && truck.cargo.includes(21)) from = performance.now();
+      if (!from) continue;
+      result.gone = !g.state.livestock.animals.has("21");
+      if (!result.gone) result.inState += 1;
+      if (animals.some((v) => v.id === 21)) result.drawnAgain += 1;
+    }
+    return result;
+  });
+  expect(late).toBeGreaterThan(0);
+  expect(seen.inState, "the news came first").toBeGreaterThan(0);
+  expect(seen).toMatchObject({ drawnAgain: 0, gone: true });
+  expect((await farm(page)).animals).toHaveLength(23);
+  await close(page);
 });
 
 test("T7: a client that does not know the farm stays outside, connected", async ({ browser }) => {
