@@ -25,10 +25,14 @@ import {
   type FarmCropPhase,
 } from "@boba/shared";
 import type { BobaShopState, FarmBird, FarmPlot, FarmWorker } from "@boba/shared/schema";
-import { FARM_SOIL_TILLED_KEY, farmArtKey, farmPestArtKey } from "./farmArt";
+import { isTouchDevice } from "../input/TouchControls";
+import { FARM_SOIL_TILLED_KEY, farmArtKey, farmArtUrl, farmPestArtKey } from "./farmArt";
 import { FARM_BIRD_TEXTURE_KEY, farmBirdTextureKey } from "./farmBirdArt";
 import { WORKER_STEP_MS, workerFrameIndex, workerTextureKey, type WorkerFacing } from "./farmWorkerArt";
 import { FARM_TOOL_LONG_EDGE_PX, farmToolTextureKey } from "./farmToolArt";
+
+/** Game registry key of the server clock (() => ms, set by main.ts): the garden's deadlines are absolute server times. */
+export const SERVER_NOW_KEY = "serverNow";
 
 const GROUND_DEPTH = -1000;
 /** Static scenery drawn on top of the ground but under everything interactive. */
@@ -44,13 +48,19 @@ const PLANT_BASE_Y = FARM_PLANT_BASE_Y;
 /** Uniform zoom of the plant art (the sprites are 2x art, so 0.9 shows them a bit under 2x the old size), anchored at the plant's foot. */
 const PLANT_SCALE = 0.9;
 /** Land labels live in the gap just under each land's bottom border: "Ô N" left, state / price right. */
-const LABEL_ROW1_Y = FARM_LAND_H / 2 + 9;
+const LABEL_TOP_Y = FARM_LAND_H / 2 + 2; // top edge: a bigger font on phones grows down, away from the plots
 /** The thin progress bar under each plant (centre-relative) and the water drop above it. */
 const CELL_BAR_W = 40;
 const CELL_BAR_Y = PLANT_BASE_Y + 6;
 /** Water drop offset from the cell centre (x) and from the plant base row (y): just above the soil, to the right. */
 const DROP_OFFSET_X = 16;
 const DROP_OFFSET_Y = -24;
+
+/** Stand-in for a plant whose picture failed to load, and the wait (s) before each new try, doubling up to the maximum. */
+const PLANT_FALLBACK_PX = 28;
+const plantFallback = (phase: FarmCropPhase | "") => (phase === "ripe" ? "🌾" : phase === "mature" ? "🌿" : "🌱");
+const ART_RETRY_S = 2;
+const ART_RETRY_MAX_S = 30;
 
 const BIRD_FLAP_FRAMES = [0, 1, 2, 3, 2, 1];
 const BIRD_FRAME_MS = 100;
@@ -106,6 +116,8 @@ interface PlotView {
   soilTile?: Phaser.GameObjects.Image;
   /** The plant sprite, reused every frame. */
   plantImage: Phaser.GameObjects.Image;
+  /** Drawn instead of plantImage while the crop's picture is missing. */
+  plantFallback: Phaser.GameObjects.Text;
   pest: Phaser.GameObjects.Image;
   /** Water drop shown while the sown seed waits for water. */
   drop: Phaser.GameObjects.Text;
@@ -192,11 +204,17 @@ export class FarmView {
   /** Bird sprites, keyed by the bird's index in state.farm.birds (only birds mid-trip are visible). */
   private readonly birds = new Map<number, BirdView>();
   private time = 0;
+  /** Crop pictures being fetched again: tries so far and when (in `time`) the next one is due. */
+  private readonly artRetries = new Map<string, { tries: number; nextAt: number }>();
+  private readonly serverNow: () => number;
 
   constructor(
     private readonly scene: Phaser.Scene,
     private readonly room: Room<BobaShopState>,
+    /** Registers a label (design size in px) so it stays readable however small the canvas is shown. */
+    private readonly sized: (px: number, text: Phaser.GameObjects.Text) => void,
   ) {
+    this.serverNow = (scene.registry.get(SERVER_NOW_KEY) as (() => number) | undefined) ?? Date.now;
     this.drawGround();
     this.drawWorkerHome();
     this.drawBirdNest();
@@ -218,7 +236,7 @@ export class FarmView {
   render(dt = 0) {
     this.time += dt;
     const farm = this.room.state.farm;
-    const now = Date.now();
+    const now = this.serverNow();
     for (let l = 0; l < FARM_LAND_COUNT; l++) this.renderLand(l, farm.plots[l * 6]);
     for (let i = 0; i < FARM_PLOT_COUNT; i++) this.renderPlot(i, farm.plots[i], now);
     this.renderWorkers(farm.workers, now);
@@ -552,6 +570,9 @@ export class FarmView {
       })
       .setOrigin(0, 0.5)
       .setDepth(TAG_DEPTH);
+    // Phones: the bigger label stands above the mat, clear of the bottom-left land's label.
+    if (isTouchDevice()) label.setPosition(mat.left, mat.top - 4).setOrigin(0, 1);
+    this.sized(13, label);
     this.disposables.push(rect, label);
   }
 
@@ -567,7 +588,7 @@ export class FarmView {
     const soil = add(this.scene.add.rectangle(at.x, at.y, FARM_LAND_W - 6, FARM_LAND_H - 6, 0x9c7457).setDepth(SOIL_DEPTH));
     const tag = add(
       this.scene.add
-        .text(at.x - FARM_LAND_W / 2 + 2, at.y + LABEL_ROW1_Y, `Ô ${land + 1}`, {
+        .text(at.x - FARM_LAND_W / 2 + 2, at.y + LABEL_TOP_Y, `Ô ${land + 1}`, {
           fontFamily: "sans-serif",
           fontSize: "11px",
           fontStyle: "bold",
@@ -575,21 +596,23 @@ export class FarmView {
           backgroundColor: "#fdf6eccc",
           padding: { x: 3, y: 1 },
         })
-        .setOrigin(0, 0.5)
+        .setOrigin(0, 0)
         .setDepth(TAG_DEPTH),
     );
     const state = add(
       this.scene.add
-        .text(at.x + FARM_LAND_W / 2 - 2, at.y + LABEL_ROW1_Y, "", {
+        .text(at.x + FARM_LAND_W / 2 - 2, at.y + LABEL_TOP_Y, "", {
           fontFamily: "sans-serif",
           fontSize: "10px",
           color: "#3d2c29",
           backgroundColor: "#fdf6eccc",
           padding: { x: 3, y: 1 },
         })
-        .setOrigin(1, 0.5)
+        .setOrigin(1, 0)
         .setDepth(TAG_DEPTH),
     );
+    this.sized(11, tag);
+    this.sized(10, state);
     return { frame, soil, tag, state };
   }
 
@@ -632,18 +655,37 @@ export class FarmView {
         .setVisible(false)
         .setDepth(PLANT_DEPTH),
     );
+    const plantFallback = add(
+      this.scene.add
+        .text(at.x, at.y + PLANT_BASE_Y, "", { fontFamily: "sans-serif", fontSize: `${PLANT_FALLBACK_PX}px` })
+        .setOrigin(0.5, 1)
+        .setVisible(false)
+        .setDepth(PLANT_DEPTH),
+    );
+    this.sized(PLANT_FALLBACK_PX, plantFallback);
     const pest = add(this.scene.add.image(at.x, at.y + PLANT_BASE_Y, "__DEFAULT").setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
     const drop = add(this.scene.add.text(at.x + DROP_OFFSET_X, at.y + PLANT_BASE_Y + DROP_OFFSET_Y, "💧", { fontSize: "9px" }).setOrigin(0.5).setDepth(TAG_DEPTH).setVisible(false));
     const barX = at.x - CELL_BAR_W / 2;
     const barBg = add(this.scene.add.rectangle(barX, at.y + CELL_BAR_Y, CELL_BAR_W, 4, 0xf1e6d6).setOrigin(0, 0.5).setDepth(TAG_DEPTH).setVisible(false));
     const bar = add(this.scene.add.rectangle(barX, at.y + CELL_BAR_Y, 0, 4, 0x2a9d8f).setOrigin(0, 0.5).setDepth(TAG_DEPTH).setVisible(false));
-    return { soil, soilTile, plantImage, pest, drop, barBg, bar };
+    return { soil, soilTile, plantImage, plantFallback, pest, drop, barBg, bar };
+  }
+
+  /** Load a crop picture that failed to load, now and then with growing pauses until it arrives. */
+  private retryArt(key: string, url: string) {
+    const retry = this.artRetries.get(key) ?? { tries: 0, nextAt: 0 };
+    if (this.time < retry.nextAt) return;
+    retry.nextAt = this.time + Math.min(ART_RETRY_MAX_S, ART_RETRY_S * 2 ** retry.tries);
+    retry.tries += 1;
+    this.artRetries.set(key, retry);
+    this.scene.load.image(key, url);
+    if (this.scene.load.isReady()) this.scene.load.start();
   }
 
   private renderPlot(i: number, plot: FarmPlot | undefined, now: number) {
     const v = this.plots[i];
     if (!plot || !plot.owned) {
-      for (const obj of [v.soil, v.soilTile, v.plantImage, v.pest, v.drop, v.barBg, v.bar]) obj?.setVisible(false);
+      for (const obj of [v.soil, v.soilTile, v.plantImage, v.plantFallback, v.pest, v.drop, v.barBg, v.bar]) obj?.setVisible(false);
       return;
     }
     v.soil.setVisible(true);
@@ -666,7 +708,12 @@ export class FarmView {
       v.plantImage.setVisible(true);
     } else {
       v.plantImage.setVisible(false);
+      if (cropKey) {
+        v.plantFallback.setText(plantFallback(phase));
+        this.retryArt(cropKey, farmArtUrl(plot.cropSpecies, phase)!);
+      }
     }
+    v.plantFallback.setVisible(!!cropKey && !hasCropArt);
 
     // The pest: a wiggling bug on the plant's leaves, only while a crop is drawn.
     const at = farmCellSpot(i);

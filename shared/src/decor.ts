@@ -258,8 +258,9 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     { ...decor("chair_ladder", "Ghế thang trắng", 40, "furniture/chair_ladder", 22, 20, 42), role: "seat" },
     // T33: dining_table_pink + bench_white from the req-3 pink kitchen scene (cut_bedroom.py),
     // table_gingham + chair_farm + bench_farm from the req-2 farm sheet (cut_farm.py).
-    decor("dining_table_pink", "Bàn ăn khăn sọc hồng", 120, "furniture/dining_table_pink", 60, 30, 56),
-    { ...decor("bench_white", "Ghế dài trắng", 60, "furniture/bench_white", 56, 20, 30), role: "seat" },
+    // The cloth and posts are drawn wider than the footprint on purpose; 67 fits the artwork down to the post feet.
+    decor("dining_table_pink", "Bàn ăn khăn sọc hồng", 120, "furniture/dining_table_pink", 60, 30, 67),
+    { ...decor("bench_white", "Ghế dài trắng", 60, "furniture/bench_white", 56, 20, 23), role: "seat" },
     decor("table_gingham", "Bàn khăn caro", 90, "furniture/table_gingham", 44, 26, 62),
     { ...decor("chair_farm", "Ghế gỗ nông trại", 40, "furniture/chair_farm", 22, 20, 46), role: "seat" },
     { ...decor("bench_farm", "Ghế băng gỗ", 50, "furniture/bench_farm", 40, 20, 30), role: "seat" },
@@ -426,8 +427,8 @@ export const DECORATION_CATALOG: DecorationDef[] = [
     decor("fridge_white", "Tủ lạnh trắng hai cánh", 170, "kitchen/fridge_white", 40, 24, 70),
     decor("range_white", "Bếp lò trắng", 130, "kitchen/range_white", 44, 24, 52),
     decor("counter_cream", "Tủ bếp kem", 100, "kitchen/counter_cream", 56, 24, 52),
-    decor("dish_shelf", "Kệ chén gỗ", 110, "kitchen/dish_shelf", 56, 26, 60),
-    decor("kitchen_island", "Đảo bếp có bồn", 160, "kitchen/kitchen_island", 80, 28, 56),
+    decor("dish_shelf", "Kệ chén gỗ", 110, "kitchen/dish_shelf", 56, 26, 74),
+    decor("kitchen_island", "Đảo bếp có bồn", 160, "kitchen/kitchen_island", 80, 28, 87),
   ]),
   ...inCategory("pets", [
     // T1: art cut by cut_pet.py from the Cat Pack - Pochi sheets. Pochi roams around its spot (petPose).

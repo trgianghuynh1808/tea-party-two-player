@@ -32,6 +32,8 @@ export interface RoomPlayerInfo {
 export interface RoomInfo {
   id: string;
   name: string;
+  /** Who opened the room: it stays theirs to come back to after they left ("" when unknown, missing from an older server). */
+  hostName?: string;
   players: RoomPlayerInfo[];
   maxPlayers: number;
   /** When the room was opened (ms since epoch, server clock). */
@@ -48,6 +50,7 @@ export interface RoomsResponse {
 /** Room metadata kept up to date by the server (listed by ROOMS_PATH). */
 export interface RoomMetadata {
   name: string;
+  hostName: string;
   players: RoomPlayerInfo[];
 }
 

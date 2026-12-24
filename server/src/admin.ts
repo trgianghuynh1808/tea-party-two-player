@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import express, { type Application } from "express";
+import express, { type Application, type NextFunction, type Request, type Response } from "express";
 import {
   CUSTOM_DECOR_MAX_IMAGE_BYTES,
   CUSTOM_DECOR_MAX_ITEMS,
@@ -14,7 +14,7 @@ import {
   removeCustomDecoration,
   usernameKey,
 } from "@boba/shared";
-import { deleteCustomDecor, deleteUserRecords, listUsers, loadUser, parseShopSave, saveCustomDecor, storageName, type CustomDecorRecord } from "./persistence/ShopStore.js";
+import { deleteCustomDecor, deleteUserRecords, listUsers, loadUser, saveCustomDecor, storageName, type CustomDecorRecord } from "./persistence/ShopStore.js";
 import { forgetShop, openShop, type Piece, type RefundMode } from "./shop/SharedShop.js";
 import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from "./customDecor.js";
 
@@ -24,7 +24,8 @@ import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from
  * - GET    /admin/users                     -> all users with money and furniture counts per venue
  * - GET    /admin/users/:name               -> the user record + their shop (money + furniture), live from the server
  * - PUT    /admin/users/:name/shop          -> body = a shop save ({ money, decorations }): replaces that user's shop
- *   (creates the user if they never played). Works while the server runs: open rooms update right away.
+ *   (creates the user if they never played); fields missing from the body keep their current value.
+ *   `saved: false` = applied, but the storage write failed and is being retried. Works while the server runs: open rooms update right away.
  * - DELETE /admin/users/:name               -> body { confirm: true }: deletes the user's record and shop save
  *   (money + furniture) from storage, no backup. 409 while the user is in a room; the shop's late
  *   saves are blocked, so a deleted user can't be written back.
@@ -84,15 +85,19 @@ function generateCustomKind(label: string): string {
   return `${CUSTOM_DECOR_PREFIX}${slug.slice(0, 30)}_${Date.now().toString(36)}`;
 }
 
-/** Decode an uploaded artwork: must be a PNG (signature 89 50 4E 47) within the size limit. */
+/** The 8 bytes every PNG file starts with. */
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const IMAGE_TOO_BIG = `Ảnh quá lớn: mỗi món tối đa ${CUSTOM_DECOR_MAX_IMAGE_BYTES / 1000} KB, hãy thu nhỏ ảnh rồi thử lại`;
+
+/** Decode an uploaded artwork: must be a PNG (full 8-byte signature) within the size limit. */
 function parseImagePng(imageBase64: unknown): { png?: Buffer; error?: string } {
   if (typeof imageBase64 !== "string" || !imageBase64.trim()) return { error: "món mới cần kèm ảnh PNG (imageBase64)" };
   const png = Buffer.from(imageBase64.replace(/^data:image\/png;base64,/, ""), "base64");
-  if (png.length < 4 || png[0] !== 0x89 || png[1] !== 0x50 || png[2] !== 0x4e || png[3] !== 0x47) {
+  if (!png.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
     return { error: "imageBase64 không phải file PNG hợp lệ" };
   }
   if (png.length > CUSTOM_DECOR_MAX_IMAGE_BYTES) {
-    return { error: `ảnh PNG lớn hơn giới hạn ${CUSTOM_DECOR_MAX_IMAGE_BYTES} bytes` };
+    return { error: IMAGE_TOO_BIG };
   }
   return { png };
 }
@@ -147,11 +152,10 @@ export function registerAdminRoutes(app: Application): void {
     const name = normalizeUsername(req.params.name);
     if (!name) return void res.status(400).json({ error: "bad name" });
     try {
-      const save = parseShopSave(req.body);
       const shop = await openShop(name, usernameKey(name), false);
-      const dropped = await shop.replace(save);
+      const dropped = await shop.replace(req.body);
       console.log(`[admin] restored shop of ${name}: $${shop.money}, ${shop.pieces.length} decorations (${dropped} dropped)`);
-      res.json({ ok: true, shopId: shop.shopId, money: shop.money, decorations: shop.pieces.length, dropped, storage: storageName });
+      res.json({ ok: true, shopId: shop.shopId, money: shop.money, decorations: shop.pieces.length, dropped, saved: !shop.hasUnsavedChanges(), storage: storageName });
     } catch (err) {
       console.error("[admin] restore failed", err);
       res.status(500).json({ error: String(err) });
@@ -172,7 +176,7 @@ export function registerAdminRoutes(app: Application): void {
       // Report the values that are about to be lost, then stop the shop's late saves before deleting.
       const money = shop.money;
       const decorations = shop.pieces.length;
-      forgetShop(user.key);
+      await forgetShop(user.key);
       await deleteUserRecords(user);
       console.log(`[admin] deleted user ${name} ($${money}, ${decorations} decoration(s))`);
       res.json({ ok: true, name, money, decorations });
@@ -401,5 +405,11 @@ export function registerAdminRoutes(app: Application): void {
       console.error("[admin] delete custom decor failed", err);
       res.status(500).json({ error: String(err) });
     }
+  });
+
+  // A body over its route's limit is refused before the route runs: answer in the same JSON shape as the rest.
+  app.use("/admin", (err: { type?: string }, req: Request, res: Response, next: NextFunction) => {
+    if (err?.type !== "entity.too.large") return next(err);
+    res.status(413).json({ error: req.path === "/custom-decor" ? IMAGE_TOO_BIG : "Dữ liệu gửi lên quá lớn" });
   });
 }

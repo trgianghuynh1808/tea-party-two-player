@@ -36,21 +36,22 @@ Open http://localhost:5173:
    A name with no character yet first shows a one-time picker under **Nữ** or **Nam** (preview, then confirm; the choice is permanent and saved on the server per username, so the same name gets the same character on any browser or room). Names that already have one go straight to the lobby. **Cô bé dơi** (Nữ) and **Cậu bé pha thuốc** (Nam) are player-only looks.
 2. Press **Tạo phòng** to open your own room. The lobby also lists other open rooms (title, who's inside,
    players/2). Press **Xin vào** on someone else's room to ask its host to let you in; the host sees a
-   **Đồng ý / Từ chối** popup. Accepting lets you in straight away; declining shows the reason in the lobby
-   and you can ask again.
+   **Đồng ý / Từ chối** popup (several requests queue up). Accepting lets you in straight away if you are still
+   waiting in the lobby, and asks you first if you have moved on. If the host declines, leaves or doesn't answer
+   within 60 seconds, the lobby shows the reason and you can ask again.
 3. To bring a friend in the other way, the host presses **Mời** in-game: it lists everyone online in the system,
    each with a **Mời** button. The invited player sees a popup with the inviter and room name — in the lobby or
-   while playing elsewhere — and **Đồng ý** joins that room (leaving whatever room they were in); **Từ chối**
-   closes it.
+   while playing elsewhere — and **Đồng ý** joins that room; **Từ chối** closes it. They only leave the room they
+   were in (and its running shift) once they got into the new one; if it is full, **Thử lại** tries again.
 
 Rooms & usernames (`shared/src/lobby.ts`, `server/src/rooms/BobaShopRoom.ts`, `server/src/rooms/PresenceRoom.ts`):
 
 - A room holds at most 2 players. Each username has its own shop save (wallet + furniture). A room shows the
   furniture of whoever opened it (the host). Both players can decorate: everyone may add new pieces (paid from
   their own wallet) and move / turn / sell placed furniture (the refund goes to the host).
-- Rooms are private: joining needs a one-time invite token (valid 2 minutes) that only the host can send —
+- Rooms are private: joining needs a one-time invite token (valid 2 minutes, not used up when the room turns out full) that only the host can send —
   either with **Mời** or by approving a **Xin vào** request. A player coming back to their own seat (dropped,
-  or refreshing the page) doesn't need one. The e2e server (`DEBUG_WARP=1`) skips the check so old tests can
+  or refreshing the page) doesn't need one, nor does the host coming back to their room while a guest is still in it. The e2e server (`DEBUG_WARP=1`) skips the check so old tests can
   join by room id.
 - Every named client (lobby or in-game) also keeps a tiny connection to the `presence` room, so the server
   always knows who is online — that's what the invite list, the invite popup, and the lobby's ask-to-join
@@ -83,7 +84,7 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   same as a player's delivery. A thought bubble beside her head shows what she is doing (the next ingredient, or "Giao" while she carries
   a finished drink). She does nothing in the restaurant.
 - **Múa** (only **Cô bé dơi** and **Cậu bé pha thuốc**): the **💃 Múa** button in the bottom-left corner of the game
-  box starts a 6-frame dance in place; the other player sees it too. Press it again (**⏹ Dừng múa**), or walk, sit,
+  box (on phones: in the **💃 Cảm xúc** grid, like the other actions below) starts a 6-frame dance in place; the other player sees it too. Press it again (**⏹ Dừng múa**), or walk, sit,
   lie down, use a door, interact or fish, to stop. Other looks have no button.
 - **Ăn vạ** (same two characters): the **😭 Ăn vạ** button, next to **💃 Múa**, makes the character lie on the floor and kick
   in a 4-frame tantrum; the other player sees it too. Press it again (**⏹ Dừng ăn vạ**), or walk, sit, lie down, use a door,
@@ -229,11 +230,12 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 
 - Every player has EXP and lifetime stats, saved per username in the same place as the wallet and the fish log
   (`shared/src/progression.ts`), so levels and stats survive changing rooms and server restarts.
-- EXP is earned when a shift finishes (+20 for either venue), when a fishing session ends with at least one fish
-  caught (+15), and for each successful hand harvest in the garden (the species' own EXP, from 5 for nha đam up to
+- EXP is earned when a shift finishes (+20 for either venue), when you land your first fish of a fishing session
+  (+15 right away, once per session even if you leave the room and come back), and for each successful hand harvest in the garden (the species' own EXP, from 5 for nha đam up to
   48 for saguaro; a hired worker's harvest credits the garden's host the same way, with the harvest count; the
   outcome line shows "Thu hoạch …: +N EXP" for hand harvests). A fishing
-  session that ends empty-handed still counts a turn, just no EXP.
+  session that ends empty-handed still counts a turn, just no EXP. The shift results and the fishing results show each
+  player's "+N EXP", and a green "🎉 Lên cấp N!" message tells you when you reach a new level.
 - Levels start at 1; going from level L to L+1 costs `50 × L` EXP and the remainder carries over. There are no
   level rewards yet.
 - A profile button sits in the top-left corner (your character's avatar, level and an EXP bar); clicking it opens
@@ -255,6 +257,12 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** sidebar panel while you are in the garden. The **🌱 Vườn** tab shows the
   four land cards with their plots, the workers and the birds; the workers do the tending (sới đất, gieo hạt, tưới,
   thu hoạch, bắt sâu). In the **🛒 Cửa hàng** tab, **Mua Ô** buys the next land in order. You never pick a plot.
+- The host sees the first steps **Mua đất → Thuê nhân viên → Mua hạt** at the top of the panel, ticked off as they are
+  done and gone once all three are. While the garden has no land or no worker, a warning stays above the seed list:
+  seeds bought now can't be sown yet (buying still works).
+- A green line in the panel tells what the workers just sowed and harvested, with the EXP the host got
+  (`+N EXP`), in batches at least 5 s apart. What they did while the host was offline, or while you were outside the
+  garden, comes as one "Lúc bạn vắng..." summary when you walk in.
 - A little pixel-art **workers' wooden house** (stepped roof, a clear door) stands on the left of the garden,
   facing the open lawn in front of the plots. It is always there and never covers the plots, their labels or the
   exit; its door's foot is where every hired worker starts and ends each trip.
@@ -350,6 +358,16 @@ Phones always play in landscape (`client/src/forceLandscape.ts`):
   furniture drag use `toLayout` / `layoutRect` to read touches through the turn.
 
 The game area scales to fit the screen; the side panel shows the orders, and cooking guides (**?**) open as pop-ups.
+Small screens (height up to 560px or width up to 820px) get a compact layout:
+- The top of the side panel stays in view with four buttons: **☰ Menu** (invite, full screen, leave, room name),
+  **🔨 Xây**, **💃 Cảm xúc** (a pop-up grid with Múa, Ăn vạ, Ngủ, Cõng, Bế, Ôm, Hôn; the last four only show when the
+  other player is close enough) and **☀️ Mở ca** (opens and closes the shift card). While one of those actions runs, a
+  red stop button sits above the action button.
+- On the canvas: money, the avatar chip (tap for the profile), the weather and the shift clock in one row at the top,
+  the joystick on the left half and the action button at the bottom right.
+- Texts and the action button on the canvas are sized for the screen (at least 11px, 14px on the button), so long
+  names are shortened: the action button may show only **Lấy**, a machine **T.châu**.
+- Restaurant orders show pictures only (ingredient ➜ cooker); **?** spells the recipe out.
 In build mode one finger either builds or steers: the **🚶 Đi lại / 🔨 Xây tiếp** button (top right of the game)
 switches between dragging to build and the joystick. Picking a material switches back to building.
 At the pond, the action button casts / pulls the hook back (it does not reel). To reel a biting fish, press and
@@ -394,11 +412,15 @@ WebSocket from the same origin. Then either:
 - One button, **🔨 Xây** (it reads **Xong** while on), covers building and decorating; what it does depends on where
   you stand. In the yard and in the garden it opens the Build panel (below). Inside the tea shop or the restaurant it opens the furniture
   catalog and works between shifts only (not during a shift); it is off at the pond. In the garden you can build floors, walls, fences and
-  props on the open lawn, but not on the four lands, the worker house, the bird nest or the doormat and entry point (red cells in the grid). Everyone may add new pieces (paid from their own wallet) and move, turn and sell
+  props on the open lawn, but not on the four lands, the worker house, the bird nest or the doormat and entry point (red cells in the grid). A wall, fence or
+  prop that would close the last way from the entry point to the garden's exit is refused with a message (when drawing a
+  line, only the closing cells are left out); erasing and selling always work. Everyone may add new pieces (paid from their own wallet) and move, turn and sell
   placed furniture (the 50% refund goes to the host).
 - Drag furniture from the side panel into the shop to buy it (both players, paid from the buyer's wallet).
-  Drag placed furniture to move it, or drop it on **🗑** to sell it back for 50%.
-  Red outline = can't place there (machines, counters, other furniture). Rugs lie on the floor, so furniture can
+  Drag placed furniture to move it, or drop it on **🗑** (or select it and press **Delete**) to sell it back for 50%.
+  **Esc** cancels a drag or deselects. Red outline = can't place there (machines, counters, other furniture); dropping
+  there changes nothing and shows why. If the other player sells the piece you are dragging, or a shift starts, the drag
+  is cancelled. Rugs lie on the floor, so furniture can
   go on top of them.
 - The **⟳** badge on a catalog card means the piece has artwork for all four sides and can be turned: press **R**
   (or the **⟳ Xoay** button) to rotate the piece you're placing or have selected. Pieces with a single image (rugs,
@@ -419,14 +441,16 @@ WebSocket from the same origin. Then either:
   to deselect. Both players can select / move /
   turn / sell; guests can still only build new pieces on empty cells (no replacing, no eraser). The panel starts
   with no material picked. Furniture cards (every one-cell piece, including the cat house) are dragged straight from
-  the panel onto an empty yard cell (**R** turns the ghost, **Esc** or dropping elsewhere cancels); floors / walls /
+  the panel onto an empty yard cell (**R** turns the ghost, **Esc** or dropping off the grid cancels; a cell that already holds something is refused with a
+  message, for the host too); floors / walls /
   fences / doors keep the pick-a-tool-then-drag-to-draw tools (press the selected tool again to unpick it). Walking
   from the yard into the shop (or back) while **Xây** is on switches the panel and the tools to that area.
   Placed pieces keep their rotation when the shop is saved and for the other player.
 - One shop per username (`server/src/shop/SharedShop.ts`, save id = hash of the name), one instance per server so
   every room using it (as host's furniture or as a player's wallet) sees the same state. Money + furniture + the
-  garden + the fish log + progression (EXP & stats) are saved (debounced ~1 s after each change, and when a room
-  closes) and restored when the server starts its first room. (Kept in memory: assumes one server process.)
+  garden + the fish log + progression (EXP & stats) are saved ~1 s after the last change, and at most 15 s after the
+  first unsaved one when changes keep coming. A failed write is retried (after 1 s, doubling up to 30 s) until it
+  succeeds. A closing room waits up to 5 s and a stopping server up to 15 s for unsaved shops. Shops are restored when the server starts its first room. (Kept in memory: assumes one server process.)
 - Where saves go:
   - **Upstash Redis** when `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are set. Use this in the
     cloud: Render free wipes its disk on every restart, sleep and deploy.
@@ -437,11 +461,14 @@ WebSocket from the same origin. Then either:
   name joins, and links to that user's shop by `shopId`. Redis keys: `boba:user:<id>`, `boba:shop:<shopId>`; files: `data/users/`,
   `data/shops/`. The garden's absolute deadlines are replayed on restore (`SharedShop.tickFarm` → `advanceFarm`), so
   crops, workers and birds catch up while the shop was closed without processing the same span twice
-  (`farm.processedAt`).
+  (`farm.processedAt`). The garden catches up to now before it accepts any action, so new seeds always need their full
+  grow time; while it is still behind, actions are refused with "Vườn đang cập nhật, thử lại sau giây lát".
 - Admin API for backups / restores, enabled when `ADMIN_TOKEN` is set (header `Authorization: Bearer <token>`):
   - `GET /admin/users/<name>`: user record + shop (money + furniture + progression).
   - `PUT /admin/users/<name>/shop` with a shop save as JSON body (`{"money": 100, "decorations": [...]}`): replaces
-    that user's shop, live (open rooms update right away). Example:
+    those parts of that user's shop, live (open rooms update right away). Fields missing from the body keep their
+    current value, so a body with only `money` leaves the furniture, EXP, rod and garden alone. The answer has
+    `saved`: `false` means the change is applied but the storage write failed and is being retried. Example:
     `curl -X PUT -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" --data @backup.json https://<host>/admin/users/Ng%E1%BB%8Dc/shop`
   - `PATCH /admin/users/<name>/money` with `{"set": 300000}` or `{"delta": -50}`: writes the shop to storage right away, reads
     it back and compares the money, then answers `{ok, money, applied, shopId, storage}` (`storage` = backend name, e.g.
@@ -454,7 +481,7 @@ WebSocket from the same origin. Then either:
 
 The admin portal (`http://localhost:2567/portal`, requires `ADMIN_TOKEN`) has **🪑 Nội thất tuỳ chỉnh**: upload one
 PNG/JPG showing several items on a plain background, press **Phân tích** to cut them out in the browser, then define
-each piece (name, price, category, floor/wall type, footprint, art height, rotation, role)
+each piece (name, price, category, floor/wall type, footprint, art height, role)
 and press **Lưu**. Saved pieces apply to both decorate and build mode for every player; players already in the game
 must reload the page to see them. Definitions and cut-out PNGs are stored with the same backend as the shops
 (Upstash Redis or `server/data/`, see below) and served at `/custom-decor/<kind>.png`. The portal also lists the added
@@ -482,7 +509,8 @@ pieces and can delete them, unless a shop still owns one.
 - In the garden: watch the plots and staff in the **🌱 Vườn** tab; buy lands and seeds, hire and buy birds in the
   **🛒 Cửa hàng** tab, and sell the harvest and pests with the single **Bán hết** button in **🏚️ Nhà kho**. The action key does nothing there.
 - **🔨 Xây** (yard, garden, tea shop, restaurant): **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
-  side artworks can turn), **Delete** sells the selected yard piece, **Esc** (or a click on an empty cell) deselects.
+  side artworks can turn), **Delete** sells the selected piece, **Esc** (or a click on an empty cell) deselects.
+- Actions below: on phones the buttons are in the **💃 Cảm xúc** grid of the side panel instead of the bottom-left bar, and a red button above the action button stops the running one. An action that is running always keeps its stop button, also at the pond during a fishing session; actions you can't start while holding, hugging or kissing the other player are hidden. You can't cast while holding someone, being held or sleeping, and starting a shift ends every action.
 - Dance: the **💃 Múa** button (bottom-left of the game box) toggles the dance for Cô bé dơi and Cậu bé pha thuốc; it is hidden for other characters, while lying or sitting, and while fishing at the pond.
 - Tantrum: the **😭 Ăn vạ** button, placed next to **💃 Múa** in the same bottom-left bar, toggles the tantrum for the same two characters, with the same hiding rules.
 - Sleep: the **😴 Ngủ** button, in the same bottom-left bar, toggles sleeping for the same two characters (label **⏹ Thức dậy** while asleep); hidden for other characters, while lying or sitting, and while fishing at the pond.

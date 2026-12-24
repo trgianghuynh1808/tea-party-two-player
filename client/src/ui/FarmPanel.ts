@@ -16,6 +16,8 @@ import {
   FARM_WORKER_WORK_SECONDS,
   Messages,
   type FarmCropDef,
+  type FarmStaffWorkEvent,
+  type NoticeEvent,
   ServerEvents,
   farmCropGrowSeconds,
   farmStorageSellValue,
@@ -42,6 +44,46 @@ const MSG_MS = 6000;
 /** Emoji of each worker task, shown in the garden's worker status lines. */
 const TASK_EMOJI: Record<FarmWorkerTask, string> = { till: "⛏️", sow: "🌱", water: "💧", harvest: "🧺" };
 
+/** Second line of a seed button: price, total grow time and EXP per hand harvest. */
+const seedFacts = (crop: FarmCropDef): string => `$${crop.seedPrice} · ${farmCropGrowSeconds(crop)}s · +${crop.exp} EXP`;
+
+/** Wait before fetching a picture that failed to load again, doubling up to the maximum. */
+const IMG_RETRY_MS = 2000;
+const IMG_RETRY_MAX_MS = 30_000;
+const imgFallback = (emoji: string) =>
+  `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><text x="16" y="25" font-size="24" text-anchor="middle">${emoji}</text></svg>`)}`;
+
+/** A sprite `<img>` that shows `emoji` when its file fails to load and swaps the picture in once a later try succeeds. */
+const farmImg = (className: string, url: string, alt: string, emoji: string) => {
+  const img = el("img", className);
+  img.alt = alt;
+  let tries = 0;
+  const fetchAgain = () => {
+    if (!img.isConnected) return; // the panel is gone
+    const probe = new Image();
+    probe.onload = () => (img.src = url);
+    probe.onerror = retryLater;
+    probe.src = url;
+  };
+  const retryLater = () => {
+    setTimeout(fetchAgain, Math.min(IMG_RETRY_MAX_MS, IMG_RETRY_MS * 2 ** tries++));
+  };
+  img.onerror = () => {
+    img.onerror = null;
+    img.src = imgFallback(emoji);
+    retryLater();
+  };
+  img.src = url;
+  return img;
+};
+
+/** "2 Cà rốt, 1 Bắp" (the three largest counts, then how many other crops). */
+const cropCounts = (counts: Record<string, number>): string => {
+  const all = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  const names = all.slice(0, 3).map(([id, n]) => `${n} ${getFarmCrop(id)?.name ?? id}`);
+  return names.join(", ") + (all.length > 3 ? ` và ${all.length - 3} loại khác` : "");
+};
+
 /** A small avatar: the first cell (standing, facing front) of a worker look's sheet, cut with CSS. */
 const workerAvatar = (look: string) => {
   const avatar = el("span", "farm-worker-avatar");
@@ -62,18 +104,18 @@ const birdAvatar = (level: number) => {
  *   hired worker with what it is doing now and #farm-bird-status every bird. Workers and birds
  *   tend the garden; the panel has no plot picking and no tending buttons.
  * - 🛒 Cửa hàng: all host-only. Mua ô is one button that always buys the next land (computed from
- *   the synced plots when clicked); then seeds, workers (up to FARM_WORKER_MAX, each does all four
- *   tasks; the host picks the look) and the next bird.
+ *   the synced plots when clicked); then workers (up to FARM_WORKER_MAX, each does all four tasks;
+ *   the host picks the look), the next bird and, last because it is long, the seed list.
  * - 🏚️ Nhà kho: three grids (seeds / produce / pests) of square cells, only the stocked ones shown;
  *   #farm-sell-all sells all produce and pests at once (host only, money to the host).
  * The buttons are built once and only their text / disabled / bar width change per render, so a
  * button the player is focused on is never torn down by a patch. Errors and sell results
- * arrive on the room's InteractFailed channel and are shown in #farm-msg.
+ * arrive as the room's InteractFailed (red) and Notice (green) messages and are shown in #farm-msg, which floats at the top of the
+ * panel (.farm-msg-slot is sticky and takes no height), so it is in view however far the list is scrolled.
+ * Above the pages: #farm-guide, the host's first steps (land, worker, seeds) until all are done, and #farm-staff-log,
+ * the last batch of the workers' sowing and harvests (FarmStaffWork); batches that arrive while the player is
+ * elsewhere are added up into one summary, shown on the way in.
  */
-/** Seed button text: price, total grow time and EXP per hand harvest. */
-const seedLabel = (crop: FarmCropDef): string =>
-  `+1 hạt ${crop.name} · $${crop.seedPrice} · ~${farmCropGrowSeconds(crop)}s · +${crop.exp} EXP`;
-
 export class FarmPanel {
   private area: Area = "shop";
   private page: "garden" | "shop" | "store" = "garden";
@@ -82,6 +124,13 @@ export class FarmPanel {
 
   private readonly noteEl = el("p", "farm-note");
   private readonly msgEl = el("p", "farm-msg");
+  private readonly guideEl = el("ol", "farm-guide");
+  private readonly guideSteps = ["Mua đất", "Thuê nhân viên", "Mua hạt"].map((text) => el("li", "", text));
+  private readonly staffLogEl = el("p", "farm-staff-log");
+  /** The workers' batches received outside the garden, not shown yet. */
+  private staffWork?: FarmStaffWorkEvent;
+  /** Shown above the seed list while nobody could sow what is bought. */
+  private readonly seedWarnEl = el("p", "farm-seed-warn");
   private readonly tabs: HTMLButtonElement[] = [];
   private readonly pages: Partial<Record<"garden" | "shop" | "store", HTMLElement>> = {};
   private readonly landCards: HTMLElement[] = [];
@@ -100,7 +149,6 @@ export class FarmPanel {
   private birdEmptyEl?: HTMLElement;
   private readonly buySeedsBtns = new Map<string, HTMLButtonElement>();
   private readonly seedRows = new Map<string, HTMLElement>();
-  private readonly seedLabels = new Map<string, HTMLElement>();
   private readonly seedCounts = new Map<string, HTMLElement>();
   private readonly workerTitle = el("h3", "");
   private readonly workerPicks = new Map<FarmWorkerAppearance, HTMLButtonElement>();
@@ -121,6 +169,8 @@ export class FarmPanel {
   constructor(
     private readonly root: HTMLElement,
     private readonly room: Room<BobaShopState>,
+    /** The server's clock (ms): the garden's deadlines are absolute server times. */
+    private readonly serverNow: () => number,
   ) {
     this.root.classList.add("farm-panel");
     this.buyPlotBtn.id = "farm-buy-plot";
@@ -134,6 +184,13 @@ export class FarmPanel {
     this.workerStatusEl.id = "farm-worker-status";
     this.msgEl.id = "farm-msg";
     this.msgEl.hidden = true;
+    this.guideEl.id = "farm-guide";
+    this.guideEl.append(...this.guideSteps);
+    this.staffLogEl.id = "farm-staff-log";
+    this.staffLogEl.setAttribute("aria-live", "polite");
+    this.staffLogEl.hidden = true;
+    this.seedWarnEl.id = "farm-seed-warn";
+    this.seedWarnEl.hidden = true;
     this.sellAllBtn.id = "farm-sell-all";
     this.sellAllBtn.type = "button";
 
@@ -198,23 +255,21 @@ export class FarmPanel {
     wire(this.buyPlotBtn, () => ({ action: "buy_land", land: this.nextLandToBuy() }));
     land.append(this.buyPlotBtn);
     const seeds = el("div", "farm-section");
-    seeds.append(el("h3", "", "Hạt giống"));
+    seeds.append(el("h3", "", "Hạt giống"), this.seedWarnEl);
     for (const crop of FARM_CROPS) {
       const row = el("div", "farm-row");
       const btn = el("button", "btn small farm-buy-seeds") as HTMLButtonElement;
       btn.type = "button";
       btn.dataset.species = crop.id;
       // The shop thumbnail shows the finished produce (item), not the seed sprout.
-      const thumb = el("img", "farm-thumb");
-      thumb.src = farmItemArtUrl(crop.id);
-      thumb.alt = "";
-      const label = el("span", "farm-buy-label", seedLabel(crop));
+      const thumb = farmImg("farm-thumb", farmItemArtUrl(crop.id), "", "🌱");
+      const label = el("span", "farm-buy-label");
+      label.append(el("strong", "", crop.name), el("small", "", seedFacts(crop)));
       btn.append(thumb, label);
       wire(btn, () => ({ action: "buy_seed", species: crop.id, count: 1 }));
       const count = el("span", "farm-count", "0 hạt");
       this.buySeedsBtns.set(crop.id, btn);
       this.seedRows.set(crop.id, row);
-      this.seedLabels.set(crop.id, label);
       this.seedCounts.set(crop.id, count);
       row.append(btn, count);
       seeds.append(row);
@@ -257,7 +312,7 @@ export class FarmPanel {
     }
     wire(this.birdBtn, () => ({ action: "buy_bird", level: this.birdPick }));
     birds.append(birdPicks, this.birdBtn);
-    shop.append(el("h2", "", "Cửa hàng vườn"), land, seeds, workers, birds);
+    shop.append(el("h2", "", "Cửa hàng vườn"), land, workers, birds, seeds);
     this.pages.shop = shop;
 
     // 🏚️ Nhà kho: what's stored; selling pays the host.
@@ -282,9 +337,7 @@ export class FarmPanel {
         cell.dataset.species = crop.id;
         cell.title = group.name(crop);
         cell.hidden = true;
-        const img = el("img", "farm-inv-img");
-        img.src = group.art(crop.id);
-        img.alt = group.name(crop);
+        const img = farmImg("farm-inv-img", group.art(crop.id), group.name(crop), group.kind === "pests" ? "🐛" : "🌱");
         const count = el("span", "farm-inv-count", "0");
         cell.append(img, count);
         this.storeCells.set(`${group.kind}:${crop.id}`, cell);
@@ -305,13 +358,21 @@ export class FarmPanel {
     store.append(el("h2", "", "Nhà kho"), ...sections);
     this.pages.store = store;
 
-    this.root.replaceChildren(tabsEl, this.noteEl, this.msgEl, garden, shop, store);
+    const msgSlot = el("div", "farm-msg-slot");
+    msgSlot.append(this.msgEl);
+    this.root.replaceChildren(msgSlot, tabsEl, this.noteEl, this.guideEl, this.staffLogEl, garden, shop, store);
     this.timer = setInterval(() => this.render(), UPDATE_MS);
 
-    // The room's message channel also carries the garden's outcome lines (errors + sell results).
     this.room.onMessage(ServerEvents.InteractFailed, (msg: { reason: string }) => {
       if (this.area !== "farm") return;
-      this.showMsg(msg.reason);
+      this.showMsg(msg.reason, false);
+    });
+    this.room.onMessage(ServerEvents.Notice, (msg: NoticeEvent) => {
+      if (this.area === "farm") this.showMsg(msg.text, true);
+    });
+    this.room.onMessage(ServerEvents.FarmStaffWork, (work: FarmStaffWorkEvent) => {
+      this.addStaffWork(work);
+      if (this.area === "farm") this.showStaffWork();
     });
   }
 
@@ -319,7 +380,9 @@ export class FarmPanel {
   setArea(area: Area) {
     this.area = area;
     this.root.hidden = area !== "farm";
-    if (area === "farm") this.render();
+    if (area !== "farm") return;
+    this.showStaffWork();
+    this.render();
   }
 
   destroy() {
@@ -343,12 +406,53 @@ export class FarmPanel {
     for (const tab of this.tabs) tab.classList.toggle("selected", tab.dataset.tab === this.page);
     for (const [page, node] of Object.entries(this.pages)) node!.hidden = page !== this.page;
 
-    const now = Date.now();
+    this.updateGuide(host);
+    const now = this.serverNow();
     for (let land = 0; land < FARM_LAND_COUNT; land++) this.updateLandCard(land, now);
     this.updateWorkers(now);
     this.updateBirds(now);
     this.updateShop(host, money);
     this.updateStore(host, farm);
+  }
+
+  // ---------------------------------------------------------------- First steps and the workers' log
+
+  private hasLand = () => this.room.state.farm.plots.some((p) => p.owned);
+  private hasWorker = () => this.room.state.farm.workers.length > 0;
+
+  /** The host's three first steps, ticked off as they are done; gone once all are (a first harvest counts as seeds bought). */
+  private updateGuide(host: boolean) {
+    const { farm, players } = this.room.state;
+    const hasSeeds =
+      [...farm.seeds.values()].some((n) => n > 0) || farm.plots.some((p) => !!p.cropSpecies) || (players.get(this.room.sessionId)?.harvests ?? 0) > 0;
+    const done = [this.hasLand(), this.hasWorker(), hasSeeds];
+    this.guideEl.hidden = !host || done.every(Boolean);
+    this.guideSteps.forEach((step, i) => {
+      step.classList.toggle("done", done[i]);
+      step.classList.toggle("next", i === done.indexOf(false));
+    });
+  }
+
+  /** Add a batch to the ones waiting; anything received outside the garden is shown as work done while away. */
+  private addStaffWork(work: FarmStaffWorkEvent) {
+    const sum = (this.staffWork ??= { sown: {}, harvested: {}, exp: 0, away: false });
+    for (const kind of ["sown", "harvested"] as const) {
+      for (const [id, n] of Object.entries(work[kind])) sum[kind][id] = (sum[kind][id] ?? 0) + n;
+    }
+    sum.exp += work.exp;
+    sum.away ||= work.away || this.area !== "farm";
+  }
+
+  private showStaffWork() {
+    const work = this.staffWork;
+    if (!work) return;
+    this.staffWork = undefined;
+    const host = !!this.room.state.players.get(this.room.sessionId)?.host;
+    const parts: string[] = [];
+    if (Object.keys(work.harvested).length) parts.push(`🧺 thu hoạch ${cropCounts(work.harvested)} (+${work.exp} EXP${host ? "" : " cho chủ vườn"})`);
+    if (Object.keys(work.sown).length) parts.push(`🌱 gieo ${cropCounts(work.sown)}`);
+    this.staffLogEl.textContent = `${work.away ? "Lúc bạn vắng, nhân viên đã" : "Nhân viên vừa"} ${parts.join(" · ")}`;
+    this.staffLogEl.hidden = false;
   }
 
   // ---------------------------------------------------------------- 🌱 Vườn
@@ -406,15 +510,18 @@ export class FarmPanel {
           ? `Không đủ tiền (cần $${price})`
           : "Mua ô đất kế tiếp";
 
+    const missing = [this.hasLand() ? "" : "mua đất", this.hasWorker() ? "" : "thuê nhân viên"].filter(Boolean);
+    this.seedWarnEl.hidden = !host || missing.length === 0;
+    const warning = `⚠️ Bạn chưa ${missing.join(" và ")}: hạt mua bây giờ chưa gieo được. Vẫn mua để dành được.`;
+    if (missing.length && this.seedWarnEl.textContent !== warning) this.seedWarnEl.textContent = warning;
+
     for (const crop of FARM_CROPS) {
       const btn = this.buySeedsBtns.get(crop.id)!;
-      const label = this.seedLabels.get(crop.id)!;
       const have = farm.seeds.get(crop.id) ?? 0;
       btn.disabled = !host || money < crop.seedPrice;
-      label.textContent = seedLabel(crop);
       btn.title = !host
         ? "Chỉ chủ vườn mua hạt"
-        : `Mua thêm hạt (đang có ${have})`;
+        : `Mua 1 hạt ${crop.name} (đang có ${have})`;
       this.seedCounts.get(crop.id)!.textContent = `${have} hạt`;
     }
 
@@ -463,7 +570,7 @@ export class FarmPanel {
   /** One line per worker, from the synced trip milestones; nodes are rebuilt only when the count changes. */
   private updateWorkers(now: number) {
     const workers = Array.from(this.room.state.farm.workers);
-    if (this.workerStatusRows.length !== workers.length) {
+    if (this.workerStatusRows.length !== workers.length || (workers.length === 0 && !this.workerEmptyEl)) {
       for (const { row } of this.workerStatusRows) row.remove();
       this.workerStatusRows.length = 0;
       this.workerEmptyEl?.remove();
@@ -505,7 +612,7 @@ export class FarmPanel {
   /** One line per bird, from the synced trip milestones; nodes are rebuilt only when the count changes. */
   private updateBirds(now: number) {
     const birds = Array.from(this.room.state.farm.birds);
-    if (this.birdStatusRows.length !== birds.length) {
+    if (this.birdStatusRows.length !== birds.length || (birds.length === 0 && !this.birdEmptyEl)) {
       for (const { row } of this.birdStatusRows) row.remove();
       this.birdStatusRows.length = 0;
       this.birdEmptyEl?.remove();
@@ -579,10 +686,8 @@ export class FarmPanel {
 
   // ---------------------------------------------------------------- Messages
 
-  private showMsg(text: string) {
+  private showMsg(text: string, ok: boolean) {
     clearTimeout(this.msgTimer);
-    // Sell results share the room's message channel: "Đã bán" is the success wording.
-    const ok = text.includes("Đã bán");
     this.msgEl.textContent = text;
     this.msgEl.className = `farm-msg ${ok ? "ok" : "bad"}`;
     this.msgEl.hidden = false;

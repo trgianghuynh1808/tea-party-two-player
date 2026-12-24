@@ -74,6 +74,8 @@ import {
   type DeliveredEvent,
   type FarmToolAction,
   type FarmToolUsedEvent,
+  type NoticeEvent,
+  levelFromExp,
   type MachineOverflowEvent,
   type OrderExpiredEvent,
   type Area,
@@ -81,7 +83,8 @@ import {
   type Direction,
   type StationDef,
 } from "@boba/shared";
-import { isTestMode, type FrameStats, type MapFrameStats, type PlayerRenderInfo } from "../testHook";
+import { isTestMode, type CanvasUiInfo, type FrameStats, type MapFrameStats, type PlayerRenderInfo } from "../testHook";
+import { isPageRotated, layoutRect } from "../forceLandscape";
 import { KeyboardState } from "../input/KeyboardState";
 import { SCREEN_UI, TouchControls, isTouchDevice } from "../input/TouchControls";
 import { DECOR_ROTATE, PALETTE_DRAG_START, type PaletteDragStart } from "../ui/DecorPanel";
@@ -138,7 +141,42 @@ function installTextRedrawCounter() {
 
 /** Phones render the 960×600 world at ~0.6× scale, so in-game text is enlarged on touch devices. */
 const FONT_SCALE = isTouchDevice() ? 1.3 : 1;
-const fs = (px: number) => `${Math.round(px * FONT_SCALE)}px`;
+/** Same breakpoint as the compact layout in style.css, where .hud-row covers the canvas down to this many CSS px. */
+const COMPACT = window.matchMedia("(max-height: 560px), (max-width: 820px)");
+const HUD_ROW_BOTTOM_CSS = 38;
+/** Smallest in-game text and touch target on phones, in CSS px. */
+const MIN_TEXT_CSS = 11;
+const MIN_TOUCH_CSS = 40;
+/** CSS px per world px of the canvas as shown right now (kept by ShopScene.fitToDisplay). */
+let displayScale = 1;
+/** World px that show as at least `css` px on this phone; 0 on desktop, where sizes stay as designed. */
+const atLeast = (css: number) => (isTouchDevice() ? Math.ceil(css / displayScale) : 0);
+const fontPx = (px: number) => Math.max(Math.round(px * FONT_SCALE), atLeast(MIN_TEXT_CSS));
+const fs = (px: number) => `${fontPx(px)}px`;
+
+/** Time a station needs for its work, 0 = none. */
+const stationSeconds = (def: StationDef) =>
+  def.processSeconds || (def.process && isProcess(def.process) ? PROCESSES[def.process].seconds : 0);
+const isTimed = (def: StationDef) => stationSeconds(def) > 0;
+/** Shown under a machine whose cup is done; phones have no Space key (the action button lights up). */
+const READY_TEXT = isTouchDevice() ? "Xong!" : "Xong! Space để lấy";
+
+/** Phones: names for stations whose label doesn't fit its place in the row. */
+const SHORT_STATION_LABELS: Record<string, string> = {
+  pearl: "T.châu",
+  cheese_foam: "Kem",
+  passion: "Ch.dây",
+  r_crate_lettuce: "Xà lách",
+};
+/** A station label may be condensed to this share of its width before a shorter version is tried. */
+const LABEL_MIN_SQUEEZE = 0.85;
+/** Two lines of roughly equal length; undefined for a single word. */
+function twoLines(label: string): string | undefined {
+  const words = label.split(" ");
+  const splits = words.slice(1).map((_, i) => [words.slice(0, i + 1).join(" "), words.slice(i + 1).join(" ")]);
+  const longest = (lines: string[]) => Math.max(...lines.map((l) => l.length));
+  return splits.sort((a, b) => longest(a) - longest(b))[0]?.join("\n");
+}
 
 /** game.events event from the DOM 🪑 button: payload = true (enter decorate mode) / false (leave). */
 export const DECORATE_MODE_EVENT = "decorate-mode";
@@ -159,6 +197,8 @@ const PROFILE_HIT_WIDTH = 50;
 const PROFILE_HIT_MARGIN = 10;
 /** The name of a carrier rises by this many px above the usual spot (the rider's head is above theirs). */
 const CARRY_NAME_LIFT = 14;
+/** The corner message ("Đủ 2 người...") goes away after this long: it lies over the restaurant's shelves. */
+const STATUS_SHOW_MS = 4000;
 /** Don't send UseDoor again while waiting for the server's teleport. */
 const DOOR_RESEND_MS = 700;
 /** Don't send LeaveBed again while waiting for the server to get us up. */
@@ -422,6 +462,10 @@ export class ShopScene extends Phaser.Scene {
   private stations = new Map<string, StationView>();
   /** Station label texts by id; counters have no label, so they never get an entry. */
   private readonly stationLabels = new Map<string, Phaser.GameObjects.Text>();
+  /** Doormats at the bottom edge of the shop and the restaurant, grown to hold their label (see fitExitMats). */
+  private exitMats: { mat: Phaser.GameObjects.Rectangle; width: number; label: Phaser.GameObjects.Text; bottom: number }[] = [];
+  /** Texts sized with `fs` (design size in `px`), resized with the canvas; `bottom` = lowest world y they may reach. */
+  private readonly sizedTexts = new Map<Phaser.GameObjects.Text, { px: number; y: number; bottom?: number }>();
   private decor?: DecorController;
   private customers?: CustomerController;
   private yard?: YardView;
@@ -468,6 +512,8 @@ export class ShopScene extends Phaser.Scene {
   private moneyText!: Phaser.GameObjects.Text;
   private shiftText!: Phaser.GameObjects.Text;
   private statusText!: Phaser.GameObjects.Text;
+  /** Real time, not the scene's clock: that one runs slow while a phone drops frames. */
+  private statusTimer?: ReturnType<typeof setTimeout>;
   private toastText!: Phaser.GameObjects.Text;
 
   constructor() {
@@ -569,10 +615,25 @@ export class ShopScene extends Phaser.Scene {
 
     this.drawFloor();
     this.drawWall();
+    this.exitMats = [];
     this.drawExit();
     makeKitchenStationTextures(this);
     makeTeaStationTextures(this);
-    new RestaurantView(this, fs, FLOOR_TEXTURE);
+    // It creates its texts through this callback, in order: pair them up so they follow the canvas size too.
+    const restaurantPx: number[] = [];
+    const drawnBefore = this.children.length;
+    new RestaurantView(this, (px) => (restaurantPx.push(px), fs(px)), FLOOR_TEXTURE);
+    this.children.list
+      .slice(drawnBefore)
+      .filter((o): o is Phaser.GameObjects.Text => o instanceof Phaser.GameObjects.Text)
+      .forEach((text, i) => {
+        const bottom = RESTAURANT.y + RESTAURANT.height;
+        this.sized(restaurantPx[i], text, bottom);
+        const mat = this.children.list.find(
+          (o): o is Phaser.GameObjects.Rectangle => o instanceof Phaser.GameObjects.Rectangle && o.x === text.x && o.y === text.y,
+        );
+        if (mat) this.exitMats.push({ mat, width: mat.width, label: text, bottom });
+      });
     this.createStations();
     this.createHud();
     this.tableHighlight = this.add.rectangle(0, 0, 1, 1).setStrokeStyle(3, 0xffd166).setVisible(false);
@@ -583,10 +644,24 @@ export class ShopScene extends Phaser.Scene {
     if (isTouchDevice()) {
       this.touch = new TouchControls(this);
       this.actionHint.setVisible(false); // the action button shows the label instead
+      this.fitToDisplay();
+      this.scale.on(Phaser.Scale.Events.RESIZE, this.fitToDisplay, this);
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.scale.off(Phaser.Scale.Events.RESIZE, this.fitToDisplay, this));
+    }
+    // e2e: what the scene has to draw now (visible top-level objects), and the furniture / built pieces among them.
+    if (isTestMode && window.__GAME__) {
+      Object.assign(window.__GAME__, {
+        shownObjects: () => ({
+          total: this.children.list.filter((o) => (o as Phaser.GameObjects.Image).visible).length,
+          decor: this.decor?.shownCount() ?? 0,
+          tiles: this.yard?.shownCount() ?? 0,
+        }),
+      });
     }
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.touch?.destroy());
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.keys.destroy());
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => clearTimeout(this.statusTimer));
 
     // Decorate mode is toggled from the DOM (🪑 button); catalog drags start in the DOM panel.
     const onDecorateMode = (enabled: boolean) => {
@@ -648,22 +723,30 @@ export class ShopScene extends Phaser.Scene {
     const $ = Callbacks.get(room);
 
     // The yard outside the shop and building on it.
-    this.yard = new YardView(this, room);
+    this.yard = new YardView(this, room, (px, text) => this.sized(px / FONT_SCALE, text));
     this.build = new BuildController(this, room);
     // The fishing pond's interior (fish + hook lines), drawn from the synced state; the rod and
     // line follow each player's rendered position so they don't lag a patch behind the walking angler.
-    this.pond = new PondView(this, room, (id) => {
-      const view = this.players.get(id);
-      return view ? { x: view.container.x, y: view.container.y } : undefined;
-    });
+    this.pond = new PondView(
+      this,
+      room,
+      (id) => {
+        const view = this.players.get(id);
+        return view ? { x: view.container.x, y: view.container.y } : undefined;
+      },
+      (px, text) => this.sized(px / FONT_SCALE, text),
+    );
     // The garden's interior (plots, pots, crops, pests, automation), redrawn from state.farm.
-    this.farmView = new FarmView(this, room);
+    this.farmView = new FarmView(this, room, (px, text) => this.sized(px / FONT_SCALE, text));
     this.staffView = new StaffView(this, room, "tea", STAFF_CHARACTER, staffBubbleIcon);
     this.chefView = new StaffView(this, room, "chef", CHEF_CHARACTER, staffBubbleIcon);
     // Global weather overlay (T139): colour tint and particles, driven by state.weatherSlot.
     this.weatherView = new WeatherView(this);
     // Night glow of lamps (visual only): Decorate pieces (DecorController) plus Build lamp props (YardView).
-    this.lightView = new LightView(this, () => [...(this.decor?.lightSources() ?? []), ...(this.yard?.lightSources() ?? [])]);
+    // Only the lamps of the area on screen: the others are hidden with their furniture.
+    this.lightView = new LightView(this, () =>
+      [...(this.decor?.lightSources() ?? []), ...(this.yard?.lightSources() ?? [])].filter((l) => !this.area || areaOf(l) === this.area),
+    );
 
     $.onAdd("players", (player, sessionId) => {
       const view = this.createPlayerView(player, sessionId === room.sessionId, sessionId);
@@ -679,6 +762,13 @@ export class ShopScene extends Phaser.Scene {
       $.listen(player, "heldItem", (item) => this.applyHeldItem(view, item));
       $.listen(player, "name", () => this.applyName(view, player));
       $.listen(player, "online", () => this.applyName(view, player));
+      if (view.isLocal) {
+        // The first call only tells what we came with.
+        $.listen(player, "xp", (xp, before) => {
+          const { level } = levelFromExp(xp);
+          if (before !== undefined && level > levelFromExp(before).level) this.toast(`🎉 Lên cấp ${level}!`, "#2a9d8f", 3000);
+        });
+      }
       // HUD: my own wallet (shift earnings are split between players when the shift ends).
       if (view.isLocal) $.listen(player, "money", (money) => this.moneyText.setText(`💰 $${money}`));
     });
@@ -742,6 +832,7 @@ export class ShopScene extends Phaser.Scene {
     room.onMessage(ServerEvents.InteractFailed, (msg: { reason: string }) => {
       this.toast(msg.reason, "#e63946");
     });
+    room.onMessage(ServerEvents.Notice, (msg: NoticeEvent) => this.toast(msg.text, "#2a9d8f"));
     // A successful tending action briefly shows the matching tool on the doer's hand, for
     // everyone in the room (the server broadcasts it, sender included). Refused actions,
     // panel transactions and automated work never send this event.
@@ -931,9 +1022,11 @@ export class ShopScene extends Phaser.Scene {
     const area = areaOf(local.container);
     if (area === this.area) return false;
     this.area = area;
+    this.decor?.setArea(area);
+    this.yard?.setArea(area);
     this.weatherView?.setOutdoor(area !== "shop" && area !== "restaurant");
     if (area !== "farm") this.farmView?.hideBird();
-    this.statusText.setVisible(area !== "farm");
+    this.showStatus();
     const cam = this.cameras.main;
     const box =
       area === "yard"
@@ -984,11 +1077,102 @@ export class ShopScene extends Phaser.Scene {
   private drawExit() {
     const z = SHOP_EXIT_ZONE;
     const cx = (z.left + z.right) / 2;
-    this.add.rectangle(cx, WORLD_HEIGHT - 10, z.right - z.left, 20, 0xe76f51).setStrokeStyle(2, 0x9a4432).setDepth(-890);
-    this.add
+    const mat = this.add.rectangle(cx, WORLD_HEIGHT - 10, z.right - z.left, 20, 0xe76f51).setStrokeStyle(2, 0x9a4432).setDepth(-890);
+    const label = this.add
       .text(cx, WORLD_HEIGHT - 10, "⬇ Ra sân", { fontFamily: "sans-serif", fontSize: fs(11), fontStyle: "bold", color: "#fdf6ec" })
       .setOrigin(0.5)
       .setDepth(-889);
+    this.sized(11, label, WORLD_HEIGHT);
+    this.exitMats.push({ mat, width: mat.width, label, bottom: WORLD_HEIGHT });
+  }
+
+  /** Phones: the enlarged "Ra sân" is bigger than the doormat, so the mat grows around it. */
+  private fitExitMats() {
+    if (!COMPACT.matches || !isTouchDevice()) return;
+    for (const { mat, width, label, bottom } of this.exitMats) {
+      const height = Math.max(20, label.height + 8);
+      mat.setSize(Math.max(width, label.width + 14), height).setOrigin(0.5).setY(bottom - height / 2);
+      label.setY(mat.y);
+    }
+  }
+
+  /** Keep `text` at its design size `px` (see fs) when the canvas is resized. */
+  private sized(px: number, text: Phaser.GameObjects.Text, bottom?: number) {
+    this.sizedTexts.set(text, { px, y: text.y, bottom });
+    if (isTouchDevice()) text.setFontSize(fontPx(px));
+    text.once(Phaser.GameObjects.Events.DESTROY, () => this.sizedTexts.delete(text));
+    return text;
+  }
+
+  /** Phones: the canvas is shown at 0.4-0.7x and changes with the screen, so size texts and buttons for what is seen. */
+  private fitToDisplay() {
+    const scale = this.scale.displaySize.width / this.scale.gameSize.width;
+    if (!(scale > 0.1)) return; // hidden: nothing to measure
+    displayScale = scale;
+    for (const [text, { px, y, bottom }] of this.sizedTexts) {
+      text.setFontSize(fontPx(px));
+      if (bottom !== undefined) text.setY(Math.min(y, bottom - text.height / 2));
+    }
+    this.fitExitMats();
+    if (this.buildToggle) {
+      this.buildToggle.setPadding(12, 8);
+      const missing = atLeast(MIN_TOUCH_CSS) - this.buildToggle.height;
+      if (missing > 0) this.buildToggle.setPadding(12, 8 + Math.ceil(missing / 2));
+    }
+    for (const def of ALL_STATIONS) this.fitStationLabel(def);
+    this.touch?.setDisplayScale(scale);
+  }
+
+  /**
+   * Phones: a station label gets the width up to its neighbours in the row. Crates and shelves may wrap onto two lines;
+   * tea machines stay on one (the HUD chips are right above them) and fall back to a short name.
+   */
+  private fitStationLabel(def: StationDef) {
+    const text = this.stationLabels.get(def.id);
+    if (!text) return;
+    const room = def.id.startsWith("r_") ? RESTAURANT : { x: 0, width: WORLD_WIDTH };
+    let slot = 2 * Math.min(def.x - room.x, room.x + room.width - def.x);
+    for (const other of ALL_STATIONS) {
+      if (other !== def && this.stationLabels.has(other.id) && Math.abs(other.y - def.y) < 40) slot = Math.min(slot, Math.abs(other.x - def.x));
+    }
+    slot -= 2;
+    const short = SHORT_STATION_LABELS[def.id];
+    const oneLine = def.type === StationType.Machine;
+    const options = [`${def.label}${isTimed(def) ? " ⏱" : ""}`, def.label, oneLine ? undefined : twoLines(def.label), short, oneLine || !short ? undefined : twoLines(short)];
+    text.setFontSize(Math.max(def.type === StationType.Crate ? fontPx(10) : 19, atLeast(MIN_TEXT_CSS)));
+    let best = { label: "", squeeze: 0 };
+    for (const label of options) {
+      if (!label) continue;
+      const squeeze = Math.min(1, slot / text.setText(label).width);
+      if (squeeze > best.squeeze) best = { label, squeeze };
+      if (squeeze >= LABEL_MIN_SQUEEZE) break;
+    }
+    text.setText(best.label).setScale(best.squeeze, 1);
+  }
+
+  /** Station labels, HUD texts and the action button as drawn, in world px, plus the canvas scale they were sized for (e2e). */
+  canvasUiInfo(): CanvasUiInfo | null {
+    if (!this.toastText) return null; // not built yet
+    const fishLabels = new Set(this.pond?.fishLabels() ?? []);
+    const box = (t: Phaser.GameObjects.Text) => {
+      const b = t.getBounds();
+      return { text: t.text, left: b.left, right: b.right, top: b.top, bottom: b.bottom };
+    };
+    const sizedBox = (t: Phaser.GameObjects.Text) => ({ ...box(t), fontSize: parseFloat(String(t.style.fontSize)) });
+    return {
+      scale: displayScale,
+      toast: { ...box(this.toastText), color: this.toastText.style.color },
+      clock: box(this.shiftText),
+      money: box(this.moneyText),
+      status: this.statusText.visible ? box(this.statusText) : null,
+      /** Signs and hints standing in the world (yard, restaurant...). */
+      signs: [...this.sizedTexts.keys()]
+        .filter((t) => t.visible && t.scrollFactorX === 1 && !t.parentContainer && !fishLabels.has(t))
+        .map(sizedBox),
+      fish: [...fishLabels].map(sizedBox),
+      button: this.touch?.buttonInfo() ?? null,
+      labels: [...this.stationLabels].map(([id, t]) => ({ id, ...sizedBox(t), squeeze: t.scaleX })),
+    };
   }
 
   private createStations() {
@@ -1016,28 +1200,28 @@ export class ShopScene extends Phaser.Scene {
         }
       }
       this.addKitchenIcons(def);
-      // Phones: icon only, the seconds would make neighbouring labels overlap at the larger font size.
-      const seconds = def.processSeconds || (def.process && isProcess(def.process) ? PROCESSES[def.process].seconds : 0);
-      const timed = seconds ? (FONT_SCALE > 1 ? " ⏱" : ` ⏱${seconds}s`) : "";
+      const timed = isTimed(def) ? ` ⏱${stationSeconds(def)}s` : "";
       const crate = def.type === StationType.Crate;
       // Empty counters ("Bàn") need no label: the art says it all.
       if (def.type !== StationType.Counter) {
         const labelTop = def.y - def.height / 2 - (kitchenStationTexture(def) && !crate ? KITCHEN_ART_RISE : 0);
+        // Phones: fitStationLabel sizes the text, which grows upwards from just over the station.
+        const touch = isTouchDevice();
         this.stationLabels.set(
           def.id,
           this.add
-            .text(def.x, labelTop - (crate ? 6 : 10), def.label + timed, {
+            .text(def.x, touch ? labelTop + 4 : labelTop - (crate ? 6 : 10), def.label + timed, {
               fontFamily: "sans-serif",
-              // Crates sit in tight rows: keep them small. Machines get a bigger
-              // touch-friendly size (not via fs, which would also enlarge crates' neighbours).
-              fontSize: crate ? fs(10) : isTouchDevice() ? Math.round(12 * 1.6) : 12,
+              // Crates sit in tight rows: keep them small.
+              fontSize: crate ? 10 : 12,
+              align: "center",
               color: "#3d2c29",
               fontStyle: "bold",
               // Machine labels sit on the skirting board: a light tag keeps them readable.
               backgroundColor: "#fdf6ecd9",
               padding: { x: 3, y: 1 },
             })
-            .setOrigin(0.5)
+            .setOrigin(0.5, touch ? 1 : 0.5)
             .setDepth(def.y + def.height / 2 + 1),
         );
       }
@@ -1060,7 +1244,7 @@ export class ShopScene extends Phaser.Scene {
         .rectangle(def.x - visibleWidth / 2 + inset.x, def.y + def.height / 2 - inset.bottom, 0, 6, 0x2a9d8f)
         .setOrigin(0, 0.5);
       const readyLabel = this.add
-        .text(def.x, def.y + def.height / 2 + 10, "Xong! Space để lấy", {
+        .text(def.x, def.y + def.height / 2 + 10, READY_TEXT, {
           fontFamily: "sans-serif",
           fontSize: fs(11),
           color: "#ffffff",
@@ -1071,6 +1255,7 @@ export class ShopScene extends Phaser.Scene {
         .setVisible(false);
 
       for (const o of [highlight, rect, itemCup, progressBar]) o.setDepth(def.y + def.height / 2);
+      this.sized(11, readyLabel);
       readyLabel.setDepth(9000); // above players standing in front of the machine
       this.stations.set(def.id, { def, rect, itemCup, progressBar, progressMaxWidth, highlight, readyLabel });
     }
@@ -1173,25 +1358,24 @@ export class ShopScene extends Phaser.Scene {
 
   /** Client-pixel point of a world position (test hook). */
   worldScreenPoint(x: number, y: number): { x: number; y: number } {
-    const cam = this.cameras.main;
-    const rect = this.game.canvas.getBoundingClientRect();
-    const scale = rect.width / this.scale.width;
-    return { x: rect.left + ((x - cam.scrollX) * cam.zoom + cam.x) * scale, y: rect.top + ((y - cam.scrollY) * cam.zoom + cam.y) * scale };
+    return this.clientPoint(x, y);
   }
 
   /** Client-pixel point at the middle of a player's body (e2e: click the sprite for real); null for an unknown session. */
   playerScreenPoint(sessionId: string): { x: number; y: number } | null {
     const view = this.players.get(sessionId);
     if (!view) return null;
+    return this.clientPoint(view.container.x, view.container.y + FEET_Y - CHARACTER_BODY_PX / 2);
+  }
+
+  /** World position -> client pixels, also while the page is turned with CSS (see forceLandscape.ts). */
+  private clientPoint(x: number, y: number): { x: number; y: number } {
     const cam = this.cameras.main;
-    const rect = this.game.canvas.getBoundingClientRect();
+    const rect = layoutRect(this.game.canvas);
     const scale = rect.width / this.scale.width;
-    const worldX = view.container.x;
-    const worldY = view.container.y + FEET_Y - CHARACTER_BODY_PX / 2;
-    return {
-      x: rect.left + ((worldX - cam.scrollX) * cam.zoom + cam.x) * scale,
-      y: rect.top + ((worldY - cam.scrollY) * cam.zoom + cam.y) * scale,
-    };
+    const left = rect.left + ((x - cam.scrollX) * cam.zoom + cam.x) * scale;
+    const top = rect.top + ((y - cam.scrollY) * cam.zoom + cam.y) * scale;
+    return isPageRotated() ? { x: window.innerWidth - top, y: left } : { x: left, y: top };
   }
 
   /** Number of `update` calls so far and how many of them had a delta over 25 ms (e2e smoothness check). */
@@ -1301,6 +1485,7 @@ export class ShopScene extends Phaser.Scene {
         if ("vibrate" in navigator) navigator.vibrate?.(10);
       });
     }
+    if (this.buildToggle) this.sized(17, this.buildToggle);
     // Desktop: previews what Space does at the highlighted station.
     this.actionHint = this.add
       .text(WORLD_WIDTH - 16, WORLD_HEIGHT - 84, "", {
@@ -1318,10 +1503,16 @@ export class ShopScene extends Phaser.Scene {
       .setOrigin(1, 0)
       .setDepth(10000).setScrollFactor(0);
     this.toastText = this.add
-      .text(WORLD_WIDTH / 2, 20, "", { fontFamily: "sans-serif", fontSize: fs(18), color: "#2a9d8f", fontStyle: "bold" })
+      .text(WORLD_WIDTH / 2, 20, "", { fontFamily: "sans-serif", fontSize: fs(18), color: "#2a9d8f", fontStyle: "bold", align: "center" })
       .setOrigin(0.5, 0)
       .setDepth(10000).setScrollFactor(0)
       .setAlpha(0);
+    this.sized(14, this.statusText);
+    this.sized(15, this.actionHint);
+    this.sized(18, this.toastText);
+    // Money and clock: 22 px as designed on every device, enlarged only where that is too small to read.
+    this.sized(22 / FONT_SCALE, this.moneyText);
+    this.sized(22 / FONT_SCALE, this.shiftText);
   }
 
   private createPlayerView(state: Player, isLocal: boolean, sessionId: string): PlayerView {
@@ -1353,6 +1544,9 @@ export class ShopScene extends Phaser.Scene {
       .text(0, 0, "💤", { fontFamily: "sans-serif", fontSize: fs(16) })
       .setOrigin(0.5)
       .setVisible(false);
+    this.sized(12, name);
+    this.sized(11, heldLabel);
+    this.sized(16, zzz);
     // Garden tool overlay (own sprite: never mixed with heldItem cups or the fishing rod).
     const farmTool = this.add.image(0, 0, farmToolTextureKey("till")).setOrigin(0.5).setVisible(false);
     const umbrella = this.add
@@ -1476,7 +1670,7 @@ export class ShopScene extends Phaser.Scene {
   /** Draw a sleeper on their bed's pillow, just in front of the bed. false = the bed isn't there (draw normally). */
   private placeSleeper(view: PlayerView): boolean {
     const decorations = this.room?.state.decorations;
-    const bed = decorations && findBedSpot(view.bedId, decorations, this.tiles);
+    const bed = decorations && findBedSpot(view.bedId, decorations, this.tiles, this.tileRotations);
     if (!bed) return false;
     const p = bedPillowPoint(this, bed);
     view.container.setPosition(p.x, p.y).setDepth(bed.depth + 1);
@@ -2086,7 +2280,7 @@ export class ShopScene extends Phaser.Scene {
     view.readyLabel.setVisible(view.def.type === StationType.Machine && item !== EMPTY_HAND && progress >= 1);
     // It spills if left too long (see MACHINE_OVERFLOW_SECONDS).
     if (overflow >= 0.5) view.readyLabel.setText("⚠ Sắp tràn! Lấy ngay").setBackgroundColor("#e63946");
-    else view.readyLabel.setText("Xong! Space để lấy").setBackgroundColor("#2a9d8f");
+    else view.readyLabel.setText(READY_TEXT).setBackgroundColor("#2a9d8f");
   }
 
   /** Highlight the nearest station (or table with waiting customers) and preview what the action key/button would do there. */
@@ -2212,18 +2406,37 @@ export class ShopScene extends Phaser.Scene {
     if (!this.room) return;
     const count = this.players.size;
     const venue = this.room.state.venue ? getVenue(this.room.state.venue) : undefined;
-    this.statusText.setText(
-      count >= 2
-        ? venue?.id === "restaurant"
-          ? "Đủ 2 người, cùng nấu ăn nào!"
-          : "Đủ 2 người, cùng làm trà sữa nào!"
-        : "",
-    );
+    const text =
+      count >= 2 ? (venue?.id === "restaurant" ? "Đủ 2 người, cùng nấu ăn nào!" : "Đủ 2 người, cùng làm trà sữa nào!") : "";
+    if (text === this.statusText.text) return;
+    this.statusText.setText(text);
+    clearTimeout(this.statusTimer);
+    this.statusTimer = text
+      ? setTimeout(() => {
+          this.statusTimer = undefined;
+          this.showStatus();
+        }, STATUS_SHOW_MS)
+      : undefined;
+    this.showStatus();
   }
 
-  private toast(message: string, color: string) {
+  /** The corner message shows only while it is fresh, never as an empty tag, and not over the garden. */
+  private showStatus() {
+    this.statusText.setVisible(!!this.statusTimer && this.area !== "farm");
+  }
+
+  private toast(message: string, color: string, holdMs = 1200) {
     this.tweens.killTweensOf(this.toastText);
+    if (COMPACT.matches) {
+      // Phones: the DOM row (profile chip, weather) lies over the top of the canvas, so the toast goes under it.
+      const cssPx = this.scale.gameSize.width / this.scale.displaySize.width;
+      this.toastText.setY(HUD_ROW_BOTTOM_CSS * cssPx).setWordWrapWidth(WORLD_WIDTH - 60).setBackgroundColor("#fdf6ece6").setPadding(6, 2);
+    } else {
+      // Centred, so the wider of its two neighbours (money, clock) decides how wide it may be.
+      const side = Math.max(this.moneyText.getBounds().right, WORLD_WIDTH - this.shiftText.getBounds().left);
+      this.toastText.setY(20).setWordWrapWidth(WORLD_WIDTH - 2 * (side + 12)).setBackgroundColor("").setPadding(0);
+    }
     this.toastText.setText(message).setColor(color).setAlpha(1);
-    this.tweens.add({ targets: this.toastText, alpha: 0, delay: 1200, duration: 400 });
+    this.tweens.add({ targets: this.toastText, alpha: 0, delay: holdMs, duration: 400 });
   }
 }

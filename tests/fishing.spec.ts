@@ -1147,7 +1147,7 @@ const readProgress = (page: Page): Promise<FishingProgress> =>
     };
   });
 
-test("T81 T2: a blank session counts a turn but no EXP; the next session pays the fish at the catch and the EXP at the end", async ({
+test("T81 T2: a blank session counts a turn but no EXP; the next session pays the fish and the EXP at the catch, the turn at the end", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -1167,8 +1167,8 @@ test("T81 T2: a blank session counts a turn but no EXP; the next session pays th
   expect(blank.earnedMoney).toBe(0);
   expect(blank.money).toBe(40);
 
-  // 2. A second session lands exactly one Cá rô: the catch pays the fish into the wallet at once,
-  //    while the turn + EXP only arrive when the 20s session ends.
+  // 2. A second session lands exactly one Cá rô: the catch pays the fish into the wallet and
+  //    gives the session's EXP at once, while the turn only counts when the 20s session ends.
   await send(page, "start_fishing");
   await expect.poll(async () => (await snap(page)).fishPhase, { timeout: 10_000 }).toBe("fishing");
   await castUntilBite(page);
@@ -1181,7 +1181,7 @@ test("T81 T2: a blank session counts a turn but no EXP; the next session pays th
   await expect.poll(async () => (await readProgress(page)).earnedMoney).toBe(8);
   const midSession = await readProgress(page);
   expect(midSession.fishingSessions).toBe(1); // the second session has not ended yet
-  expect(midSession.xp).toBe(0);
+  expect(midSession.xp).toBe(15);
 
   await expect.poll(async () => (await snap(page)).fishPhase, { timeout: 40_000 }).toBe("ended");
   await expect.poll(async () => (await readProgress(page)).fishingSessions).toBe(2);
@@ -1190,21 +1190,22 @@ test("T81 T2: a blank session counts a turn but no EXP; the next session pays th
   expect(done.money).toBe(48);
   expect(done.earnedMoney).toBe(8);
 
-  // The save carries the same values after the debounce.
+  // The save carries the same values after the debounce. Wait on the turn: the EXP was already
+  // saved at the catch.
   type SavedShop = { money?: number; progress?: FishingProgress };
   await expect
     .poll(
       async () => {
         try {
           const save = JSON.parse(await readFile(shopFile(user), "utf8")) as SavedShop;
-          return save.progress?.xp;
+          return save.progress?.fishingSessions;
         } catch {
           return undefined;
         }
       },
       { timeout: 10_000 },
     )
-    .toBe(15);
+    .toBe(2);
   const saved = JSON.parse(await readFile(shopFile(user), "utf8")) as SavedShop;
   expect(saved.money).toBe(48);
   expect(saved.progress).toEqual({

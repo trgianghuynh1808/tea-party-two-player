@@ -10,7 +10,7 @@ dark trim stripe at y~148-156 and a painting at x~346..380 that the bg boxes avo
 cabinet and a kettle on the stove that the boxes cut below, and a vase on the fridge), kitchen-pro
 (T33 req-1: restaurant steel kitchen on white-brick wall/grey floor - full-box cuts, wall around
 the prep-table crates erased), kitchen-pink (T33 req-3: pink kitchen on striped wall/pink wood
-floor - full-box cuts).
+floor - full-box cuts, `keep` silhouettes for the pieces standing free on the floor).
 
 Needs Pillow, NumPy and SciPy (see slice_sheet.py). From client/assets-src/tools/:
     python cut_bedroom.py ../sheets ../../public/assets/decor            # every scene
@@ -31,6 +31,10 @@ Item options:
 - drop_reddish: drop brownish pixels (floor shadow around a grey piece). drop_green: drop green/teal pixels.
 - shadows: override the scene's shadow detection.
 - erase: boxes (scene coords) to clear, e.g. a neighbour overlapping the piece.
+- keep: the exact silhouette as a list of boxes (scene coords); everything else in `box` becomes transparent and the
+  flood fill is skipped. For pixel art whose colours match the floor.
+- paint: [(box, (x, y))] fills a box with the flat colour found at a scene pixel (repairs a covered outline).
+- flip_y: [(box, y0)] copies a box upside down to the same columns starting at row y0 (repairs a covered top half).
 """
 import os
 import sys
@@ -150,15 +154,68 @@ SCENES = {
             "kitchen/fridge_white.png": {"box": (590, 138, 690, 303), "h": 140},
             "kitchen/range_white.png": {"box": (163, 205, 264, 302), "h": 104},
             "kitchen/counter_cream.png": {"box": (368, 221, 468, 303), "h": 104},
-            # Wooden dish shelf block: red body x20..133 with the dish tiers on top.
-            "kitchen/dish_shelf.png": {"box": (20, 424, 134, 550), "h": 120},
-            # Island with sink: dark rim y458..461, red body to y532, legs to y559.
-            "kitchen/kitchen_island.png": {"box": (455, 458, 658, 560), "h": 112},
-            # Pink-striped tablecloth table: cloth from y895 (plant pot on top incl.),
-            # dark base rail y982..983, right edge frame x619..622.
-            "furniture/dining_table_pink.png": {"box": (426, 895, 623, 984), "h": 112},
-            # White bench: seat edge y1010.., dark skirting y1047..48, red legs to ~y1079.
-            "furniture/bench_white.png": {"box": (447, 1010, 601, 1080), "h": 60},
+            # Wooden dish shelf: jars stick out above the top board, two short feet below.
+            "kitchen/dish_shelf.png": {
+                "box": (20, 407, 134, 561),
+                "h": 148,
+                "keep": [
+                    (40, 407, 56, 411), (36, 411, 60, 415), (32, 415, 63, 424),  # big jar
+                    (75, 415, 87, 419), (71, 419, 91, 424),  # small jar
+                    (24, 423, 130, 549),
+                    (20, 427, 24, 458), (20, 471, 24, 501), (20, 514, 24, 545),
+                    (130, 427, 134, 458), (130, 471, 134, 501), (130, 514, 134, 545),
+                    (24, 549, 36, 557), (28, 557, 32, 561), (119, 549, 130, 557), (123, 557, 127, 561),  # feet
+                ],
+            },
+            # Island with sink, its dish rack (above the rim) and the two stools in front (down to y602).
+            "kitchen/kitchen_island.png": {
+                "box": (455, 442, 659, 602),
+                "h": 174,
+                "keep": [
+                    (459, 458, 655, 560), (455, 462, 459, 556), (655, 462, 659, 556),
+                    (573, 442, 585, 446), (569, 446, 589, 450), (569, 450, 644, 458),  # rack + dishes
+                    (565, 454, 569, 458), (644, 454, 648, 458),
+                    (600, 442, 604, 450), (612, 442, 616, 450), (624, 442, 628, 450), (636, 442, 640, 450),
+                    (473, 560, 485, 598), (485, 560, 520, 590), (520, 560, 532, 598),  # stools
+                    (477, 598, 481, 602), (524, 598, 528, 602),
+                    (581, 560, 593, 598), (593, 560, 628, 590), (628, 560, 641, 598),
+                    (585, 598, 589, 602), (632, 598, 636, 602),
+                ],
+            },
+            # Pink-striped tablecloth table: wooden posts y903..993 on both sides of the cloth. Two people sit
+            # behind it: their hands touch the plates and a dress covers the right plate's upper half, so the
+            # plate rims are repainted and the bread is completed by mirroring its lower half.
+            "furniture/dining_table_pink.png": {
+                "box": (427, 888, 623, 993),
+                "h": 134,
+                "paint": [
+                    ((466, 888, 493, 892), (456, 908)), ((462, 892, 466, 896), (456, 908)), ((493, 892, 497, 896), (456, 908)),
+                    ((458, 896, 462, 900), (456, 908)), ((497, 896, 501, 900), (456, 908)),
+                    ((454, 900, 458, 908), (456, 908)), ((501, 900, 505, 908), (456, 908)),
+                    ((556, 888, 583, 892), (456, 908)), ((552, 892, 556, 896), (456, 908)), ((583, 892, 587, 896), (456, 908)),
+                    ((548, 896, 552, 900), (456, 908)), ((587, 896, 591, 900), (456, 908)),
+                    ((544, 900, 548, 908), (456, 908)), ((591, 900, 595, 908), (456, 908)),
+                    ((556, 892, 583, 896), (549, 905)), ((552, 896, 587, 900), (549, 905)), ((548, 900, 591, 907), (549, 905)),
+                    ((505, 903, 544, 907), (520, 905)),  # cloth's back edge under the hands
+                    ((442, 907, 454, 911), (445, 909)), ((595, 907, 607, 911), (445, 909)),
+                ],
+                "flip_y": [((552, 907, 587, 918), 896)],
+                "keep": [
+                    (466, 888, 493, 892), (462, 892, 497, 896), (458, 896, 501, 900), (454, 900, 505, 907),
+                    (556, 888, 583, 892), (552, 892, 587, 896), (548, 896, 591, 900), (544, 900, 595, 907),
+                    (505, 903, 544, 907), (441, 907, 608, 974), (454, 974, 595, 982), (458, 982, 591, 986),
+                    (427, 907, 441, 989), (430, 903, 438, 993), (608, 907, 623, 989), (611, 903, 619, 993),
+                ],
+            },
+            # White bench: seat y1011..1050 between two wooden posts, nothing but floor below them.
+            "furniture/bench_white.png": {
+                "box": (448, 1008, 601, 1062),
+                "h": 46,
+                "keep": [
+                    (459, 1011, 590, 1051), (448, 1012, 459, 1058), (590, 1012, 601, 1058),
+                    (452, 1008, 456, 1012), (593, 1008, 597, 1012), (452, 1058, 456, 1062), (593, 1058, 597, 1062),
+                ],
+            },
         },
     },
 }
@@ -202,7 +259,11 @@ def cut_scene(src, scene, out_dir):
     base = palette(im, scene["bg"])
     for name, item in scene["items"].items():
         x0, y0, x1, y1 = item["box"]
-        c = im[y0:y1, x0:x1]
+        c = im[y0:y1, x0:x1].copy()
+        for (bx0, by0, bx1, by1), (px, py) in item.get("paint", []):
+            c[by0 - y0 : by1 - y0, bx0 - x0 : bx1 - x0] = im[py, px]
+        for (bx0, by0, bx1, by1), ty in item.get("flip_y", []):
+            c[ty - y0 : ty - y0 + by1 - by0, bx0 - x0 : bx1 - x0] = c[by0 - y0 : by1 - y0, bx0 - x0 : bx1 - x0][::-1]
         pal = base
         if "keep_bg" in item:
             keep = palette(im, item["keep_bg"])
@@ -224,6 +285,10 @@ def cut_scene(src, scene, out_dir):
                 if (holes == i).sum() >= item["holes"]:
                     bg |= holes == i
         fg = ndi.binary_opening(~bg, iterations=1)
+        if "keep" in item:
+            fg = np.zeros(c.shape[:2], dtype=bool)
+            for kx0, ky0, kx1, ky1 in item["keep"]:
+                fg[max(ky0 - y0, 0) : max(ky1 - y0, 0), max(kx0 - x0, 0) : max(kx1 - x0, 0)] = True
         for ex0, ey0, ex1, ey1 in item.get("erase", []):
             fg[max(ey0 - y0, 0) : max(ey1 - y0, 0), max(ex0 - x0, 0) : max(ex1 - x0, 0)] = False
         if item.get("drop_reddish"):

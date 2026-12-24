@@ -66,6 +66,8 @@ export function initForceLandscape() {
   const onFirstTap = (e: PointerEvent) => {
     if ((e.target as HTMLElement | null)?.closest("input, textarea, select")) return;
     window.removeEventListener("pointerup", onFirstTap, true);
+    // The Full button toggles by itself: entering here first would make its click leave fullscreen again.
+    if ((e.target as HTMLElement | null)?.closest("#fullscreen-btn")) return;
     void lockLandscape();
   };
   window.addEventListener("pointerup", onFirstTap, true);
@@ -116,7 +118,17 @@ export function patchPhaserForRotation(game: Phaser.Game) {
     originalTransform(pointer, p.x, p.y, wasMove);
   };
 
-  window.addEventListener("page-rotation", () => scale.refresh());
+  // refresh() sizes the canvas from the last known parent size and only then measures the parent again, which also
+  // hides the change from Phaser's own periodic check: after a turn the canvas would keep the old size. Measure first.
+  const originalRefresh = scale.refresh.bind(scale);
+  scale.refresh = (previousWidth, previousHeight) => {
+    scale.getParentBounds();
+    return originalRefresh(previousWidth, previousHeight);
+  };
+
+  const onRotation = () => scale.refresh();
+  window.addEventListener("page-rotation", onRotation);
+  game.events.once("destroy", () => window.removeEventListener("page-rotation", onRotation));
   // Phaser may already have measured its parent while booting (it boots right away once the DOM is ready).
   scale.refresh();
 }

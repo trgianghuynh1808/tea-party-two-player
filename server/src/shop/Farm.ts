@@ -180,75 +180,112 @@ const KIND_ORDER: Record<FarmEventKind, number> = { phase: 0, pest: 1, worker: 2
 interface FarmEvent {
   at: number;
   kind: FarmEventKind;
-  /** Stable tie-break within a kind: plot id, or the worker's task order. */
+  /** Stable tie-break within a kind: plot id, or the worker's / bird's position in its list. */
   index: number;
-  run: () => void;
 }
 
+/** Whether `a` happens before `b` (deadline, then kind priority, then index). */
+const precedes = (a: FarmEvent, b: FarmEvent): boolean =>
+  a.at !== b.at ? a.at < b.at : a.kind !== b.kind ? KIND_ORDER[a.kind] < KIND_ORDER[b.kind] : a.index < b.index;
+
 /**
- * Simulate the garden up to `now`: crop phases, pests, workers and the bird, event by event in
- * deadline order (absolute timestamps, stable tie-breaks). At most FARM_MAX_EVENTS_PER_TICK events
- * happen per call; the save's processedAt marker moves to the last processed moment, so offline time
- * is never lost (the next call continues) and never done twice (the same span is skipped).
+ * Simulate the garden up to `now`: crop phases, pests, workers and birds, event by event in deadline
+ * order (absolute timestamps, stable tie-breaks). Idle checks that find nothing to do are skipped in one
+ * jump (see nextFarmEvent), so an idle garden catches up in a handful of steps however long it was closed.
+ * At most FARM_MAX_EVENTS_PER_TICK events happen per call; the save's processedAt marker moves to the last
+ * processed moment, so offline time is never lost (the next call continues) and never done twice (the same
+ * span is skipped). processedAt < now after the call means the garden is still behind: apply no action yet.
  */
 export function advanceFarm(save: FarmSave, now: number): string[] {
   // Species harvested by hired workers during this call (one entry per harvest), for the caller's EXP.
   const harvested: string[] = [];
   // Nothing new since the marker (or clock skew): never re-process the same span.
   if (now <= save.processedAt) return harvested;
-  let events = 0;
-  while (events < FARM_MAX_EVENTS_PER_TICK) {
-    const next = earliestEvent(save, now, harvested);
+  for (let events = 0; events < FARM_MAX_EVENTS_PER_TICK; events++) {
+    const next = nextFarmEvent(save, now);
     if (!next) {
       save.processedAt = now;
       return harvested;
     }
-    next.run();
-    save.processedAt = next.at;
-    events++;
+    runFarmEvent(save, next, harvested);
+    save.processedAt = Math.max(save.processedAt, next.at);
   }
   // Cap reached: the marker stays at the last processed event; the rest keeps waiting for the next call.
   return harvested;
 }
 
-/** The earliest event due at or before `now` (undefined = nothing to do). */
-function earliestEvent(save: FarmSave, now: number, harvested: string[]): FarmEvent | undefined {
+function runFarmEvent(save: FarmSave, event: FarmEvent, harvested: string[]): void {
+  switch (event.kind) {
+    case "phase":
+      advancePlotPhase(farmPlotAt(save, event.index)!, event.at);
+      return;
+    case "pest":
+      farmPlotAt(save, event.index)!.pest = true;
+      return;
+    case "worker":
+      runWorker(save, save.workers[event.index], event.at, harvested);
+      return;
+    case "bird":
+      runBird(save, save.birds[event.index], event.at);
+      return;
+  }
+}
+
+/**
+ * The earliest event due at or before `now` that changes the garden (undefined = nothing left to do).
+ *
+ * Between two such events the plots, the store and the trips stay the same, so an idle worker or bird that
+ * finds nothing to do keeps finding nothing until the next one. Those checks are not returned as events:
+ * their owners jump straight to their first check after the returned event (or after `now`), staying on the
+ * same 6 s / 5 s grid they would have reached check by check.
+ */
+function nextFarmEvent(save: FarmSave, now: number): FarmEvent | undefined {
   let best: FarmEvent | undefined;
   const consider = (e: FarmEvent) => {
-    if (e.at > now) return;
-    if (
-      !best ||
-      e.at < best.at ||
-      (e.at === best.at &&
-        (KIND_ORDER[e.kind] < KIND_ORDER[best.kind] || (e.kind === best.kind && e.index < best.index)))
-    ) {
-      best = e;
-    }
+    if (e.at <= now && (!best || precedes(e, best))) best = e;
   };
   for (const plot of save.plots) {
     const crop = plot.crop;
-    if (crop && (crop.phase === "seed" || crop.phase === "sprout" || crop.phase === "mature")) {
-      consider({ at: crop.phaseEndsAt, kind: "phase", index: plot.id, run: () => advancePlotPhase(plot, crop.phaseEndsAt) });
-    }
+    if (!crop || crop.phase === "sown" || crop.phase === "ripe") continue;
+    consider({ at: crop.phaseEndsAt, kind: "phase", index: plot.id });
     // A mature plant with no pest grows a new one once its cooldown is over.
-    if (crop?.phase === "mature" && !plot.pest) {
-      consider({ at: plot.pestCooldownUntil, kind: "pest", index: plot.id, run: () => (plot.pest = true) });
-    }
+    if (crop.phase === "mature" && !plot.pest) consider({ at: plot.pestCooldownUntil, kind: "pest", index: plot.id });
   }
-  for (const [index, worker] of save.workers.entries()) {
-    const at = worker.nextActAt;
-    consider({
-      at,
-      kind: "worker",
-      index,
-      run: () => runWorker(save, worker, at, harvested),
-    });
-  }
-  for (const [index, bird] of save.birds.entries()) {
-    const at = bird.nextActAt;
-    consider({ at, kind: "bird", index, run: () => runBird(save, bird, at) });
-  }
+  let idleWorker: FarmEvent | undefined;
+  save.workers.forEach((worker, index) => {
+    // A free worker never acts before the processed marker (saves with an unreadable deadline read as 0).
+    if (!worker.trip && worker.nextActAt < save.processedAt) worker.nextActAt = save.processedAt;
+    const e: FarmEvent = { at: worker.nextActAt, kind: "worker", index };
+    if (worker.trip) consider(e);
+    else if (!idleWorker || precedes(e, idleWorker)) idleWorker = e;
+  });
+  let idleBird: FarmEvent | undefined;
+  save.birds.forEach((bird, index) => {
+    if (!bird.trip && bird.nextActAt < save.processedAt) bird.nextActAt = save.processedAt;
+    const e: FarmEvent = { at: bird.nextActAt, kind: "bird", index };
+    if (bird.trip) consider(e);
+    else if (!idleBird || precedes(e, idleBird)) idleBird = e;
+  });
+  // Every idle worker sees the same jobs (only trips reserve plots), so the earliest one speaks for all; same for birds.
+  if (idleWorker && pickWorkerJob(save, save.workers[idleWorker.index])) consider(idleWorker);
+  if (idleBird && pickBirdTarget(save, save.birds[idleBird.index])) consider(idleBird);
+
+  save.workers.forEach((worker, index) => {
+    if (!worker.trip) worker.nextActAt = skipIdleChecks({ at: worker.nextActAt, kind: "worker", index }, FARM_WORKER_ACT_SECONDS * 1000, best, now);
+  });
+  save.birds.forEach((bird, index) => {
+    if (!bird.trip) bird.nextActAt = skipIdleChecks({ at: bird.nextActAt, kind: "bird", index }, FARM_BIRD_CATCH_SECONDS * 1000, best, now);
+  });
   return best;
+}
+
+/** The first check on `check`'s grid (one every `interval` ms) that does not come before `next`, or that is after `now` when nothing is next. */
+function skipIdleChecks(check: FarmEvent, interval: number, next: FarmEvent | undefined, now: number): number {
+  const until = next ? next.at : now;
+  if (check.at > until) return check.at;
+  // The last check at or before `until`; it is skipped too when it still comes first.
+  const last = check.at + Math.floor((until - check.at) / interval) * interval;
+  return !next || precedes({ ...check, at: last }, next) ? last + interval : last;
 }
 
 /** Whether the sower has anything to sow right now (any seed in the shared store, FARM_CROPS order). */
@@ -327,7 +364,7 @@ function doWorkerTask(
  * again in 6s. A worker mid-trip does its task at `workAt` (re-checking the
  * exact plot and the store, skipping if no longer suitable, but still heading home) and clears the
  * trip at `returnAt` without repeating the work. `nextActAt` always names the next milestone, so
- * `earliestEvent` keeps scheduling the worker from it.
+ * `nextFarmEvent` keeps scheduling the worker from it.
  */
 function runWorker(save: FarmSave, worker: FarmWorkerSave, at: number, harvested: string[]): void {
   const trip = worker.trip;
@@ -364,6 +401,11 @@ function startFarmTrip(
   return { plotId, departAt, workAt, returnAt: workAt + (FARM_WORKER_WORK_SECONDS + returnSeconds) * 1000 };
 }
 
+/** The idle bird's next target: the first plot with a crop and a pest that no other bird is heading to. */
+function pickBirdTarget(save: FarmSave, bird: FarmBirdSave): FarmPlotSave | undefined {
+  return save.plots.find((p) => p.pest && p.crop && !save.birds.some((b) => b !== bird && b.trip?.plotId === p.id));
+}
+
 /**
  * One bird event at `at`. An idle bird picks the first plot with a crop and a pest that the other
  * bird is not already heading to and flies one trip (no retargeting); with no such plot it checks
@@ -375,11 +417,7 @@ function runBird(save: FarmSave, bird: FarmBirdSave, at: number): void {
   const interval = FARM_BIRD_CATCH_SECONDS * 1000;
   const trip = bird.trip;
   if (!trip) {
-    const taken = new Set<number>();
-    for (const other of save.birds) {
-      if (other !== bird && other.trip) taken.add(other.trip.plotId);
-    }
-    const target = save.plots.find((p) => p.pest && p.crop && !taken.has(p.id));
+    const target = pickBirdTarget(save, bird);
     if (target) {
       bird.trip = startFarmTrip(target.id, at, FARM_BIRD_OUTBOUND_SECONDS, FARM_BIRD_RETURN_SECONDS);
       bird.nextActAt = bird.trip.workAt;

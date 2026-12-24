@@ -38,6 +38,7 @@ import {
   tileKey,
   type BuildTileDef,
   type TileGetter,
+  type Area,
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { decorTextureKey, type PetRenderInfo } from "./DecorController";
@@ -67,7 +68,9 @@ export function propTexture(scene: Phaser.Scene, def: BuildTileDef, rotation = 0
     const front = decorTextureKey(decor.kind, "front");
     const key = view ? decorTextureKey(decor.kind, view) : decor.views && scene.textures.exists(front) ? front : decorTextureKey(decor.kind);
     if (!scene.textures.exists(key)) return undefined;
-    const height = scene.textures.getFrame(key).height;
+    // Every facing keeps the front artwork's scale, like indoors (viewsScale in DecorController).
+    const scaleKey = decor.rotation === "views" && scene.textures.exists(decorTextureKey(decor.kind)) ? decorTextureKey(decor.kind) : key;
+    const height = scene.textures.getFrame(scaleKey).height;
     return { key, scale: (decor.imageHeight ?? decor.height) / height };
   }
   const key = propKey(def.kind);
@@ -133,6 +136,9 @@ interface RotationGetter {
   get(key: string): number | undefined;
 }
 
+/** Door hints wrap past this width (world px): one line at their design size, two on phones, clear of the signposts. */
+const DOOR_HINT_WIDTH = 220;
+
 /**
  * The yard outside the shop: grass, the shop's front (with its door), and the host's buildings (tiles synced in
  * state.tiles, two layers per cell). Floors are drawn with code; walls, fences and doors are pixel-art pieces
@@ -143,12 +149,16 @@ export class YardView {
   private unsubscribers: (() => void)[] = [];
   /** House cats of `decor_pet_house` tiles, by cell id (kept across redraws so a neighbour's change does not reset the cat). */
   private pets = new Map<string, { actor: PetActor; sprite: Phaser.GameObjects.Sprite; home: { x: number; y: number } }>();
+  /** Where the local player is: only the cells there are shown (undefined = not known yet, show everything). */
+  private area?: Area;
   private readonly tiles: TileGetter;
   private readonly rotations: RotationGetter;
 
   constructor(
     private readonly scene: Phaser.Scene,
     private readonly room: Room<BobaShopState>,
+    /** Registers a sign or hint (design size in px) so it stays readable however small the canvas is shown. */
+    private readonly sized: (px: number, text: Phaser.GameObjects.Text) => void,
   ) {
     this.tiles = { get: (key: string) => room.state.tiles?.get(key) };
     this.rotations = { get: (key: string) => room.state.tileRotations?.get(key) };
@@ -196,6 +206,33 @@ export class YardView {
     });
   }
 
+  /** The local player walked into `area`: hide the built cells of the other places (nothing to draw off screen). */
+  setArea(area: Area) {
+    this.area = area;
+    for (const [id, view] of this.cells) {
+      const [cx, cy] = id.split(",").map(Number);
+      this.applyArea(view, cx, cy);
+    }
+  }
+
+  private isShown(p: { x: number; y: number }) {
+    return !this.area || areaOf(p) === this.area;
+  }
+
+  private applyArea(view: CellView, cx: number, cy: number) {
+    const r = cellRect(cx, cy);
+    const shown = this.isShown({ x: r.left, y: r.top });
+    view.floor?.setVisible(shown);
+    view.structure?.setVisible(shown);
+  }
+
+  /** How many floors and structures are shown right now (test hook). */
+  shownCount(): number {
+    let shown = 0;
+    for (const { floor, structure } of this.cells.values()) shown += Number(!!floor?.visible) + Number(!!structure?.visible);
+    return shown;
+  }
+
   /** Move every yard house cat (called each frame with the wall clock and every player's world position). */
   update(nowMs: number, players: readonly { x: number; y: number }[]) {
     for (const p of this.pets.values()) {
@@ -212,6 +249,10 @@ export class YardView {
           };
         },
       });
+      if (!this.isShown(p.home)) {
+        p.sprite.setVisible(false);
+        p.actor.zText.setVisible(false);
+      }
       p.sprite.setDepth(p.sprite.y);
       p.actor.zText.setDepth(p.sprite.y + 1);
       void pose;
@@ -310,6 +351,7 @@ export class YardView {
       }
     }
     this.cells.set(id, view);
+    this.applyArea(view, cx, cy);
   }
 
   /** Create (once) the cat of a pet_house tile; its spot is the centre of the cage footprint (cage image bottom minus half the footprint). */
@@ -382,16 +424,19 @@ export class YardView {
     g.fillStyle(0xd9c3a0, 0.55).fillRoundedRect(lot.left + 6, SHOP_BUILDING.bottom - 10, lot.right - lot.left - 12, lot.bottom - SHOP_BUILDING.bottom, 14);
     g.fillStyle(0xcbb08a).fillRect(SHOP_DOOR_X - 28, SHOP_BUILDING.bottom, 56, lot.bottom - SHOP_BUILDING.bottom);
     g.lineStyle(2, 0xb0916a, 0.7).strokeRoundedRect(lot.left + 6, SHOP_BUILDING.bottom - 10, lot.right - lot.left - 12, lot.bottom - SHOP_BUILDING.bottom, 14);
-    this.scene.add
-      .text(lot.right + 320, lot.top + 60, "🏡 Đất trống · bấm 🔨 Xây để xây nhà", {
-        fontFamily: "sans-serif",
-        fontSize: "16px",
-        color: "#3d2c29",
-        backgroundColor: "#fdf6ecd9",
-        padding: { x: 8, y: 4 },
-      })
-      .setOrigin(0.5)
-      .setDepth(FLOOR_DEPTH + 1);
+    this.sized(
+      16,
+      this.scene.add
+        .text(lot.right + 320, lot.top + 60, "🏡 Đất trống · bấm 🔨 Xây để xây nhà", {
+          fontFamily: "sans-serif",
+          fontSize: "16px",
+          color: "#3d2c29",
+          backgroundColor: "#fdf6ecd9",
+          padding: { x: 8, y: 4 },
+        })
+        .setOrigin(0.5)
+        .setDepth(FLOOR_DEPTH + 1),
+    );
   }
 
   // ---------------------------------------------------------------- The restaurant, left of the shop
@@ -410,17 +455,20 @@ export class YardView {
     for (let y = top + 24; y < top + 150; y += 28) g.lineBetween(b.left - 16, y, b.right + 16, y);
     g.lineStyle(2, 0xa39a87, 0.8).strokeRoundedRect(b.left - 20, top, b.right - b.left + 40, 150, 16);
     // Signpost on the shop's side pointing to the restaurant.
-    this.scene.add
-      .text(SHOP_LOT.left + 30, pathY - 22, "⬅ 🍽️ Nhà hàng", {
-        fontFamily: "sans-serif",
-        fontSize: "15px",
-        fontStyle: "bold",
-        color: "#3d2c29",
-        backgroundColor: "#fdf6ecd9",
-        padding: { x: 6, y: 3 },
-      })
-      .setOrigin(0, 0.5)
-      .setDepth(FLOOR_DEPTH + 1);
+    this.sized(
+      15,
+      this.scene.add
+        .text(SHOP_LOT.left + 125, pathY - 22, "⬅ 🍽️ Nhà hàng", {
+          fontFamily: "sans-serif",
+          fontSize: "15px",
+          fontStyle: "bold",
+          color: "#3d2c29",
+          backgroundColor: "#fdf6ecd9",
+          padding: { x: 6, y: 3 },
+        })
+        .setOrigin(1, 0.5) // a bigger font grows to the left, away from the door hint
+        .setDepth(FLOOR_DEPTH + 1),
+    );
   }
 
   private drawRestaurantFront() {
@@ -479,20 +527,28 @@ export class YardView {
     // Sign on the roof.
     g.fillStyle(0x3d2c29).fillRoundedRect(door - 120, b.top + 22, 240, 46, 10);
     g.lineStyle(3, 0xd4a373).strokeRoundedRect(door - 120, b.top + 22, 240, 46, 10);
-    this.scene.add
-      .text(door, b.top + 45, "🍽️ Nhà hàng", { fontFamily: "sans-serif", fontSize: "24px", fontStyle: "bold", color: "#fdf6ec" })
-      .setOrigin(0.5)
-      .setDepth(b.bottom + 1);
-    this.scene.add
-      .text(door, mat.bottom + 14, "Bước lên thảm để vào nhà hàng", {
-        fontFamily: "sans-serif",
-        fontSize: "12px",
-        color: "#3d2c29",
-        backgroundColor: "#fdf6ecd9",
-        padding: { x: 4, y: 1 },
-      })
-      .setOrigin(0.5)
-      .setDepth(FLOOR_DEPTH + 3);
+    this.sized(
+      24,
+      this.scene.add
+        .text(door, b.top + 45, "🍽️ Nhà hàng", { fontFamily: "sans-serif", fontSize: "24px", fontStyle: "bold", color: "#fdf6ec" })
+        .setOrigin(0.5)
+        .setDepth(b.bottom + 1),
+    );
+    this.sized(
+      12,
+      this.scene.add
+        .text(door, mat.bottom + 5, "Bước lên thảm để vào nhà hàng", {
+          fontFamily: "sans-serif",
+          fontSize: "12px",
+          color: "#3d2c29",
+          backgroundColor: "#fdf6ecd9",
+          padding: { x: 4, y: 1 },
+        })
+        .setOrigin(0.5, 0)
+        .setAlign("center")
+        .setWordWrapWidth(DOOR_HINT_WIDTH)
+        .setDepth(FLOOR_DEPTH + 3),
+    );
 
     // Lanterns and potted plants by the door.
     for (const [x, key, height] of [
@@ -539,10 +595,13 @@ export class YardView {
     // Sign hanging from the beam.
     g.fillStyle(0x3d2c29).fillRoundedRect(door - 120, b.top + 34, 240, 42, 10);
     g.lineStyle(3, 0xd4a373).strokeRoundedRect(door - 120, b.top + 34, 240, 42, 10);
-    this.scene.add
-      .text(door, b.top + 55, "🎣 Khu câu cá", { fontFamily: "sans-serif", fontSize: "22px", fontStyle: "bold", color: "#fdf6ec" })
-      .setOrigin(0.5)
-      .setDepth(b.bottom + 1);
+    this.sized(
+      22,
+      this.scene.add
+        .text(door, b.top + 55, "🎣 Khu câu cá", { fontFamily: "sans-serif", fontSize: "22px", fontStyle: "bold", color: "#fdf6ec" })
+        .setOrigin(0.5)
+        .setDepth(b.bottom + 1),
+    );
 
     // Doormat in front of the gate.
     const mat = POND_ENTER_ZONE;
@@ -550,29 +609,37 @@ export class YardView {
       .rectangle((mat.left + mat.right) / 2, (mat.top + mat.bottom) / 2 + 2, mat.right - mat.left, mat.bottom - mat.top - 4, 0x457b9d)
       .setStrokeStyle(2, 0x2c5a77)
       .setDepth(FLOOR_DEPTH + 2);
-    this.scene.add
-      .text(door, mat.bottom + 14, "Bước lên thảm để vào khu câu cá", {
-        fontFamily: "sans-serif",
-        fontSize: "12px",
-        color: "#3d2c29",
-        backgroundColor: "#fdf6ecd9",
-        padding: { x: 4, y: 1 },
-      })
-      .setOrigin(0.5)
-      .setDepth(FLOOR_DEPTH + 3);
+    this.sized(
+      12,
+      this.scene.add
+        .text(door, mat.bottom + 5, "Bước lên thảm để vào khu câu cá", {
+          fontFamily: "sans-serif",
+          fontSize: "12px",
+          color: "#3d2c29",
+          backgroundColor: "#fdf6ecd9",
+          padding: { x: 4, y: 1 },
+        })
+        .setOrigin(0.5, 0)
+        .setAlign("center")
+        .setWordWrapWidth(DOOR_HINT_WIDTH)
+        .setDepth(FLOOR_DEPTH + 3),
+    );
 
     // Signpost on the restaurant's side pointing to the pond.
-    this.scene.add
-      .text(b.right + 24, b.bottom - 60, "⬅ 🎣 Khu câu cá", {
-        fontFamily: "sans-serif",
-        fontSize: "15px",
-        fontStyle: "bold",
-        color: "#3d2c29",
-        backgroundColor: "#fdf6ecd9",
-        padding: { x: 6, y: 3 },
-      })
-      .setOrigin(0, 0.5)
-      .setDepth(FLOOR_DEPTH + 1);
+    this.sized(
+      15,
+      this.scene.add
+        .text(b.right + 24, b.bottom - 60, "⬅ 🎣 Khu câu cá", {
+          fontFamily: "sans-serif",
+          fontSize: "15px",
+          fontStyle: "bold",
+          color: "#3d2c29",
+          backgroundColor: "#fdf6ecd9",
+          padding: { x: 6, y: 3 },
+        })
+        .setOrigin(0, 0.5)
+        .setDepth(FLOOR_DEPTH + 1),
+    );
 
     // Lanterns hanging from the posts.
     for (const px of [b.left + 47, b.right - 47] as const) {
@@ -620,10 +687,13 @@ export class YardView {
     // Sign hanging from the beam (smaller than the pond's: this gate is narrower).
     g.fillStyle(0x3d2c29).fillRoundedRect(door - 92, b.top + 34, 184, 40, 10);
     g.lineStyle(3, 0xd4a373).strokeRoundedRect(door - 92, b.top + 34, 184, 40, 10);
-    this.scene.add
-      .text(door, b.top + 54, "🥕 Vườn rau", { fontFamily: "sans-serif", fontSize: "18px", fontStyle: "bold", color: "#fdf6ec" })
-      .setOrigin(0.5)
-      .setDepth(b.bottom + 1);
+    this.sized(
+      18,
+      this.scene.add
+        .text(door, b.top + 54, "🥕 Vườn rau", { fontFamily: "sans-serif", fontSize: "18px", fontStyle: "bold", color: "#fdf6ec" })
+        .setOrigin(0.5)
+        .setDepth(b.bottom + 1),
+    );
 
     // Doormat in front of the gate.
     const mat = FARM_ENTER_ZONE;
@@ -631,16 +701,21 @@ export class YardView {
       .rectangle((mat.left + mat.right) / 2, (mat.top + mat.bottom) / 2 + 2, mat.right - mat.left, mat.bottom - mat.top - 4, 0x6a994e)
       .setStrokeStyle(2, 0x386641)
       .setDepth(FLOOR_DEPTH + 2);
-    this.scene.add
-      .text(door, mat.bottom + 14, "Bước lên thảm để vào vườn", {
-        fontFamily: "sans-serif",
-        fontSize: "12px",
-        color: "#3d2c29",
-        backgroundColor: "#fdf6ecd9",
-        padding: { x: 4, y: 1 },
-      })
-      .setOrigin(0.5)
-      .setDepth(FLOOR_DEPTH + 3);
+    this.sized(
+      12,
+      this.scene.add
+        .text(door, mat.bottom + 5, "Bước lên thảm để vào vườn", {
+          fontFamily: "sans-serif",
+          fontSize: "12px",
+          color: "#3d2c29",
+          backgroundColor: "#fdf6ecd9",
+          padding: { x: 4, y: 1 },
+        })
+        .setOrigin(0.5, 0)
+        .setAlign("center")
+        .setWordWrapWidth(DOOR_HINT_WIDTH)
+        .setDepth(FLOOR_DEPTH + 3),
+    );
 
     // Potted veggies by the posts.
     for (const [px, plant] of [
@@ -700,20 +775,28 @@ export class YardView {
 
     // Sign on the roof.
     g.fillStyle(0x3d2c29).fillRoundedRect(SHOP_DOOR_X - 90, b.top + 22, 180, 40, 8);
-    this.scene.add
-      .text(SHOP_DOOR_X, b.top + 42, "🧋 Tiệm Trà", { fontFamily: "sans-serif", fontSize: "22px", fontStyle: "bold", color: "#fdf6ec" })
-      .setOrigin(0.5)
-      .setDepth(b.bottom + 1);
-    this.scene.add
-      .text(SHOP_DOOR_X, mat.bottom + 14, "Bước lên thảm để vào quán", {
-        fontFamily: "sans-serif",
-        fontSize: "12px",
-        color: "#3d2c29",
-        backgroundColor: "#fdf6ecd9",
-        padding: { x: 4, y: 1 },
-      })
-      .setOrigin(0.5)
-      .setDepth(FLOOR_DEPTH + 3);
+    this.sized(
+      22,
+      this.scene.add
+        .text(SHOP_DOOR_X, b.top + 42, "🧋 Tiệm Trà", { fontFamily: "sans-serif", fontSize: "22px", fontStyle: "bold", color: "#fdf6ec" })
+        .setOrigin(0.5)
+        .setDepth(b.bottom + 1),
+    );
+    this.sized(
+      12,
+      this.scene.add
+        .text(SHOP_DOOR_X, mat.bottom + 5, "Bước lên thảm để vào quán", {
+          fontFamily: "sans-serif",
+          fontSize: "12px",
+          color: "#3d2c29",
+          backgroundColor: "#fdf6ecd9",
+          padding: { x: 4, y: 1 },
+        })
+        .setOrigin(0.5, 0)
+        .setAlign("center")
+        .setWordWrapWidth(DOOR_HINT_WIDTH)
+        .setDepth(FLOOR_DEPTH + 3),
+    );
 
     // Potted plants by the door (furniture art already loaded for the decorate catalog).
     for (const [x, key] of [

@@ -1,6 +1,7 @@
-import { devices, expect, test, type Browser, type Page } from "@playwright/test";
-import { YARD_COLS, YARD_ROWS, canBuildCell, tileKey } from "@boba/shared";
-import { joinAsHost } from "./helpers";
+import { rm } from "node:fs/promises";
+import { devices, expect, test, type Browser, type CDPSession, type Page } from "@playwright/test";
+import { BUILD_TILE, DECOR_ROOMS, WORLD_HEIGHT, WORLD_WIDTH, YARD_COLS, YARD_ROWS, canBuildCell, canPlaceDecoration, cellRect, tileKey } from "@boba/shared";
+import { joinAsHost, openShopDecorate, shopFile, userFile } from "./helpers";
 import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
 
 /**
@@ -8,6 +9,10 @@ import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
  * - T1: the build panel fits a portrait phone (turned with body.force-landscape): no horizontal overflow,
  *   every card and the ⟳ Xoay button stay inside the panel, no tool is picked, the button reads "Xong".
  * - T2: pick a tool, build one pine through the room, re-click unpicks, closing build mode hides the panel.
+ * With real touches at 740x360 and 360x800 (page turned), the same for the build and the decorate panel:
+ * - T3: drag a card onto the canvas to place it, then move, turn and sell the piece.
+ * - T4: a swipe that starts on a card scrolls the panel and places nothing.
+ * - T5: sticky group tabs jump to their group, cards sit in two columns.
  */
 
 const SERVER = TEST_SERVER_URL;
@@ -51,9 +56,7 @@ async function isInsideViewport(page: Page, selector: string): Promise<boolean> 
   });
 }
 
-// Known bug (task-04 report): the ⟳ badge (right: -6px) overflows the panel by 4px, so this fails today.
-// test.fail() keeps the suite green and starts failing once the layout is fixed: then drop it.
-test.fail("T1: the build panel does not overflow on a portrait phone", async ({ browser }) => {
+test("T1: the build panel does not overflow on a portrait phone", async ({ browser }) => {
   const context = await phoneContext(browser);
   const page = await context.newPage();
   try {
@@ -159,3 +162,266 @@ test("T2: build and pick a tool on a phone: pick a card, build a pine, re-click 
     await context.close();
   }
 });
+
+// ---------------------------------------------------------------- T3-T5: both catalogs with real touches
+
+type Point = { x: number; y: number };
+type Piece = Point & { kind: string; rotation: number };
+type TouchHook = {
+  room: { sessionId: string };
+  state: { decorations: Iterable<Piece>; players: Map<string, { money: number }> };
+  tiles(): Record<string, string>;
+  tileRotations(): Record<string, number>;
+  playerRender(id: string): Point | null;
+  worldToScreen(x: number, y: number): Point | null;
+};
+type TouchWindow = { __GAME__?: TouchHook };
+
+const SIZES = [
+  { width: 740, height: 360 },
+  { width: 360, height: 800 },
+];
+/** A piece both catalogs sell, with artwork for the four facings. */
+const KIND = "sofa_lilac";
+const LABEL = "Sofa tím oải hương";
+
+const touch = (cdp: CDPSession, type: "touchStart" | "touchMove" | "touchEnd", points: Point[]) =>
+  cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map((p) => ({ ...p, id: 0 })) });
+
+/** One finger along `path`, in small steps like a real one (the browser decides early whether it is a scroll). */
+async function swipe(page: Page, cdp: CDPSession, path: Point[]) {
+  await touch(cdp, "touchStart", [path[0]]);
+  for (let i = 1; i < path.length; i++)
+    for (let step = 1; step <= 8; step++) {
+      const [a, b] = [path[i - 1], path[i]];
+      await touch(cdp, "touchMove", [{ x: a.x + ((b.x - a.x) * step) / 8, y: a.y + ((b.y - a.y) * step) / 8 }]);
+      await page.waitForTimeout(16);
+    }
+  await page.waitForTimeout(100);
+  await touch(cdp, "touchEnd", []);
+}
+
+const isTurned = (page: Page) => page.evaluate(() => document.body.classList.contains("force-landscape"));
+/** `p` shifted by (dx, dy) as the player sees the page (turned a quarter on an upright phone). */
+const shifted = (turned: boolean, p: Point, dx: number, dy: number): Point =>
+  turned ? { x: p.x - dy, y: p.y + dx } : { x: p.x + dx, y: p.y + dy };
+
+/** A place on the 960x600 game screen (as fractions) -> client pixels, following the CSS turn. */
+const canvasPoint = (page: Page, fx: number, fy: number): Promise<Point> =>
+  page.evaluate(
+    ([u, v]) => {
+      const r = document.querySelector("#game canvas")!.getBoundingClientRect();
+      return document.body.classList.contains("force-landscape")
+        ? { x: r.right - v * r.width, y: r.top + u * r.height }
+        : { x: r.left + u * r.width, y: r.top + v * r.height };
+    },
+    [fx, fy] as const,
+  );
+
+/** A world position on the bare canvas, clear of the HUD at the top and the sell zone at the bottom. */
+async function onCanvas(page: Page, at: Point): Promise<Point | null> {
+  // The place on the game screen, as fractions (undoes the CSS turn).
+  const f = await page.evaluate(
+    (w) => {
+      const p = (window as TouchWindow).__GAME__!.worldToScreen(w.x, w.y)!;
+      const r = document.querySelector("#game canvas")!.getBoundingClientRect();
+      return document.body.classList.contains("force-landscape")
+        ? { x: (p.y - r.top) / r.height, y: (r.right - p.x) / r.width }
+        : { x: (p.x - r.left) / r.width, y: (p.y - r.top) / r.height };
+    },
+    at,
+  );
+  if (f.x < 0.05 || f.x > 0.95 || f.y < 0.25 || f.y > 0.75) return null;
+  const p = await canvasPoint(page, f.x, f.y);
+  return (await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName === "CANVAS", p)) ? p : null;
+}
+
+/** Two free places for the piece that show on the canvas, away from the player and from each other. */
+async function freeSpots(page: Page, mode: Mode): Promise<Point[]> {
+  const me = await page.evaluate(() => {
+    const g = (window as TouchWindow).__GAME__!;
+    const p = g.playerRender(g.room.sessionId)!;
+    return { x: p.x, y: p.y };
+  });
+  const candidates: Point[] = [];
+  if (mode === "build") {
+    for (const { cx, cy } of buildableCells(YARD_COLS * YARD_ROWS)) {
+      const r = cellRect(cx, cy);
+      candidates.push({ x: r.left + BUILD_TILE / 2, y: r.top + BUILD_TILE / 2 });
+    }
+  } else {
+    const { floor } = DECOR_ROOMS[0];
+    for (let y = floor.minY + 60; y < floor.maxY - 40; y += 20)
+      for (let x = floor.minX + 60; x < floor.maxX - 40; x += 20)
+        if ([0, 1].every((rotation) => canPlaceDecoration(KIND, x, y, [], undefined, rotation))) candidates.push({ x, y });
+  }
+  const spots: Point[] = [];
+  for (const c of candidates) {
+    if (Math.abs(c.x - me.x) > 480 || Math.abs(c.y - me.y) > 600) continue;
+    if ([me, ...spots].some((o) => Math.hypot(o.x - c.x, o.y - c.y) < 130)) continue;
+    if (await onCanvas(page, c)) spots.push(c);
+    if (spots.length === 2) break;
+  }
+  expect(spots).toHaveLength(2);
+  return spots;
+}
+
+type Mode = "build" | "decorate";
+const MODES: Mode[] = ["build", "decorate"];
+
+const moneyOf = (page: Page) =>
+  page.evaluate(() => {
+    const g = (window as TouchWindow).__GAME__!;
+    return g.state.players.get(g.room.sessionId)!.money;
+  });
+
+/** Every placed piece in one shape: yard tiles by the centre of their cell, or shop furniture. */
+const placed = async (page: Page, mode: Mode): Promise<Piece[]> => {
+  if (mode === "decorate")
+    return page.evaluate(() =>
+      Array.from((window as TouchWindow).__GAME__!.state.decorations, ({ kind, x, y, rotation }) => ({ kind, x, y, rotation })),
+    );
+  const { tiles, rotations } = await page.evaluate(() => {
+    const g = (window as TouchWindow).__GAME__!;
+    return { tiles: g.tiles(), rotations: g.tileRotations() };
+  });
+  return buildableCells(YARD_COLS * YARD_ROWS).flatMap(({ cx, cy }) => {
+    const key = tileKey(cx, cy, "structure");
+    if (!tiles[key]) return [];
+    const r = cellRect(cx, cy);
+    return [{ kind: tiles[key].replace("decor_", ""), x: r.left + BUILD_TILE / 2, y: r.top + BUILD_TILE / 2, rotation: rotations[key] ?? 0 }];
+  });
+};
+
+/** Host a room on a phone with money, in build (yard) or decorate (shop) mode. */
+async function withCatalog(browser: Browser, viewport: { width: number; height: number }, mode: Mode, body: (page: Page, cdp: CDPSession) => Promise<void>) {
+  const context = await browser.newContext({ baseURL: TEST_CLIENT_URL, viewport, hasTouch: true, isMobile: true });
+  const user = uniqueUser();
+  try {
+    const page = await context.newPage();
+    // The first tap would go fullscreen and resize the page in the middle of a gesture.
+    await page.addInitScript(() => {
+      Element.prototype.requestFullscreen = () => Promise.reject(new Error("off in tests"));
+    });
+    await joinAsHost(page, user);
+    await page.waitForFunction(() => {
+      const g = (window as TouchWindow).__GAME__!;
+      return document.querySelector<HTMLElement>("#game-loading")!.hidden && g.playerRender(g.room.sessionId) !== null;
+    });
+    const patch = await context.request.patch(`${SERVER}/admin/users/${encodeURIComponent(user)}/money`, { headers: AUTH, data: { set: 5000 } });
+    expect(patch.status()).toBe(200);
+    await expect.poll(() => moneyOf(page)).toBe(5000);
+    const card = page.locator("#shift-overlay .link-btn");
+    if (await card.isVisible()) await card.click();
+    if (mode === "decorate") await openShopDecorate(page);
+    else await page.locator("#build-btn").click();
+    await expect(page.locator(panelOf(mode))).toBeVisible();
+    await page.waitForTimeout(500); // the camera settles
+    await body(page, await context.newCDPSession(page));
+  } finally {
+    await context.close();
+    await rm(shopFile(user), { force: true });
+    await rm(userFile(user), { force: true });
+  }
+}
+
+const panelOf = (mode: Mode) => (mode === "build" ? "#build-panel" : "#decor-panel");
+
+/** Jump to the seating group with its tab and return the middle of the piece's card. */
+async function cardPoint(page: Page, mode: Mode): Promise<Point> {
+  const panel = page.locator(panelOf(mode));
+  await panel.locator(".catalog-tab", { hasText: "🪑" }).tap();
+  const card = panel.locator(".decor-item", { hasText: LABEL }).first();
+  await expect(card).toBeVisible();
+  await card.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(100);
+  const box = (await card.boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+const scrollTop = (page: Page) => page.locator(".side-panel").evaluate((el) => el.scrollTop);
+
+for (const size of SIZES)
+  for (const mode of MODES)
+    test.describe(`${size.width}x${size.height} ${mode}`, () => {
+      test("T3: a dragged card is placed, then the piece is moved, turned and sold", async ({ browser }) => {
+        await withCatalog(browser, size, mode, async (page, cdp) => {
+          const [spotA, spotB] = await freeSpots(page, mode);
+          const [a, b] = [(await onCanvas(page, spotA))!, (await onCanvas(page, spotB))!];
+          const from = await cardPoint(page, mode);
+          const turned = await isTurned(page);
+          await swipe(page, cdp, [from, shifted(turned, from, -70, 0), a]);
+          await expect.poll(async () => (await placed(page, mode)).length).toBe(1);
+          const [first] = await placed(page, mode);
+          expect(first).toMatchObject({ kind: KIND, rotation: 0 });
+          expect(Math.hypot(first.x - spotA.x, first.y - spotA.y)).toBeLessThan(30);
+          expect(await moneyOf(page)).toBeLessThan(5000);
+
+          await swipe(page, cdp, [a, b]);
+          await expect.poll(async () => Math.hypot((await placed(page, mode))[0].x - spotB.x, (await placed(page, mode))[0].y - spotB.y)).toBeLessThan(30);
+
+          // Still selected: ⟳ stays in reach although the panel is scrolled down.
+          expect(await scrollTop(page)).toBeGreaterThan(0);
+          await page.locator(`${panelOf(mode)} .rotate-btn`).tap();
+          await expect.poll(async () => (await placed(page, mode))[0].rotation).toBe(1);
+
+          const paid = await moneyOf(page);
+          const sell = await canvasPoint(page, 0.5, (WORLD_HEIGHT - 40) / WORLD_HEIGHT);
+          await swipe(page, cdp, [b, sell]);
+          await expect.poll(async () => (await placed(page, mode)).length).toBe(0);
+          await expect.poll(() => moneyOf(page)).toBeGreaterThan(paid);
+        });
+      });
+
+      test("T4: a swipe that starts on a card scrolls the panel and places nothing", async ({ browser }) => {
+        await withCatalog(browser, size, mode, async (page, cdp) => {
+          const from = await cardPoint(page, mode);
+          const turned = await isTurned(page);
+          const before = await scrollTop(page);
+          await swipe(page, cdp, [from, shifted(turned, from, 0, -120)]);
+          await expect.poll(() => scrollTop(page)).toBeGreaterThan(before + 60);
+          await page.waitForTimeout(500);
+          expect(await placed(page, mode)).toHaveLength(0);
+          expect(await moneyOf(page)).toBe(5000);
+        });
+      });
+
+      test("T5: group tabs stick under the header and jump to their group, cards sit in two columns", async ({ browser }) => {
+        await withCatalog(browser, size, mode, async (page) => {
+          const panel = page.locator(panelOf(mode));
+          const tabs = panel.locator(".catalog-tab");
+          const count = await tabs.count();
+          expect(count).toBeGreaterThan(8);
+          for (const i of [count - 1, 2, Math.floor(count / 2)]) {
+            await tabs.nth(i).tap();
+            await page.waitForTimeout(150);
+            await expect(panel.locator(".catalog-tab.active")).toHaveCount(1);
+            await expect(tabs.nth(i)).toHaveClass(/active/);
+            const at = await page.evaluate(
+              ([root, title]) => {
+                const turnedPage = document.body.classList.contains("force-landscape");
+                const span = (el: Element) => {
+                  const r = el.getBoundingClientRect();
+                  return turnedPage ? { top: innerWidth - r.right, bottom: innerWidth - r.left } : { top: r.top, bottom: r.bottom };
+                };
+                const group = [...document.querySelectorAll(`${root} .build-group, ${root} summary`)].find((el) => el.textContent!.startsWith(title))!;
+                return {
+                  header: span(document.querySelector(".panel-header")!),
+                  bar: span(document.querySelector(`${root} .catalog-bar`)!),
+                  group: span(group),
+                  panel: span(document.querySelector(".side-panel")!),
+                };
+              },
+              [panelOf(mode), (await tabs.nth(i).getAttribute("title"))!] as const,
+            );
+            expect(Math.abs(at.bar.top - at.header.bottom)).toBeLessThanOrEqual(1);
+            expect(at.group.top).toBeGreaterThanOrEqual(at.bar.bottom - 1);
+            expect(at.group.bottom).toBeLessThanOrEqual(at.panel.bottom);
+          }
+          await cardPoint(page, mode);
+          const columns = await panel.locator(".decor-item:visible").evaluateAll((els) => new Set(els.map((el) => (el as HTMLElement).offsetLeft)).size);
+          expect(columns).toBe(2);
+          await page.screenshot({ path: `.agents/screenshots/catalog-${mode}-${size.width}x${size.height}.png` });
+        });
+      });
+    });

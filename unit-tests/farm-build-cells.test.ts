@@ -1,6 +1,7 @@
 // Build grid over the garden (negative rows): key parsing, canBuildCell zones, drag shapes, collisions.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, before, beforeEach, test } from "node:test";
+import type { SharedShop as Shop } from "../server/src/shop/SharedShop.ts";
 import {
   BUILD_TILE,
   FARM,
@@ -20,6 +21,7 @@ import {
   cellsForTool,
   farmLandSpot,
   isFarmCell,
+  isFarmExitReachable,
   parseTileKey,
   planTileMove,
   resolveCollisions,
@@ -114,4 +116,114 @@ test("a fence in the garden blocks the player", () => {
   assert.ok(Math.abs(out.x - wall.x) >= PLAYER_RADIUS - 0.01 || Math.abs(out.y - wall.y) >= PLAYER_RADIUS - 0.01);
   const free = resolveCollisions({ x: wall.x - 2, y: wall.y });
   assert.equal(free.x, wall.x - 2);
+});
+
+// ---------------------------------------------------------------- The way from the entry point to the exit mat
+
+/** Every column of the row between the upper and the lower lands can be built on: fencing all of it cuts the garden in two. */
+const ROW = -17;
+const COL0 = FARM_BUILD_COL0;
+const COL1 = FARM_BUILD_COL0 + FARM_BUILD_COLS - 1;
+const nobody = () => false;
+
+const realFetch = globalThis.fetch;
+let SharedShop: typeof Shop;
+let shop: Shop;
+let seq = 0;
+before(async () => {
+  // Saves go to a fake Upstash server; the backend is picked when the module loads.
+  process.env.UPSTASH_REDIS_REST_URL = "http://fake-storage.invalid";
+  process.env.UPSTASH_REDIS_REST_TOKEN = "test";
+  globalThis.fetch = (async () => new Response(JSON.stringify({ result: null }))) as unknown as typeof fetch;
+  ({ SharedShop } = await import("../server/src/shop/SharedShop.ts"));
+});
+beforeEach(async () => {
+  await shop?.discard();
+  shop = new SharedShop(`unit-farm-exit-${seq++}`);
+  await shop.load();
+  shop.earn(100_000);
+});
+after(async () => {
+  await shop.discard();
+  globalThis.fetch = realFetch;
+});
+
+const build = (tool: string, x0: number, y0: number, x1 = x0, y1 = y0) => shop.build(tool, x0, y0, x1, y1, 0, nobody);
+const hasStructure = (cx: number, cy: number) => shop.tiles.has(tileKey(cx, cy, "structure"));
+const fenceRow = (skip?: number) => {
+  const tiles = new Map<string, string>();
+  for (let cx = COL0; cx <= COL1; cx++) if (cx !== skip) tiles.set(tileKey(cx, ROW, "structure"), "fence");
+  return tiles;
+};
+
+test("isFarmExitReachable: empty garden, full row, one-cell gap, door", () => {
+  assert.equal(isFarmExitReachable(new Map(), PLAYER_RADIUS), true);
+  assert.equal(isFarmExitReachable(fenceRow(), PLAYER_RADIUS), false);
+  for (const gap of [COL0, COL0 + 7, COL1]) assert.equal(isFarmExitReachable(fenceRow(gap), PLAYER_RADIUS), true, `gap at ${gap}`);
+  const door = fenceRow().set(tileKey(COL0 + 7, ROW, "structure"), "door");
+  assert.equal(isFarmExitReachable(door, PLAYER_RADIUS), true);
+});
+
+test("a 24-cell fence placed cell by cell is refused at the cell that closes it", () => {
+  assert.equal(COL1 - COL0 + 1, 24);
+  for (let cx = COL0; cx < COL1; cx++) assert.equal(build("fence", cx, ROW), undefined, `cell ${cx}`);
+  const money = shop.money;
+  assert.match(build("fence", COL1, ROW) ?? "", /lối ra/);
+  assert.equal(hasStructure(COL1, ROW), false);
+  assert.equal(shop.money, money, "nothing is charged");
+  // Any other solid piece closing the gap is refused too; a door is a way through.
+  assert.match(build("wall_wood", COL1, ROW) ?? "", /lối ra/);
+  assert.equal(build("door", COL1, ROW), undefined);
+});
+
+test("a 24-cell fence drawn in one drag leaves the closing cell out and only charges the rest", () => {
+  const before = shop.money;
+  assert.match(build("fence", COL0, ROW, COL1, ROW) ?? "", /lối ra/);
+  const built = [...shop.tiles.values()].filter((k) => k === "fence").length;
+  assert.equal(built, 23);
+  assert.equal(isFarmExitReachable(shop.tiles, PLAYER_RADIUS), true);
+  const paid = before - shop.money;
+  assert.equal(build("fence", 40, 30), undefined); // one yard cell, to know the price
+  assert.equal(before - paid - shop.money, paid / 23);
+});
+
+test("a fence with a way through is built without a message", () => {
+  assert.equal(build("fence", COL0, ROW, COL1 - 1, ROW), undefined);
+  assert.equal([...shop.tiles.values()].length, 23);
+});
+
+test("moving a prop into the last gap is refused and it stays where it was", () => {
+  assert.equal(build("fence", COL0, ROW, COL1 - 1, ROW), undefined);
+  const spot = { cx: COL1, cy: ROW + 2 };
+  assert.equal(canBuildCell(spot.cx, spot.cy), true);
+  assert.equal(build("crate", spot.cx, spot.cy), undefined);
+  assert.match(shop.moveTile(spot.cx, spot.cy, COL1, ROW, undefined, nobody) ?? "", /lối ra/);
+  assert.equal(hasStructure(spot.cx, spot.cy), true);
+  assert.equal(hasStructure(COL1, ROW), false);
+});
+
+test("an old save that is already closed can still be taken apart", () => {
+  for (const [key, kind] of fenceRow()) shop.tiles.set(key, kind);
+  shop.tiles.set(tileKey(COL1, ROW, "structure"), "crate");
+  assert.equal(isFarmExitReachable(shop.tiles, PLAYER_RADIUS), false);
+  assert.equal(build("erase", COL0, ROW), undefined);
+  assert.equal(hasStructure(COL0, ROW), false);
+  shop.tiles.set(tileKey(COL0, ROW, "structure"), "fence");
+  assert.equal(shop.moveTile(COL1, ROW, COL1, ROW + 2, undefined, nobody), undefined);
+  shop.tiles.set(tileKey(COL1, ROW, "structure"), "crate");
+  assert.equal(shop.sellTile(COL1, ROW), undefined);
+  assert.equal(isFarmExitReachable(shop.tiles, PLAYER_RADIUS), true);
+});
+
+test("furniture is never dropped over another piece, and the refusal says so", () => {
+  assert.equal(build("bench", 30, 30), undefined);
+  const money = shop.money;
+  assert.match(build("decor_plant", 30, 30) ?? "", /đã có đồ/);
+  assert.equal(shop.tiles.get(tileKey(30, 30, "structure")), "bench");
+  assert.equal(shop.money, money);
+  assert.equal(build("decor_plant", 31, 30), undefined);
+  assert.match(shop.moveTile(31, 30, 30, 30, undefined, nobody) ?? "", /đã có đồ/);
+  // Tools picked in the panel still replace (with a refund), as before.
+  assert.equal(build("barrel", 30, 30), undefined);
+  assert.equal(shop.tiles.get(tileKey(30, 30, "structure")), "barrel");
 });

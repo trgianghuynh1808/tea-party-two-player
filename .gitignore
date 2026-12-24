@@ -44,3 +44,10 @@ server/data
 .agents/profiles.bak/
 .vercel
 .env*.local
+.claude/logs/
+.claude/handoff/
+PLAN.md
+HANDOFF.md
+REVIEW.md
+.claude/screenshots/
+__pycache__/

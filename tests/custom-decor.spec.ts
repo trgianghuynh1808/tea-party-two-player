@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { DECORATION_CATEGORIES } from "@boba/shared";
 import { joinAsHost, openShopDecorate } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
 
@@ -7,6 +8,8 @@ import { TEST_SERVER_URL } from "./ports";
  * - T1 drives the admin + public API directly (create / list / image / validation / delete).
  * - T2 drives the portal's upload -> analyze -> define -> save flow on /portal.
  * - T3 checks that a saved piece shows up in both Build and Decorate for a fresh player page.
+ * - T4: every category of the portal form has its name and can be saved; there is no rotation field.
+ * - T5: an oversized image is refused in Vietnamese, and a file that only starts like a PNG is refused.
  * playwright.config.ts starts the server with ADMIN_TOKEN=test-admin-token; a dev server without
  * the token would answer 404 instead of 401 on the admin routes.
  */
@@ -242,4 +245,101 @@ test("T3: a saved custom piece shows up in Build and (when enabled) in Decorate 
   } finally {
     await deleteCustomPiece(request, kind);
   }
+});
+
+/** Log in to the portal and open the custom furniture section. */
+async function openCustomFurniture(page: Page): Promise<void> {
+  await page.goto(`${SERVER}/portal`);
+  await page.fill("#tokenInput", ADMIN_TOKEN);
+  await page.click("#loginBtn");
+  await page.click("#openCustomBtn");
+  await expect(page.locator("#customView")).toBeVisible();
+}
+
+test("T4: every category in the portal has a name and can be saved", async ({ page, request }) => {
+  const labels = new Map(DECORATION_CATEGORIES.map((c) => [c.id, uniqueLabel(`Mon ${c.id}`)]));
+  try {
+    await openCustomFurniture(page);
+    // One picture with one block per category: a card for each.
+    const dataUrl = await page.evaluate((count) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = count * 80;
+      canvas.height = 100;
+      const ctx = canvas.getContext("2d")!;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#1976d2";
+      for (let i = 0; i < count; i++) ctx.fillRect(i * 80 + 20, 30, 40, 40);
+      return canvas.toDataURL("image/png");
+    }, DECORATION_CATEGORIES.length);
+    const buffer = Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64");
+    await page.locator("#customFile").setInputFiles({ name: "furniture.png", mimeType: "image/png", buffer });
+    await page.click("#analyzeBtn");
+    const cards = page.locator(".cd-candidate");
+    await expect(cards).toHaveCount(DECORATION_CATEGORIES.length);
+
+    const select = cards.first().getByLabel("Nhóm");
+    const options = await select.locator("option").evaluateAll((els) =>
+      els.map((el) => ({ id: (el as HTMLOptionElement).value, title: el.textContent })),
+    );
+    expect(options).toEqual(DECORATION_CATEGORIES.map(({ id, title }) => ({ id, title })));
+    await expect(cards.first().locator(".cd-form")).not.toContainText("Xoay");
+
+    for (const [i, { id, title }] of DECORATION_CATEGORIES.entries()) {
+      const card = cards.nth(i);
+      const label = labels.get(id)!;
+      await card.getByLabel("Tên món").fill(label);
+      await card.getByLabel("Nhóm").selectOption(id);
+      await card.getByRole("button", { name: "Lưu" }).click();
+      await expect(card).toContainText("Đã lưu");
+      await expect(page.locator("#customItemsBody tr", { hasText: label })).toContainText(title);
+    }
+    const saved = (await customItems(request)) as { label: string; category?: string }[];
+    for (const [id, label] of labels) expect(saved.find((item) => item.label === label)?.category).toBe(id);
+  } finally {
+    const mine = new Set(labels.values());
+    for (const item of await customItems(request)) if (mine.has(item.label)) await deleteCustomPiece(request, item.kind);
+  }
+});
+
+test("T5: oversized and fake PNG images are refused with a readable reason", async ({ page, request }) => {
+  const def = { label: uniqueLabel("Loi"), price: 10, layer: "object", width: 30, height: 20, imageHeight: 50 };
+  const post = (imageBase64: string) => request.post(`${SERVER}/admin/custom-decor`, { headers: AUTH, data: { def, imageBase64 } });
+
+  // Right first 4 bytes, wrong rest of the signature.
+  const fake = await post(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0, 1, 2, 3, 4]).toString("base64"));
+  expect(fake.status()).toBe(400);
+  expect(((await fake.json()) as { error: string }).error).toContain("PNG");
+
+  // Over the picture limit but within the request limit.
+  const png = Buffer.from(await makePng(page, 8, 8), "base64");
+  const big = await post(Buffer.concat([png, Buffer.alloc(300_000)]).toString("base64"));
+  expect(big.status()).toBe(400);
+  expect(((await big.json()) as { error: string }).error).toContain("Ảnh quá lớn");
+
+  // Over the request limit, through the portal: a noisy picture that hardly compresses.
+  await openCustomFurniture(page);
+  const dataUrl = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 700;
+    const ctx = canvas.getContext("2d")!;
+    const image = ctx.createImageData(700, 700);
+    for (let i = 0; i < image.data.length; i++) image.data[i] = i % 4 === 3 ? 255 : Math.random() * 200;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, 700, 700);
+    ctx.putImageData(image, 0, 0, 20, 20, 660, 660);
+    return canvas.toDataURL("image/png");
+  });
+  const buffer = Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64");
+  expect(buffer.length).toBeGreaterThan(1_000_000);
+  await page.locator("#customFile").setInputFiles({ name: "big.png", mimeType: "image/png", buffer });
+  await page.click("#analyzeBtn");
+  const card = page.locator(".cd-candidate").first();
+  await card.getByLabel("Tên món").fill(def.label);
+  const refused = page.waitForResponse((r) => r.url().endsWith("/admin/custom-decor") && r.request().method() === "POST");
+  await card.getByRole("button", { name: "Lưu" }).click();
+  expect((await refused).status()).toBe(413);
+  await expect(page.locator("body")).toContainText("Ảnh quá lớn");
+  await expect(page.locator("body")).not.toContainText("HTTP 413");
+  expect((await customItems(request)).some((item) => item.label === def.label)).toBe(false);
 });

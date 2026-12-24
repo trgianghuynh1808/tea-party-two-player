@@ -1,49 +1,26 @@
 import type { Room } from "@colyseus/sdk";
-import { Messages, areaOf, canHug } from "@boba/shared";
-import type { BobaShopState } from "@boba/shared/schema";
-
-/** How often the button re-reads the local player (label, visibility). */
-const UPDATE_MS = 100;
+import { HUG_REACH, Messages, canHug, canHugPair } from "@boba/shared";
+import type { BobaShopState, Player } from "@boba/shared/schema";
+import { ActionButton, within } from "./ActionButton";
 
 /**
- * "🤗 Ôm" button in the action bar (#hug-btn), only for the characters on the hug sheet (canHug). Either of the pair
- * can press it (Messages.Hug); while hugging the label becomes "✋ Buông ra" for both. Hidden while lying, sitting,
- * carrying or being carried, while kissing, and at the pond during a fishing session.
+ * "🤗 Ôm" (#hug-btn), only for the characters on the hug sheet (canHug). Either of the pair can press it, to start and
+ * to stop. Hidden while carrying or being carried, and during a kiss.
  */
-export class HugButton {
-  private readonly timer: ReturnType<typeof setInterval>;
-  private readonly onClick = () => this.room.send(Messages.Hug);
-
-  constructor(
-    private readonly button: HTMLButtonElement,
-    private readonly room: Room<BobaShopState>,
-  ) {
-    button.addEventListener("click", this.onClick);
-    this.update();
-    this.timer = setInterval(() => this.update(), UPDATE_MS);
+export class HugButton extends ActionButton {
+  constructor(button: HTMLButtonElement, room: Room<BobaShopState>) {
+    super(button, room, Messages.Hug, "🤗 Ôm");
   }
 
-  private update() {
-    // The schema's `players` map is empty until the first patch arrives, so it can be missing on the first call.
-    const me = this.room.state?.players?.get(this.room.sessionId);
-    const visible =
-      !!me &&
-      canHug(me.character) &&
-      !me.bedId &&
-      !me.seatId &&
-      !me.carrying &&
-      !me.carriedBy &&
-      !me.kissWith &&
-      !(this.room.state.fishPhase === "fishing" && areaOf(me) === "pond");
-    this.button.hidden = !visible;
-    if (!me) return;
-    const text = me.hugWith ? "✋ Buông ra" : "🤗 Ôm";
-    if (this.button.textContent !== text) this.button.textContent = text;
+  protected available(me: Player) {
+    return canHug(me.character) && !me.carrying && !me.carriedBy && !me.kissWith;
   }
 
-  destroy() {
-    clearInterval(this.timer);
-    this.button.removeEventListener("click", this.onClick);
-    this.button.hidden = true;
+  protected stopLabel(me: Player) {
+    return me.hugWith ? "✋ Buông ra" : undefined;
+  }
+
+  protected override partnerNear(me: Player, other: Player) {
+    return canHugPair(me.character, other.character) && within(me, other, HUG_REACH);
   }
 }

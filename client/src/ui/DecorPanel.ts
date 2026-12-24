@@ -3,6 +3,7 @@ import { decorationsForSale, DECORATION_CATEGORIES, DECORATION_REFUND_RATE, rota
 import type { BobaShopState } from "@boba/shared/schema";
 import { addRotateBadge, makeRotateButton } from "./rotateUi";
 import { decorImageUrl } from "../customCatalog";
+import { layoutRect } from "../forceLandscape";
 
 /** game.events event: the player started dragging a catalog item out of the panel. */
 export const PALETTE_DRAG_START = "palette-drag-start";
@@ -38,6 +39,95 @@ function saveOpenSections(open: Set<string>) {
   }
 }
 
+/** One group of a catalog: `title` starts with the emoji its tab shows. */
+export interface CatalogGroup {
+  title: string;
+  target: HTMLElement;
+}
+
+/**
+ * Bar above a catalog (decorate and build panels): the ⟳ button plus one tab per group. On phones it sticks under
+ * the panel header, and a tab scrolls the panel to its group (opening it); big screens only show the ⟳ button.
+ */
+export function makeCatalogBar(rotateBtn: HTMLElement, groups: CatalogGroup[]): { node: HTMLElement; tabs: HTMLButtonElement[]; attach: () => void; destroy: () => void } {
+  const node = Object.assign(document.createElement("div"), { className: "catalog-bar" });
+  const strip = Object.assign(document.createElement("div"), { className: "catalog-tabs" });
+  let panel: HTMLElement | null = null;
+  /** Scroll position a tab jumped to: its group stays the current one there, even if it is too short to reach the top. */
+  let jumpedTo = -1;
+
+  /** Bottom edge of the bar once it sticks under the header. */
+  const stuckBottom = () => layoutRect(panel!.querySelector(".panel-header")!).bottom + layoutRect(node).height;
+  const setCurrent = (index: number) => {
+    tabs.forEach((tab, i) => tab.classList.toggle("active", i === index));
+    const tab = tabs[index];
+    if (tab) strip.scrollLeft = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2;
+  };
+  const onScroll = () => {
+    if (!panel || !node.offsetWidth || Math.abs(panel.scrollTop - jumpedTo) < 1) return;
+    jumpedTo = -1;
+    const line = stuckBottom() + 12;
+    let current = 0;
+    groups.forEach(({ target }, i) => {
+      if (target.offsetWidth && layoutRect(target).top <= line) current = i;
+    });
+    if (!tabs[current].classList.contains("active")) setCurrent(current);
+  };
+  const tabs = groups.map(({ title, target }, i) => {
+    const tab = Object.assign(document.createElement("button"), {
+      type: "button",
+      className: i === 0 ? "catalog-tab active" : "catalog-tab",
+      title,
+      textContent: title.split(" ")[0],
+    });
+    tab.setAttribute("aria-label", title);
+    tab.addEventListener("click", () => {
+      tab.blur(); // keep Space / WASD for the game
+      if (!panel) return;
+      if (target instanceof HTMLDetailsElement) target.open = true;
+      panel.scrollTop += layoutRect(target).top - stuckBottom() - 4;
+      jumpedTo = panel.scrollTop;
+      setCurrent(i);
+    });
+    return tab;
+  });
+  strip.append(...tabs);
+  node.append(rotateBtn, strip);
+  return {
+    node,
+    tabs,
+    /** Call once the bar is in the page. */
+    attach() {
+      panel = node.closest<HTMLElement>(".side-panel");
+      panel?.addEventListener("scroll", onScroll, { passive: true });
+    },
+    destroy: () => panel?.removeEventListener("scroll", onScroll),
+  };
+}
+
+/**
+ * Title of a catalog panel with its instructions. On phones they would fill the first screen, so they stay folded
+ * behind the "?" next to the title; big screens show them as they are, without the button.
+ */
+export function makeCatalogTitle(root: HTMLElement, text: string, notes: HTMLElement[]): HTMLElement {
+  const row = Object.assign(document.createElement("div"), { className: "catalog-title" });
+  const title = Object.assign(document.createElement("h2"), { textContent: text });
+  const btn = Object.assign(document.createElement("button"), { type: "button", className: "help-btn", textContent: "?", title: "Hướng dẫn" });
+  btn.setAttribute("aria-label", "Hướng dẫn");
+  const setOpen = (open: boolean) => {
+    root.classList.toggle("help-open", open);
+    btn.setAttribute("aria-expanded", String(open));
+  };
+  setOpen(false);
+  btn.addEventListener("click", () => {
+    setOpen(!root.classList.contains("help-open"));
+    btn.blur(); // keep Space / WASD for the game
+  });
+  for (const note of notes) note.classList.add("catalog-help");
+  row.append(title, btn);
+  return row;
+}
+
 /**
  * Furniture catalog shown in the side panel while decorating.
  * Press on an item and drag it into the shop to buy & place it (handled by ShopScene).
@@ -54,8 +144,6 @@ export class DecorPanel {
     onRotate: () => void,
   ) {
     root.replaceChildren();
-    const title = document.createElement("h2");
-    title.textContent = "🪑 Trang trí";
     this.moneyLabel = document.createElement("p");
     this.moneyLabel.className = "decor-money";
     // Guests help the host decorate: they pay for new pieces from their own wallet; sell refunds go to the host.
@@ -69,16 +157,17 @@ export class DecorPanel {
     help.textContent =
       `Kéo đồ vào quán để mua. Kéo đồ trong quán để di chuyển, kéo vào 🗑 để bán lại ${DECORATION_REFUND_RATE * 100}%. ` +
       "Bấm R (hoặc ⟳) để xoay món đang kéo / vừa chọn; món có ⟳ xoay được. " +
-      "Khách chỉ ngồi ghế/đôn đặt sát Bàn khách (để được mang nước ra bàn). " +
-      "Điện thoại, iPad đặt lên mặt bàn, kệ TV, bàn trang điểm.";
+      "Khách chỉ ngồi ghế/đôn đặt sát Bàn khách (để được mang nước ra bàn).";
 
+    const title = makeCatalogTitle(root, "🪑 Trang trí", [guestNote, help]);
     const rotateBtn = makeRotateButton(onRotate);
 
     const list = document.createElement("div");
     list.className = "decor-list";
     // One collapsible group per category; items without a category go to a last "Khác" group.
     const open = loadOpenSections();
-    const groups = [...DECORATION_CATEGORIES, { id: "other", title: "Khác" }];
+    const groups = [...DECORATION_CATEGORIES, { id: "other", title: "📦 Khác" }];
+    const sections: CatalogGroup[] = [];
     for (const group of groups) {
       const defs = decorationsForSale().filter((d) => (d.category ?? "other") === group.id);
       if (defs.length === 0) continue;
@@ -102,9 +191,13 @@ export class DecorPanel {
         saveOpenSections(open);
       });
       list.append(section);
+      sections.push({ title: group.title, target: section });
     }
 
-    root.append(title, this.moneyLabel, guestNote, help, rotateBtn, list);
+    const bar = makeCatalogBar(rotateBtn, sections);
+    root.append(title, this.moneyLabel, guestNote, help, bar.node, list);
+    bar.attach();
+    this.unsubscribers.push(bar.destroy);
 
     const $ = Callbacks.get(room);
     // Furniture bought here is paid from the buyer's own wallet (host or guest helping out).

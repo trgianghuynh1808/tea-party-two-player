@@ -107,7 +107,7 @@ export class PresenceRoom extends Room {
       const roomId = typeof payload?.roomId === "string" ? payload.roomId : "";
       const error = joinRequestOf(roomId, name, key);
       if (error) {
-        const event: JoinRequestResultEvent = { ok: false, reason: error };
+        const event: JoinRequestResultEvent = { roomId, ok: false, reason: error };
         client.send(ServerEvents.JoinRequestResult, event);
       }
     },

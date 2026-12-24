@@ -232,6 +232,8 @@ export interface RespondJoinMessage {
 export const ServerEvents = {
   Delivered: "delivered",
   InteractFailed: "interact_failed",
+  /** Good news about the receiver's own action (a harvest, a sale), payload NoticeEvent: never shown as an error. */
+  Notice: "notice",
   OrderExpired: "order_expired",
   MachineOverflow: "machine_overflow",
   /** Presence room: the online list changed (or was requested), payload OnlinePlayer[]. */
@@ -242,11 +244,19 @@ export const ServerEvents = {
   InviteResult: "invite_result",
   /** Game room -> host: a lobby player asked to join, payload JoinRequestEvent. */
   JoinRequest: "join_request",
+  /** Game room -> host: that player got in another way, their request needs no answer: JoinRequestGoneEvent. */
+  JoinRequestGone: "join_request_gone",
   /** Presence room -> the asker: outcome of their join request, payload JoinRequestResultEvent. */
   JoinRequestResult: "join_request_result",
   /** Game room: a garden tending action succeeded, payload FarmToolUsedEvent. */
   FarmToolUsed: "farm_tool_used",
+  /** Game room: what the hired garden workers sowed and harvested since the last one, payload FarmStaffWorkEvent. */
+  FarmStaffWork: "farm_staff_work",
 } as const;
+
+export interface NoticeEvent {
+  text: string;
+}
 
 export interface DeliveredEvent {
   by: string;
@@ -281,14 +291,27 @@ export interface InviteResultEvent {
   reason?: string;
 }
 
+/** How long the host has to answer a lobby join request; then the asker is told nobody answered. */
+export const JOIN_REQUEST_EXPIRES_MS = 60 * 1000;
+
 /** ServerEvents.JoinRequest: pushed to the host when a lobby player asks to join their room. */
 export interface JoinRequestEvent {
   /** Name of the player asking to join. */
+  from: string;
+  /** Milliseconds left to answer. */
+  expiresIn: number;
+}
+
+/** ServerEvents.JoinRequestGone: a request pushed before needs no answer anymore. */
+export interface JoinRequestGoneEvent {
+  /** Same name as in its JoinRequestEvent. */
   from: string;
 }
 
 /** ServerEvents.JoinRequestResult: outcome of Messages.RequestJoin, sent to the asker in the lobby. */
 export interface JoinRequestResultEvent {
+  /** Room it was about: the asker may be waiting for another one by now. */
+  roomId: string;
   /** Title of the room it was about, when the server knows it. */
   roomName?: string;
   ok: boolean;
@@ -313,6 +336,16 @@ export interface FarmToolUsedEvent {
   sessionId: string;
   /** Which tool to show: hoe (till), shovel (sow), watering can (water), scythe (harvest). */
   action: FarmToolAction;
+}
+
+/** ServerEvents.FarmStaffWork: a batch of the hired workers' work (crop id -> count), never one message per plant. */
+export interface FarmStaffWorkEvent {
+  sown: Record<string, number>;
+  harvested: Record<string, number>;
+  /** EXP these harvests gave the garden's host. */
+  exp: number;
+  /** Some of it was done while the host was away (room closed or host disconnected). */
+  away: boolean;
 }
 
 export * from "./decor";
@@ -556,6 +589,11 @@ export interface BedSpot extends PlacedDecoration {
   rest: Vec2;
   /** Drawing depth of the bed's artwork (the sleeper is drawn just above it). */
   depth: number;
+  /**
+   * Which way the artwork faces, for the pillow. Same as `rotation` for shop beds; a yard prop turns only its picture
+   * (`rotation` stays 0: its one-cell footprint doesn't swap sides).
+   */
+  facing: number;
 }
 
 export const YARD_BED_PREFIX = "yard:";
@@ -563,16 +601,16 @@ export const YARD_BED_PREFIX = "yard:";
 const isBed = (kind: string) => getDecorationDef(kind)?.role === "bed";
 
 function shopBedSpot(d: PlacedDecoration): BedSpot {
-  return { id: d.id, kind: d.kind, x: d.x, y: d.y, rotation: d.rotation, rest: { x: d.x, y: d.y }, depth: d.y };
+  return { id: d.id, kind: d.kind, x: d.x, y: d.y, rotation: d.rotation, rest: { x: d.x, y: d.y }, depth: d.y, facing: d.rotation ?? 0 };
 }
 
 /** The yard prop on structure tile `key`, if it's a bed. */
-function yardBedSpot(key: string, buildKind: string | undefined): BedSpot | undefined {
+function yardBedSpot(key: string, buildKind: string | undefined, facing = 0): BedSpot | undefined {
   const decorKind = getBuildTile(buildKind)?.decor;
   const cell = parseTileKey(key);
   const def = decorKind ? getDecorationDef(decorKind) : undefined;
   if (!def || def.role !== "bed" || !cell || cell.layer !== "structure") return undefined;
-  // Same place YardView draws the prop: bottom-centred on its anchor (yard props never turn).
+  // Same place YardView draws the prop: bottom-centred on its anchor.
   const at = propAnchor(cell.cx, cell.cy);
   const bottom = at.y + PROP_ART_DROP;
   return {
@@ -583,6 +621,7 @@ function yardBedSpot(key: string, buildKind: string | undefined): BedSpot | unde
     rotation: 0,
     rest: { x: at.x, y: at.y - 8 },
     depth: at.y,
+    facing,
   };
 }
 
@@ -598,12 +637,17 @@ export function bedSpots(decorations: Iterable<PlacedDecoration>, tiles?: Iterab
   return beds;
 }
 
-/** The bed with this id, or undefined if it's gone (sold, erased, replaced). */
-export function findBedSpot(id: string, decorations: Iterable<PlacedDecoration>, tiles: TileGetter): BedSpot | undefined {
+/** The bed with this id, or undefined if it's gone (sold, erased, replaced). `rotations` = facings of yard props (drawing only). */
+export function findBedSpot(
+  id: string,
+  decorations: Iterable<PlacedDecoration>,
+  tiles: TileGetter,
+  rotations?: RotationGetter,
+): BedSpot | undefined {
   if (id.startsWith(YARD_BED_PREFIX)) {
     const [cx, cy] = id.slice(YARD_BED_PREFIX.length).split(",").map(Number);
     const key = tileKey(cx, cy, "structure");
-    return yardBedSpot(key, tiles.get(key));
+    return yardBedSpot(key, tiles.get(key), rotations?.get(key));
   }
   for (const d of decorations) if (d.id === id && isBed(d.kind)) return shopBedSpot(d);
   return undefined;
@@ -649,8 +693,9 @@ function seatSlotPoints(kind: string, sit: Vec2): Vec2[] {
 }
 
 function shopSeatSpot(d: PlacedDecoration): SeatSpot {
-  const box = footprintBox(d);
-  const bottom = box?.bottom ?? d.y;
+  // The artwork stands on the unturned depth whichever way the piece faces (buildDecorVisual), so the sitter does too:
+  // the bottom of a sofa's turned footprint is bare floor in front of the picture.
+  const bottom = d.y + (getDecorationDef(d.kind)?.height ?? 0) / 2;
   const sit = { x: d.x, y: bottom - 10 };
   return { id: d.id, kind: d.kind, x: d.x, y: d.y, rotation: d.rotation, sit, slots: seatSlotPoints(d.kind, sit), depth: d.y };
 }

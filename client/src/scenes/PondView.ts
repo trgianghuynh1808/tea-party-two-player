@@ -13,6 +13,15 @@ import {
   type FishTier,
 } from "@boba/shared";
 import type { BobaShopState, Fish as FishState, Player } from "@boba/shared/schema";
+import { isTouchDevice } from "../input/TouchControls";
+
+/** Phones have no Space key, and only this much fits between the profile chip and the weather. */
+const POND_HOW_TO_TOUCH = "Thả câu · giữ để kéo";
+
+/** Same breakpoint as the compact layout in style.css: the enlarged casting sign hangs in the water below this world y,
+ *  clear of the players on the dock and their names. */
+const COMPACT = window.matchMedia("(max-height: 560px), (max-width: 820px)");
+const COMPACT_HOW_TO_TOP = 184;
 
 const GROUND_DEPTH = -1000;
 const DOCK_DEPTH = -950;
@@ -120,6 +129,8 @@ export class PondView {
   private readonly ripples: Phaser.GameObjects.Ellipse[] = [];
   private readonly decor: Phaser.GameObjects.Image[] = [];
   private readonly unsubscribers: (() => void)[] = [];
+  /** The sign telling how to cast; phones hide it during a session (the action button says the same). */
+  private howTo!: Phaser.GameObjects.Text;
   private time = 0;
 
   constructor(
@@ -128,6 +139,8 @@ export class PondView {
     /** Where each player's sprite is drawn this frame (already interpolated by ShopScene); the
      *  rod and line follow it so they don't lag a patch behind the walking angler. Falls back to the schema. */
     private readonly playerPos: (id: string) => { x: number; y: number } | undefined,
+    /** Keeps a text readable on phones; `px` = its design size. */
+    private readonly sized: (px: number, text: Phaser.GameObjects.Text) => unknown,
   ) {
     // Pixel-art sprites: nearest-neighbour scaling keeps them crisp (text stays smooth).
     for (const f of FISH) this.scene.textures.get(fishTextureKey(f.id)).setFilter(Phaser.Textures.FilterMode.NEAREST);
@@ -153,6 +166,7 @@ export class PondView {
   update(dt: number) {
     this.time += dt;
     this.updateRipples();
+    this.howTo.setVisible(!COMPACT.matches || this.room.state.fishPhase !== "fishing");
 
     // Fish: swim on our own between the schema's FISH_SYNC_SECONDS updates (speed * dir, bounced at
     // the water's edges like the server's updateFishing), then pull gently towards the server's
@@ -171,7 +185,8 @@ export class PondView {
       }
       view.container.setPosition(view.x, view.y).setDepth(view.y);
       view.container.setScale((view.state.dir >= 0 ? 1 : -1) * view.facing, 1);
-      if (view.label) view.label.setPosition(view.x, view.y - view.bodyH - 8);
+      // Enlarged on phones, the label grows upwards instead of over the fish.
+      if (view.label) view.label.setPosition(view.x, view.y - view.bodyH - 8 - Math.max(0, view.label.height / 2 - 8));
     }
     this.drawLines(dt);
   }
@@ -269,7 +284,7 @@ export class PondView {
       .rectangle((mat.left + mat.right) / 2, (mat.top + mat.bottom) / 2 + 2, mat.right - mat.left, mat.bottom - mat.top - 4, 0x457b9d)
       .setStrokeStyle(2, 0x2c5a77)
       .setDepth(DOCK_DEPTH + 1);
-    this.scene.add
+    const exit = this.scene.add
       .text(mat.right + 14, (mat.top + mat.bottom) / 2, "⬅ Ra về", {
         fontFamily: "sans-serif",
         fontSize: "13px",
@@ -280,8 +295,8 @@ export class PondView {
       })
       .setOrigin(0, 0.5)
       .setDepth(DOCK_DEPTH + 1);
-    this.scene.add
-      .text((DOCK.left + DOCK.right) / 2, DOCK.top - 8, "Đứng trên bờ · Space: thả câu, giữ để kéo", {
+    const howTo = this.scene.add
+      .text((DOCK.left + DOCK.right) / 2, DOCK.top - 8, isTouchDevice() ? POND_HOW_TO_TOUCH : "Đứng trên bờ · Space: thả câu, giữ để kéo", {
         fontFamily: "sans-serif",
         fontSize: "12px",
         color: "#3d2c29",
@@ -290,6 +305,10 @@ export class PondView {
       })
       .setOrigin(0.5)
       .setDepth(DOCK_DEPTH + 1);
+    if (COMPACT.matches) howTo.setOrigin(0.5, 0).setY(COMPACT_HOW_TO_TOP);
+    this.howTo = howTo;
+    this.sized(13, exit);
+    this.sized(12, howTo);
   }
 
   private updateRipples() {
@@ -362,7 +381,13 @@ export class PondView {
       })
       .setOrigin(0.5)
       .setDepth(LINE_DEPTH - 1);
+    this.sized(vip ? 11 : 9, label);
     return { state: fish, container, x: fish.x, y: fish.y, speed: def?.speed ?? 0, facing: FISH_FACING[fish.species] ?? 1, bodyH, label };
+  }
+
+  /** The fish name labels on screen (e2e). */
+  fishLabels(): Phaser.GameObjects.Text[] {
+    return [...this.fishViews.values()].flatMap((view) => view.label ?? []);
   }
 
   private removeFishView(id: string) {

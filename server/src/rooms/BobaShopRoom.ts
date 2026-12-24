@@ -84,6 +84,7 @@ import {
   SHIFT_EXP,
   TAKEAWAY_CHANCE,
   CUSTOMER_CHARACTERS,
+  JOIN_REQUEST_EXPIRES_MS,
   RECONNECT_GRACE_SECONDS,
   REPLACED_CLOSE_CODE,
   PROCESSES,
@@ -142,6 +143,7 @@ import {
   type InvitePayload,
   type InviteResultEvent,
   type JoinRequestEvent,
+  type JoinRequestGoneEvent,
   type JoinRequestResultEvent,
   type MenuItem,
   type MoveTileMessage,
@@ -178,13 +180,18 @@ const FISH_SYNC_SECONDS = 0.1;
 const DELIVERY_CLEAR_SECONDS = 0.8;
 /** One-time invite tokens expire after this long (see handleInvitePlayer). */
 const INVITE_EXPIRES_MS = 2 * 60 * 1000;
-/** How long the host has to answer a lobby join request before it silently expires. */
-const JOIN_REQUEST_EXPIRES_MS = 60 * 1000;
 /**
  * The garden ticks this often (sparse on purpose, not 60/s): its deadlines are absolute unix ms, so
  * one tick per second is plenty to keep phases, workers and the bird moving (see tickFarm).
  */
 const FARM_TICK_SECONDS = 1;
+/** The hired workers' sowing and harvests are reported together, at most once every this many seconds. */
+const FARM_WORK_NOTICE_SECONDS = 5;
+
+/** A closing room waits at most this long for its shops to reach storage; later retries run in the background. */
+const DISPOSE_FLUSH_MS = 5000;
+/** Connections a room accepts on top of its players (see BobaShopRoom.maxClients). */
+const SPARE_CONNECTIONS = 6;
 const SPAWN_POINTS = [
   { x: 300, y: 400 },
   { x: 500, y: 400 },
@@ -247,6 +254,21 @@ interface JoinAuth {
   name: string;
   key: string;
   deviceId: string;
+  /** The invite spent to get here: handed back if the last seat goes to someone else before onJoin. */
+  invite?: Invite;
+}
+
+/** A one-time invite token (see handleInvitePlayer). */
+interface Invite {
+  token: string;
+  expires: number;
+}
+
+/** A lobby player waiting for the host's answer (see handleJoinRequest). */
+interface PendingJoinRequest {
+  name: string;
+  expires: number;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 /** Where each username currently plays, across all rooms (one seat per name). */
@@ -271,10 +293,12 @@ registerJoinRequestHandler((roomId, fromName, fromKey) => {
 
 export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMetadata }> {
   /**
-   * One spare connection: a player coming back (same name) joins as a new client while their old,
-   * dropped connection still holds its seat. The real limit (MAX_PLAYERS players) is checked in onAuth.
+   * Connections, not players: a player coming back (same name) joins as a new client while their old,
+   * dropped connection still holds its seat, and other guests may be knocking at the same moment. Those
+   * must reach onAuth to be told the room is full (Colyseus itself refuses with an English message).
+   * The real limit (MAX_PLAYERS players) is checked by isFullFor in onAuth and again in onJoin.
    */
-  maxClients = MAX_PLAYERS + 1;
+  maxClients = MAX_PLAYERS + SPARE_CONNECTIONS;
   state = new BobaShopState();
 
   /**
@@ -296,15 +320,17 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private hostShop?: SharedShop;
   private unsubscribeShop?: () => void;
   /** One-time invite tokens by target username key (see handleInvitePlayer / onAuth). */
-  private invites = new Map<string, { token: string; expires: number }>();
-  /** Lobby players waiting for the host to let them in (username key -> when it expires). */
-  private joinRequests = new Map<string, { expires: number }>();
+  private invites = new Map<string, Invite>();
+  /** Lobby players waiting for the host to let them in, by username key. */
+  private joinRequests = new Map<string, PendingJoinRequest>();
   /** Username key -> stop mirroring that player's wallet into their Player.money. */
   private walletSubs = new Map<string, () => void>();
   /** Every shop this room changed (flushed when the room closes). */
   private touchedShops = new Set<SharedShop>();
   /** Seconds until the next sparse garden tick (see update / tickFarm). */
   private farmTickLeft = FARM_TICK_SECONDS;
+  /** Seconds left before the workers' work waiting in the host's shop (SharedShop.farmWork) is reported. */
+  private farmWorkDueIn = FARM_WORK_NOTICE_SECONDS;
   /** The tea shop's staff NPC (mirrored into state.staff by syncStaff). */
   private staff = new StaffBot();
   /** The restaurant's chef NPC (mirrored into state.chef by syncChef). */
@@ -342,6 +368,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private mermaidLeft = 0;
   /** Usernames that took part in the current fishing session (started it or cast a valid line). */
   private fishingParticipants = new Set<string>();
+  /**
+   * What each username landed in the current (or last) session. An entry means the session's EXP was given, so it is
+   * never given twice; a player who left and came back gets their catch back from it.
+   */
+  private fishingTally = new Map<string, Pick<Player, "fishCaught" | "fishEarned" | "bestCatch">>();
 
   messages = {
     position: (client: Client, payload: PositionMessage) => {
@@ -467,6 +498,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     // The garden kept growing since the last room: catch it up, then mirror it ("farm" events keep it live).
     hostShop.tickFarm();
     this.mirrorFarm(hostShop.farm);
+    if (hostShop.farmWork) hostShop.farmWork.away = true; // all done before this room
     this.unsubscribeShop = hostShop.subscribe((event) => this.onShopEvent(event));
 
     this.updateWeather();
@@ -508,28 +540,38 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (seat?.online && seat.deviceId !== deviceId) {
       throw new ServerError(JoinError.NAME_TAKEN, `Tên “${name}” đang có người dùng, chọn tên khác nhé`);
     }
-    const returning = seat?.room === this;
-    if (this.state.players.size - (returning ? 1 : 0) >= MAX_PLAYERS) {
-      throw new ServerError(JoinError.ROOM_FULL, "Phòng đã đủ người");
-    }
+    if (this.isFullFor(key)) throw new ServerError(JoinError.ROOM_FULL, "Phòng đã đủ người");
     // Private room: joining needs a one-time invite token — unless the joiner is the host or is coming
     // back to their own seat, or the e2e server (DEBUG_WARP=1) lets old specs join by room id.
-    if (
-      key !== this.hostKey &&
-      seat?.room !== this &&
-      process.env.DEBUG_WARP !== "1" &&
-      !this.consumeInviteToken(key, options.inviteToken)
-    ) {
-      throw new ServerError(JoinError.NOT_INVITED, "Phòng riêng tư, cần được mời");
+    let invite: Invite | undefined;
+    if (key !== this.hostKey && seat?.room !== this && process.env.DEBUG_WARP !== "1") {
+      invite = this.consumeInviteToken(key, options.inviteToken);
+      if (!invite) throw new ServerError(JoinError.NOT_INVITED, "Phòng riêng tư, cần được mời");
     }
-    // The player's own wallet: their share of each shift goes there.
-    const character = await this.requireCharacter(key);
-    await this.openShop(name, key);
-    return { name, key, deviceId, character };
+    try {
+      // The player's own wallet: their share of each shift goes there.
+      const character = await this.requireCharacter(key);
+      await this.openShop(name, key);
+      return { name, key, deviceId, character, invite };
+    } catch (err) {
+      this.returnInvite(key, invite);
+      throw err;
+    }
+  }
+
+  /** Whether there is no seat for this name (their own seat, kept while they are away, is always theirs). */
+  private isFullFor(key: string): boolean {
+    return seats.get(key)?.room !== this && this.state.players.size >= MAX_PLAYERS;
   }
 
   onJoin(client: Client) {
-    const { name, key, deviceId, character } = client.auth as JoinAuth;
+    const { name, key, deviceId, character, invite } = client.auth as JoinAuth;
+    // onAuth awaited storage since its check: another guest may have taken the last seat meanwhile. Nothing
+    // below awaits, so this check and taking the seat can't be interleaved with another join.
+    if (this.isFullFor(key)) {
+      this.returnInvite(key, invite);
+      throw new ServerError(JoinError.ROOM_FULL, "Phòng đã đủ người");
+    }
     const seat = seats.get(key);
     let player: Player;
     if (seat?.room === this) {
@@ -551,11 +593,16 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.caughtLog = encodeCaught(shop.caught);
     // Progression mirrors per player too (kept correct after reconnects and room changes).
     this.mirrorProgress(player, shop.progress);
+    Object.assign(player, this.fishingTally.get(key));
     this.state.players.set(client.sessionId, player);
     this.sessionNames.set(client.sessionId, key);
     this.watchWallet(key);
     seats.set(key, { room: this, sessionId: client.sessionId, deviceId, online: true });
     this.resetMoveBudget(client.sessionId);
+    this.closeJoinRequest(key); // in already, nothing left to ask
+    // A host coming back (page refreshed) lost the popups: show the requests still waiting again.
+    if (player.host) for (const request of this.joinRequests.values()) this.showJoinRequest(client, request);
+    if (player.host) this.farmWorkDueIn = FARM_WORK_NOTICE_SECONDS; // let their game load before the news
     this.updateListing();
     console.log(`[BobaShopRoom] ${name} joined ${this.roomId} (${this.state.players.size}/${MAX_PLAYERS})`);
   }
@@ -601,17 +648,19 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     // The debug reel flag outlives clearHook (it must survive hook resets between casts); drop it here.
     this.reelReal.delete(sessionId);
     if (key) this.unwatchWallet(key);
+    if (key === this.hostKey) this.refuseAllJoinRequests("Chủ phòng đã rời phòng");
     this.updateListing();
     console.log(`[BobaShopRoom] ${name ?? sessionId} left ${this.roomId}`);
   }
 
   async onDispose() {
     rooms.delete(this.roomId);
+    this.refuseAllJoinRequests("Phòng đã đóng");
     this.unsubscribeShop?.();
     for (const off of this.walletSubs.values()) off();
     this.walletSubs.clear();
     for (const [key, seat] of seats) if (seat.room === this) seats.delete(key);
-    await Promise.all([...this.touchedShops].map((shop) => shop.flush()));
+    await Promise.all([...this.touchedShops].map((shop) => shop.flushWithin(DISPOSE_FLUSH_MS)));
   }
 
   /** The name joined another room: drop its player here without waiting for a reconnection. */
@@ -628,6 +677,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       this.disconnectSession(sessionId);
     }
     this.unwatchWallet(key);
+    if (key === this.hostKey) this.refuseAllJoinRequests("Chủ phòng đã rời phòng");
     this.updateListing();
   }
 
@@ -658,7 +708,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
    * Mint a one-time invite token for `key` and push the invite to them through the presence room.
    * Returns false when they aren't online (the token isn't left waiting for them). `auto` = they
    * asked to join themselves (the host accepted their request), so their client joins straight
-   * away instead of showing the invite popup.
+   * away while it still waits in the lobby, and shows the invite popup otherwise.
    */
   private pushInvite(key: string, auto: boolean): boolean {
     const token = randomUUID();
@@ -686,17 +736,56 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (seats.get(fromKey)?.room === this) return "Bạn đã ở trong phòng này rồi";
     if (fromKey === this.hostKey) return "Đây là phòng của bạn";
     if (this.state.players.size >= MAX_PLAYERS) return "Phòng đã đủ người";
-    const pending = this.joinRequests.get(fromKey);
-    if (pending && pending.expires >= Date.now()) return "Đang chờ chủ phòng duyệt, thử lại sau nhé";
+    if (this.joinRequests.has(fromKey)) return "Đang chờ chủ phòng duyệt, thử lại sau nhé";
     // The host has to be around to answer; otherwise the asker would just wait for nothing.
     const hostSessionId = [...this.sessionNames.entries()].find(([, key]) => key === this.hostKey)?.[0];
     if (!hostSessionId || this.state.players.get(hostSessionId)?.online !== true) {
       return "Chủ phòng đang không online";
     }
-    this.joinRequests.set(fromKey, { expires: Date.now() + JOIN_REQUEST_EXPIRES_MS });
-    const event: JoinRequestEvent = { from: fromName };
-    this.clients.getById(hostSessionId)?.send(ServerEvents.JoinRequest, event);
+    const request: PendingJoinRequest = {
+      name: fromName,
+      expires: Date.now() + JOIN_REQUEST_EXPIRES_MS,
+      timer: setTimeout(() => this.refuseJoinRequest(fromKey, "Chủ phòng chưa trả lời, xin lại sau nhé"), JOIN_REQUEST_EXPIRES_MS),
+    };
+    this.joinRequests.set(fromKey, request);
+    const host = this.clients.getById(hostSessionId);
+    if (host) this.showJoinRequest(host, request);
     return undefined;
+  }
+
+  private showJoinRequest(host: Client, request: PendingJoinRequest) {
+    const event: JoinRequestEvent = { from: request.name, expiresIn: Math.max(0, request.expires - Date.now()) };
+    host.send(ServerEvents.JoinRequest, event);
+  }
+
+  /** Take a request off the waiting list (its expiry is cancelled). Returns whether there was one. */
+  private takeJoinRequest(key: string): boolean {
+    clearTimeout(this.joinRequests.get(key)?.timer);
+    return this.joinRequests.delete(key);
+  }
+
+  /** The asker got in another way (an invite, their own seat): the host's popup has nothing left to answer. */
+  private closeJoinRequest(key: string) {
+    const request = this.joinRequests.get(key);
+    if (!request) return;
+    this.takeJoinRequest(key);
+    const event: JoinRequestGoneEvent = { from: request.name };
+    const host = seats.get(this.hostKey);
+    if (host?.room === this) this.clients.getById(host.sessionId)?.send(ServerEvents.JoinRequestGone, event);
+  }
+
+  /** End a waiting request with a reason the asker reads in the lobby. */
+  private refuseJoinRequest(key: string, reason: string) {
+    if (this.takeJoinRequest(key)) this.sendJoinRefusal(key, reason);
+  }
+
+  private refuseAllJoinRequests(reason: string) {
+    for (const key of [...this.joinRequests.keys()]) this.refuseJoinRequest(key, reason);
+  }
+
+  private sendJoinRefusal(key: string, reason: string) {
+    const event: JoinRequestResultEvent = { roomId: this.roomId, roomName: this.state.roomName, ok: false, reason };
+    sendToPlayer(key, ServerEvents.JoinRequestResult, event);
   }
 
   /** The host answered a join request pushed via ServerEvents.JoinRequest (only the host may answer). */
@@ -705,27 +794,28 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const name = normalizeUsername(typeof payload?.target === "string" ? payload.target : "");
     if (!name) return;
     const key = usernameKey(name);
-    const pending = this.joinRequests.get(key);
-    this.joinRequests.delete(key); // answered either way: the request is spent
-    if (!pending || pending.expires < Date.now()) return;
-    const refuse = (reason: string) => {
-      const event: JoinRequestResultEvent = { roomName: this.state.roomName, ok: false, reason };
-      sendToPlayer(key, ServerEvents.JoinRequestResult, event);
-    };
-    if (payload?.accept !== true) return refuse("Chủ phòng đã từ chối lời xin vào phòng");
+    if (!this.takeJoinRequest(key)) return; // answered either way: the request is spent
+    if (payload?.accept !== true) return this.sendJoinRefusal(key, "Chủ phòng đã từ chối lời xin vào phòng");
     if (seats.get(key)?.room === this) return; // they are already in
-    if (this.state.players.size >= MAX_PLAYERS) return refuse("Phòng đã đủ người");
-    // Same one-time token as an invite, but their client joins straight away (auto invite).
+    if (this.state.players.size >= MAX_PLAYERS) return this.sendJoinRefusal(key, "Phòng đã đủ người");
+    // Same one-time token as an invite; their client joins straight away if it still waits for this room.
     this.pushInvite(key, true);
   }
 
-  /** One-time invite token for this player: consumed (deleted) when it matches and hasn't expired. */
-  private consumeInviteToken(key: string, raw: unknown): boolean {
+  /** One-time invite token for this player: consumed (deleted) and returned when it matches and hasn't expired. */
+  private consumeInviteToken(key: string, raw: unknown): Invite | undefined {
     const invite = this.invites.get(key);
     const token = typeof raw === "string" ? raw : "";
-    if (!invite || !token || invite.token !== token || invite.expires < Date.now()) return false;
+    if (!invite || !token || invite.token !== token || invite.expires < Date.now()) return undefined;
     this.invites.delete(key);
-    return true;
+    return invite;
+  }
+
+  /** The join it was spent on didn't happen: the token works again until it expires (unless a newer one was sent). */
+  private returnInvite(key: string, invite: Invite | undefined) {
+    if (!invite || this.invites.has(key)) return;
+    this.invites.set(key, invite);
+    console.log(`[BobaShopRoom] invite of ${key} to ${this.roomId} handed back`);
   }
 
   private createPlayer(): Player {
@@ -779,6 +869,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private updateListing() {
     void this.setMetadata({
       name: this.state.roomName,
+      hostName: this.state.hostName,
       players: [...this.state.players.values()].map((p) => ({ name: p.name, online: p.online })),
     });
   }
@@ -904,6 +995,25 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     mirror.processedAt = farm.processedAt;
   }
 
+  /** Report the workers' work once it is due; while the host is not in a room with this garden it keeps adding up in their shop. */
+  private sendFarmWork(dt: number) {
+    const work = this.hostShop?.farmWork;
+    if (!work) {
+      this.farmWorkDueIn = FARM_WORK_NOTICE_SECONDS;
+      return;
+    }
+    this.farmWorkDueIn -= dt;
+    if (this.farmWorkDueIn > 0) return;
+    const seat = seats.get(this.hostKey);
+    if (!seat?.online || seat.room.hostKey !== this.hostKey) {
+      work.away = true;
+      return;
+    }
+    if (seat.room !== this) return; // the host is in another room with the same garden: that one tells them
+    this.broadcast(ServerEvents.FarmStaffWork, work);
+    this.hostShop!.farmWork = undefined;
+  }
+
   private onShopEvent(event: ShopEvent) {
     const list = this.state.decorations;
     switch (event.type) {
@@ -979,6 +1089,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       this.farmTickLeft = FARM_TICK_SECONDS;
       this.hostShop?.tickFarm();
     }
+    this.sendFarmWork(dt);
 
     // Delivered drinks disappear from the counter after a short delay.
     for (const [stationId, remaining] of this.deliveryTimers) {
@@ -1099,6 +1210,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       player.seatId = "";
       player.seatSlot = 0;
       player.heldItem = EMPTY_HAND;
+      this.stopEmotes(player);
       player.shiftShare = 0;
       this.resetMoveBudget(sessionId);
     });
@@ -1398,16 +1510,12 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.state.fishPhase = "ended";
     this.fishClock = 0;
     this.state.fishTimeLeft = 0;
-    // Credit each participant who is still in the room: one session turn each, EXP only if they
-    // landed at least one fish (blank-handed participants get no EXP). Watchers and players who
-    // left mid-session are not counted.
-    this.state.players.forEach((player, sessionId) => {
+    // Credit each participant who is still in the room with one session turn (the EXP came with their
+    // first fish, see landFish). Watchers and players who left mid-session are not counted.
+    this.state.players.forEach((_player, sessionId) => {
       const key = this.sessionNames.get(sessionId);
       if (key && this.fishingParticipants.has(key)) {
-        shopOf(key).recordProgress({
-          fishingSessions: 1,
-          xp: player.fishCaught > 0 ? FISHING_EXP : 0,
-        });
+        shopOf(key).recordProgress({ fishingSessions: 1 });
       }
     });
     this.fishingParticipants.clear();
@@ -1679,7 +1787,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const key = this.sessionNames.get(sessionId);
     const shop = key ? shopOf(key) : undefined;
     const earned = shop?.earn(def.price) ?? 0;
-    shop?.recordProgress({ earnedMoney: earned });
+    // The first fish of the session brings its EXP right away, once per username.
+    const first = !!key && !this.fishingTally.has(key);
+    shop?.recordProgress({ earnedMoney: earned, xp: first ? FISHING_EXP : 0 });
     // The species goes into the player's saved caught log ("sổ cá"), mirrored to clients via "caught".
     shop?.recordCatch(def.id);
     player.fishCaught++;
@@ -1688,6 +1798,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.catchSeq++;
     // Track the priciest species of the session for the end-of-session summary.
     if (!player.bestCatch || def.price > (getFish(player.bestCatch)?.price ?? 0)) player.bestCatch = def.id;
+    if (key) this.fishingTally.set(key, { fishCaught: player.fishCaught, fishEarned: player.fishEarned, bestCatch: player.bestCatch });
     // Clear the hook first (it unhooks the fish), then replace the fish; the mermaid just dives away.
     this.clearHook(sessionId, player);
     this.removeFish(fish.id);
@@ -1754,6 +1865,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (key) this.fishingParticipants.add(key);
 
     // A fresh session zeroes everyone's catch counters, then fills the pond.
+    this.fishingTally.clear();
     this.state.players.forEach((p) => {
       p.fishCaught = 0;
       p.fishEarned = 0;
@@ -1775,6 +1887,16 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private handleCast(client: Client) {
     const player = this.state.players.get(client.sessionId);
     if (!player || player.hookState !== "" || this.state.fishPhase !== "fishing" || areaOf(player) !== "pond") return;
+    const busy = player.carrying
+      ? "Đang cõng hoặc bế, thả xuống rồi mới câu được"
+      : player.carriedBy
+        ? "Đang được cõng hoặc bế, xuống rồi mới câu được"
+        : player.sleeping
+          ? "Đang ngủ, thức dậy rồi mới câu được"
+          : "";
+    if (busy) return client.send(ServerEvents.InteractFailed, { reason: busy });
+    // A dance or tantrum from before the session: with the hook out its toggle is refused, so it could not be stopped.
+    this.stopEmotes(player);
     player.hookX = player.x;
     player.hookY = WATER.top;
     player.hookState = "drop";
@@ -1823,9 +1945,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (!action) return client.send(ServerEvents.InteractFailed, { reason: "Không rõ thao tác vườn" });
     const isHost = this.sessionNames.get(client.sessionId) === this.hostKey;
     const result = this.hostShop!.runFarmAction(action, isHost);
-    // The room's message channel doubles as the outcome line (e.g. sale totals).
+    // Outcome lines (sale totals, harvest EXP) are notices, refusals are failures.
     if (result.ok) {
-      if (result.message) client.send(ServerEvents.InteractFailed, { reason: result.message });
+      if (result.message) client.send(ServerEvents.Notice, { text: result.message });
       // A successful tending move briefly shows the matching tool on the doer for the whole room.
       // sessionId comes from the server's client, never from the message payload.
       if (isFarmToolAction(action.action)) {
@@ -1838,7 +1960,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
           const exp = farmCropExp(result.harvested);
           shopOf(key).recordProgress({ harvests: 1, xp: exp });
           const name = getFarmCrop(result.harvested)?.name ?? "cây";
-          client.send(ServerEvents.InteractFailed, { reason: `Thu hoạch ${name}: +${exp} EXP` });
+          client.send(ServerEvents.Notice, { text: `Thu hoạch ${name}: +${exp} EXP` });
         }
       }
     } else {
@@ -2071,14 +2193,18 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     });
   }
 
-  /** Through a door (tea shop, restaurant, pond, garden): from the doormat outside to inside, or from the exit inside to the yard. */
+  /** At the pond while a session runs: nothing new starts there, but what already runs can still be stopped. */
+  private fishingAtPond(player: Player): boolean {
+    return this.state.fishPhase === "fishing" && areaOf(player) === "pond";
+  }
+
   /** Toggle dancing. Refused for characters without a dance sheet and while lying, sitting or fishing. */
   private handleDance(client: Client) {
     const player = this.state.players.get(client.sessionId);
     if (!player || !canDance(player.character)) return;
     if (player.carrying || player.carriedBy || player.hugWith || player.kissWith) return;
     if (player.bedId || player.seatId || player.hookState) return;
-    if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return;
+    if (!player.dancing && this.fishingAtPond(player)) return;
     player.dancing = !player.dancing;
     if (player.dancing) {
       player.tantrum = false;
@@ -2092,7 +2218,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (!player || !canTantrum(player.character)) return;
     if (player.carrying || player.carriedBy || player.hugWith || player.kissWith) return;
     if (player.bedId || player.seatId || player.hookState) return;
-    if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return;
+    if (!player.tantrum && this.fishingAtPond(player)) return;
     player.tantrum = !player.tantrum;
     if (player.tantrum) {
       player.dancing = false;
@@ -2106,7 +2232,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (!player || !canSleep(player.character)) return;
     if (player.carrying || player.carriedBy || player.hugWith || player.kissWith) return;
     if (player.bedId || player.seatId || player.hookState) return;
-    if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return;
+    if (!player.sleeping && this.fishingAtPond(player)) return;
     player.sleeping = !player.sleeping;
     if (player.sleeping) {
       player.dancing = false;
@@ -2379,6 +2505,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.sleeping = false;
   }
 
+  /** Through a door (tea shop, restaurant, pond, garden): from the doormat outside to inside, or from the exit inside to the yard. */
   private handleUseDoor(client: Client) {
     const player = this.state.players.get(client.sessionId);
     if (!player) return;

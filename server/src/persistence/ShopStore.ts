@@ -317,6 +317,25 @@ export function parseShopSave(data: unknown): ShopSave {
   };
 }
 
+/**
+ * An uploaded save on top of the shop's current one (admin restore): parts that are missing or have the
+ * wrong type keep their current value, so a body with only money never resets EXP, the rod or the garden.
+ * Facings belong to the uploaded tiles: new tiles without facings start at the front.
+ */
+export function mergeShopSave(data: unknown, current: ShopSave): ShopSave {
+  const given = isRecord(data) ? data : {};
+  const merged: Record<string, unknown> = { ...current };
+  for (const field of ["money", "rodLevel"]) if (Number.isFinite(given[field])) merged[field] = given[field];
+  if (Array.isArray(given.decorations)) merged.decorations = given.decorations;
+  if (isRecord(given.tiles)) merged.tileRotations = {};
+  for (const field of ["tiles", "tileRotations", "caught", "farm"]) if (isRecord(given[field])) merged[field] = given[field];
+  if (isRecord(given.progress)) {
+    const numbers = Object.entries(given.progress).filter(([, value]) => Number.isFinite(value));
+    merged.progress = { ...current.progress, ...Object.fromEntries(numbers) };
+  }
+  return parseShopSave(merged);
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object";
 
 /** Finite non-negative timestamp from a save (0 when unreadable). */

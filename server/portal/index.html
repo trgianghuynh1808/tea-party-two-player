@@ -208,7 +208,7 @@ async function api(path, options = {}) {
   if (res.status === 401) throw new UnauthorizedError("Sai token");
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(body.error ?? "HTTP " + res.status);
+    const err = new Error(body.error ?? (res.status === 413 ? "Dữ liệu gửi lên quá lớn" : "HTTP " + res.status));
     err.status = res.status;
     throw err;
   }
@@ -419,9 +419,12 @@ async function removeTileKind(tile) {
 
 // ------------------------------------------------------------ custom furniture (upload -> analyze -> define)
 
+// Same ids and titles as DECORATION_CATEGORIES in shared/src/decor.ts (this page has no build step to import
+// it); tests/custom-decor.spec.ts fails when the two differ.
 const CD_CATEGORIES = [
   { id: "plants", title: "🌿 Cây cảnh" },
   { id: "seating", title: "🪑 Bàn ghế" },
+  { id: "living", title: "🛋️ Phòng khách" },
   { id: "bedroom", title: "🛏️ Nội thất" },
   { id: "lighting", title: "🏮 Đèn" },
   { id: "rugs", title: "🧶 Thảm" },
@@ -429,7 +432,7 @@ const CD_CATEGORIES = [
   { id: "appliances", title: "❄️ Thiết bị" },
   { id: "bathroom", title: "🛁 Phòng tắm" },
   { id: "kitchen", title: "🍳 Nhà bếp" },
-  { id: "gadgets", title: "📱 Đồ công nghệ" },
+  { id: "pets", title: "🐱 Thú cưng" },
 ];
 const CD_CATEGORY_TITLE = Object.fromEntries(CD_CATEGORIES.map((c) => [c.id, c.title]));
 const CD_LAYERS = [
@@ -625,12 +628,8 @@ function cdCandidateCard(piece, index) {
   priceInput.min = "0";
   priceInput.step = "1";
   priceInput.value = "50";
-  const categorySelect = cdSelect(CD_CATEGORIES, "seating");
+  const categorySelect = cdSelect(CD_CATEGORIES.map((c) => ({ id: c.id, label: c.title })), "seating");
   const layerSelect = cdSelect(CD_LAYERS, "object");
-  const rotationSelect = cdSelect([
-    { id: "none", label: "Không" },
-    { id: "flip", label: "Lật (trái ↔ phải)" },
-  ], "none");
   const roleSelect = cdSelect(CD_ROLES, "");
 
   // Default sizes from the cut-out: the art renders at about half its pixel size.
@@ -654,20 +653,9 @@ function cdCandidateCard(piece, index) {
   imageHeightInput.step = "1";
   imageHeightInput.value = clamp4to400(piece.height / 2);
 
-  // Rotation "rotate" only fits rugs; roles only fit standing pieces.
+  // Roles only fit standing pieces.
   const syncLayer = () => {
-    const layer = layerSelect.value;
-    const rotateOption = rotationSelect.querySelector('option[value="rotate"]');
-    if (layer === "floor" && !rotateOption) {
-      const o = document.createElement("option");
-      o.value = "rotate";
-      o.textContent = "Xoay 90°";
-      rotationSelect.append(o);
-    } else if (layer !== "floor" && rotateOption) {
-      rotateOption.remove();
-      if (rotationSelect.value === "rotate") rotationSelect.value = "none";
-    }
-    const standing = layer === "object";
+    const standing = layerSelect.value === "object";
     roleSelect.disabled = !standing;
     if (!standing) roleSelect.value = "";
   };
@@ -685,7 +673,6 @@ function cdCandidateCard(piece, index) {
     cdField("Chân rộng (px)", widthInput),
     cdField("Chân sâu (px)", depthInput),
     cdField("Cao ảnh hiển thị (px)", imageHeightInput),
-    cdField("Xoay", rotationSelect),
     cdField("Vai trò", roleSelect),
   );
 
@@ -696,7 +683,7 @@ function cdCandidateCard(piece, index) {
   skipBtn.textContent = "Bỏ qua";
   form.append(saveBtn, skipBtn);
 
-  const els = { nameInput, priceInput, categorySelect, layerSelect, widthInput, depthInput, imageHeightInput, rotationSelect, roleSelect };
+  const els = { nameInput, priceInput, categorySelect, layerSelect, widthInput, depthInput, imageHeightInput, roleSelect };
   skipBtn.addEventListener("click", () => card.remove());
   saveBtn.addEventListener("click", () => void cdSaveCandidate(card, piece, els));
 
@@ -717,7 +704,6 @@ async function cdSaveCandidate(card, piece, els) {
     width: Number(els.widthInput.value),
     height: Number(els.depthInput.value),
     imageHeight: Number(els.imageHeightInput.value),
-    rotation: els.rotationSelect.value,
   };
   if (els.roleSelect.value) def.role = els.roleSelect.value;
   // imageBase64 = the cut-out PNG without its "data:image/png;base64," prefix.

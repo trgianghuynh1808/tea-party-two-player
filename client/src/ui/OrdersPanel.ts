@@ -46,7 +46,8 @@ const CONTAINER_ICONS = { plate: "🍽️", bowl: "🥣", glass: "🥤" } as con
 /**
  * Tea shop: ingredients in order (→).
  * Restaurant: one line per part: its ingredient (picture) ➜ each cooker it goes through (hot ones, which burn food,
- * outlined in red), then what to serve it in. Readable at a glance; "?" opens the full guide.
+ * outlined in red), then what to serve it in. Readable at a glance; "?" opens the full guide. Phones show only the
+ * pictures (CSS hides .part-name / .part-raw / .part-station), so two orders fit on the screen.
  */
 function recipeSteps(item: MenuItem): HTMLElement {
   const steps = document.createElement("div");
@@ -74,7 +75,9 @@ function recipeSteps(item: MenuItem): HTMLElement {
     if (!parsed.steps.length) row.append(span("part-raw", "để nguyên"));
     for (const step of parsed.steps) {
       const p = PROCESSES[step];
-      row.append(span("part-arrow", "➜"), span(`part-step${p.burns ? " hot" : ""}`, `${p.icon} ${p.station}`));
+      const cooker = span(`part-step${p.burns ? " hot" : ""}`, p.icon);
+      cooker.append(span("part-station", ` ${p.station}`));
+      row.append(span("part-arrow", "➜"), cooker);
     }
     parts.append(row);
   }

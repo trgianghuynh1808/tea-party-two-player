@@ -514,6 +514,64 @@ export const FARM_NO_BUILD_RECTS: readonly Rect[] = [
   rectAround(FARM_ENTRY_SPAWN.x, FARM_ENTRY_SPAWN.y, 20 + BUILD_TILE, 20 + BUILD_TILE),
 ];
 
+/** Grid step (world px) of the garden walk check: divides BUILD_TILE, so a one-cell doorway always has a sample in its middle. */
+const FARM_PATH_STEP = 4;
+
+/**
+ * Can a player (circle of `radius`) still walk from the garden's entry point to the exit mat with these tiles?
+ * Flood fill over the positions resolveCollisions allows. The lands and buildings don't block walking, so a row of
+ * fences between the lands can cut the garden in two even though the entry and the mat themselves are kept clear.
+ */
+export function isFarmExitReachable(tiles: TileGetter, radius: number): boolean {
+  const step = FARM_PATH_STEP;
+  const cols = FARM.width / step + 1;
+  const rows = FARM.height / step + 1;
+  const done = new Uint8Array(cols * rows); // 1 = blocked or already visited
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const x = col * step;
+      const y = row * step;
+      if (x < radius || x > FARM.width - radius || y < radius || y > FARM.height - radius) done[row * cols + col] = 1;
+    }
+  }
+  for (let cy = FARM_BUILD_ROW0; cy < FARM_BUILD_ROW0 + FARM_BUILD_ROWS; cy++) {
+    for (let cx = FARM_BUILD_COL0; cx < FARM_BUILD_COL0 + FARM_BUILD_COLS; cx++) {
+      for (const r of blockingRects(tiles, cx, cy)) {
+        const c0 = Math.max(0, Math.ceil((r.left - radius - FARM.x) / step));
+        const c1 = Math.min(cols - 1, Math.floor((r.right + radius - FARM.x) / step));
+        const r0 = Math.max(0, Math.ceil((r.top - radius - FARM.y) / step));
+        const r1 = Math.min(rows - 1, Math.floor((r.bottom + radius - FARM.y) / step));
+        for (let row = r0; row <= r1; row++) {
+          for (let col = c0; col <= c1; col++) {
+            const x = FARM.x + col * step;
+            const y = FARM.y + row * step;
+            const dx = x - Math.max(r.left, Math.min(x, r.right));
+            const dy = y - Math.max(r.top, Math.min(y, r.bottom));
+            if (Math.hypot(dx, dy) < radius) done[row * cols + col] = 1;
+          }
+        }
+      }
+    }
+  }
+  const start = Math.round((FARM_ENTRY_SPAWN.y - FARM.y) / step) * cols + Math.round((FARM_ENTRY_SPAWN.x - FARM.x) / step);
+  if (done[start]) return false;
+  done[start] = 1;
+  const queue = [start];
+  while (queue.length) {
+    const i = queue.pop()!;
+    const col = i % cols;
+    const row = (i - col) / cols;
+    if (inRect({ x: FARM.x + col * step, y: FARM.y + row * step }, FARM_EXIT_ZONE)) return true;
+    // The outermost samples are always blocked (radius > step), so neighbours never leave the array.
+    for (const next of [i - 1, i + 1, i - cols, i + cols]) {
+      if (done[next]) continue;
+      done[next] = 1;
+      queue.push(next);
+    }
+  }
+  return false;
+}
+
 /** Yard cell off the shop's lot, or a garden cell clear of the lands, buildings and doormat. */
 export function canBuildCell(cx: number, cy: number): boolean {
   if (!Number.isInteger(cx) || !Number.isInteger(cy)) return false;
@@ -552,7 +610,8 @@ export function cellsForTool(tool: string, x0: number, y0: number, x1: number, y
  * What a tool would do on one cell: the key it writes, the new kind ("" = removed) and the old kind.
  * The eraser removes the structure if there is one, else the floor. undefined = nothing to do.
  * `onlyEmpty` (guests building on the host's land): only new tiles on empty cells, no replacing and no eraser,
- * so a guest can't tear down the host's buildings or pocket their refunds.
+ * so a guest can't tear down the host's buildings or pocket their refunds. Furniture (`decor_<kind>`, dragged from
+ * the panel) only ever goes on an empty cell, for the host too: a drop must not swallow the piece standing there.
  */
 export function planCellChange(
   tiles: TileGetter,
@@ -565,7 +624,7 @@ export function planCellChange(
   if (def) {
     const key = tileKey(cx, cy, layerOf(def));
     const old = tiles.get(key);
-    if (onlyEmpty && old) return undefined;
+    if ((onlyEmpty || def.decor) && old) return undefined;
     return old === def.kind ? undefined : { key, kind: def.kind, old };
   }
   if (tool !== ERASE_TOOL || onlyEmpty) return undefined;
