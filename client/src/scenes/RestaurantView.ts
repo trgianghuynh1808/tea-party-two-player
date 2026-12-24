@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { RESTAURANT, RESTAURANT_EXIT_ZONE, WALL_BOTTOM, WALL_SKIRTING } from "@boba/shared";
+import { bake } from "./bake";
 
 const FLOOR_DEPTH = -1000;
 const WALL_DEPTH = -900;
@@ -70,13 +71,15 @@ export class RestaurantView {
     g.fillStyle(0x6b8f5e).fillRect(R.x, R.y, R.width, 6);
     g.fillStyle(0x5b3a29).fillRect(R.x, R.y + paperBottom, R.width, WALL_SKIRTING);
     g.fillStyle(0x8d5a3b).fillRect(R.x, R.y + paperBottom, R.width, 3);
-    g.fillGradientStyle(0x3d2c29, 0x3d2c29, 0x3d2c29, 0x3d2c29, 0.28, 0.28, 0, 0);
-    g.fillRect(R.x, R.y + WALL_BOTTOM, R.width, 12);
+    const shadow = this.scene.add.graphics().setDepth(WALL_DEPTH);
+    shadow.fillGradientStyle(0x3d2c29, 0x3d2c29, 0x3d2c29, 0x3d2c29, 0.28, 0.28, 0, 0);
+    shadow.fillRect(R.x, R.y + WALL_BOTTOM, R.width, 12);
 
     // The sign, centred over the middle of the room.
     const signX = R.x + R.width / 2;
     g.fillStyle(0x3d2c29).fillRoundedRect(signX - 130, R.y + 16, 260, 44, 10);
     g.lineStyle(3, 0xd4a373).strokeRoundedRect(signX - 130, R.y + 16, 260, 44, 10);
+    bake(g, "restaurant-wall");
     this.scene.add
       .text(signX, R.y + 38, "🍽️ Nhà hàng", { fontFamily: "sans-serif", fontSize: this.fs(22), fontStyle: "bold", color: "#fdf6ec" })
       .setOrigin(0.5)

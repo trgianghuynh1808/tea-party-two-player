@@ -2,6 +2,7 @@ import type { Room } from "@colyseus/sdk";
 import { Messages, type Area, type FarmToolAction } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import type { BirdRenderInfo, BirdTripRenderInfo } from "./scenes/FarmView";
+import type { GraphicsStats } from "./graphics";
 import type { StaffRenderInfo } from "./scenes/StaffView";
 import type { PetRenderInfo } from "./scenes/DecorController";
 import type { LightRenderInfo } from "./scenes/LightView";
@@ -78,6 +79,7 @@ type StationLabelScene = {
   playerScreenPoint(sessionId: string): { x: number; y: number } | null;
   worldScreenPoint(x: number, y: number): { x: number; y: number };
   frameStats(): FrameStats;
+  graphicsStats(): GraphicsStats;
 };
 
 /** One hired worker's sprite as it is actually drawn (see FarmView.workerRenderInfo). */
@@ -153,6 +155,10 @@ export type GameTestHook = {
   canvasUi(): CanvasUiInfo | null;
   /** Count of scene `update` calls and of slow ones (delta > 25 ms); null without a scene. */
   frameStats(): FrameStats | null;
+  /** Graphics level in use and what the last frame cost (draw calls, vertices, objects, texture memory); null without a scene. */
+  graphics(): GraphicsStats | null;
+  /** Show the "Máy hơi chậm?" line: in test mode the frame rate never brings it up by itself (busy machines). */
+  slowHint(): void;
 };
 
 declare global {
@@ -165,7 +171,7 @@ declare global {
 export const isTestMode = new URLSearchParams(location.search).get(TEST_MODE_PARAM) === "1";
 
 /** Assign `window.__GAME__` so e2e tests can drive the game; a no-op outside test mode. */
-export function installTestHook(room: Room<BobaShopState>, getShopScene: () => StationLabelScene | undefined): void {
+export function installTestHook(room: Room<BobaShopState>, getShopScene: () => StationLabelScene | undefined, slowHint: () => void): void {
   if (!isTestMode) return;
   window.__GAME__ = {
     room,
@@ -193,5 +199,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     worldToScreen: (x, y) => getShopScene()?.worldScreenPoint(x, y) ?? null,
     canvasUi: () => getShopScene()?.canvasUiInfo() ?? null,
     frameStats: () => getShopScene()?.frameStats() ?? null,
+    graphics: () => getShopScene()?.graphicsStats() ?? null,
+    slowHint,
   };
 }

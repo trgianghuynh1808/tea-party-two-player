@@ -270,15 +270,29 @@ test("T3: the build panel starts with no tool picked, rotatable cards carry the 
 
 const worldCenterOf = (cx: number, cy: number) => ({ x: cellRect(cx, cy).left + BUILD_TILE / 2, y: cellRect(cx, cy).top + BUILD_TILE / 2 });
 
-/** Walk next to the cell so the camera shows it, then return the page point of its centre. */
+/** Walk next to the cell so the camera shows it, then return the page point of its centre once the camera stands still. */
 async function screenPointOfCell(page: Page, cx: number, cy: number) {
   const c = worldCenterOf(cx, cy);
   await sendTile(page, "debug_warp", { x: c.x + 120, y: c.y + 80 });
-  await page.waitForTimeout(600);
-  return page.evaluate(
-    ([x, y]) => (window as { __GAME__?: { worldToScreen(x: number, y: number): { x: number; y: number } | null } }).__GAME__?.worldToScreen(x, y) ?? null,
-    [c.x, c.y] as const,
-  );
+  const point = () =>
+    page.evaluate(
+      ([x, y]) => (window as { __GAME__?: { worldToScreen(x: number, y: number): { x: number; y: number } | null } }).__GAME__?.worldToScreen(x, y) ?? null,
+      [c.x, c.y] as const,
+    );
+  let last = await point();
+  await expect
+    .poll(
+      async () => {
+        const before = last;
+        last = await point();
+        const canvas = (await page.locator("#game canvas").boundingBox())!;
+        const shown = !!last && last.x > canvas.x && last.x < canvas.x + canvas.width && last.y > canvas.y && last.y < canvas.y + canvas.height;
+        return shown && !!before && Math.hypot(last!.x - before.x, last!.y - before.y) < 0.5;
+      },
+      { message: "camera still, with the cell in view", timeout: 15_000, intervals: [250] },
+    )
+    .toBe(true);
+  return last;
 }
 
 /** Press a furniture card of the build panel and drag it with the real mouse onto a page point. */

@@ -379,7 +379,7 @@ Phones always play in landscape (`client/src/forceLandscape.ts`):
 
 The game area scales to fit the screen; the side panel shows the orders, and cooking guides (**?**) open as pop-ups.
 Small screens (height up to 560px or width up to 820px) get a compact layout:
-- The top of the side panel stays in view with four buttons: **☰ Menu** (invite, full screen, leave, room name),
+- The top of the side panel stays in view with four buttons: **☰ Menu** (invite, graphics, full screen, leave, room name),
   **🔨 Xây**, **💃 Cảm xúc** (a pop-up grid with Múa, Ăn vạ, Ngủ, Cõng, Bế, Ôm, Hôn; the last four only show when the
   other player is close enough) and **☀️ Mở ca** (opens and closes the shift card). While one of those actions runs, a
   red stop button sits above the action button.
@@ -388,6 +388,10 @@ Small screens (height up to 560px or width up to 820px) get a compact layout:
 - Texts and the action button on the canvas are sized for the screen (at least 11px, 14px on the button), so long
   names are shortened: the action button may show only **Lấy**, a machine **T.châu**.
 - Restaurant orders show pictures only (ingredient ➜ cooker); **?** spells the recipe out.
+**🎨 Đồ hoạ** (in ☰, a button in the side panel on big screens, and next to the name in the lobby) has four levels:
+Siêu nhẹ, Nhẹ, Bình thường and Đẹp. Every device starts at Bình thường; the choice applies at once, also during a shift,
+and is remembered on the device. Lighter levels only drop effects (rain, snow, lamp glows, moving plants), never
+anything needed to play. When the game stays slow, one small line suggests the menu; it never changes the level itself.
 In build mode one finger either builds or steers: the **🚶 Đi lại / 🔨 Xây tiếp** button (top right of the game)
 switches between dragging to build and the joystick. Picking a material switches back to building.
 At the pond, the action button casts / pulls the hook back (it does not reel). To reel a biting fish, press and
