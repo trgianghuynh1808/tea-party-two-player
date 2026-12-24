@@ -144,10 +144,14 @@ let fishGuide: FishGuide | undefined;
 let farmPanel: FarmPanel | undefined;
 let decorPanel: DecorPanel | undefined;
 let decorating = false;
-/** The single "Xây" button is on: the panel and controller follow the area (yard: Build, shop/restaurant: Decorate). */
+/** The single "Xây" button is on: the panel and controller follow the area (yard: Build, shop/restaurant/house: Decorate). */
 let buildOn = false;
 /** Area the local player is in (module level so the Xây button can follow it). */
 let currentArea: Area = "shop";
+/** Rooms with furniture: "Xây" decorates there. */
+const isDecorArea = (area: Area) => area === "shop" || area === "restaurant" || area === "house";
+/** Places without orders to look at: the side panel shows something else (or nothing) instead. */
+const hidesOrders = (area: Area) => area === "pond" || area === "farm" || area === "house";
 let buildPanel: BuildPanel | undefined;
 let building = false;
 /** Last build tool picked ("" = none; the panel is rebuilt for every room). */
@@ -776,8 +780,8 @@ function startGame(room: Room<BobaShopState>) {
     const host = room.state.hostName || "chủ phòng";
     const area = currentArea;
     const inYard = area === "yard" || area === "farm";
-    const inBuilding = area === "shop" || area === "restaurant";
-    // Yard and garden: any time (Build). Tea shop / restaurant: only between shifts. Pond: nothing to build or decorate.
+    const inBuilding = isDecorArea(area);
+    // Yard and garden: any time (Build). Tea shop / restaurant / house: only between shifts. Pond: nothing to build or decorate.
     buildBtn.disabled = !(inYard || (inBuilding && !playing));
     buildBtn.title = amHost
       ? inYard
@@ -789,7 +793,9 @@ function startGame(room: Room<BobaShopState>) {
             ? "Trang trí chỉ làm được ngoài giờ ca"
             : area === "restaurant"
               ? "Trang trí nhà hàng (ngoài giờ ca)"
-              : "Trang trí quán (ngoài giờ ca)"
+              : area === "house"
+                ? "Trang trí nhà của bạn (ngoài giờ ca)"
+                : "Trang trí quán (ngoài giờ ca)"
           : "Khu này không có gì để xây hay trang trí"
       : inYard
         ? area === "farm"
@@ -811,8 +817,10 @@ function startGame(room: Room<BobaShopState>) {
     fishGuide?.setArea(next);
     farmPanel?.setArea(next);
     profilePanel?.setArea(next);
+    buildPanel?.setArea(next);
+    decorPanel?.setArea(next);
     // At the pond the fish & rod guide replaces the orders; in the garden the farm panel does.
-    ordersRoot.hidden = next === "pond" || next === "farm" || buildOn;
+    ordersRoot.hidden = hidesOrders(next) || buildOn;
   });
   // Clicking another player's character opens their profile; it closes if they leave the room.
   game.events.on(PLAYER_PROFILE_EVENT, (sessionId: string) => {
@@ -1101,7 +1109,7 @@ function setBuilding(on: boolean) {
 
 /**
  * The one "Xây" button. While it is on, the active controller and panel follow the area: the yard and the garden use Build,
- * the tea shop and the restaurant use Decorate. Walking to another kind of area while on simply switches over
+ * the tea shop, the restaurant and the player's house use Decorate. Walking to another kind of area while on simply switches over
  * (the old one is turned off first); the garden uses Build like the yard; the pond turns it off (see updateDecorateBtn).
  */
 function setBuildMode(on: boolean) {
@@ -1113,12 +1121,12 @@ function setBuildMode(on: boolean) {
 
 function syncBuildSub() {
   const wantBuild = buildOn && (currentArea === "yard" || currentArea === "farm");
-  const wantDecor = buildOn && (currentArea === "shop" || currentArea === "restaurant");
+  const wantDecor = buildOn && isDecorArea(currentArea);
   if (building && !wantBuild) setBuilding(false);
   if (decorating && !wantDecor) setDecorating(false);
   if (wantBuild && !building) setBuilding(true);
   if (wantDecor && !decorating) setDecorating(true);
-  if (!buildOn) ordersRoot.hidden = currentArea === "pond" || currentArea === "farm";
+  if (!buildOn) ordersRoot.hidden = hidesOrders(currentArea);
 }
 
 buildBtn.addEventListener("click", () => {

@@ -16,6 +16,8 @@ import {
   BURNT_ITEM,
   OUTDOOR,
   PROCESSES,
+  HOUSE_EXIT_ZONE,
+  HOUSE_ZOOM,
   RESTAURANT,
   ServerEvents,
   WALL_BOTTOM,
@@ -26,6 +28,7 @@ import {
   areaOf,
   isRaining,
   doorAt,
+  doorsWith,
   isProcess,
   getVenue,
   SHOP_EXIT_ZONE,
@@ -81,6 +84,7 @@ import {
   type Area,
   type CharacterDef,
   type Direction,
+  type Rect,
   type StationDef,
 } from "@boba/shared";
 import { isTestMode, type CanvasUiInfo, type FrameStats, type MapFrameStats, type PlayerRenderInfo } from "../testHook";
@@ -117,6 +121,7 @@ import { RestaurantView, ensureTileTexture } from "./RestaurantView";
 import { KITCHEN_ART_RISE, kitchenStationTexture, makeKitchenStationTextures } from "./KitchenArt";
 import { makeTeaStationTextures, teaStationTexture } from "./TeaArt";
 import { BuildController } from "./BuildController";
+import { HOUSE_VIEW_BOX, HouseView, ZoomedView, worldToScreen, type HouseRenderInfo } from "./HouseView";
 import { CHARACTER_BODY_PX, DIRECTION_ROW, FEET_Y, HEAD_Y, WALK_COLUMNS, WALK_FPS, WALK_GRACE_S, characterKey, characterOf, danceKey, carryKey, cradleKey, sitKey, sleepKey, tantrumKey, hugKey, kissKey } from "./characterArt";
 
 import type { BobaShopState, Player } from "@boba/shared/schema";
@@ -203,6 +208,8 @@ const CARRY_NAME_LIFT = 14;
 const STATUS_SHOW_MS = 4000;
 /** Don't send UseDoor again while waiting for the server's teleport. */
 const DOOR_RESEND_MS = 700;
+/** Fade in after walking through the house's door. */
+const DOOR_FADE_MS = 220;
 /** Don't send LeaveBed again while waiting for the server to get us up. */
 const LEAVE_BED_RESEND_MS = 500;
 /** Don't send LeaveSeat again while waiting for the server to stand us up. */
@@ -465,12 +472,16 @@ export class ShopScene extends Phaser.Scene {
   /** Station label texts by id; counters have no label, so they never get an entry. */
   private readonly stationLabels = new Map<string, Phaser.GameObjects.Text>();
   /** Doormats at the bottom edge of the shop and the restaurant, grown to hold their label (see fitExitMats). */
+  private houseExit?: Phaser.GameObjects.Text;
+  /** The house's room is seen closer than the other places. */
+  private zoomed?: ZoomedView;
   private exitMats: { mat: Phaser.GameObjects.Rectangle; width: number; label: Phaser.GameObjects.Text; bottom: number }[] = [];
   /** Texts sized with `fs` (design size in `px`), resized with the canvas; `bottom` = lowest world y they may reach. */
   private readonly sizedTexts = new Map<Phaser.GameObjects.Text, { px: number; y: number; bottom?: number }>();
   private decor?: DecorController;
   private customers?: CustomerController;
   private yard?: YardView;
+  private houseView?: HouseView;
   /** True from create() until the background load of the rest of the decor catalog has finished (T146). */
   private decorLoadPending = false;
   private pond?: PondView;
@@ -620,6 +631,7 @@ export class ShopScene extends Phaser.Scene {
     this.drawWall();
     this.exitMats = [];
     this.drawExit();
+    this.houseExit = this.drawExit(HOUSE_EXIT_ZONE);
     makeKitchenStationTextures(this);
     makeTeaStationTextures(this);
     // It creates its texts through this callback, in order: pair them up so they follow the canvas size too.
@@ -639,6 +651,7 @@ export class ShopScene extends Phaser.Scene {
       });
     this.createStations();
     this.createHud();
+    this.zoomed = new ZoomedView(this);
     this.tableHighlight = this.add.rectangle(0, 0, 1, 1).setStrokeStyle(3, 0xffd166).setVisible(false);
 
     // Use physical key codes so Vietnamese IMEs (Telex: D/W/S...) don't swallow movement keys.
@@ -708,6 +721,7 @@ export class ShopScene extends Phaser.Scene {
       this.lightView = undefined;
       this.customers?.destroy();
       this.yard?.destroy();
+      this.houseView?.destroy();
       this.pond?.destroy();
       this.farmView?.destroy();
       this.staffView?.destroy();
@@ -727,6 +741,7 @@ export class ShopScene extends Phaser.Scene {
 
     // The yard outside the shop and building on it.
     this.yard = new YardView(this, room, (px, text) => this.sized(px / FONT_SCALE, text));
+    this.houseView = new HouseView(this, room, (px, text) => this.sized(px / FONT_SCALE, text));
     this.build = new BuildController(this, room);
     // The fishing pond's interior (fish + hook lines), drawn from the synced state; the rod and
     // line follow each player's rendered position so they don't lag a patch behind the walking angler.
@@ -754,6 +769,7 @@ export class ShopScene extends Phaser.Scene {
     $.onAdd("players", (player, sessionId) => {
       const view = this.createPlayerView(player, sessionId === room.sessionId, sessionId);
       this.players.set(sessionId, view);
+      this.fitCloseTexts();
       // The camera follows us around the yard (inside the shop it can't scroll: the bounds equal the view).
       if (view.isLocal) this.cameras.main.startFollow(view.container, true);
       this.updateStatus();
@@ -915,6 +931,7 @@ export class ShopScene extends Phaser.Scene {
       this.decor?.update(Date.now(), people);
       this.yard?.update(Date.now(), people);
     }
+    this.houseView?.update(dt, [...this.players.values()].map((v) => v.container));
     this.customers?.update(dt);
     this.staffView?.update(dt);
     this.chefView?.update(dt);
@@ -966,7 +983,7 @@ export class ShopScene extends Phaser.Scene {
     } else if (local) {
       const moving = dx !== 0 || dy !== 0;
       if (moving) {
-        const next = stepMovement(local.container, dx, dy, dt, this.tiles);
+        const next = stepMovement(local.container, dx, dy, dt, this.tiles, this.room.state.house);
         local.container.setPosition(next.x, next.y);
         this.localDirection = directionFromInput(dx, dy, this.localDirection);
         this.applyFacing(local, this.localDirection);
@@ -1013,7 +1030,7 @@ export class ShopScene extends Phaser.Scene {
   /** Standing on a doormat (outside) or at an exit (inside): ask the server to go through the door. */
   private checkDoor(local: PlayerView) {
     const now = performance.now();
-    if (!doorAt(local.container) || now - this.lastDoorAt < DOOR_RESEND_MS) return;
+    if (!doorAt(local.container, 0, doorsWith(this.room!.state.house)) || now - this.lastDoorAt < DOOR_RESEND_MS) return;
     this.lastDoorAt = now;
     this.room!.send(Messages.UseDoor);
   }
@@ -1024,10 +1041,12 @@ export class ShopScene extends Phaser.Scene {
     if (!local) return false;
     const area = areaOf(local.container);
     if (area === this.area) return false;
+    const throughHouseDoor = !!this.area && (area === "house" || this.area === "house");
     this.area = area;
     this.decor?.setArea(area);
     this.yard?.setArea(area);
-    this.weatherView?.setOutdoor(area !== "shop" && area !== "restaurant");
+    this.houseView?.setArea(area);
+    this.weatherView?.setOutdoor(area !== "shop" && area !== "restaurant" && area !== "house");
     if (area !== "farm") this.farmView?.hideBird();
     this.showStatus();
     const cam = this.cameras.main;
@@ -1040,7 +1059,12 @@ export class ShopScene extends Phaser.Scene {
             ? POND
             : area === "farm"
               ? FARM
-              : { x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT };
+              : area === "house"
+                ? HOUSE_VIEW_BOX
+                : { x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT };
+    this.zoomed?.setZoom(area === "house" ? HOUSE_ZOOM : 1);
+    this.fitCloseTexts();
+    if (throughHouseDoor) cam.fadeIn(DOOR_FADE_MS, 61, 44, 41); // hides the jump to another zoom
     cam.setBounds(box.x, box.y, box.width, box.height);
     cam.centerOn(local.container.x, local.container.y);
     this.lastActionKey = ""; // refresh the action hint
@@ -1076,17 +1100,17 @@ export class ShopScene extends Phaser.Scene {
     g.fillRect(0, WALL_BOTTOM, WORLD_WIDTH, WALL.shadowHeight);
   }
 
-  /** Doormat at the bottom of the shop floor: stepping on it goes out to the yard. */
-  private drawExit() {
-    const z = SHOP_EXIT_ZONE;
+  /** Doormat at the bottom of the shop floor (or of the same-sized room at `roomX`): stepping on it goes out to the yard. */
+  private drawExit(z: Rect = SHOP_EXIT_ZONE): Phaser.GameObjects.Text {
     const cx = (z.left + z.right) / 2;
-    const mat = this.add.rectangle(cx, WORLD_HEIGHT - 10, z.right - z.left, 20, 0xe76f51).setStrokeStyle(2, 0x9a4432).setDepth(-890);
+    const mat = this.add.rectangle(cx, z.bottom - 10, z.right - z.left, 20, 0xe76f51).setStrokeStyle(2, 0x9a4432).setDepth(-890);
     const label = this.add
-      .text(cx, WORLD_HEIGHT - 10, "⬇ Ra sân", { fontFamily: "sans-serif", fontSize: fs(11), fontStyle: "bold", color: "#fdf6ec" })
+      .text(cx, z.bottom - 10, "⬇ Ra sân", { fontFamily: "sans-serif", fontSize: fs(11), fontStyle: "bold", color: "#fdf6ec" })
       .setOrigin(0.5)
       .setDepth(-889);
-    this.sized(11, label, WORLD_HEIGHT);
-    this.exitMats.push({ mat, width: mat.width, label, bottom: WORLD_HEIGHT });
+    this.sized(11, label, z.bottom);
+    this.exitMats.push({ mat, width: mat.width, label, bottom: z.bottom });
+    return label;
   }
 
   /** Phones: the enlarged "Ra sân" is bigger than the doormat, so the mat grows around it. */
@@ -1107,6 +1131,22 @@ export class ShopScene extends Phaser.Scene {
     return text;
   }
 
+  /**
+   * Texts standing in the zoomed room (names, held drinks, "Ra sân") keep the size they have elsewhere on the screen and
+   * are drawn with as many pixels as they cover; everywhere else they are as made.
+   */
+  private fitCloseTexts() {
+    const { zoom } = this.cameras.main;
+    for (const text of [this.houseExit, ...[...this.players.values()].flatMap((v) => [v.nameLabel, v.heldLabel, v.zzz])]) {
+      const px = text && this.sizedTexts.get(text)?.px;
+      if (!px) continue;
+      const size = `${fontPx(px) / zoom}px`;
+      if (text.style.fontSize !== size) text.setFontSize(size);
+      if (text.style.resolution !== zoom) text.setResolution(zoom);
+    }
+    this.fitExitMats();
+  }
+
   /** Phones: the canvas is shown at 0.4-0.7x and changes with the screen, so size texts and buttons for what is seen. */
   private fitToDisplay() {
     const scale = this.scale.displaySize.width / this.scale.gameSize.width;
@@ -1116,7 +1156,7 @@ export class ShopScene extends Phaser.Scene {
       text.setFontSize(fontPx(px));
       if (bottom !== undefined) text.setY(Math.min(y, bottom - text.height / 2));
     }
-    this.fitExitMats();
+    this.fitCloseTexts();
     if (this.buildToggle) {
       this.buildToggle.setPadding(12, 8);
       const missing = atLeast(MIN_TOUCH_CSS) - this.buildToggle.height;
@@ -1376,8 +1416,9 @@ export class ShopScene extends Phaser.Scene {
     const cam = this.cameras.main;
     const rect = layoutRect(this.game.canvas);
     const scale = rect.width / this.scale.width;
-    const left = rect.left + ((x - cam.scrollX) * cam.zoom + cam.x) * scale;
-    const top = rect.top + ((y - cam.scrollY) * cam.zoom + cam.y) * scale;
+    const at = worldToScreen(cam, x, y);
+    const left = rect.left + at.x * scale;
+    const top = rect.top + at.y * scale;
     return isPageRotated() ? { x: window.innerWidth - top, y: left } : { x: left, y: top };
   }
 
@@ -1390,6 +1431,11 @@ export class ShopScene extends Phaser.Scene {
   textureStats(): { total: number; loaded: number; pending: boolean } {
     const keys = allDecorTextureKeys();
     return { total: keys.length, loaded: keys.filter((k) => this.textures.exists(k)).length, pending: this.decorLoadPending };
+  }
+
+  /** The player's house as drawn, and the spot being picked for it (e2e). */
+  houseRenderInfo(): HouseRenderInfo | null {
+    return this.houseView ? { ...this.houseView.info(), placing: this.build?.housePlacing() ?? null } : null;
   }
 
   /** Current area and map-view call counts for the e2e performance sampler. */
@@ -2209,7 +2255,7 @@ export class ShopScene extends Phaser.Scene {
       view.kissHidden || view.sitActive || !!view.bedId || !!view.seatId;
     const carrying = view.carrying !== "";
     const want =
-      raining && !busy && !view.carriedBy && (!carrying || view.carryActive) && areaOf(view.container) !== "shop" && areaOf(view.container) !== "restaurant";
+      raining && !busy && !view.carriedBy && (!carrying || view.carryActive) && areaOf(view.container) !== "shop" && areaOf(view.container) !== "restaurant" && areaOf(view.container) !== "house";
     const mode: UmbrellaMode | "" = !want ? "" : view.carryActive ? (view.carryActiveArms ? "cradle" : "carry") : "stand";
     const baseNameY = HEAD_Y - 8 - (view.carryActive ? CARRY_NAME_LIFT : 0);
     if (mode === "") {
@@ -2229,8 +2275,8 @@ export class ShopScene extends Phaser.Scene {
   }
 
   private updateShiftText(state: BobaShopState) {
-    // At the pond and in the garden their own panels own the top-right HUD; hide the shift status.
-    const visible = !((this.area === "pond" || this.area === "farm") && state.phase !== GamePhase.Playing);
+    // At the pond and in the garden their own panels own the top-right HUD; in the house there are no shifts. Hide the shift status.
+    const visible = !((this.area === "pond" || this.area === "farm" || this.area === "house") && state.phase !== GamePhase.Playing);
     if (this.shiftText.visible !== visible) this.shiftText.setVisible(visible);
     let text: string;
     let color: string;

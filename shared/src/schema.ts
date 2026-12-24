@@ -233,6 +233,19 @@ export class Staff extends Schema {
   @type("string") want: string = "";
 }
 
+/** The host's house in the yard (mirrors PlacedHouse in @boba/shared). */
+export class HouseState extends Schema {
+  /** HouseDef id, or "" = no house. */
+  @type("string") kind: string = "";
+  /** Top-left yard cell of its footprint. */
+  @type("number") cx: number = 0;
+  @type("number") cy: number = 0;
+  /** True on servers that know houses: clients hide the house shop until they see it. */
+  @type("boolean") enabled: boolean = false;
+  /** What it was bought for: refunds and swaps go by this, not by the catalog price (0 = no house). */
+  @type("number") paid: number = 0;
+}
+
 export class BobaShopState extends Schema {
   /** Room title shown in the lobby and the side panel. */
   @type("string") roomName: string = "";
@@ -278,4 +291,7 @@ export class BobaShopState extends Schema {
   @type(Staff) staff = new Staff();
   /** The restaurant's chef NPC (works only during a restaurant shift). */
   @type(Staff) chef = new Staff();
+
+  /** The host's house (keep last: clients and servers of different versions match fields by position). */
+  @type(HouseState) house = new HouseState();
 }

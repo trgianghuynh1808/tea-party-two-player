@@ -45,6 +45,7 @@ import { decorTextureKey, type PetRenderInfo } from "./DecorController";
 import { PetActor, makePetSprite } from "./petArt";
 import { petSeedOf } from "@boba/shared";
 import type { LightSource } from "./LightView";
+import { keepOutOfHouse } from "./HouseView";
 
 const GROUND_DEPTH = -1000;
 const FLOOR_DEPTH = -900;
@@ -241,12 +242,13 @@ export class YardView {
         home: p.home,
         players,
         // A house in the garden keeps its cat inside the garden box, one in the yard inside the yard.
+        // The player's house stops it like a wall.
         clamp: (x, y) => {
           const box = areaOf(p.home) === "farm" ? FARM : YARD;
-          return {
+          return keepOutOfHouse(this.room.state.house, p.home, {
             x: Phaser.Math.Clamp(x, box.x + 8, box.x + box.width - 8),
             y: Phaser.Math.Clamp(y, box.y + 8, box.y + box.height - 2),
-          };
+          });
         },
       });
       if (!this.isShown(p.home)) {
