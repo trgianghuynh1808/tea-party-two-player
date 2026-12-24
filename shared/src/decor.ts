@@ -567,6 +567,12 @@ export interface ShopSave {
   caught?: Record<string, number>;
   /** The vegetable garden (missing in saves from before the farm existed = empty, see parseFarmSave). */
   farm?: FarmSave;
+  /**
+   * The livestock farm as written by encodeLivestockSave (missing in older saves = none): read it with
+   * parseLivestockSave only, parts of a newer version travel inside it. Servers from before the farm drop this field
+   * the first time they save a shop.
+   */
+  livestock?: Record<string, unknown>;
   /** Progression (EXP, turns, earned money; missing in old saves = zeros, see parseProgressSave). */
   progress?: ProgressSave;
   /** The player's house in the yard (missing in old saves / null = none). Its furniture is in `decorations`. */

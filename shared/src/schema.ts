@@ -246,6 +246,60 @@ export class HouseState extends Schema {
   @type("number") paid: number = 0;
 }
 
+// ---------------------------------------------------------------- Livestock farm (see shared/src/livestock.ts)
+
+/** One animal (mirrors LivestockAnimal). Hidden counters (progress, unweighed) are not synced. */
+export class LivestockAnimalState extends Schema {
+  @type("number") id: number = 0;
+  @type("string") species: string = "";
+  @type("uint8") level: number = 1;
+  @type("uint8") meals: number = 0;
+  @type("uint8") kg: number = 0;
+  /** End of the meal being eaten (unix ms); 0 = hungry. */
+  @type("number") eatUntil: number = 0;
+  @type("uint8") trough: number = 0;
+  @type("number") ready: number = 0;
+  @type("number") readyValue: number = 0;
+  @type("number") petUntil: number = 0;
+  @type("number") paid: number = 0;
+}
+
+/** One worker and the last trip. Its other milestones follow from `departAt` and `tool` (makeLivestockTrip). */
+export class LivestockWorkerState extends Schema {
+  @type("string") look: string = "";
+  /** LivestockTask and LivestockTool; "" = no trip yet. */
+  @type("string") task: string = "";
+  @type("string") tool: string = "";
+  /** Animal id, 0 = none. */
+  @type("number") animal: number = 0;
+  @type("string") barn: string = "";
+  @type("string") crop: string = "";
+  @type("number") departAt: number = 0;
+  @type("boolean") done: boolean = false;
+}
+
+/** The host's livestock farm. Read it with livestockFromState (shared/src/livestockNet.ts). */
+export class LivestockState extends Schema {
+  /** True on servers that know the farm: clients show no gate and send no LIVESTOCK_ACTION until they see it. */
+  @type("boolean") enabled: boolean = false;
+  /** Comma-separated barn ids, in buying order. */
+  @type("string") barns: string = "";
+  /** By animal id. */
+  @type({ map: LivestockAnimalState }) animals = new MapSchema<LivestockAnimalState>();
+  @type([LivestockWorkerState]) workers = new ArraySchema<LivestockWorkerState>();
+  @type("boolean") hasMill: boolean = false;
+  /** What the mill is grinding; "" / 0 / 0 while idle. */
+  @type("string") millCrop: string = "";
+  @type("number") millCount: number = 0;
+  @type("number") millEndsAt: number = 0;
+  /** Crop id -> portions of feed, and crops the mill must leave in the warehouse. */
+  @type({ map: "number" }) feed = new MapSchema<number>();
+  @type({ map: "number" }) keep = new MapSchema<number>();
+  /** Product id -> how many wait to be sold, and their total price. */
+  @type({ map: "number" }) productCounts = new MapSchema<number>();
+  @type({ map: "number" }) productValues = new MapSchema<number>();
+}
+
 /** A Noel gift box lying in the yard (world position of its foot); see shared/src/noelExtras.ts. */
 export class GiftBox extends Schema {
   @type("number") x: number = 0;
@@ -306,6 +360,9 @@ export class BobaShopState extends Schema {
   /** This server takes `pat_pet`. Missing on older ones, which disconnect whoever sends a message they don't know. */
   @type("boolean") petPats: boolean = true;
 
-  /** The host's house (keep last: clients and servers of different versions match fields by position). */
+  /** The host's house. */
   @type(HouseState) house = new HouseState();
+
+  /** The host's livestock farm (keep last: clients and servers of different versions match fields by position). */
+  @type(LivestockState) livestock = new LivestockState();
 }

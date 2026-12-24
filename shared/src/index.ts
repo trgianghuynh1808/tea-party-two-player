@@ -60,6 +60,7 @@ export * from "./fishing";
 export * from "./farm";
 /** The livestock farm: animals, feed mill, workers and their simulation. */
 export * from "./livestock";
+export * from "./livestockNet";
 /** Player progression: EXP, level and lifetime stats (T81). */
 export * from "./progression";
 import { RESTAURANT_STATIONS } from "./restaurant";
@@ -386,6 +387,10 @@ import {
   DOCK,
   FARM,
   FARM_GATE,
+  LIVESTOCK,
+  LIVESTOCK_BLOCKS,
+  LIVESTOCK_GATE,
+  LIVESTOCK_WALK,
   HOUSE,
   HOUSE_WALL_BOTTOM,
   OUTDOOR,
@@ -418,9 +423,10 @@ export interface Vec2 {
 
 /**
  * Advance a position by input direction over dt seconds, resolving collisions with stations / walls and world bounds.
- * `tiles` = the yard's synced tiles (walls and fences block), `house` = the synced state.house (its footprint blocks).
+ * `tiles` = the yard's synced tiles (walls and fences block), `house` = the synced state.house (its footprint blocks),
+ * `livestock` = see resolveCollisions.
  */
-export function stepMovement(pos: Vec2, dx: number, dy: number, dtSeconds: number, tiles?: TileGetter, house?: HouseLike): Vec2 {
+export function stepMovement(pos: Vec2, dx: number, dy: number, dtSeconds: number, tiles?: TileGetter, house?: HouseLike, livestock = false): Vec2 {
   let nx = dx;
   let ny = dy;
   const len = Math.hypot(nx, ny);
@@ -428,7 +434,7 @@ export function stepMovement(pos: Vec2, dx: number, dy: number, dtSeconds: numbe
     nx /= len;
     ny /= len;
   }
-  return resolveCollisions({ x: pos.x + nx * PLAYER_SPEED * dtSeconds, y: pos.y + ny * PLAYER_SPEED * dtSeconds }, tiles, house);
+  return resolveCollisions({ x: pos.x + nx * PLAYER_SPEED * dtSeconds, y: pos.y + ny * PLAYER_SPEED * dtSeconds }, tiles, house, livestock);
 }
 
 /** Push a player circle at (x, y) out of a rectangle. */
@@ -464,10 +470,14 @@ export function stationsAt(p: Vec2): StationDef[] {
 /** Every station of both venues (the server keeps one synced Station per entry). */
 export const ALL_STATIONS: StationDef[] = [...STATIONS, ...RESTAURANT_STATIONS];
 
-/** Push a player circle out of stations (inside) or the buildings and built walls (outdoors), and clamp it inside its area. */
-export function resolveCollisions(pos: Vec2, tiles?: TileGetter, house?: HouseLike): Vec2 {
+/**
+ * Push a player circle out of stations (inside) or the buildings and built walls (outdoors), and clamp it inside its area.
+ * `livestock` = this player's client and the server both know the livestock farm, so its gate stands in the street.
+ */
+export function resolveCollisions(pos: Vec2, tiles?: TileGetter, house?: HouseLike, livestock = false): Vec2 {
   const area = areaOf(pos);
-  if (area === "yard") return resolveYardCollisions(pos, tiles, house);
+  if (area === "yard") return resolveYardCollisions(pos, tiles, house, livestock);
+  if (area === "livestock") return resolveLivestockCollisions(pos);
   // At the pond, players stay on the wooden dock (no stations, no back wall).
   if (area === "pond") return resolveDockCollisions(pos);
   // In the garden, players walk anywhere inside the fence.
@@ -485,10 +495,20 @@ export function resolveCollisions(pos: Vec2, tiles?: TileGetter, house?: HouseLi
   return { x, y };
 }
 
-function resolveYardCollisions(pos: Vec2, tiles?: TileGetter, house?: HouseLike): Vec2 {
+/** In the livestock farm: around the fences and buildings, inside the outer fence. */
+function resolveLivestockCollisions(pos: Vec2): Vec2 {
+  let x = pos.x - LIVESTOCK.x;
+  let y = pos.y - LIVESTOCK.y;
+  for (const b of LIVESTOCK_BLOCKS) ({ x, y } = pushOutOfRect(x, y, b.left, b.top, b.right, b.bottom));
+  x = Math.max(LIVESTOCK_WALK.left, Math.min(LIVESTOCK_WALK.right, x));
+  y = Math.max(LIVESTOCK_WALK.top, Math.min(LIVESTOCK_WALK.bottom, y));
+  return { x: LIVESTOCK.x + x, y: LIVESTOCK.y + y };
+}
+
+function resolveYardCollisions(pos: Vec2, tiles?: TileGetter, house?: HouseLike, livestock = false): Vec2 {
   let { x, y } = pos;
   const own = houseRect(house);
-  for (const b of [SHOP_BUILDING, RESTAURANT_BUILDING, POND_BUILDING, FARM_GATE, ...(own ? [own] : [])]) ({ x, y } = pushOutOfRect(x, y, b.left, b.top, b.right, b.bottom));
+  for (const b of [SHOP_BUILDING, RESTAURANT_BUILDING, POND_BUILDING, FARM_GATE, ...(livestock ? [LIVESTOCK_GATE] : []), ...(own ? [own] : [])]) ({ x, y } = pushOutOfRect(x, y, b.left, b.top, b.right, b.bottom));
   if (tiles) {
     // Only the cells the player circle can touch.
     const c0 = Math.floor((x - PLAYER_RADIUS - YARD.x) / BUILD_TILE);

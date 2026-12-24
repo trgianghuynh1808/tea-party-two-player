@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { Room, ServerError, type Client, type Deferred } from "colyseus";
-import type { MapSchema } from "@colyseus/schema";
 import {
   ALL_STATIONS,
   canDance,
@@ -182,7 +181,18 @@ import {
   DEBUG_GIFT_BOX,
   GIFT_BOX_DAILY_LIMIT,
   GIFT_BOX_TAKEN,
+  LIVESTOCK_ACTION,
+  LIVESTOCK_RESULT,
+  LIVESTOCK_SCENE,
+  LIVESTOCK_WORK,
+  LIVESTOCK_YARD_SPAWN,
+  livestockRequestId,
+  parseLivestockAction,
+  type LivestockResultEvent,
+  type LivestockSceneEvent,
 } from "@boba/shared";
+import { LivestockLimits } from "../livestock/limits.js";
+import { mirrorLivestock, syncCounts } from "../livestock/mirror.js";
 import { noelParts } from "../noelExtras/eventState.js";
 import { GiftBoxField } from "../noelExtras/giftBoxes.js";
 import { eventSaleClosed } from "../noelExtras/furnitureSale.js";
@@ -246,12 +256,6 @@ function shuffle<T>(items: T[]): T[] {
   return a;
 }
 
-/** Copy a {cropId: count} record into a synced number map (keys that vanished are removed). */
-function syncCounts(target: MapSchema<number>, counts: Record<string, number>): void {
-  for (const id of [...target.keys()]) if (!(id in counts)) target.delete(id);
-  for (const [id, count] of Object.entries(counts)) target.set(id, count);
-}
-
 interface MoveBudget {
   budget: number;
   lastAt: number;
@@ -290,6 +294,8 @@ interface JoinAuth {
   deviceId: string;
   /** The client can show event gifts (JoinOptions.eventGifts). */
   eventGifts: boolean;
+  /** The client knows the livestock farm (JoinOptions.livestock). */
+  livestock: boolean;
   /** The invite spent to get here: handed back if the last seat goes to someone else before onJoin. */
   invite?: Invite;
 }
@@ -373,6 +379,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private giftBoxes?: GiftBoxField;
   /** Seconds left before the workers' work waiting in the host's shop (SharedShop.farmWork) is reported. */
   private farmWorkDueIn = FARM_WORK_NOTICE_SECONDS;
+  /** The same for the livestock workers (SharedShop.livestockWork). */
+  private livestockWorkDueIn = FARM_WORK_NOTICE_SECONDS;
+  /** Sessions whose client knows the livestock farm: only they see its gate, go in and get its messages. */
+  private livestockSessions = new Set<string>();
+  private livestockLimits = new LivestockLimits();
   /** The tea shop's staff NPC (mirrored into state.staff by syncStaff). */
   private staff = new StaffBot();
   /** The restaurant's chef NPC (mirrored into state.chef by syncChef). */
@@ -515,6 +526,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     farm_action: (client: Client, payload: unknown) => {
       this.handleFarmAction(client, payload);
     },
+    [LIVESTOCK_ACTION]: (client: Client, payload: unknown) => {
+      this.handleLivestock(client, payload);
+    },
     invite_player: (client: Client, payload: InvitePlayerMessage) => {
       this.handleInvitePlayer(client, payload);
     },
@@ -565,7 +579,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     // The garden kept growing since the last room: catch it up, then mirror it ("farm" events keep it live).
     hostShop.tickFarm();
     this.mirrorFarm(hostShop.farm);
-    if (hostShop.farmWork) hostShop.farmWork.away = true; // all done before this room
+    mirrorLivestock(this.state.livestock, hostShop.livestock);
+    // All done before this room.
+    if (hostShop.farmWork) hostShop.farmWork.away = true;
+    if (hostShop.livestockWork) hostShop.livestockWork.away = true;
     this.unsubscribeShop = hostShop.subscribe((event) => this.onShopEvent(event));
 
     this.updateWeather();
@@ -632,7 +649,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       // The player's own wallet: their share of each shift goes there.
       const character = await this.requireCharacter(key);
       await this.openShop(name, key);
-      return { name, key, deviceId, character, invite, eventGifts: options.eventGifts === true };
+      return { name, key, deviceId, character, invite, eventGifts: options.eventGifts === true, livestock: options.livestock === true };
     } catch (err) {
       this.returnInvite(key, invite);
       throw err;
@@ -645,7 +662,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   onJoin(client: Client) {
-    const { name, key, deviceId, character, invite, eventGifts } = client.auth as JoinAuth;
+    const { name, key, deviceId, character, invite, eventGifts, livestock } = client.auth as JoinAuth;
     // onAuth awaited storage since its check: another guest may have taken the last seat meanwhile. Nothing
     // below awaits, so this check and taking the seat can't be interleaved with another join.
     if (this.isFullFor(key)) {
@@ -661,6 +678,13 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       // A name can only sit in one room: leaving the old one (if any) for this one.
       seat?.room.releaseName(key);
       player = this.createPlayer();
+    }
+    if (livestock) this.livestockSessions.add(client.sessionId);
+    else if (areaOf(player) === "livestock") {
+      // Came back with a client that can't show the farm they were in: wait in front of its gate.
+      player.x = LIVESTOCK_YARD_SPAWN.x;
+      player.y = LIVESTOCK_YARD_SPAWN.y;
+      player.direction = "down";
     }
     player.name = name;
     player.character = character.id;
@@ -683,7 +707,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.closeJoinRequest(key); // in already, nothing left to ask
     // A host coming back (page refreshed) lost the popups: show the requests still waiting again.
     if (player.host) for (const request of this.joinRequests.values()) this.showJoinRequest(client, request);
-    if (player.host) this.farmWorkDueIn = FARM_WORK_NOTICE_SECONDS; // let their game load before the news
+    if (player.host) this.farmWorkDueIn = this.livestockWorkDueIn = FARM_WORK_NOTICE_SECONDS; // let their game load before the news
     this.updateListing();
     console.log(`[BobaShopRoom] ${name} joined ${this.roomId} (${this.state.players.size}/${MAX_PLAYERS})`);
   }
@@ -715,6 +739,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.reconnections.delete(sessionId);
     this.giftDueIn.delete(sessionId);
     this.lastPats.delete(sessionId);
+    this.livestockSessions.delete(sessionId);
+    this.livestockLimits.forget(sessionId);
     if (this.replaced.delete(sessionId)) return; // the player lives on under another session (or room)
 
     const key = this.sessionNames.get(sessionId);
@@ -1126,6 +1152,30 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.hostShop!.farmWork = undefined;
   }
 
+  /** The same for the livestock workers. A host whose client can't show it hears about it once they have a newer one. */
+  private sendLivestockWork(dt: number) {
+    const work = this.hostShop?.livestockWork;
+    if (!work) {
+      this.livestockWorkDueIn = FARM_WORK_NOTICE_SECONDS;
+      return;
+    }
+    this.livestockWorkDueIn -= dt;
+    if (this.livestockWorkDueIn > 0) return;
+    const seat = seats.get(this.hostKey);
+    if (!seat?.online || seat.room.hostKey !== this.hostKey || !seat.room.livestockSessions.has(seat.sessionId)) {
+      work.away = true;
+      return;
+    }
+    if (seat.room !== this) return;
+    this.tellLivestockClients(LIVESTOCK_WORK, work);
+    this.hostShop!.livestockWork = undefined;
+  }
+
+  /** Broadcast to the clients that know the livestock farm. */
+  private tellLivestockClients(type: string, event: unknown) {
+    for (const client of this.clients) if (this.livestockSessions.has(client.sessionId)) client.send(type, event);
+  }
+
   private onShopEvent(event: ShopEvent) {
     const list = this.state.decorations;
     switch (event.type) {
@@ -1166,6 +1216,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
         return;
       case "farm":
         this.mirrorFarm(event.farm);
+        return;
+      case "livestock":
+        mirrorLivestock(this.state.livestock, event.livestock);
         return;
     }
   }
@@ -1234,6 +1287,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       this.hostShop?.tickFarm();
     }
     this.sendFarmWork(dt);
+    this.sendLivestockWork(dt);
     this.giveEventGifts(dt);
 
     // Delivered drinks disappear from the counter after a short delay.
@@ -2137,6 +2191,38 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     }
   }
 
+  /**
+   * One livestock action (LIVESTOCK_ACTION), always answered with LIVESTOCK_RESULT: only a player standing in the farm may act,
+   * and only the host may trade there (host rights come from the session table; money and farm change together in
+   * runLivestockAction). There is no action to feed or collect: the workers do that. Animals walk about on each client by
+   * themselves, so how close somebody is to the one they pet can't be checked here.
+   */
+  private handleLivestock(client: Client, payload: unknown) {
+    const { sessionId } = client;
+    const player = this.state.players.get(sessionId);
+    if (!player || !this.livestockSessions.has(sessionId)) return;
+    const requestId = livestockRequestId(payload);
+    const action = parseLivestockAction(payload);
+    const answer = (result: Pick<LivestockResultEvent, "ok" | "reason" | "message" | "exp">) => {
+      const event: LivestockResultEvent = { ...(requestId === undefined ? {} : { requestId }), ...(action ? { action: action.action } : {}), ...result };
+      client.send(LIVESTOCK_RESULT, event);
+    };
+    const now = Date.now();
+    if (!this.livestockLimits.take(sessionId, now)) return answer({ ok: false, reason: "Thao tác nhanh quá, chờ một chút nhé" });
+    if (!action) return answer({ ok: false, reason: "Không rõ thao tác trại" });
+    if (areaOf(player) !== "livestock") return answer({ ok: false, reason: "Hãy vào trại chăn nuôi trước" });
+    if (this.livestockLimits.isDoubleClick(sessionId, action, now)) return answer({ ok: false, reason: "Vừa mua xong, bấm lại nếu muốn mua thêm" });
+    const result = this.hostShop!.runLivestockAction(action, this.sessionNames.get(sessionId) === this.hostKey);
+    if (!result.ok) return answer({ ok: false, reason: result.reason });
+    this.livestockLimits.done(sessionId, action, now);
+    answer({ ok: true, ...(result.message ? { message: result.message } : {}), ...(result.exp ? { exp: result.exp } : {}) });
+    const scene: LivestockSceneEvent | undefined =
+      action.action === "pet" ? { type: "petted", by: sessionId, id: action.id }
+      : result.sold ? { type: "sold", by: sessionId, ...result.sold }
+      : undefined;
+    if (scene) this.tellLivestockClients(LIVESTOCK_SCENE, scene);
+  }
+
   /** Test-only (server env DEBUG_WARP=1): put the player anywhere, e.g. onto the pond's doormat. */
   private handleDebugWarp(client: Client, payload: DebugWarpMessage) {
     const player = this.state.players.get(client.sessionId);
@@ -2232,6 +2318,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
   // ---------------------------------------------------------------- Movement
 
+  /** resolveCollisions for this player: the livestock gate only stands in the way of clients that show it. */
+  private resolveFor(sessionId: string, pos: { x: number; y: number }): { x: number; y: number } {
+    return resolveCollisions(pos, this.state.tiles, this.state.house, this.livestockSessions.has(sessionId));
+  }
+
   private resetMoveBudget(sessionId: string) {
     this.moveBudgets.set(sessionId, { budget: MOVE_BUDGET_CAP, lastAt: Date.now() });
   }
@@ -2269,7 +2360,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       return;
     }
     // Walls in the yard come from the synced tiles (the same data the clients use to predict movement).
-    const resolved = resolveCollisions({ x, y }, this.state.tiles, this.state.house);
+    const resolved = this.resolveFor(client.sessionId, { x, y });
     // Walking stops the dance and the tantrum (and lets go of a hug); only turning on the spot does not.
     if (Math.hypot(resolved.x - player.x, resolved.y - player.y) > 0.5) {
       this.stopEmotes(player);
@@ -2521,7 +2612,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.carryArms = false;
     if (carrier) carrier.carryArms = false;
     if (!carrier || !rider) return;
-    let at = resolveCollisions({ x: carrier.x + 28, y: carrier.y }, this.state.tiles, this.state.house);
+    let at = this.resolveFor(riderId, { x: carrier.x + 28, y: carrier.y });
     if (areaOf(at) !== areaOf(carrier)) at = { x: carrier.x, y: carrier.y };
     rider.x = at.x;
     rider.y = at.y;
@@ -2582,7 +2673,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const side = other.x >= player.x ? 1 : -1;
     let at: { x: number; y: number } | undefined;
     for (const s of [side, -side]) {
-      const spot = resolveCollisions({ x: player.x + s * HUG_GAP, y: player.y }, this.state.tiles, this.state.house);
+      const spot = this.resolveFor(target.id, { x: player.x + s * HUG_GAP, y: player.y });
       if (areaOf(spot) === areaOf(player) && Math.hypot(spot.x - (player.x + s * HUG_GAP), spot.y - player.y) <= COLLISION_TOLERANCE) {
         at = spot;
         break;
@@ -2638,7 +2729,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const side = other.x >= player.x ? 1 : -1;
     let at: { x: number; y: number } | undefined;
     for (const s of [side, -side]) {
-      const spot = resolveCollisions({ x: player.x + s * KISS_GAP, y: player.y }, this.state.tiles, this.state.house);
+      const spot = this.resolveFor(target.id, { x: player.x + s * KISS_GAP, y: player.y });
       if (areaOf(spot) === areaOf(player) && Math.hypot(spot.x - (player.x + s * KISS_GAP), spot.y - player.y) <= COLLISION_TOLERANCE) {
         at = spot;
         break;
@@ -2688,14 +2779,19 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.sleeping = false;
   }
 
-  /** Through a door (tea shop, restaurant, pond, garden, house): from the doormat outside to inside, or from the exit inside to the yard. */
+  /** Through a door (tea shop, restaurant, pond, garden, house, livestock farm): from the doormat outside to inside, or from the exit inside to the yard. */
   private handleUseDoor(client: Client) {
     const player = this.state.players.get(client.sessionId);
     if (!player) return;
     // A little slack: the client reports positions every 50 ms.
-    const at = doorAt(player, 24, doorsWith(this.state.house));
+    const at = doorAt(player, 24, doorsWith(this.state.house, this.livestockSessions.has(client.sessionId)));
     if (!at) return;
     if (player.carriedBy) return; // the carrier decides where they go
+    // Whoever they carry stays outside when that player's client can't show the livestock farm.
+    if (at.outside && at.door.inside === "livestock" && player.carrying && !this.livestockSessions.has(player.carrying)) {
+      this.releaseCarry(client.sessionId);
+      client.send(ServerEvents.Notice, { text: "Bạn của bạn cần tải lại trang mới vào trại được" });
+    }
     this.stopEmotes(player);
     this.releaseEmbrace(client.sessionId);
     // Leaving the pond takes the hook in; any fish on it goes free (no escape counted).

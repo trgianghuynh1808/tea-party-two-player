@@ -10,6 +10,7 @@ import {
   BUILD_TILE,
   DOORS,
   FARM_GATE,
+  LIVESTOCK_DOOR,
   HOUSE_ENTRY_SPAWN,
   HOUSE_EXIT_ZONE,
   SHOP_BUILDING,
@@ -352,10 +353,14 @@ export function houseDoor(house: HouseLike): DoorDef | undefined {
   };
 }
 
-/** Every door right now, for doorAt(p, margin, doorsWith(state.house)). */
-export function doorsWith(house: HouseLike): readonly DoorDef[] {
+/**
+ * Every door right now, for doorAt(p, margin, doorsWith(state.house, livestock)). `livestock` = both the server and this
+ * player's client know the livestock farm (see JoinOptions.livestock).
+ */
+export function doorsWith(house: HouseLike, livestock = false): readonly DoorDef[] {
   const door = houseDoor(house);
-  return door ? [...DOORS, door] : DOORS;
+  if (!door && !livestock) return DOORS;
+  return [...DOORS, ...(livestock ? [LIVESTOCK_DOOR] : []), ...(door ? [door] : [])];
 }
 
 /** Yard cells under the footprint: nothing else stands there, floors included. */

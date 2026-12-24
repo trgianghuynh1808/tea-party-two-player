@@ -162,6 +162,8 @@ export const NOEL_LAYOUT: Record<Area, NoelLayout> = {
   },
   // The player's own room: nothing of ours in it.
   house: { flat: [], standing: [], hung: [], strings: [] },
+  // Nothing yet in the livestock farm.
+  livestock: { flat: [], standing: [], hung: [], strings: [] },
   shop: {
     flat: [],
     standing: [

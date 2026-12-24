@@ -665,7 +665,8 @@ const PRODUCT_TOOLS: Record<LivestockProductId, LivestockTool> = {
   egg: "basket", duck_egg: "basket", truffle: "basket", goat_milk: "milk_pail", cow_milk: "milk_pail", wool: "shears",
 };
 
-const makeTrip = (task: LivestockTask, tool: LivestockTool, departAt: number, rest: Partial<LivestockTrip>): LivestockTrip => {
+/** A trip with its milestones, which all follow from the departure and the tool. */
+export const makeLivestockTrip = (task: LivestockTask, tool: LivestockTool, departAt: number, rest: Partial<LivestockTrip>): LivestockTrip => {
   const workAt = departAt + LIVESTOCK_WORKER_WALK_SECONDS * 1000;
   const doneAt = workAt + LIVESTOCK_WORK_SECONDS[tool] * 1000;
   return { task, tool, carry: 0, departAt, workAt, doneAt, returnAt: doneAt + LIVESTOCK_WORKER_WALK_SECONDS * 1000, done: false, ...rest };
@@ -710,7 +711,7 @@ function nextTrip(save: LivestockSave, vegetables: Record<string, number>, at: n
     const carry = livestockNextPortions(toFeed);
     feed[crop] -= carry;
     if (!feed[crop]) delete feed[crop];
-    return makeTrip("feed", "feed_bag", at, { animal: toFeed.id, crop, carry });
+    return makeLivestockTrip("feed", "feed_bag", at, { animal: toFeed.id, crop, carry });
   }
 
   if (!grinding) {
@@ -738,22 +739,22 @@ function nextTrip(save: LivestockSave, vegetables: Record<string, number>, at: n
       vegetables[best] -= bestCount;
       if (!vegetables[best]) delete vegetables[best];
       add(work.milled, best, bestCount);
-      return makeTrip("mill", "crate", at, { crop: best, carry: bestCount });
+      return makeLivestockTrip("mill", "crate", at, { crop: best, carry: bestCount });
     }
   }
 
   let toWeigh: LivestockAnimal | undefined;
   for (let i = 0; i < animals.length; i++) {
     const a = animals[i];
-    if (a.ready && !isTaken(workers, a.id)) return makeTrip("collect", PRODUCT_TOOLS[SPECIES.get(a.species)!.product], at, { animal: a.id });
+    if (a.ready && !isTaken(workers, a.id)) return makeLivestockTrip("collect", PRODUCT_TOOLS[SPECIES.get(a.species)!.product], at, { animal: a.id });
     if (!toWeigh && a.unweighed >= LIVESTOCK_WEIGH_MEALS && !isTaken(workers, a.id)) toWeigh = a;
   }
-  if (toWeigh) return makeTrip("weigh", "scale", at, { animal: toWeigh.id });
+  if (toWeigh) return makeLivestockTrip("weigh", "scale", at, { animal: toWeigh.id });
   for (const barn of LIVESTOCK_BARNS) {
     if ((save.dirt[barn.id] ?? 0) < barn.capacity * LIVESTOCK_SWEEP_MEALS_PER_PLACE) continue;
     let swept = false;
     for (const w of workers) if (w.trip && !w.trip.done && w.trip.barn === barn.id) swept = true;
-    if (!swept) return makeTrip("sweep", "broom", at, { barn: barn.id });
+    if (!swept) return makeLivestockTrip("sweep", "broom", at, { barn: barn.id });
   }
   return undefined;
 }
@@ -984,7 +985,7 @@ function parseTrip(save: LivestockSave, data: unknown, clock: number): Livestock
   if (task && tool && departAt && departAt <= clock) {
     // The milestones always follow from the departure, so they are rebuilt instead of trusted.
     const animalId = isInt(data.animal, 1, COUNT_MAX) ? data.animal : undefined;
-    const trip = makeTrip(task, tool, departAt, {
+    const trip = makeLivestockTrip(task, tool, departAt, {
       ...(task !== "mill" && task !== "sweep" ? { animal: animalId } : {}),
       ...(task === "sweep" ? { barn } : {}),
       ...(task === "feed" || task === "mill" ? { crop, carry } : {}),
