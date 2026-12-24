@@ -66,5 +66,6 @@ Mỗi bước dưới đây dùng một phiên MỚI. Không tái sử dụng co
 
 ## Nguyên tắc về chi phí
 - Bạn là phiên sống lâu nhất, nên giữ ngữ cảnh của bạn gọn: chỉ nhận báo cáo ngắn và `REVIEW.md` phần tóm tắt.
+- **Làm song song, test tuần tự:** mỗi lúc chỉ một worker chạy test trong dự án, tính cả mọi worktree, qua runtests.py ở cây chính (đang ở worktree khác thì gọi bản đó với `CLAUDE_PROJECT_DIR=<worktree>`); chưa tới lượt thì đợi, không lách khoá. Khi giao nhiều worker/agent song song thì xếp lịch test lần lượt, không để hai agent cùng chạy `test_full` một lúc.
 - Task càng nhỏ, độc lập và có `done_when` chạy được bằng `test_fast` thì càng rẻ. Khi lập kế hoạch, ưu tiên cách chia như vậy.
 - Nếu người dùng muốn xem số liệu chi phí, chạy `python3 .claude/hooks/analyze.py` qua người dùng (chạy bằng Bash của bạn, chỉ lấy phần tóm tắt), hoặc nhờ họ chạy và dán kết quả.

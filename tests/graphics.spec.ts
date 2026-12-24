@@ -33,6 +33,7 @@ import { TEST_CLIENT_URL } from "./ports";
  *   the level Đẹp, or must be made cheaper: do not raise the numbers.
  * - T4: switching levels back and forth leaves no objects behind.
  * - T5: in the house, where the camera is closer, names are as sharp as each level allows, also when it changes there.
+ * - T6: an older browser (no Object.hasOwn, sessionStorage blocked) with a stored level still gets into a room.
  */
 
 type Level = "ultra" | "low" | "normal" | "high";
@@ -380,4 +381,29 @@ test("T5: names in the house are drawn as sharp as each level allows, also when 
   }
   await goTo(page, shop);
   expect(await name()).toEqual(outside);
+});
+
+test("T6: a stored level and a blocked sessionStorage do not stop an older browser", async ({ page }) => {
+  test.setTimeout(90_000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(Object, "hasOwn");
+    Object.defineProperty(window, "sessionStorage", {
+      get: () => {
+        throw new DOMException("blocked", "SecurityError");
+      },
+    });
+    localStorage.setItem("boba-graphics", "low");
+  });
+  // Without ?test=1: test mode never measures the frame rate, the part that reads sessionStorage.
+  await page.goto("/");
+  await submitPlayerName(page, uniqueUser("t6"));
+  await page.locator("#lobby-graphics-btn").click();
+  await expect(page.locator('.graphics-level[aria-checked="true"]')).toHaveAttribute("data-level", "low");
+  await page.locator("#modal-close").click();
+  await page.locator("#create-btn").click();
+  await expect(page.locator("#game canvas")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("#game-loading")).toBeHidden({ timeout: 30_000 });
+  expect(errors).toEqual([]);
 });

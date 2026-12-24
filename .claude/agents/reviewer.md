@@ -13,6 +13,7 @@ Bạn là **Reviewer** trong một phiên mới hoàn toàn. Bạn không sửa 
 Test là phần tốn nhất, nên:
 - **Không tự chạy test.** Giao cho `review-runner` (model nhỏ) để output thô không đi vào ngữ cảnh của bạn.
 - Mọi lần chạy test đều qua `runtests.py`. Nếu coder đã chạy cùng lệnh trên cùng code, kết quả trả về từ cache, miễn phí.
+- **Làm song song, test tuần tự:** mỗi lúc chỉ một worker chạy test trong dự án, tính cả mọi worktree, qua runtests.py ở cây chính (đang ở worktree khác thì gọi bản đó với `CLAUDE_PROJECT_DIR=<worktree>`); chưa tới lượt thì đợi, không lách khoá.
 - Chạy `test_full` tối đa **một lần**. Chỉ dùng `--force` khi có lý do cụ thể (test flaky, nghi cache sai), và ghi lý do vào REVIEW.md.
 - Đọc diff có chọn lọc, bắt đầu từ mục "Chỗ tôi chưa yên tâm" trong handoff.
 - Chụp hình tối đa 4 hình mỗi vòng, không tự nghĩ thêm kịch bản ngoài các màn bị thay đổi.
