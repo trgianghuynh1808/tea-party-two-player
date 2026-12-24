@@ -3,8 +3,8 @@ import { Room, ServerError, type Client, type Deferred } from "colyseus";
 import type { MapSchema } from "@colyseus/schema";
 import {
   ALL_STATIONS,
-  canCradlePair,
-  CRADLE_CARRIER_ID,
+  isLegacyCradlePair,
+  LEGACY_CRADLE_CARRIER,
   CARRY_REACH,
   HUG_GAP,
   HUG_REACH,
@@ -82,7 +82,7 @@ import {
   SEAT_RETRY_SECONDS,
   SHIFT_EXP,
   TAKEAWAY_CHANCE,
-  CUSTOMER_CHARACTERS,
+  LEGACY_CUSTOMER_IDS,
   JOIN_REQUEST_EXPIRES_MS,
   RECONNECT_GRACE_SECONDS,
   REPLACED_CLOSE_CODE,
@@ -91,8 +91,8 @@ import {
   ARRIVAL_SPAWN_POINTS,
   ServerEvents,
   StationType,
-  type CharacterDef,
-  getCharacter,
+  type LegacyCharacter,
+  getLegacyCharacter,
   isFarmToolAction,
   normalizeRoomTitle,
   normalizeUsername,
@@ -284,7 +284,7 @@ interface FishSim {
 
 /** Validated join request (returned by onAuth, available as client.auth in onJoin). */
 interface JoinAuth {
-  character: CharacterDef;
+  character: LegacyCharacter;
   name: string;
   key: string;
   deviceId: string;
@@ -965,12 +965,12 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
   // ---------------------------------------------------------------- Shops: host's furniture, players' wallets
 
-  private async requireCharacter(key: string): Promise<CharacterDef> {
+  private async requireCharacter(key: string): Promise<LegacyCharacter> {
     const user = await loadUser(key).catch(() => {
       throw new ServerError(JoinError.SHOP_UNAVAILABLE, "Không tải được hồ sơ, thử lại sau nhé");
     });
     const character =
-      getCharacter(user?.characterId) ??
+      getLegacyCharacter(user?.characterId) ??
       (await legacyCharacterFor(user).catch(() => {
         throw new ServerError(JoinError.SHOP_UNAVAILABLE, "Không tải được hồ sơ, thử lại sau nhé");
       }));
@@ -1589,7 +1589,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     order.tableId = tableId;
     order.seats = seats.join(",");
     order.looks = Array.from({ length: count }, () =>
-      CUSTOMER_CHARACTERS[Math.floor(Math.random() * CUSTOMER_CHARACTERS.length)].id).join(",");
+      LEGACY_CUSTOMER_IDS[Math.floor(Math.random() * LEGACY_CUSTOMER_IDS.length)]).join(",");
     return order;
   }
 
@@ -2236,7 +2236,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     order.timeLeft = 120;
     order.tableId = "";
     order.seats = "";
-    order.looks = ids.map(() => CUSTOMER_CHARACTERS[0].id).join(",");
+    order.looks = ids.map(() => LEGACY_CUSTOMER_IDS[0]).join(",");
     this.state.orders.push(order);
   }
 
@@ -2494,8 +2494,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (this.state.fishPhase === "fishing" && areaOf(other) === "pond") return fail("Người kia đang bận");
     // Whoever presses it holds. Clients from before fashion can only draw potion_boy holding bat_girl.
     const created = [client.sessionId, target.id].every((id) => shopOf(this.sessionNames.get(id)!).wardrobe.created);
-    const oldPair = !created && canCradlePair(player.character, other.character);
-    const carrierIsSender = !oldPair || player.character === CRADLE_CARRIER_ID;
+    const oldPair = !created && isLegacyCradlePair(player.character, other.character);
+    const carrierIsSender = !oldPair || player.character === LEGACY_CRADLE_CARRIER;
     const carrierId = carrierIsSender ? client.sessionId : target.id;
     const riderId = carrierIsSender ? target.id : client.sessionId;
     const carrier = carrierIsSender ? player : other;

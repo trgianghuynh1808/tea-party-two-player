@@ -22,28 +22,14 @@ export const FACING_BIAS = 30;
 
 export type Direction = "up" | "down" | "left" | "right";
 
-/** Character chosen in the lobby before entering a room. */
+/** Characters from before the wardrobe: ids still found in saves. */
 export * from "./characters";
-/** Dance sheets of the characters that can dance (T130). */
-export * from "./dance";
-/** Tantrum sheets of the characters that can lie on the floor and kick (T131). */
-export * from "./tantrum";
+/** Dance, tantrum, carry, hug, kiss: speeds and distances. */
+export * from "./actions";
 /** Price scale for purchases (T1). */
 export * from "./pricing";
-/** Sleep sheets of the characters that can sleep on the floor (T132). */
-export * from "./sleep";
-/** Piggyback sheets of the characters that can carry each other (T135). */
-export * from "./carry";
-/** Cradle sheet: potion_boy holds bat_girl in his arms (T138). */
-export * from "./cradle";
-/** Hug sheet of potion_boy and bat_girl hugging in one sprite (T136). */
-export * from "./hug";
-/** Kiss sheet of potion_boy and bat_girl kissing in one sprite (T137). */
-export * from "./kiss";
 /** Global weather clock: seasons, day/night, looks (T139). */
 export * from "./weather";
-/** Sit sheets of the characters with their own sitting animation (T133). */
-export * from "./sit";
 
 export * from "./menu";
 /** The tea shop's staff NPC: rules for where it stands and how fast it walks (T117, T123). */
@@ -98,11 +84,11 @@ export const Messages = {
   MoveTile: "move_tile",
   /** Sell a placed prop (partial refund): SellTileMessage. Host only. */
   SellTile: "sell_tile",
-  /** Toggle the sender's dance (only characters in DANCE_SHEETS; T130). */
+  /** Toggle the sender's dance (T130). */
   Dance: "dance",
-  /** Toggle the sender's tantrum (only characters in TANTRUM_SHEETS; T131). */
+  /** Toggle the sender's tantrum (T131). */
   Tantrum: "tantrum",
-  /** Toggle the sender's sleep (only characters in SLEEP_SHEETS; T132). */
+  /** Toggle the sender's sleep (T132). */
   Sleep: "sleep",
   /** Toggle the sender carrying the other player on the back, or put them down (only potion_boy with bat_girl; T135). */
   Carry: "carry",

@@ -7,7 +7,7 @@ import { defineRoom, defineServer, matchMaker } from "colyseus";
 import {
   MAX_PLAYERS,
   PLAYER_CHARACTER_PATH,
-  getCharacter,
+  getLegacyCharacter,
   normalizeUsername,
   usernameKey,
   type PlayerCharacterResponse,
@@ -100,7 +100,7 @@ const server = defineServer({
     });
     app.post(PLAYER_CHARACTER_PATH, express.json(), async (req, res) => {
       const name = normalizeUsername(req.body?.username);
-      const character = getCharacter(req.body?.characterId);
+      const character = getLegacyCharacter(req.body?.characterId);
       if (!name || !character) return res.sendStatus(400);
       try {
         const characterId = await confirmUserCharacter(name, usernameKey(name), character.id);

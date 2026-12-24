@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import { Client } from "@colyseus/sdk";
 import { expect, test, type APIRequestContext, type Browser, type Page } from "@playwright/test";
 import {
-  CHARACTERS,
+  LEGACY_CHARACTERS,
   DISHES,
   DOCK,
   DRINKS,
@@ -390,7 +390,7 @@ for (const size of [...SIZES, { width: 740, height: 360 }]) {
     test.setTimeout(90_000);
     await onPhone(browser, size, async (page) => {
       const username = uniqueUser();
-      const saved = await request.post(`${TEST_SERVER_URL}${PLAYER_CHARACTER_PATH}`, { data: { username, characterId: CHARACTERS[0].id } });
+      const saved = await request.post(`${TEST_SERVER_URL}${PLAYER_CHARACTER_PATH}`, { data: { username, characterId: LEGACY_CHARACTERS[0].id } });
       expect(saved.ok()).toBe(true);
       const roomId = await page.evaluate(() => (window as TestWindow).__GAME__!.room.roomId);
       const mate = await new Client(TEST_SERVER_URL).joinById(roomId, { username, deviceId: `device-${username}` });
@@ -504,7 +504,7 @@ async function expectLabelOnMat(page: Page, roomX: number) {
 async function expectStatusGoes(page: Page, request: APIRequestContext) {
   expect((await ui(page)).status).toBeNull();
   const username = uniqueUser();
-  const saved = await request.post(`${TEST_SERVER_URL}${PLAYER_CHARACTER_PATH}`, { data: { username, characterId: CHARACTERS[0].id } });
+  const saved = await request.post(`${TEST_SERVER_URL}${PLAYER_CHARACTER_PATH}`, { data: { username, characterId: LEGACY_CHARACTERS[0].id } });
   expect(saved.ok()).toBe(true);
   await startShift(page, "restaurant");
   await warp(page, RESTAURANT_ENTRY_SPAWN);
