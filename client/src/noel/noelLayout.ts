@@ -97,14 +97,14 @@ export const NOEL_LAYOUT: Record<Area, NoelLayout> = {
       // The restaurant's square.
       { art: "tree", x: -856, y: 1346 },
       { art: "tree", x: -384, y: 1346 },
-      { art: "snowman", x: -800, y: 1452 },
+      { art: "snowman", x: -746, y: 1452 },
       { art: "gift-pile", x: -436, y: 1452 },
       { art: "candy-cane", x: -704, y: 1330 },
       { art: "candy-cane", x: -536, y: 1330, flip: true },
       // The livestock farm's gate.
       { art: "pine-snow", x: -1220, y: 1330 },
-      { art: "candy-cane", x: -1118, y: 1376 },
-      { art: "candy-cane", x: -1022, y: 1376, flip: true },
+      { art: "candy-cane", x: -1172, y: 1404 },
+      { art: "candy-cane", x: -968, y: 1404, flip: true },
       // The pond's gate.
       { art: "pine-snow", x: -1806, y: 1330 },
       { art: "candy-cane", x: -1664, y: 1326 },

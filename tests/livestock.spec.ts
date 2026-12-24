@@ -14,6 +14,8 @@ import { fullLivestock, makeAnimal } from "./livestockSave";
  * - T6: a sold animal is led to the truck, which drives off and comes back.
  * - T7: a client that does not know the farm stays outside and stays connected.
  * - T8: carrying, dancing, hugging and jumping between places in the farm; no lamp glow at "Siêu nhẹ".
+ * - T9: farm and panel together on phones: a tapped animal opens on its card, a sale in the panel starts the truck, and
+ *   the panel covers neither the farm nor the action button.
  */
 
 type Hook = {
@@ -325,3 +327,47 @@ test("T8: carrying, dancing and hugging in the farm, in and out together; Siêu 
   expect(await glows()).toBe(0);
   await close(a, b);
 });
+
+for (const viewport of [{ width: 640, height: 360 }, { width: 360, height: 800 }]) {
+  const size = `${viewport.width}x${viewport.height}`;
+  test(`T9: farm and panel together at ${size}`, async ({ browser }) => {
+    const name = user("lsp");
+    await writeShopSave(name, { version: 1, money: 100_000, decorations: [], tiles: {}, livestock: fullLivestock() });
+    const page = await (await browser.newContext({ viewport, isMobile: true, hasTouch: true })).newPage();
+    // The first tap would go fullscreen and resize the page.
+    await page.addInitScript(() => (Element.prototype.requestFullscreen = () => Promise.reject(new Error("off in tests"))));
+    await joinAsHost(page, name, "Linh");
+    await ready(page);
+    await send(page, "debug_weather", { slot: 1 }); // asleep they stay in one place
+    await enter(page);
+    await expect(page.locator("#livestock-panel")).toBeVisible();
+    await page.waitForTimeout(9000);
+
+    /** Where a point of the farm is on the page, and whether a finger there reaches the canvas. */
+    const at = (x: number, y: number) =>
+      page.evaluate(([px, py]) => {
+        const p = (window as Win).__GAME__!.worldToScreen(px, py)!;
+        return { ...p, free: document.elementFromPoint(p.x, p.y)?.tagName === "CANVAS" };
+      }, [LIVESTOCK.x + x, y]);
+    const herd = (await farm(page)).animals;
+    const covered: number[] = [];
+    for (const v of herd) if (!(await at(v.x, v.y - 8)).free) covered.push(v.id);
+    expect(covered, "animals under a panel or a button").toEqual([]);
+
+    const cow = herd.find((v) => v.id === 22)!;
+    const spot = await at(cow.x, cow.y - 8);
+    await page.touchscreen.tap(spot.x, spot.y);
+    const card = page.locator('.ls-card[data-id="22"]');
+    await expect(card).toBeInViewport();
+    await page.screenshot({ path: `.agents/screenshots/t40-${size}-card.png` });
+    await card.locator(".ls-sell").tap();
+    await page.waitForTimeout(500); // the first moment of the question ignores taps
+    await card.locator(".ls-yes").tap();
+    await expect.poll(async () => (await farm(page)).truck.cargo, { intervals: [100] }).toEqual([22]);
+    await expect(card).toHaveCount(0);
+    await page.waitForTimeout(3000);
+    await page.screenshot({ path: `.agents/screenshots/t40-${size}-sold.png` });
+    await expect.poll(async () => (await farm(page)).truck.phase, { timeout: 40_000 }).toBe("idle");
+    await close(page);
+  });
+}
