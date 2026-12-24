@@ -619,3 +619,66 @@ test("T13: portal scrolling — a detail opens at the top, messages stay in view
     await context.close();
   }
 });
+
+test("T14: portal inputs — a saved field is cleared, a refused value stays, and another user's detail opens empty", async ({ page, request }) => {
+  const user = uniqueUser();
+  const other = uniqueUser();
+  for (const name of [user, other]) {
+    const put = await request.put(`${SERVER}/admin/users/${encodeURIComponent(name)}/shop`, {
+      headers: AUTH,
+      data: { money: 100, decorations: [] },
+    });
+    expect(put.status()).toBe(200);
+  }
+
+  await page.goto(`${SERVER}/portal`);
+  await page.fill("#tokenInput", ADMIN_TOKEN);
+  await page.click("#loginBtn");
+  await page.locator("#usersBody tr", { hasText: user }).click();
+  await expect(page.locator("#detailMoney")).toHaveText("$100");
+
+  // Each successful save empties its own field only: the half-typed one survives the detail reload.
+  await page.fill("#setLevelInput", "3");
+  await page.fill("#setMoneyInput", "500");
+  await page.click("#setMoneyBtn");
+  await expect(page.locator("#detailMoney")).toHaveText("$500");
+  await expect(page.locator("#setMoneyInput")).toHaveValue("");
+  await expect(page.locator("#setLevelInput")).toHaveValue("3");
+
+  await page.fill("#deltaMoneyInput", "-50");
+  await page.click("#deltaMoneyBtn");
+  await expect(page.locator("#detailMoney")).toHaveText("$450");
+  await expect(page.locator("#deltaMoneyInput")).toHaveValue("");
+
+  await page.click("#setLevelBtn");
+  await expect(page.locator("#detailLevel")).toContainText(/^3 \(/);
+  await expect(page.locator("#setLevelInput")).toHaveValue("");
+
+  // Clicking "Đặt lại" again on the now empty field must not set the wallet to 0.
+  await page.click("#setMoneyBtn");
+  await expect(page.locator("#msg")).toContainText("Số tiền đặt lại phải là");
+  expect((await decorationsOf(request, user)).money).toBe(450);
+
+  // A refused level stays in the field to be corrected.
+  await page.fill("#setLevelInput", "1000");
+  await page.click("#setLevelBtn");
+  await expect(page.locator("#msg")).toContainText("Level phải là số nguyên");
+  await expect(page.locator("#setLevelInput")).toHaveValue("1000");
+
+  // So does a value the API rejects.
+  await page.route("**/money", (route) => route.fulfill({ status: 500, json: { error: "boom" } }));
+  await page.fill("#setMoneyInput", "700");
+  await page.click("#setMoneyBtn");
+  await expect(page.locator("#msg")).toHaveText("Lỗi: boom");
+  await expect(page.locator("#setMoneyInput")).toHaveValue("700");
+  await page.unroute("**/money");
+
+  // Opening another user's detail starts with all three fields empty.
+  await page.fill("#deltaMoneyInput", "25");
+  await page.click("#backBtn");
+  await page.locator("#usersBody tr", { hasText: other }).click();
+  await expect(page.locator("#detailTitle")).toHaveText(`User: ${other}`);
+  for (const id of ["#setMoneyInput", "#deltaMoneyInput", "#setLevelInput"]) {
+    await expect(page.locator(id)).toHaveValue("");
+  }
+});

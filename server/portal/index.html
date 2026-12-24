@@ -397,6 +397,8 @@ async function loadDetail(name) {
 async function openDetail(name) {
   setMsg("", "success");
   await loadDetail(name);
+  // Only when a detail opens: reloads after an edit keep what is half typed in the other fields.
+  for (const id of ["setMoneyInput", "deltaMoneyInput", "setLevelInput"]) $(id).value = "";
   showView("detailView");
   // The list's scroll offset would otherwise carry over; reloads after an edit keep their place (loadDetail).
   window.scrollTo(0, 0);
@@ -884,13 +886,16 @@ $("backBtn").addEventListener("click", () => {
 });
 
 $("setMoneyBtn").addEventListener("click", async () => {
-  const value = Number($("setMoneyInput").value);
-  if (!Number.isInteger(value) || value < 0) return setMsg("Số tiền đặt lại phải là số nguyên ≥ 0.", "error");
+  const raw = $("setMoneyInput").value;
+  const value = Number(raw);
+  // Number("") is 0: without the empty check a second click on the cleared field would wipe the wallet.
+  if (raw === "" || !Number.isInteger(value) || value < 0) return setMsg("Số tiền đặt lại phải là số nguyên ≥ 0.", "error");
   try {
     const data = await api("/admin/users/" + encodeURIComponent(detailName) + "/money", {
       method: "PATCH",
       body: JSON.stringify({ set: value }),
     });
+    $("setMoneyInput").value = "";
     setMsg("Đã đặt lại tiền của " + detailName + ": " + fmtMoney(data.money) + " (đã ghi vào " + data.storage + ", shop " + data.shopId + ")", "success");
     await loadDetail(detailName);
   } catch (err) { handleError(err); }
@@ -904,6 +909,7 @@ $("deltaMoneyBtn").addEventListener("click", async () => {
       method: "PATCH",
       body: JSON.stringify({ delta: value }),
     });
+    $("deltaMoneyInput").value = "";
     setMsg("Đã cộng/trừ " + value + " cho " + detailName + ": còn " + fmtMoney(data.money) + " (đã ghi vào " + data.storage + ", shop " + data.shopId + ")", "success");
     await loadDetail(detailName);
   } catch (err) { handleError(err); }
@@ -919,6 +925,7 @@ $("setLevelBtn").addEventListener("click", async () => {
       method: "PATCH",
       body: JSON.stringify({ set: value }),
     });
+    $("setLevelInput").value = "";
     setMsg("Đã đặt level của " + detailName + ": " + data.level + " (đã ghi vào " + data.storage + ", shop " + data.shopId + ")", "success");
     await loadDetail(detailName);
   } catch (err) { handleError(err); }
