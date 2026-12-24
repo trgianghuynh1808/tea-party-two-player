@@ -48,8 +48,8 @@ export interface ArtRect {
   top: number;
 }
 
-export const LIVESTOCK_ANIMALS_KEY = "livestock-animals";
-export const LIVESTOCK_PROPS_KEY = "livestock-props";
+/** Animals and props share one texture: phones draw one batch per texture, and the two are drawn by turns. */
+export const LIVESTOCK_ART_KEY = "livestock-art";
 export const LIVESTOCK_BACKGROUND_KEY = "livestock-background";
 
 /** Side views face right; mirror them to walk left. swim and nest exist for some sets only (hasPose). */
@@ -105,7 +105,7 @@ export function animalRect(set: AnimalSet, pose: AnimalPose): ArtRect {
 
 export const propRect = (name: PropFrame): ArtRect => toRect(PROP_FRAMES[name]);
 
-/** Frame name in the animals texture. */
+/** Frame name of an animal; a prop's is its own name. */
 export const animalFrame = (set: AnimalSet, pose: AnimalPose): string => `${set}/${pose}`;
 
 /**
@@ -206,18 +206,24 @@ export function ensureLivestockArt(scene: Phaser.Scene): boolean {
   loadImages(scene, urls, ([animalsImage, propsImage, backgroundImage]) => {
     if (textures.exists(LIVESTOCK_BACKGROUND_KEY)) return;
     const NEAREST = 1; // Phaser.Textures.FilterMode.NEAREST
-    const animalTexture = textures.addImage(LIVESTOCK_ANIMALS_KEY, animalsImage);
-    const propTexture = textures.addImage(LIVESTOCK_PROPS_KEY, propsImage);
-    if (animalTexture) {
-      animalTexture.setFilter(NEAREST);
-      for (const set of Object.keys(ANIMAL_FRAMES) as AnimalSet[]) {
-        for (const pose of posesOf(set)) addFrame(animalTexture, animalFrame(set, pose), animalRect(set, pose));
-      }
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(animals.width, props.width);
+    canvas.height = animals.height + props.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(animalsImage, 0, 0);
+    ctx.drawImage(propsImage, 0, animals.height);
+    const art = textures.create(LIVESTOCK_ART_KEY, canvas as unknown as HTMLImageElement, canvas.width, canvas.height);
+    if (!art) return;
+    art.add("__BASE", 0, 0, 0, canvas.width, canvas.height);
+    for (const set of Object.keys(ANIMAL_FRAMES) as AnimalSet[]) {
+      for (const pose of posesOf(set)) addFrame(art, animalFrame(set, pose), animalRect(set, pose));
     }
-    if (propTexture) {
-      propTexture.setFilter(NEAREST);
-      for (const name of Object.keys(PROP_FRAMES) as PropFrame[]) addFrame(propTexture, name, propRect(name));
+    for (const name of Object.keys(PROP_FRAMES) as PropFrame[]) {
+      const rect = propRect(name);
+      addFrame(art, name, { ...rect, y: rect.y + animals.height });
     }
+    art.setFilter(NEAREST);
     textures.addImage(LIVESTOCK_BACKGROUND_KEY, backgroundImage)?.setFilter(NEAREST);
   });
   return false;
