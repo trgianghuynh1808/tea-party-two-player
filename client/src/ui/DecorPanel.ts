@@ -1,9 +1,10 @@
 import { Callbacks, type Room } from "@colyseus/sdk";
-import { decorationsForSale, DECORATION_CATEGORIES, DECORATION_REFUND_RATE, rotationCount, type DecorationDef } from "@boba/shared";
+import { decorationsForSale, DECORATION_CATEGORIES, DECORATION_REFUND_RATE, rotationCount, type Area, type DecorationDef } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { addRotateBadge, makeRotateButton } from "./rotateUi";
 import { decorImageUrl } from "../customCatalog";
 import { layoutRect } from "../forceLandscape";
+import { markEventItem, watchEventItems, type EventGroup } from "../noelExtras/eventItems";
 
 /** game.events event: the player started dragging a catalog item out of the panel. */
 export const PALETTE_DRAG_START = "palette-drag-start";
@@ -135,6 +136,7 @@ export function makeCatalogTitle(root: HTMLElement, text: string, notes: HTMLEle
 export class DecorPanel {
   private items: { el: HTMLElement; price: number }[] = [];
   private moneyLabel: HTMLElement;
+  private readonly help: HTMLElement;
   private unsubscribers: (() => void)[] = [];
 
   constructor(
@@ -152,12 +154,9 @@ export class DecorPanel {
       hidden: true,
       textContent: `Bạn đang trang trí giúp ${room.state.hostName || "chủ phòng"}: tiền mua trừ vào ví của bạn, tiền bán hoàn về ví chủ phòng.`,
     });
-    const help = document.createElement("p");
+    const help = (this.help = document.createElement("p"));
     help.className = "hint";
-    help.textContent =
-      `Kéo đồ vào quán để mua. Kéo đồ trong quán để di chuyển, kéo vào 🗑 để bán lại ${DECORATION_REFUND_RATE * 100}%. ` +
-      "Bấm R (hoặc ⟳) để xoay món đang kéo / vừa chọn; món có ⟳ xoay được. " +
-      "Khách chỉ ngồi ghế/đôn đặt sát Bàn khách (để được mang nước ra bàn).";
+    this.setArea("shop");
 
     const title = makeCatalogTitle(root, "🪑 Trang trí", [guestNote, help]);
     const rotateBtn = makeRotateButton(onRotate);
@@ -168,6 +167,7 @@ export class DecorPanel {
     const open = loadOpenSections();
     const groups = [...DECORATION_CATEGORIES, { id: "other", title: "📦 Khác" }];
     const sections: CatalogGroup[] = [];
+    const eventGroups: Omit<EventGroup, "tab">[] = [];
     for (const group of groups) {
       const defs = decorationsForSale().filter((d) => (d.category ?? "other") === group.id);
       if (defs.length === 0) continue;
@@ -192,12 +192,14 @@ export class DecorPanel {
       });
       list.append(section);
       sections.push({ title: group.title, target: section });
+      eventGroups.push({ target: section, items: [...items.children] as HTMLElement[], count });
     }
 
     const bar = makeCatalogBar(rotateBtn, sections);
     root.append(title, this.moneyLabel, guestNote, help, bar.node, list);
     bar.attach();
     this.unsubscribers.push(bar.destroy);
+    this.unsubscribers.push(watchEventItems(room, eventGroups.map((g, i) => ({ ...g, tab: bar.tabs[i] }))));
 
     const $ = Callbacks.get(room);
     // Furniture bought here is paid from the buyer's own wallet (host or guest helping out).
@@ -210,6 +212,15 @@ export class DecorPanel {
     );
   }
 
+  /** The player's house is decorated like the tea shop and the restaurant, but no customers come there. */
+  setArea(area: Area) {
+    const place = area === "house" ? "nhà" : "quán";
+    this.help.textContent =
+      `Kéo đồ vào ${place} để mua. Kéo đồ trong ${place} để di chuyển, kéo vào 🗑 để bán lại ${DECORATION_REFUND_RATE * 100}%. ` +
+      "Bấm R (hoặc ⟳) để xoay món đang kéo / vừa chọn; món có ⟳ xoay được." +
+      (area === "house" ? "" : " Khách chỉ ngồi ghế/đôn đặt sát Bàn khách (để được mang nước ra bàn).");
+  }
+
   destroy() {
     this.unsubscribers.forEach((off) => off());
   }
@@ -217,11 +228,12 @@ export class DecorPanel {
   private addItem(list: HTMLElement, def: DecorationDef, onDragStart: (event: PaletteDragStart) => void) {
     const el = document.createElement("div");
     el.className = "decor-item";
-    el.title = `Kéo vào quán để mua ${def.label}`;
+    el.title = `Kéo vào phòng để mua ${def.label}`;
     let swatch: HTMLElement;
     if (def.image) {
       const img = document.createElement("img");
       img.className = "swatch-img";
+      if (def.event) img.loading = "lazy"; // nothing is fetched for a hidden card
       img.src = decorImageUrl(def.image);
       img.alt = "";
       img.draggable = false;
@@ -238,6 +250,7 @@ export class DecorPanel {
     price.textContent = `$${def.price}`;
     el.append(swatch, name, price);
     addRotateBadge(el, rotationCount(def) > 1);
+    markEventItem(el, def.event);
 
     el.addEventListener("pointerdown", (e) => {
       if (el.classList.contains("disabled")) return;

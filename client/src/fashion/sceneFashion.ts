@@ -21,16 +21,20 @@ const preload = (c: FashionComposer) => void c.preload().catch(() => undefined);
 
 const perScene = new WeakMap<Phaser.Scene, FashionTextures>();
 
-/** The scene's fashion textures, made on first use and freed when the scene shuts down. */
+/** The scene's fashion textures, made on first use and freed when the scene ends. */
 export function sceneFashion(scene: Phaser.Scene): FashionTextures {
   let textures = perScene.get(scene);
   if (!textures) {
     const made = (textures = new FashionTextures(scene.textures, fashionComposer()));
     perScene.set(scene, made);
-    scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+    // Leaving the room destroys the whole game, which only tells DESTROY; a stopped scene only tells SHUTDOWN first.
+    const { SHUTDOWN, DESTROY } = Phaser.Scenes.Events;
+    const free = () => {
+      scene.events.off(SHUTDOWN, free).off(DESTROY, free);
       perScene.delete(scene);
       made.destroy();
-    });
+    };
+    scene.events.once(SHUTDOWN, free).once(DESTROY, free);
   }
   return textures;
 }

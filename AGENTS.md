@@ -12,11 +12,12 @@ Guidelines for coding agents working in this repo.
 
 ## Architecture
 
-- Transport: Colyseus WebSocket rooms (client uses `@colyseus/sdk`): `BobaShopRoom` (the game, `ROOM_NAME`) and `PresenceRoom` (`PRESENCE_ROOM_NAME`, one shared never-disposed room every named client joins; tracks who is online and pushes invites and join requests). HTTP on the same server: `GET /rooms` (game rooms only, CORS), `GET /health`, `GET /custom-decor` and `/custom-decor/<kind>.png` (portal furniture, CORS `*`), admin API `/admin/users/...` and `/admin/custom-decor...` (only when `ADMIN_TOKEN` is set). Production serves `client/dist` from the same origin.
+- Transport: Colyseus WebSocket rooms (client uses `@colyseus/sdk`): `BobaShopRoom` (the game, `ROOM_NAME`) and `PresenceRoom` (`PRESENCE_ROOM_NAME`, one shared never-disposed room every named client joins; tracks who is online and pushes invites and join requests). HTTP on the same server: `GET /rooms` (game rooms only, CORS), `GET /health`, `GET /custom-decor` and `/custom-decor/<kind>.png` (portal furniture, CORS `*`), `GET /events` (seasonal event config, CORS `*`), admin API `/admin/users/...`, `/admin/custom-decor...` and `/admin/events...` (only when `ADMIN_TOKEN` is set). Production serves `client/dist` from the same origin.
 - Ports: server 2567 (`SERVER_PORT` in `shared/src/index.ts`, override with `PORT`); client dev 5173 (`VITE_SERVER_URL` points the client at another server).
 - `BobaShopRoom` (`server/src/rooms/BobaShopRoom.ts`) holds the Colyseus schema state (players incl. a progression mirror, stations, decorations, orders, shift phase, fishing, mirrored `FarmState`) plus room-internal maps (move budgets, timers, fish simulation, 1 s farm tick, invite tokens, join requests with a 60 s expiry). Max 2 players, 2-minute reconnect grace. Rooms are private: `onAuth` needs a valid `inviteToken` unless the joiner is the host, still holds a seat, or `DEBUG_WARP=1`. Both players may buy (own wallet), move, turn and sell decorations; sell refunds go to the host.
 - Invites: host `invite_player` → token (2-minute expiry) pushed through `PresenceRoom` (`ServerEvents.Invite` / `InviteResult`). A lobby `request_join` goes through `PresenceRoom` to the host (`ServerEvents.JoinRequest`); the host's `respond_join` pushes an auto-accepted invite (`InvitePayload.auto`) or `JoinRequestResult ok:false`. When an asker gets in another way, `ServerEvents.JoinRequestGone` removes their request from the host's popup.
 - `PresenceRoom` (`server/src/rooms/PresenceRoom.ts`): no schema; module registry `online` (username key → newest client) with `sendInvite` / `sendToPlayer` / `onlineNames()`; broadcasts `OnlinePlayer[]` on join/leave and `list_online`. Cross-room lookups use callbacks (`registerJoinRequestHandler`, `registerSeatLookup`) to avoid import cycles.
+- Seasonal events (Noel): contract in `shared/src/events.ts`, config in `server/src/events/EventStore.ts` (on by default, changed in the portal), visuals in `client/src/noel/`. Clients poll `GET /events` for the visuals; the menu, furniture sale and gift boxes follow `state.noelParts` (`server/src/noelExtras/`). The money gift is pushed by the room (`event_gift` / `event_gift_seen`) only to clients that joined with `JoinOptions.eventGifts`.
 - Per-feature details (carry/cradle/hug/kiss, weather, lights, pets, umbrella, loading, staff/chef NPCs, `SharedShop`, messages, fishing, garden, birds) and the full Codebase Map live in `docs/ARCHITECTURE.md`. Read the part for the area you are changing before editing it.
 
 
@@ -30,6 +31,7 @@ npm run dev:client   # client only
 npm run typecheck    # tsc --noEmit: server, then client (no separate script for shared; it is checked via those imports)
 npm run build        # build client (tsc --noEmit + vite build)
 npm start            # start the server only (serves client/dist if built)
+EVENTS_DEFAULT=off npm run dev   # events off while no config is saved; EVENTS_RECORD=<name> keeps the config in its own record
 npm run test:unit    # pure unit tests (node --test + tsx) in unit-tests/: no browser, no server
 npx playwright test  # e2e tests on dedicated ports (server 2568, client 5174); never reuses dev servers
 ```
@@ -45,6 +47,8 @@ npx playwright test  # e2e tests on dedicated ports (server 2568, client 5174); 
 - Decorating the host's shop splits like building: everyone in the room may buy and place new pieces (paid from their own wallet via `SharedShop.buy(..., payer)`) and move, turn or sell placed pieces (sell refunds go to the host's wallet). Guests still only build new pieces on empty cells.
 - Only pieces with `rotation: "views"` and artwork for all 4 facings (`front`/`left`/`back`/`right`) can turn (⟳ badge, R, ⟳ Xoay) in both modes; every other piece (one image, rugs, outdoor props, portal custom furniture) is fixed at facing 0 — `rotationCount` / `buildRotationCount` in `shared/`.
 - Spending prices (furniture, build tiles, rods, garden land, workers, birds) are multiplied by `PRICE_SCALE` through `scaled()` in `shared/src/pricing.ts` (default 10, server env `PRICE_SCALE`, client `VITE_PRICE_SCALE`); earnings (drinks, tips, fish, crop sales) are never scaled. Playwright runs at scale 1 (set in `playwright.config.ts`).
+- Event visuals stay in `client/src/noel/`; scenes and panels only call into it. They must not collide, block building or outlive the switch: everything goes away when the event is turned off.
+- Client and server deploy separately (Vercel, Render) and can differ for a few minutes: never send a message type the other side may not know (Colyseus drops a client that sends an unknown one). Announce new client abilities in `JoinOptions`, which older servers ignore.
 - Never trust the client: validate moves/interactions server-side (`planInteraction`, move budgets in `BobaShopRoom`).
 - Per-username persistent state goes through `SharedShop`; live room state stays in the Colyseus schema (`shared/src/schema.ts`).
 - Asset URLs in `shared/` (sprite `sheet`, images) are relative (`assets/...`, no leading `/`): the client may be served under a sub-path (`BASE_PATH`). Build absolute URLs on the client with `import.meta.env.BASE_URL`.
@@ -60,6 +64,7 @@ npx playwright test  # e2e tests on dedicated ports (server 2568, client 5174); 
 - 2-player tests: use two separate browser contexts inside the same test; the config runs spec FILES in parallel (`workers` = 2, override with `E2E_WORKERS`) but tests inside one file in order, so keep each test self-contained: its own room, a unique username, no reliance on another file or on a fixed room/username. Use `E2E_WORKERS=1` to reproduce an order-dependent failure.
 - Use unique usernames per test run (e.g. `p1-${Date.now()}`), because shops are persisted per username in `server/data/`.
 - Tests must not depend on or modify production data. Locally there are no Upstash env vars, so persistence goes to JSON files in `server/data/`.
+- The e2e server runs with events off (`EVENTS_DEFAULT=off`, record `e2e`). Tests that switch an event on, or restart the server, run their own server and client (`tests/ownServer.ts`): gift money and snow would reach spec files running at the same time.
 - Use `window.__GAME__` (exposed by `client/src/testHook.ts` under `?test=1`: `state`, `send`, render hooks) to read state and drive messages. Use test-only messages (`debug_order`, `debug_warp`, ...) to skip random waits, not real gameplay.
 
 ## Workflow Rules

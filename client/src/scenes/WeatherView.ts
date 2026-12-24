@@ -11,6 +11,8 @@ import {
   type WeatherLook,
   type WeatherParticle,
 } from "@boba/shared";
+import { noelHidesParticles } from "../noel/noelRules";
+import { snowShare } from "../noel/pondSurface";
 
 /** The weather as drawn right now (read for the e2e hook, see testHook.ts). */
 export interface WeatherRenderInfo {
@@ -203,7 +205,7 @@ export class WeatherView {
   private drawParticles(dt: number): void {
     const look = this.look;
     const g = this.gfx;
-    const count = look && this.outdoor && look.particle !== "none" ? Math.min(look.density, this.pool.length) : 0;
+    const count = look && this.outdoor && look.particle !== "none" && !noelHidesParticles(look.particle) ? Math.min(look.density, this.pool.length) : 0;
     if (count === 0) {
       this.drawn = 0;
       if (!this.cleared) {
@@ -256,7 +258,9 @@ export class WeatherView {
           if (p.y > WORLD_HEIGHT + 4) this.respawn(p, kind, false);
           if (p.x < -4) p.x += WORLD_WIDTH + 8;
           if (p.x > WORLD_WIDTH + 4) p.x -= WORLD_WIDTH + 8;
-          g.fillStyle(0xffffff, 0.9 * fade);
+          const share = snowShare(g.scene, p.y);
+          if (share === 0) break;
+          g.fillStyle(0xffffff, 0.9 * fade * share);
           g.fillCircle(p.x, p.y, p.size);
           break;
         }

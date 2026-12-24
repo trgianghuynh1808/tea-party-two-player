@@ -5,10 +5,11 @@ import type { BirdRenderInfo, BirdTripRenderInfo } from "./scenes/FarmView";
 import type { BodyInfo } from "./fashion/playerView";
 import type { GuestRenderInfo } from "./scenes/CustomerController";
 import type { StaffRenderInfo } from "./scenes/StaffView";
-import type { PetRenderInfo } from "./scenes/DecorController";
+import type { DrawnPiece, PetRenderInfo } from "./scenes/DecorController";
 import type { LightRenderInfo } from "./scenes/LightView";
 import type { PondRenderInfo, PondRodInfo } from "./scenes/PondView";
 import type { WeatherRenderInfo } from "./scenes/WeatherView";
+import type { HouseRenderInfo } from "./scenes/HouseView";
 
 /**
  * Per-map performance counters for the e2e sampler: `textRedraws` is the running count of Phaser Text canvas
@@ -70,12 +71,14 @@ type StationLabelScene = {
   weatherRenderInfo(): WeatherRenderInfo | null;
   lightRenderInfo(): LightRenderInfo[];
   petRenderInfo(): PetRenderInfo[];
+  houseRenderInfo(): HouseRenderInfo | null;
   chefRenderInfo(): StaffRenderInfo | null;
   guestRenderInfo(): GuestRenderInfo[];
   farmBirdRenderInfo(): BirdRenderInfo | null;
   farmBirdsRenderInfo(): BirdTripRenderInfo[];
   mapFrameStats(): MapFrameStats | null;
   textureStats(): { total: number; loaded: number; pending: boolean };
+  drawnFurniture(): DrawnPiece[];
   playerRenderInfo(sessionId: string): PlayerRenderInfo | null;
   playerScreenPoint(sessionId: string): { x: number; y: number } | null;
   worldScreenPoint(x: number, y: number): { x: number; y: number };
@@ -131,6 +134,8 @@ export type GameTestHook = {
   lights(): LightRenderInfo[];
   /** Every pet as drawn (id, kind, home and current x/y, t = clock used, moving, facing, mode = roam/go_sleep/sleep/wake, source = "tile" for yard Build pieces or "decor"); [] without a scene. */
   pets(): PetRenderInfo[];
+  /** The player's house as drawn (picture box, opacity, look of the room) and the spot being picked for it; null without a scene. */
+  house(): HouseRenderInfo | null;
   /** The tea-shop staff NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
   staffRender(): StaffRenderInfo | null;
   /** The restaurant chef NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
@@ -146,6 +151,9 @@ export type GameTestHook = {
   /** Decor textures: `total` = every key of DECORATION_CATALOG (views included), `loaded` = keys already in the
    *  texture manager, `pending` = the background load after create() is still running; null without a scene. */
   textureStats(): { total: number; loaded: number; pending: boolean } | null;
+  /** Placed furniture as drawn (Decorate pieces, `decor_<kind>` and other props built outdoors): kind, place, texture key
+   *  (undefined = placeholder, its artwork is not there) and whether it is shown; [] without a scene. */
+  furniture(): DrawnPiece[];
   /** A player's sprite as drawn (any session): feet x/y, frame index and the walking-pose flag
    *  (after the WALK_GRACE_S grace period); null for an unknown sessionId or without a scene. */
   playerRender(sessionId: string): PlayerRenderInfo | null;
@@ -186,6 +194,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     weatherRender: () => getShopScene()?.weatherRenderInfo() ?? null,
     lights: () => getShopScene()?.lightRenderInfo() ?? [],
     pets: () => getShopScene()?.petRenderInfo() ?? [],
+    house: () => getShopScene()?.houseRenderInfo() ?? null,
     staffRender: () => getShopScene()?.staffRenderInfo() ?? null,
     chefRender: () => getShopScene()?.chefRenderInfo() ?? null,
     guests: () => getShopScene()?.guestRenderInfo() ?? [],
@@ -193,6 +202,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     farmBirds: () => getShopScene()?.farmBirdsRenderInfo() ?? [],
     mapFrameStats: () => getShopScene()?.mapFrameStats() ?? null,
     textureStats: () => getShopScene()?.textureStats() ?? null,
+    furniture: () => getShopScene()?.drawnFurniture() ?? [],
     playerRender: (sessionId) => getShopScene()?.playerRenderInfo(sessionId) ?? null,
     playerScreenPoint: (sessionId) => getShopScene()?.playerScreenPoint(sessionId) ?? null,
     worldToScreen: (x, y) => getShopScene()?.worldScreenPoint(x, y) ?? null,

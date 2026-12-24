@@ -1,10 +1,6 @@
 import { FASHION_ITEMS, type FashionEvent } from "@boba/shared";
 
-/**
- * Which seasonal events are on, as far as the wardrobe shop is concerned. Until the events module (branch Noel) is
- * merged every event counts as on. To connect it, call once at startup (server/src/index.ts):
- *   setFashionEventSource((id) => isEventRunning(id));
- */
+/** Which seasonal events are on, as far as the wardrobe shop is concerned; index.ts connects it to the events module. */
 let isRunning: (event: FashionEvent) => boolean = () => true;
 
 export function setFashionEventSource(source: (event: FashionEvent) => boolean): void {

@@ -1,7 +1,8 @@
 # Credits
 
 Third-party art used in the game. Source files are in `client/assets-src/farm-country/`,
-`client/assets-src/fishing/` and `client/assets-src/pond-scene/`.
+`client/assets-src/fishing/`, `client/assets-src/pond-scene/`, `client/assets-src/houses/` and
+`client/assets-src/noel/`.
 
 ## Garden scenery
 
@@ -119,3 +120,124 @@ The mermaid and the merman do not come from these packs.
 
 Every picture in `client/public/assets/fashion/` (characters, hair, clothes, shoes, hats and accessories) is drawn from
 scratch by this project's own scripts in `client/assets-src/fashion/tools/`. No third-party art is used or read.
+
+## Player houses
+
+The pictures in `client/public/assets/houses/` are **modified**: cut out, reassembled, scaled by whole numbers, old
+shadows removed and new ones added by `client/assets-src/tools/build_houses.py`; the four interior floors and the wooden
+and stone walls were also toned down. The authors do not endorse this game. Licences were checked on the packs' pages on
+2026-12-24. The checkered floor, the curtained windows, skirting and doormats of the interiors were drawn by that script.
+
+### 1. Tent Rework
+
+- Authors: bluecarrot16, Sharm (Lanea Zimmerman), William Thompson, xhunterko, Jordan Irwin (AntumDeluge)
+- Source: https://opengameart.org/content/tent-rework
+- Licence: [OGA-BY 3.0](https://static.opengameart.org/OGA-BY-3.0.txt) (chosen from OGA-BY 3.0, CC-BY 3.0, GPL)
+- Attribution: "Tent Rework" by bluecarrot16, Sharm (Lanea Zimmerman), William Thompson, xhunterko, Jordan Irwin
+  (AntumDeluge). https://opengameart.org/content/tent-rework, OGA-BY 3.0. Modified (cropped, shadow added).
+- Used for: tent (`tent.png`).
+
+### 2. TREE HOUSE 3
+
+- Author: tontonMayonnaise
+- Source: https://opengameart.org/content/tree-house-3
+- Licence: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Attribution: "TREE HOUSE 3" by tontonMayonnaise. https://opengameart.org/content/tree-house-3, CC-BY 4.0. Modified
+  (cropped, shadow added).
+- Used for: tree stump house (`tree_stump.png`).
+
+### 3. [LPC] Farm
+
+- Authors: bluecarrot16, Wolthera van Hövell tot Westerflier (TheraHedwig), Ivan Voirol
+- Source: https://opengameart.org/content/lpc-farm
+- Licence: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Attribution: "[LPC] Farm" by bluecarrot16, Wolthera van Hövell tot Westerflier (TheraHedwig), and Ivan Voirol.
+  http://opengameart.org/content/lpc-farm, CC-BY 4.0. Modified (cut into pieces and reassembled, interior wall recoloured).
+- Based on [Slates](https://opengameart.org/content/slates-32x32px-orthogonal-tileset-by-ivan-voirol) by Ivan Voirol
+  (CC BY 4.0) and
+  [LPC compatible Ancient Greek Architecture](https://opengameart.org/content/lpc-compatible-ancient-greek-architecture)
+  by Wolthera van Hövell tot Westerflier (TheraHedwig) (CC BY 4.0).
+- Used for: thatched cottage, windmill, barn, wooden interior wall.
+
+### 4. Medieval Tileset
+
+- Author: Calciumtrice
+- Source: https://opengameart.org/content/medieval-tileset
+- Licence: [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+- Attribution: Medieval Tileset by Calciumtrice, usable under Creative Commons Attribution 3.0 license.
+  https://opengameart.org/content/medieval-tileset. Modified (cut into pieces, reassembled, scaled 2x, floor recoloured).
+- Used for: plaster cottage, two-storey timber house, wooden interior floor, plaster interior wall.
+
+### 5. Cottage Top-down Asset Pack
+
+- Author: Lexaei
+- Source: https://opengameart.org/content/cottage-top-down-asset-pack
+- Licence: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Attribution: "Cottage Top-down Asset Pack" by Lexaei. https://opengameart.org/content/cottage-top-down-asset-pack,
+  CC-BY 4.0. Modified (cropped, scaled 2x, shadow added).
+- Used for: forest cabin (`forest_cabin.png`).
+
+### 6. LPC: Interior Castle Tiles
+
+- Author: Lanea Zimmerman (Sharm)
+- Source: https://opengameart.org/content/lpc-interior-castle-tiles
+- Licence: [OGA-BY 3.0](https://static.opengameart.org/OGA-BY-3.0.txt) (chosen from OGA-BY 3.0,
+  CC-BY 4.0/3.0, CC-BY-SA, GPL)
+- Attribution: "LPC: Interior Castle Tiles" by Lanea Zimmerman (Sharm).
+  https://opengameart.org/content/lpc-interior-castle-tiles, OGA-BY 3.0. Modified (tiled, recoloured).
+- Used for: stone and wallpaper interiors (walls and floors).
+
+### 7. Primitive Village
+
+- Author: Vomdrache
+- Source: https://opengameart.org/content/primitive-village
+- Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (attribution not required, given anyway)
+- Used for: leaf hut (`leaf_hut.png`).
+
+### 8. Mushroom Houses
+
+- Author: AntumDeluge
+- Source: https://opengameart.org/content/mushroom-houses
+- Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (attribution not required, given anyway)
+- Used for: mushroom house (`mushroom.png`).
+
+### 9. Shabby Chic Cabin Remix
+
+- Author: cyanowl
+- Source: https://opengameart.org/content/shabby-chic-cabin-remix
+- Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (attribution not required, given anyway)
+- Used for: white country cottage (`white_cottage.png`).
+
+### 10. RPG Town Pixel Art Assets
+
+- Author: ansimuz (Luis Zuno)
+- Source: https://opengameart.org/content/rpg-town-pixel-art-assets
+- Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (attribution not required, given anyway)
+- Used for: red-roofed manor (`manor.png`).
+
+### 11. Zelda-like tilesets and sprites
+
+- Author: ArMM1998
+- Source: https://opengameart.org/content/zelda-like-tilesets-and-sprites
+- Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (attribution not required, given anyway)
+- Used for: castle (`castle.png`).
+
+## Christmas pictures
+
+Everything in `client/public/assets/noel/` is built by `client/assets-src/noel/build_noel.py` (placement notes:
+`client/assets-src/noel/MANIFEST.md`).
+
+- **Modified pack art**: the winter garden (`farm/`), `yard-snow`, `pond-snow`, `lobby-hills`, `pine-snow` and `tree` cut,
+  recolour and combine pieces of [LPC Revised] 4-Season Terrain, [LPC] Farm, LPC Sign Post and Bird Nest: same authors,
+  sources and licences as in "Garden scenery" above. The extra winter sheets (snow, frozen water, twigs, pine) are in
+  `client/assets-src/noel/lpcr-terrain/` with their `Credits.txt` files (OGA-BY 3.0).
+- **Drawn for this game** by the same script (no third-party art): Santa hats, lights, garland, wreath, snowman, gifts,
+  candy cane, stockings, snowflakes, roof snow, street ice, lobby ground, and the lights and star on the tree.
+
+## Noel menu
+
+The pictures in `client/public/assets/items/noel/` are original art drawn by
+`client/assets-src/noel-extras/draw_noel_food.py` and `draw_gift_box.py`; no outside sources.
+
+The furniture in `client/public/assets/decor/noel/` is original art drawn by
+`client/assets-src/noel-extras/draw_noel_furniture.py`; no outside sources.

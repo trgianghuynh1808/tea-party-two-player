@@ -128,6 +128,8 @@ export const Messages = {
   UpgradeRod: "upgrade_rod",
   /** A garden action (till / sow / water / harvest / catch_pest, or host-only buying, hiring, selling): payload narrowed by `parseFarmAction` to the FarmAction union (distinguished by `action`). */
   FarmAction: "farm_action",
+  /** Buy, move, swap or sell the house (host only): HouseAction, always answered with ServerEvents.HouseResult. */
+  HouseAction: "house_action",
   /** Invite an online player into this room (host only): { target } = invitee's name. */
   InvitePlayer: "invite_player",
   /** Presence room: a lobby player asks the host of that room to let them in: RequestJoinMessage. */
@@ -146,6 +148,8 @@ export const Messages = {
   DebugOrder: "debug_order",
   /** Test-only (DEBUG_WARP=1): jump the weather clock to this slot: DebugWeatherMessage. */
   DebugWeather: "debug_weather",
+  /** Test-only (DEBUG_WARP=1): force this room's Noel event bits: DebugNoelMessage. */
+  DebugNoel: "debug_noel",
 } as const;
 
 export interface StartShiftMessage {
@@ -255,6 +259,8 @@ export const ServerEvents = {
   FarmToolUsed: "farm_tool_used",
   /** Game room: what the hired garden workers sowed and harvested since the last one, payload FarmStaffWorkEvent. */
   FarmStaffWork: "farm_staff_work",
+  /** Game room -> whoever sent a HouseAction: done, or why not. Payload HouseResultEvent. */
+  HouseResult: "house_result",
 } as const;
 
 export interface NoticeEvent {
@@ -356,14 +362,19 @@ export * from "./decor";
 export * from "./pets";
 /** Night glow of lamp decorations. */
 export * from "./lights";
-/** Where furniture can go (tea shop / restaurant). */
+/** Where furniture can go (tea shop / restaurant / house). */
 export * from "./placement";
 export * from "./world";
+/** The player's house: catalog, placement and trading rules. */
+export * from "./houses";
+import { houseRect, type HouseLike } from "./houses";
 import {
   BUILD_TILE,
   DOCK,
   FARM,
   FARM_GATE,
+  HOUSE,
+  HOUSE_WALL_BOTTOM,
   OUTDOOR,
   PROP_ART_DROP,
   POND_BUILDING,
@@ -394,9 +405,9 @@ export interface Vec2 {
 
 /**
  * Advance a position by input direction over dt seconds, resolving collisions with stations / walls and world bounds.
- * `tiles` = the yard's synced tiles (walls and fences block).
+ * `tiles` = the yard's synced tiles (walls and fences block), `house` = the synced state.house (its footprint blocks).
  */
-export function stepMovement(pos: Vec2, dx: number, dy: number, dtSeconds: number, tiles?: TileGetter): Vec2 {
+export function stepMovement(pos: Vec2, dx: number, dy: number, dtSeconds: number, tiles?: TileGetter, house?: HouseLike): Vec2 {
   let nx = dx;
   let ny = dy;
   const len = Math.hypot(nx, ny);
@@ -404,7 +415,7 @@ export function stepMovement(pos: Vec2, dx: number, dy: number, dtSeconds: numbe
     nx /= len;
     ny /= len;
   }
-  return resolveCollisions({ x: pos.x + nx * PLAYER_SPEED * dtSeconds, y: pos.y + ny * PLAYER_SPEED * dtSeconds }, tiles);
+  return resolveCollisions({ x: pos.x + nx * PLAYER_SPEED * dtSeconds, y: pos.y + ny * PLAYER_SPEED * dtSeconds }, tiles, house);
 }
 
 /** Push a player circle at (x, y) out of a rectangle. */
@@ -441,29 +452,30 @@ export function stationsAt(p: Vec2): StationDef[] {
 export const ALL_STATIONS: StationDef[] = [...STATIONS, ...RESTAURANT_STATIONS];
 
 /** Push a player circle out of stations (inside) or the buildings and built walls (outdoors), and clamp it inside its area. */
-export function resolveCollisions(pos: Vec2, tiles?: TileGetter): Vec2 {
+export function resolveCollisions(pos: Vec2, tiles?: TileGetter, house?: HouseLike): Vec2 {
   const area = areaOf(pos);
-  if (area === "yard") return resolveYardCollisions(pos, tiles);
+  if (area === "yard") return resolveYardCollisions(pos, tiles, house);
   // At the pond, players stay on the wooden dock (no stations, no back wall).
   if (area === "pond") return resolveDockCollisions(pos);
   // In the garden, players walk anywhere inside the fence.
   if (area === "farm") return resolveFarmCollisions(pos, tiles);
   let { x, y } = pos;
 
-  for (const s of area === "shop" ? STATIONS : RESTAURANT_STATIONS) {
+  for (const s of stationsAt(pos)) {
     ({ x, y } = pushOutOfRect(x, y, s.x - s.width / 2, s.y - s.height / 2, s.x + s.width / 2, s.y + s.height / 2));
   }
 
   // Players can't walk up the back wall (their feet stay on the floor).
-  const box = area === "shop" ? { x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT } : RESTAURANT;
+  const box = area === "shop" ? { x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT } : area === "house" ? HOUSE : RESTAURANT;
   x = Math.max(box.x + PLAYER_RADIUS, Math.min(box.x + box.width - PLAYER_RADIUS, x));
-  y = Math.max(box.y + WALL_BOTTOM, Math.min(box.y + box.height - PLAYER_RADIUS, y));
+  y = Math.max(box.y + (area === "house" ? HOUSE_WALL_BOTTOM : WALL_BOTTOM), Math.min(box.y + box.height - PLAYER_RADIUS, y));
   return { x, y };
 }
 
-function resolveYardCollisions(pos: Vec2, tiles?: TileGetter): Vec2 {
+function resolveYardCollisions(pos: Vec2, tiles?: TileGetter, house?: HouseLike): Vec2 {
   let { x, y } = pos;
-  for (const b of [SHOP_BUILDING, RESTAURANT_BUILDING, POND_BUILDING, FARM_GATE]) ({ x, y } = pushOutOfRect(x, y, b.left, b.top, b.right, b.bottom));
+  const own = houseRect(house);
+  for (const b of [SHOP_BUILDING, RESTAURANT_BUILDING, POND_BUILDING, FARM_GATE, ...(own ? [own] : [])]) ({ x, y } = pushOutOfRect(x, y, b.left, b.top, b.right, b.bottom));
   if (tiles) {
     // Only the cells the player circle can touch.
     const c0 = Math.floor((x - PLAYER_RADIUS - YARD.x) / BUILD_TILE);
@@ -657,9 +669,9 @@ export function findBedSpot(
 }
 
 /** Where a player getting out of `bed` stands: just in front of it (then pushed out of stations / walls). */
-export function bedExitPoint(bed: BedSpot, tiles?: TileGetter): Vec2 {
+export function bedExitPoint(bed: BedSpot, tiles?: TileGetter, house?: HouseLike): Vec2 {
   const box = footprintBox(bed);
-  return resolveCollisions({ x: bed.x, y: (box?.bottom ?? bed.y) + PLAYER_RADIUS + 4 }, tiles);
+  return resolveCollisions({ x: bed.x, y: (box?.bottom ?? bed.y) + PLAYER_RADIUS + 4 }, tiles, house);
 }
 
 // ---------------------------------------------------------------- Seats (chairs)
@@ -744,7 +756,7 @@ export function seatSpots(
 
 /**
  * Whether players may sit on `seat` right now: indoor seats (shop / restaurant) are locked while a
- * shift is running, even when that shift plays at the other venue. Yard seats are unaffected.
+ * shift is running, even when that shift plays at the other venue. Yard and house seats are unaffected.
  */
 export function isPlayerSeatEnabled(seat: SeatSpot, phase: string): boolean {
   if (phase === GamePhase.Playing) {
@@ -771,9 +783,9 @@ export function findSeatSpot(
 }
 
 /** Where a player getting off `seat` stands: just in front of it (then pushed out of stations / walls). */
-export function seatExitPoint(seat: SeatSpot, tiles?: TileGetter): Vec2 {
+export function seatExitPoint(seat: SeatSpot, tiles?: TileGetter, house?: HouseLike): Vec2 {
   const box = footprintBox(seat);
-  return resolveCollisions({ x: seat.x, y: (box?.bottom ?? seat.y) + PLAYER_RADIUS + 4 }, tiles);
+  return resolveCollisions({ x: seat.x, y: (box?.bottom ?? seat.y) + PLAYER_RADIUS + 4 }, tiles, house);
 }
 
 /**
@@ -828,3 +840,7 @@ export function findInteractTarget(
 }
 
 export * from "./interaction";
+/** Seasonal events (Noel) switched from the admin portal. */
+export * from "./events";
+/** Noel menu, furniture and gift boxes: the synced event bits. */
+export * from "./noelExtras";

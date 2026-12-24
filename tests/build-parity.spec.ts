@@ -270,11 +270,19 @@ test("T3: the build panel starts with no tool picked, rotatable cards carry the 
 
 const worldCenterOf = (cx: number, cy: number) => ({ x: cellRect(cx, cy).left + BUILD_TILE / 2, y: cellRect(cx, cy).top + BUILD_TILE / 2 });
 
-/** Walk next to the cell so the camera shows it, then return the page point of its centre. */
+/** Go next to the cell and wait until we are drawn there (the camera shows it), then return the page point of its centre. */
 async function screenPointOfCell(page: Page, cx: number, cy: number) {
   const c = worldCenterOf(cx, cy);
-  await sendTile(page, "debug_warp", { x: c.x + 120, y: c.y + 80 });
-  await page.waitForTimeout(600);
+  const at = { x: c.x + 120, y: c.y + 80 };
+  await sendTile(page, "debug_warp", at);
+  // Not a fixed time: until the scene draws us in the yard, the build button still means "decorate the shop".
+  await page.waitForFunction(({ x, y }) => {
+    const g = (window as { __GAME__?: { room: { sessionId: string }; playerRender(id: string): { x: number; y: number } | null } }).__GAME__;
+    const me = g?.playerRender(g.room.sessionId);
+    return !!me && Math.hypot(me.x - x, me.y - y) < 2;
+  }, at);
+  // The camera follows while that frame is drawn.
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   return page.evaluate(
     ([x, y]) => (window as { __GAME__?: { worldToScreen(x: number, y: number): { x: number; y: number } | null } }).__GAME__?.worldToScreen(x, y) ?? null,
     [c.x, c.y] as const,

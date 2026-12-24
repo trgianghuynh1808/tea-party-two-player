@@ -13,8 +13,11 @@ import {
 
 const post = (body: unknown): RequestInit => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
+/** `oldServer`: answered by a server from before fashion, so nobody knows yet whether they have a character. */
+export type PlayerProfile = PlayerFashionResponse & { oldServer?: boolean };
+
 /** Throws when the server can't be reached or can't read the player now. */
-export async function loadPlayerFashion(endpoint: string, username: string): Promise<PlayerFashionResponse> {
+export async function loadPlayerFashion(endpoint: string, username: string): Promise<PlayerProfile> {
   const read = async (): Promise<PlayerFashionResponse | "unknown"> => {
     const url = new URL(PLAYER_FASHION_PATH, endpoint);
     url.searchParams.set("username", username);
@@ -30,7 +33,7 @@ export async function loadPlayerFashion(endpoint: string, username: string): Pro
   // That answered, so the server is up: ask once more before taking it for an older one.
   const second = await read();
   if (second !== "unknown") return second;
-  return { created: true, returning: false, look: old ?? (await registerOldCharacter(endpoint, username)) };
+  return { created: true, returning: false, oldServer: true, look: old ?? (await registerOldCharacter(endpoint, username)) };
 }
 
 /** `gift`: the outfit a returning player picked. false = refused, try again. */

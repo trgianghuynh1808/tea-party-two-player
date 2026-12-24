@@ -43,6 +43,9 @@ import { buildRecipeGuide } from "./ui/RecipeGuide";
 import { ShiftOverlay } from "./ui/ShiftOverlay";
 import { TEST_MODE_PARAM, installTestHook, isTestMode } from "./testHook";
 import { initUpdateChecker } from "./updateChecker";
+import { initNoelLobby } from "./noel/NoelLobby";
+import { isNoelThemeOn } from "./noel/noelRules";
+import { EventGift } from "./ui/EventGift";
 import { FishingPanel } from "./ui/FishingPanel";
 import { ActionMenu } from "./ui/ActionButton";
 import { bindPopover } from "./ui/popover";
@@ -66,10 +69,14 @@ import { CharacterCreator } from "./ui/CharacterCreator";
 import { LookPreview } from "./fashion/LookPreview";
 import { createPlayerFashion, loadPlayerFashion } from "./fashion/playerProfile";
 import { lookOf } from "./fashion/playerView";
+import { setNpcHatSource } from "./fashion/npcLooks";
 import { fashionComposer } from "./fashion/sceneFashion";
 import { WardrobeLink } from "./fashion/wardrobeLink";
 
 initUpdateChecker();
+initNoelLobby();
+// Customers, waiters and the chef wear the Santa hat while the Christmas decorations are up.
+setNpcHatSource(() => (isNoelThemeOn() ? "non_noel" : undefined));
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -144,10 +151,14 @@ let fishGuide: FishGuide | undefined;
 let farmPanel: FarmPanel | undefined;
 let decorPanel: DecorPanel | undefined;
 let decorating = false;
-/** The single "Xây" button is on: the panel and controller follow the area (yard: Build, shop/restaurant: Decorate). */
+/** The single "Xây" button is on: the panel and controller follow the area (yard: Build, shop/restaurant/house: Decorate). */
 let buildOn = false;
 /** Area the local player is in (module level so the Xây button can follow it). */
 let currentArea: Area = "shop";
+/** Rooms with furniture: "Xây" decorates there. */
+const isDecorArea = (area: Area) => area === "shop" || area === "restaurant" || area === "house";
+/** Places without orders to look at: the side panel shows something else (or nothing) instead. */
+const hidesOrders = (area: Area) => area === "pond" || area === "farm" || area === "house";
 let buildPanel: BuildPanel | undefined;
 let building = false;
 /** Last build tool picked ("" = none; the panel is rebuilt for every room). */
@@ -159,6 +170,7 @@ let profilePanel: ProfilePanel | undefined;
 let weatherHud: WeatherHud | undefined;
 /** The wardrobe ("👗 Thời trang"), while in a room. */
 let wardrobe: WardrobeLink | undefined;
+let eventGift: EventGift | undefined;
 /** Another player's profile popup while its modal is open (T129), with the sessionId it shows. */
 let otherProfile: { popup: OtherProfilePopup; sessionId: string } | undefined;
 
@@ -200,6 +212,8 @@ let creator: { name: string; screen: CharacterCreator } | undefined;
 let myLook: Look = defaultLook(BASES[0].id);
 let lobbyPreview: LookPreview | undefined;
 let profileVersion = 0;
+/** The name was looked up on a server from before fashion: ask again before playing, it may be updated by now. */
+let askProfileAgain = false;
 const lookupBtn = $<HTMLButtonElement>("lookup-name-btn");
 
 /** Random id for this browser: lets the same name from the same browser replace a stale tab. */
@@ -251,6 +265,7 @@ async function requestProfile(name: string) {
   try {
     const profile = await loadPlayerFashion(endpoint, name);
     if (version !== profileVersion) return;
+    askProfileAgain = !!profile.oldServer;
     if (profile.created) signIn(name, profile.look);
     else openCreator(name, profile.returning);
   } catch {
@@ -516,7 +531,7 @@ function tryRejoinFromUrl() {
 }
 
 function joinOptions(roomName?: string): JoinOptions {
-  return { username: username!, deviceId, roomName };
+  return { username: username!, deviceId, roomName, eventGifts: true };
 }
 
 function describeError(err: unknown): string {
@@ -543,19 +558,27 @@ let customCatalogLoaded: Promise<void> | undefined;
 
 async function enter(action: () => Promise<Room<BobaShopState>>, onFail?: (err: unknown) => void) {
   if (busy || !username) return;
+  const name = username;
   setBusy(true);
   lobbyError.textContent = "";
   try {
     // Portal-added furniture must be in the catalog before the panels and the scene preload are built.
     customCatalogLoaded ??= loadCustomCatalog(endpoint);
     await customCatalogLoaded;
+    if (askProfileAgain) {
+      const profile = await loadPlayerFashion(endpoint, name);
+      askProfileAgain = !!profile.oldServer;
+      if (!profile.created) {
+        username = undefined; // the creator signs in again
+        return openCreator(name, profile.returning);
+      }
+    }
     startGame(await action());
   } catch (err) {
     console.error(err);
     lobbyError.textContent = describeError(err);
     const code = (err as { code?: number })?.code;
     if (code === JoinError.CHARACTER_REQUIRED) {
-      const name = username;
       resetName();
       void requestProfile(name);
       return;
@@ -624,6 +647,7 @@ function startGame(room: Room<BobaShopState>) {
     placeHud();
     gameLoadingBar.style.width = "100%";
     gameLoading.hidden = true;
+    eventGift?.ready();
   });
   game.scene.add("ShopScene", ShopScene, true, data);
   // "?" on an order: how to make that drink / dish.
@@ -661,6 +685,8 @@ function startGame(room: Room<BobaShopState>) {
   weatherHud = new WeatherHud(room);
   wardrobe = new WardrobeLink(room);
   hudRow.append(weatherHud.node);
+  // Gift card of a running event (Noel); waits for the loading overlay to go.
+  eventGift = new EventGift(gameWrap, room);
   decorPanel = new DecorPanel(
     decorRoot,
     room,
@@ -701,8 +727,8 @@ function startGame(room: Room<BobaShopState>) {
     const host = room.state.hostName || "chủ phòng";
     const area = currentArea;
     const inYard = area === "yard" || area === "farm";
-    const inBuilding = area === "shop" || area === "restaurant";
-    // Yard and garden: any time (Build). Tea shop / restaurant: only between shifts. Pond: nothing to build or decorate.
+    const inBuilding = isDecorArea(area);
+    // Yard and garden: any time (Build). Tea shop / restaurant / house: only between shifts. Pond: nothing to build or decorate.
     buildBtn.disabled = !(inYard || (inBuilding && !playing));
     buildBtn.title = amHost
       ? inYard
@@ -714,7 +740,9 @@ function startGame(room: Room<BobaShopState>) {
             ? "Trang trí chỉ làm được ngoài giờ ca"
             : area === "restaurant"
               ? "Trang trí nhà hàng (ngoài giờ ca)"
-              : "Trang trí quán (ngoài giờ ca)"
+              : area === "house"
+                ? "Trang trí nhà của bạn (ngoài giờ ca)"
+                : "Trang trí quán (ngoài giờ ca)"
           : "Khu này không có gì để xây hay trang trí"
       : inYard
         ? area === "farm"
@@ -736,8 +764,10 @@ function startGame(room: Room<BobaShopState>) {
     fishGuide?.setArea(next);
     farmPanel?.setArea(next);
     profilePanel?.setArea(next);
+    buildPanel?.setArea(next);
+    decorPanel?.setArea(next);
     // At the pond the fish & rod guide replaces the orders; in the garden the farm panel does.
-    ordersRoot.hidden = next === "pond" || next === "farm" || buildOn;
+    ordersRoot.hidden = hidesOrders(next) || buildOn;
   });
   // Clicking another player's character opens their profile; it closes if they leave the room.
   game.events.on(PLAYER_PROFILE_EVENT, (sessionId: string) => {
@@ -829,6 +859,8 @@ function stopGame() {
   fashionBtn.hidden = true;
   weatherHud?.destroy();
   weatherHud = undefined;
+  eventGift?.destroy();
+  eventGift = undefined;
   ordersPanel = undefined;
   currentRoom = undefined;
 }
@@ -1043,7 +1075,7 @@ function setBuilding(on: boolean) {
 
 /**
  * The one "Xây" button. While it is on, the active controller and panel follow the area: the yard and the garden use Build,
- * the tea shop and the restaurant use Decorate. Walking to another kind of area while on simply switches over
+ * the tea shop, the restaurant and the player's house use Decorate. Walking to another kind of area while on simply switches over
  * (the old one is turned off first); the garden uses Build like the yard; the pond turns it off (see updateDecorateBtn).
  */
 function setBuildMode(on: boolean) {
@@ -1055,12 +1087,12 @@ function setBuildMode(on: boolean) {
 
 function syncBuildSub() {
   const wantBuild = buildOn && (currentArea === "yard" || currentArea === "farm");
-  const wantDecor = buildOn && (currentArea === "shop" || currentArea === "restaurant");
+  const wantDecor = buildOn && isDecorArea(currentArea);
   if (building && !wantBuild) setBuilding(false);
   if (decorating && !wantDecor) setDecorating(false);
   if (wantBuild && !building) setBuilding(true);
   if (wantDecor && !decorating) setDecorating(true);
-  if (!buildOn) ordersRoot.hidden = currentArea === "pond" || currentArea === "farm";
+  if (!buildOn) ordersRoot.hidden = hidesOrders(currentArea);
 }
 
 buildBtn.addEventListener("click", () => {

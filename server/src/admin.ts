@@ -6,9 +6,13 @@ import {
   CUSTOM_DECOR_MAX_ITEMS,
   CUSTOM_DECOR_PREFIX,
   DECORATION_CATALOG,
+  EVENT_IDS,
+  MAX_GIFT_AMOUNT,
+  MAX_GIFT_MESSAGE_LENGTH,
   addCustomDecoration,
   areaOf,
   decorPropKind,
+  getHouse,
   isCustomDecoration,
   levelFromExp,
   minExpForLevel,
@@ -16,28 +20,33 @@ import {
   parseCustomDecoration,
   removeCustomDecoration,
   usernameKey,
+  type EventId,
 } from "@boba/shared";
 import { deleteCustomDecor, deleteUserRecords, listUsers, loadUser, saveCustomDecor, storageName, type CustomDecorRecord } from "./persistence/ShopStore.js";
-import { forgetShop, openShop, type Piece, type RefundMode } from "./shop/SharedShop.js";
+import { forgetShop, openShop, type Piece, type RefundMode, type SharedShop } from "./shop/SharedShop.js";
+import { EVENT_PARTS, eventConfig, hasUnsavedEvents, isEventRunning, replayGift, updateEvent } from "./events/EventStore.js";
+import { countGiftClaims } from "./events/giftClaims.js";
 import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from "./customDecor.js";
 
 /**
  * Admin API (backups / restores / the /portal admin page), enabled only when ADMIN_TOKEN is set.
  * Send the token as "Authorization: Bearer <ADMIN_TOKEN>"; the token is never logged or put in URLs.
- * - GET    /admin/users                     -> all users with money, level, xp and furniture counts per venue
+ * - GET    /admin/users                     -> all users with money, level, xp, furniture counts per venue (tea shop,
+ *   restaurant, house) and the house they own
  * - GET    /admin/users/:name               -> the user record + their shop (money + furniture), live from the server
  * - PUT    /admin/users/:name/shop          -> body = a shop save ({ money, decorations }): replaces that user's shop
- *   (creates the user if they never played); fields missing from the body keep their current value.
+ *   (creates the user if they never played); fields missing from the body keep their current value
+ *   (`house: null` removes the house, without a refund).
  *   `saved: false` = applied, but the storage write failed and is being retried. Works while the server runs: open rooms update right away.
  * - DELETE /admin/users/:name               -> body { confirm: true }: deletes the user's record and shop save
  *   (money + furniture) from storage, no backup. 409 while the user is in a room; the shop's late
  *   saves are blocked, so a deleted user can't be written back.
- * - GET    /admin/users/:name/decorations   -> that user's furniture with venue (tea shop / restaurant), plus
- *   their money and level (level, xp, xp inside the level `into` / `needed`, and the settable `maxLevel`)
+ * - GET    /admin/users/:name/decorations   -> that user's furniture with venue (tea shop / restaurant / house), plus
+ *   the house they own ({ kind, label, price, cx, cy } or null), their money and level (level, xp, xp inside the level `into` / `needed`, and the settable `maxLevel`)
  * - PATCH  /admin/users/:name/money        -> body { set } (new total, >= 0) or { delta } (add/remove)
  * - PATCH  /admin/users/:name/level        -> body { set } (level, 1..ADMIN_MAX_LEVEL): sets xp to that level's
  *   minimum, so the xp bar restarts at 0; money and the other stats stay
- * - DELETE /admin/users/:name/decorations -> body { ids } or { venue } ("shop" | "restaurant"),
+ * - DELETE /admin/users/:name/decorations -> body { ids } or { venue } ("shop" | "restaurant" | "house"),
  *   optional { refund: "full" | "none" } (default full): removed pieces refund their FULL price
  * - GET    /admin/users/:name/tiles     -> that user's yard tiles grouped by kind (label, shape, price, count)
  * - DELETE /admin/users/:name/tiles     -> body { kinds } (tile kind array) or { all: true }, optional
@@ -50,6 +59,14 @@ import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from
  *   a PNG, signature-checked and <= CUSTOM_DECOR_MAX_IMAGE_BYTES; 409 over CUSTOM_DECOR_MAX_ITEMS)
  * - DELETE /admin/custom-decor/:kind        -> removes the piece; 404 if unknown, 409 while any user's
  *   furniture or yard still uses it
+ * - GET    /admin/events                    -> { events: { <id>: { config, running, claimed } }, parts, now, saved, storage,
+ *   maxGiftAmount, maxGiftMessageLength }; `claimed` = players who took the current gift round
+ *   (null = could not be counted right now), `parts` = the EVENT_PARTS this server has
+ * - PUT    /admin/events/:id                -> body = any part of an EventConfig; missing or invalid fields keep their
+ *   value, numbers are clamped, startAt / endAt: null clears the date, gift.round is ignored. 400 if it would end
+ *   before it starts. Applies at once; `saved: false` = the storage write failed and is being retried.
+ * - POST   /admin/events/:id/replay-gift    -> body { round } (the current one): starts the next gift round; 409 if it moved on
+ *   (both answer like GET)
  */
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN ?? "";
 const JSON_BODY = express.json({ limit: "100kb" });
@@ -71,6 +88,14 @@ async function shopOfUser(name: string) {
   const user = await loadUser(usernameKey(name));
   if (!user) return { error: 404 as const };
   return { shop: await openShop(user.name, user.key, false) };
+}
+
+/** The house a user owns, with its catalog name and price; null = none. */
+function houseInfo(shop: SharedShop) {
+  const { house } = shop;
+  if (!house) return null;
+  const def = getHouse(house.kind);
+  return { kind: house.kind, label: def?.label ?? house.kind, price: def?.price ?? 0, cx: house.cx, cy: house.cy };
 }
 
 /** Kind for a new custom piece: custom_<slug from the label>, with a random suffix while the slug is taken. */
@@ -130,8 +155,10 @@ export function registerAdminRoutes(app: Application): void {
             counts: {
               shop: pieces.filter((p) => p.venue === "shop").length,
               restaurant: pieces.filter((p) => p.venue === "restaurant").length,
+              house: pieces.filter((p) => p.venue === "house").length,
               tiles: shop.tiles.size,
             },
+            house: houseInfo(shop),
           };
         }),
       );
@@ -201,7 +228,7 @@ export function registerAdminRoutes(app: Application): void {
       const found = await shopOfUser(name);
       if ("error" in found) return void res.status(404).json({ error: "user not found" });
       const { money, progress } = found.shop;
-      res.json({ name, money, xp: progress.xp, ...levelFromExp(progress.xp), maxLevel: ADMIN_MAX_LEVEL, pieces: found.shop.piecesByVenue() });
+      res.json({ name, money, xp: progress.xp, ...levelFromExp(progress.xp), maxLevel: ADMIN_MAX_LEVEL, house: houseInfo(found.shop), pieces: found.shop.piecesByVenue() });
     } catch (err) {
       console.error("[admin] read decorations failed", err);
       res.status(500).json({ error: String(err) });
@@ -265,8 +292,8 @@ export function registerAdminRoutes(app: Application): void {
     if (hasIds && (!Array.isArray(body.ids) || body.ids.some((id) => typeof id !== "string"))) {
       return void res.status(400).json({ error: "ids must be an array of strings" });
     }
-    if (hasVenue && body.venue !== "shop" && body.venue !== "restaurant") {
-      return void res.status(400).json({ error: "venue must be \"shop\" or \"restaurant\"" });
+    if (hasVenue && body.venue !== "shop" && body.venue !== "restaurant" && body.venue !== "house") {
+      return void res.status(400).json({ error: "venue must be \"shop\", \"restaurant\" or \"house\"" });
     }
     const refund = parseRefundMode(body.refund);
     if (!refund) return void res.status(400).json({ error: "refund must be \"full\" or \"none\"" });
@@ -275,7 +302,7 @@ export function registerAdminRoutes(app: Application): void {
       if ("error" in found) return void res.status(404).json({ error: "user not found" });
       const shop = found.shop;
       const ids = hasIds ? (body.ids as string[]) : undefined;
-      const venue = hasVenue ? (body.venue as "shop" | "restaurant") : undefined;
+      const venue = hasVenue ? (body.venue as "shop" | "restaurant" | "house") : undefined;
       const selector: string[] | ((piece: Piece) => boolean) =
         ids && venue
           ? (piece) => ids.includes(piece.id) && areaOf(piece) === venue
@@ -434,6 +461,73 @@ export function registerAdminRoutes(app: Application): void {
       res.json({ ok: true });
     } catch (err) {
       console.error("[admin] delete custom decor failed", err);
+      res.status(500).json({ error: String(err) });
+    }
+  });
+
+  // ---------------------------------------------------------------- Seasonal events
+
+  const eventsAnswer = async () => {
+    const entries = EVENT_IDS.map(async (id) => {
+      const config = eventConfig(id);
+      // The switches must keep working while the saves can't be read.
+      const claimed = await countGiftClaims(id, config.gift.round).catch((err) => {
+        console.error("[admin] counting gift claims failed", err);
+        return null;
+      });
+      return [id, { config, running: isEventRunning(id), claimed }] as const;
+    });
+    return {
+      events: Object.fromEntries(await Promise.all(entries)),
+      parts: EVENT_PARTS,
+      now: Date.now(),
+      saved: !hasUnsavedEvents(),
+      storage: storageName,
+      maxGiftAmount: MAX_GIFT_AMOUNT,
+      maxGiftMessageLength: MAX_GIFT_MESSAGE_LENGTH,
+    };
+  };
+  const eventIdOf = (raw: unknown): EventId | undefined => EVENT_IDS.find((id) => id === raw);
+
+  app.get("/admin/events", async (_req, res) => {
+    try {
+      res.json(await eventsAnswer());
+    } catch (err) {
+      console.error("[admin] read events failed", err);
+      res.status(500).json({ error: String(err) });
+    }
+  });
+
+  app.put("/admin/events/:id", JSON_BODY, async (req, res) => {
+    const id = eventIdOf(req.params.id);
+    if (!id) return void res.status(404).json({ error: "không có event này" });
+    const change: unknown = req.body;
+    if (typeof change !== "object" || change === null || Array.isArray(change)) {
+      return void res.status(400).json({ error: "body must be an event config object" });
+    }
+    try {
+      const config = await updateEvent(id, change as Record<string, unknown>);
+      if (!config) return void res.status(400).json({ error: "Ngày kết thúc phải sau ngày bắt đầu" });
+      console.log(`[admin] event ${id} ${config.enabled ? "on" : "off"}: ${JSON.stringify(config)}`);
+      res.json(await eventsAnswer());
+    } catch (err) {
+      console.error("[admin] event update failed", err);
+      res.status(500).json({ error: String(err) });
+    }
+  });
+
+  app.post("/admin/events/:id/replay-gift", JSON_BODY, async (req, res) => {
+    const id = eventIdOf(req.params.id);
+    if (!id) return void res.status(404).json({ error: "không có event này" });
+    const round = ((req.body ?? {}) as { round?: unknown }).round;
+    if (typeof round !== "number") return void res.status(400).json({ error: "body must be { round } (the current round)" });
+    try {
+      const config = await replayGift(id, round);
+      if (!config) return void res.status(409).json({ error: "Quà vừa được phát lại rồi" });
+      console.log(`[admin] event ${id}: gift round ${config.gift.round}`);
+      res.json(await eventsAnswer());
+    } catch (err) {
+      console.error("[admin] gift replay failed", err);
       res.status(500).json({ error: String(err) });
     }
   });

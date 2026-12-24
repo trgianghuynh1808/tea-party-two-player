@@ -172,11 +172,29 @@ export const farmWorkerStand = (plotId: number) => {
 /** Walking lane of a land's workers: top lands use the house's row, bottom lands the gap between the rows. */
 export const farmWorkerLaneY = (land: number) => (land < 2 ? FARM_WORKER_HOME.y : 372);
 
-/** Where a position is: inside the tea shop, inside the restaurant, at the pond, in the garden, or outdoors. */
-export type Area = "shop" | "restaurant" | "yard" | "pond" | "farm";
+// ---------------------------------------------------------------- The player's house (right of the garden)
+//
+// Its outside stands wherever the host placed it in the yard (see houses.ts); inside is one fixed room, the same for
+// every kind of house (swapping keeps the furniture). It is smaller than the shop and seen closer (HOUSE_ZOOM), so
+// people (60 px) fill a sixth of its height.
+
+/** The house's interior (world px): 15 x 9 build cells. Its back wall is the strip of HOUSE_WALL_BOTTOM px at the top. */
+export const HOUSE = { x: 5400, y: 0, width: 600, height: 360 } as const;
+/** Height of the back wall: one and a half times a person. */
+export const HOUSE_WALL_BOTTOM = 90;
+/** Camera zoom inside: the room's width fills the 960 px wide view. */
+export const HOUSE_ZOOM = 960 / HOUSE.width;
+/** Inside: the way out is at the bottom-centre of the floor, like the shop's. */
+export const HOUSE_EXIT_ZONE: Rect = { left: HOUSE.x + 260, top: HOUSE.height - 24, right: HOUSE.x + 340, bottom: HOUSE.height };
+/** Where a player walking into the house appears. */
+export const HOUSE_ENTRY_SPAWN = { x: HOUSE.x + 300, y: HOUSE.height - 70 };
+
+/** Where a position is: in the tea shop, the restaurant, at the pond, in the garden, in the player's house, or outdoors. */
+export type Area = "shop" | "restaurant" | "yard" | "pond" | "farm" | "house";
 export function areaOf(p: { x: number; y: number }): Area {
   if (isInYard(p)) return "yard";
-  // The garden sits beyond the pond, so it must be classified before the pond's threshold.
+  // Boxes further right are classified first (each threshold also covers everything beyond it).
+  if (p.x >= HOUSE.x - 200) return "house";
   if (p.x >= FARM.x - 200) return "farm";
   if (p.x >= POND.x - 200) return "pond";
   return p.x >= RESTAURANT.x - 200 ? "restaurant" : "shop";
@@ -184,13 +202,14 @@ export function areaOf(p: { x: number; y: number }): Area {
 
 /** A door between outdoors and a building: the doormats on both sides and where you appear. */
 export interface DoorDef {
-  inside: "shop" | "restaurant" | "pond" | "farm";
+  inside: Exclude<Area, "yard">;
   enter: Rect;
   exit: Rect;
   insideSpawn: { x: number; y: number };
   outsideSpawn: { x: number; y: number };
 }
-export const DOORS: DoorDef[] = [
+/** The doors that never move; the house's depends on where it stands (doorsWith in houses.ts). */
+export const DOORS: readonly DoorDef[] = [
   { inside: "shop", enter: SHOP_ENTER_ZONE, exit: SHOP_EXIT_ZONE, insideSpawn: SHOP_ENTRY_SPAWN, outsideSpawn: YARD_SPAWN },
   {
     inside: "restaurant",
@@ -215,10 +234,13 @@ export const DOORS: DoorDef[] = [
   },
 ];
 
-/** The door whose doormat (outside, or inside) is under `p` (with `margin` px of slack). */
-export function doorAt(p: { x: number; y: number }, margin = 0): { door: DoorDef; outside: boolean } | undefined {
+/**
+ * The door whose doormat (outside, or inside) is under `p` (with `margin` px of slack).
+ * `doors` = doorsWith(state.house) to include the player's house.
+ */
+export function doorAt(p: { x: number; y: number }, margin = 0, doors: readonly DoorDef[] = DOORS): { door: DoorDef; outside: boolean } | undefined {
   const area = areaOf(p);
-  for (const door of DOORS) {
+  for (const door of doors) {
     if (area === "yard" && inRect(p, door.enter, margin)) return { door, outside: true };
     if (area === door.inside && inRect(p, door.exit, margin)) return { door, outside: false };
   }
@@ -252,6 +274,8 @@ export interface BuildTileDef {
   category?: DecorationCategory;
   /** Retired piece: no longer on sale (hidden from the build panel) but saved tiles still draw and sell. */
   retired?: boolean;
+  /** Furniture props: only sold while this event runs (see DecorationDef.event). */
+  event?: DecorationDef["event"];
   /** Props that block movement: size (world px) of the blocked box at the foot of the prop (trunk, base...). */
   block?: { w: number; h: number };
 }
@@ -274,6 +298,7 @@ export function decorProp(d: DecorationDef): BuildTileDef {
     decor: d.kind,
     category: d.category,
     ...(d.retired ? { retired: true } : {}),
+    ...(d.event ? { event: d.event } : {}),
     // The floor footprint blocks players, capped to the cell.
     block: { w: Math.min(d.width, BUILD_TILE - 4), h: Math.min(d.height, 16) },
   };
@@ -583,6 +608,12 @@ export function canBuildCell(cx: number, cy: number): boolean {
   return !overlaps(cellRect(cx, cy), SHOP_LOT);
 }
 
+/** First and last column and row of the box around both build grids (yard and garden). */
+const BUILD_COL_MIN = Math.min(0, FARM_BUILD_COL0);
+const BUILD_COL_MAX = Math.max(YARD_COLS, FARM_BUILD_COL0 + FARM_BUILD_COLS) - 1;
+const BUILD_ROW_MIN = Math.min(0, FARM_BUILD_ROW0);
+const BUILD_ROW_MAX = Math.max(YARD_ROWS, FARM_BUILD_ROW0 + FARM_BUILD_ROWS) - 1;
+
 /**
  * Cells a drag from cell (x0, y0) to (x1, y1) affects with `tool`:
  * floors and the eraser fill the rectangle, walls and fences draw its outline (a line if it's 1 cell thick),
@@ -590,15 +621,18 @@ export function canBuildCell(cx: number, cy: number): boolean {
  */
 export function cellsForTool(tool: string, x0: number, y0: number, x1: number, y1: number): { cx: number; cy: number }[] {
   const shape = tool === ERASE_TOOL ? "floor" : getBuildTile(tool)?.shape;
-  if (!shape || ![x0, y0, x1, y1].every(Number.isInteger)) return [];
+  if (!shape || ![x0, y0, x1, y1].every(Number.isSafeInteger)) return [];
   if (shape === "door" || shape === "prop") return canBuildCell(x1, y1) ? [{ cx: x1, cy: y1 }] : [];
   const [left, right] = [Math.min(x0, x1), Math.max(x0, x1)];
   const [top, bottom] = [Math.min(y0, y1), Math.max(y0, y1)];
   if ((right - left + 1) * (bottom - top + 1) > MAX_BUILD_CELLS * 4) return [];
   const outline = shape === "wall" || shape === "fence";
   const cells: { cx: number; cy: number }[] = [];
-  for (let cy = top; cy <= bottom; cy++) {
-    for (let cx = left; cx <= right; cx++) {
+  // Only the part over the grids is walked (untrusted corners can be anywhere), so the loops always end quickly.
+  const [firstRow, lastRow] = [Math.max(top, BUILD_ROW_MIN), Math.min(bottom, BUILD_ROW_MAX)];
+  const [firstCol, lastCol] = [Math.max(left, BUILD_COL_MIN), Math.min(right, BUILD_COL_MAX)];
+  for (let cy = firstRow; cy <= lastRow; cy++) {
+    for (let cx = firstCol; cx <= lastCol; cx++) {
       if (outline && cx !== left && cx !== right && cy !== top && cy !== bottom) continue;
       if (canBuildCell(cx, cy)) cells.push({ cx, cy });
     }

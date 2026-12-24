@@ -1,24 +1,25 @@
 import { createHash } from "node:crypto";
-import { getCharacter, sanitizeWardrobe } from "@boba/shared";
+import { getCharacter, sanitizeGiftBoxDay, sanitizeWardrobe } from "@boba/shared";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canBuildCell, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_CELLS_PER_LAND, FARM_PLOT_COUNT, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type ShopSave } from "@boba/shared";
+import { canBuildCell, getHouse, parseHousePaid, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_CELLS_PER_LAND, FARM_PLOT_COUNT, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type PlacedHouse, type ShopSave, sanitizeGiftClaims, type EventGiftClaim, type EventGiftClaims, type EventId, type EventsConfig } from "@boba/shared";
 
 /**
- * The game's database: three collections.
+ * The game's database: four collections.
  * - users: one record per username (display name, timestamps, and the id of the user's shop).
  * - shops: money + furniture, linked from the user record by shopId.
  * - decor: portal-added custom furniture (definition + cut-out PNG), one record per kind.
+ * - events: one record, the seasonal-event config set in the admin portal.
  *
  * Two backends:
  * - Upstash Redis (REST API) when UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN are set
- *   (keys boba:user:<id>, boba:shop:<shopId> and boba:decor:<kind>). Use this on hosts with an
+ *   (keys boba:user:<id>, boba:shop:<shopId>, boba:decor:<kind> and boba:events:config). Use this on hosts with an
  *   ephemeral disk (Render free wipes it on every restart/sleep/deploy).
- * - Otherwise JSON files: <DATA_DIR>/users/<id>.json, <DATA_DIR>/shops/<shopId>.json and
- *   <DATA_DIR>/decor/<kind>.json (DATA_DIR defaults to server/data).
+ * - Otherwise JSON files: <DATA_DIR>/users/<id>.json, <DATA_DIR>/shops/<shopId>.json,
+ *   <DATA_DIR>/decor/<kind>.json and <DATA_DIR>/events/config.json (DATA_DIR defaults to server/data).
  */
-type Collection = "users" | "shops" | "decor";
+type Collection = "users" | "shops" | "decor" | "events";
 
 interface Backend {
   name: string;
@@ -77,7 +78,7 @@ const fileBackend: Backend = {
 // ---------------------------------------------------------------- Upstash Redis backend (cloud)
 
 const REDIS_TIMEOUT_MS = 10_000;
-const REDIS_PREFIX: Record<Collection, string> = { users: "boba:user:", shops: "boba:shop:", decor: "boba:decor:" };
+const REDIS_PREFIX: Record<Collection, string> = { users: "boba:user:", shops: "boba:shop:", decor: "boba:decor:", events: "boba:events:" };
 
 function upstashBackend(url: string, token: string): Backend {
   /** Run one Redis command through the Upstash REST API: POST ["CMD", ...args]. */
@@ -308,6 +309,8 @@ export function parseShopSave(data: unknown): ShopSave {
     decorations: (Array.isArray(save.decorations) ? save.decorations : [])
       .filter((d) => d && getDecorationDef(d.kind) && Number.isFinite(d.x) && Number.isFinite(d.y))
       .map(({ kind, x, y, rotation }) => ({ kind, x, y, rotation: Number.isFinite(rotation) ? rotation : 0 })),
+    // A restored backup never brings its own: mergeShopSave keeps the current day's count.
+    giftBoxDay: sanitizeGiftBoxDay(save.giftBoxDay),
     tiles: parseTiles(save.tiles),
     tileRotations: parseTileRotations(save.tileRotations),
     // Old saves have no caught log: starts empty. Only species in FISH with integer counts >= 1 are kept.
@@ -316,7 +319,30 @@ export function parseShopSave(data: unknown): ShopSave {
     farm,
     // Old saves have no progression: starts at level 1 with zero stats.
     progress: parseProgressSave(save.progress),
+    // Old saves have no house. Whether it still fits the yard is checked when the shop loads (SharedShop.apply).
+    house: parseHouse(save.house) ?? null,
+    eventGifts: sanitizeGiftClaims(save.eventGifts),
   };
+}
+
+/** Does a save say where its house stands? */
+const hasHouseCell = (data: Record<string, unknown>) => Number.isInteger(data.cx) && Number.isInteger(data.cy);
+
+/**
+ * The house from a save: undefined when there is none or its kind doesn't exist. An unreadable cell becomes (0, 0), on
+ * the shop's lot: loading the shop then finds it another spot or refunds it (restoreHouseSpot), so nothing paid is lost.
+ */
+function parseHouse(data: unknown): PlacedHouse | undefined {
+  if (!isRecord(data)) return undefined;
+  const { kind, cx, cy } = data;
+  if (typeof kind !== "string" || !getHouse(kind)) {
+    console.warn(`[ShopStore] dropped an unreadable house (${String(kind)}) from a save`);
+    return undefined;
+  }
+  const known = hasHouseCell(data);
+  if (!known) console.warn(`[ShopStore] house ${kind} in a save has no readable cell, it gets a new spot`);
+  const paid = parseHousePaid(data.paid);
+  return { kind, cx: known ? (cx as number) : 0, cy: known ? (cy as number) : 0, ...(paid === undefined ? {} : { paid }) };
 }
 
 /**
@@ -333,10 +359,19 @@ export function mergeShopSave(data: unknown, current: ShopSave): ShopSave {
   if (Array.isArray(given.decorations)) merged.decorations = given.decorations;
   if (isRecord(given.tiles)) merged.tileRotations = {};
   for (const field of ["tiles", "tileRotations", "caught", "farm"]) if (isRecord(given[field])) merged[field] = given[field];
+  // null = explicitly no house (what a backup of a shop without one says); an unreadable house keeps the current one.
+  if (given.house === null) merged.house = null;
+  else if (isRecord(given.house) && hasHouseCell(given.house) && parseHouse(given.house)) merged.house = given.house;
   if (isRecord(given.progress)) {
     const numbers = Object.entries(given.progress).filter(([, value]) => Number.isFinite(value));
     merged.progress = { ...current.progress, ...Object.fromEntries(numbers) };
   }
+  // Gifts already taken stay taken: an older backup must not let the player claim the same round again.
+  const gifts: EventGiftClaims = { ...current.eventGifts };
+  for (const [id, claim] of Object.entries(sanitizeGiftClaims(given.eventGifts)) as [EventId, EventGiftClaim][]) {
+    if (claim.round > (gifts[id]?.round ?? 0)) gifts[id] = claim;
+  }
+  merged.eventGifts = gifts;
   return parseShopSave(merged);
 }
 
@@ -580,6 +615,21 @@ export async function saveShop(shopId: string, save: ShopSave): Promise<void> {
   await backend.write("shops", shopId, JSON.stringify(save, null, 2));
 }
 
+/** The event gifts taken in every saved shop, by shop id. Unreadable saves are skipped. */
+export async function loadAllGiftClaims(): Promise<[string, EventGiftClaims][]> {
+  const ids = await backend.list("shops");
+  return Promise.all(
+    ids.map(async (id): Promise<[string, EventGiftClaims]> => {
+      const raw = await backend.read("shops", id);
+      try {
+        return [id, sanitizeGiftClaims((JSON.parse(raw ?? "{}") as Partial<ShopSave> | null)?.eventGifts)];
+      } catch {
+        return [id, {}];
+      }
+    }),
+  );
+}
+
 // ---------------------------------------------------------------- Custom furniture (admin portal)
 
 /** A portal-added furniture piece as stored: its catalog definition plus the cut-out PNG (base64). */
@@ -611,4 +661,25 @@ export async function loadCustomDecors(): Promise<CustomDecorRecord[]> {
 
 export async function deleteCustomDecor(kind: string): Promise<void> {
   await backend.delete("decor", kind);
+}
+
+// ---------------------------------------------------------------- Seasonal events (admin portal)
+
+/** Record id; EVENTS_RECORD gives the e2e server its own, so tests never touch a dev server's config. */
+const EVENTS_RECORD = /^[\w-]+$/.test(process.env.EVENTS_RECORD ?? "") ? process.env.EVENTS_RECORD! : "config";
+
+/** The saved event config, not validated; undefined when nothing (or nothing readable as JSON) is saved. */
+export async function loadEventsRecord(): Promise<unknown> {
+  const raw = await backend.read("events", EVENTS_RECORD);
+  if (raw === undefined) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    console.warn("[ShopStore] ignored a corrupt event config record");
+    return undefined;
+  }
+}
+
+export async function saveEventsRecord(events: EventsConfig): Promise<void> {
+  await backend.write("events", EVENTS_RECORD, JSON.stringify(events, null, 2));
 }

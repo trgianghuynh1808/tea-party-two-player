@@ -154,6 +154,16 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   (`sitVisibleShare` 0.75); the water line stays where it was. A third player is refused ("Bồn tắm đủ người rồi").
   Same shift lock and yard rules as chairs.
 
+- Noel menu: while the Noel event's special menu is on, customers also order **Trà gừng quế** ($30, Trà đen → Chanh dây)
+  and **Cacao nóng** ($38, Sữa → Trân châu → Kem cheese) in the tea shop, and **Bánh khúc cây** ($58, blended then boiled
+  egg + brewed coffee on a plate) in the restaurant. The staff member and the chef can make them. When it is switched off,
+  nobody orders them any more, and orders already taken can still be made and served.
+
+- Noel gift boxes: while the Noel event's gift boxes are on, a box falls in the yard every 2-4 minutes (the first after
+  20 seconds, at most 3 at once), on open ground, never inside a house or a fenced-in place. Walk onto it to open it:
+  $15-$40 for whoever gets there first, up to 8 boxes per player per day (Vietnam time). A pointer at the edge of the
+  screen shows the way to the nearest box. A box nobody takes disappears after 10 minutes.
+
 Add or change drinks, ingredients and machines in `shared/src/menu.ts`; shift length, pace and star thresholds per venue in `shared/src/venues.ts`.
 
 ### Restaurant
@@ -354,6 +364,34 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - The scenery pictures in `client/public/assets/farm/scene/` are built from `client/assets-src/farm-country/` by
   `client/assets-src/tools/build_farm_country.py`. They come from third-party packs: see [CREDITS.md](CREDITS.md).
 
+### Your house
+
+- The host can buy one house for the yard: **🔨 Xây** in the yard → **🏠 Nhà**. The catalog (names, prices, sizes) is
+  `HOUSES` in `shared/src/houses.ts`.
+- Pick a free spot on the build grid: the house can't cover the shop's lot, other built pieces or somebody standing
+  there, and its door must stay reachable. Pieces built later can't block the way to the door either.
+- Only the host buys, moves, swaps or sells the house, from their own wallet, also during a shift. Moving is free. Selling
+  refunds 50% of the price. Swapping pays the new price minus that refund (or gives the difference back); with too
+  little money nothing changes.
+- Step on the doormat to walk in; the other player can come in too. Inside, **🔨 Xây** opens the same furniture catalog as in the tea
+  shop, with the same rules for both players (locked while a shift runs; chairs and beds stay usable).
+- Furniture inside is never lost with the house: it is back when you buy another one. Anybody inside when the house is
+  sold is put in the yard.
+
+### Noel event
+
+While the Noel event runs, the lobby and every area are dressed for Christmas (snow on the ground, trees, lights,
+wreaths, Santa hats on customers, staff and garden workers) and snow falls outdoors. It is only for the eyes: nothing blocks walking or building,
+decorations step aside for furniture placed over them, and the season and day/night clock carry on.
+
+Each player also gets a gift: a box opens at the top of the game with a message and the money, which is already in their own
+wallet ($2000 by default, not multiplied by `PRICE_SCALE`). While the "Sẵn sàng mở quán?" board is open the box waits, or
+sits below the board if there is room. It is paid once per username and gift round, whatever the
+player does with the page; the box comes back on the next visit until it is closed with **Cảm ơn!**.
+
+The event is on by default and never ends by itself; an admin switches it (see [Events via the portal](#events-via-the-portal)).
+Players in the game see a change within a few seconds, without reloading. Art credits: [CREDITS.md](CREDITS.md).
+
 ## Mobile
 
 Phones always play in landscape (`client/src/forceLandscape.ts`):
@@ -403,7 +441,9 @@ WebSocket from the same origin. Then either:
 - `FISH_SECONDS=20 npm run dev` — shorter fishing sessions for testing (server only; default 600).
 - `WEATHER_SLOT_SECONDS=60 npm run dev` — shorter weather slots (default 600 = 10 minutes; server only; the season/day cycle is 8 slots).
 - `FISH_TEST=1 npm run dev` — test fishing mode: every fish is a Cá rô that always bites; the VIPs never appear on their own (summon one with `debug_spawn_mermaid`) (server only).
-- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid` and `debug_order` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add an ordinary fish with its species id; `debug_reel_mode` with `miss: true` makes every ordinary fish dodge your hook, or add a take-away order `{ drinks: [...] }` during a shift, or set the weather slot with `debug_weather { slot }`; server only; used by e2e).
+- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid`, `debug_order`, `debug_noel` and `debug_gift_box` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add an ordinary fish with its species id; `debug_reel_mode` with `miss: true` makes every ordinary fish dodge your hook, or add a take-away order `{ drinks: [...] }` during a shift, or set the weather slot with `debug_weather { slot }`; server only; used by e2e).
+- `EVENTS_DEFAULT=off npm run dev` — seasonal events start switched off while no event config is saved (server only; unset = Noel on). A saved config always wins.
+- `EVENTS_RECORD=<name>` — keep the event config in a record of its own instead of `config` (server only; the e2e server uses `e2e`).
 - `PRICE_SCALE=<n>` (server) / `VITE_PRICE_SCALE=<n>` (client) — multiplier for everything the player buys (furniture, build tiles, rods, garden land, workers, birds); default 10, so `$40` shows as `$400`. Earnings (drinks, tips, fish, crop sales) are not scaled. Playwright sets both to 1.
 - `VITE_SERVER_URL=http://host:2567` — point the client at another game server.
 - `npm run test:unit` — pure unit tests in `unit-tests/` (no browser, no server).
@@ -416,7 +456,7 @@ WebSocket from the same origin. Then either:
 ## Decorating & saving
 
 - One button, **🔨 Xây** (it reads **Xong** while on), covers building and decorating; what it does depends on where
-  you stand. In the yard and in the garden it opens the Build panel (below). Inside the tea shop or the restaurant it opens the furniture
+  you stand. In the yard and in the garden it opens the Build panel (below). Inside the tea shop, the restaurant or your house it opens the furniture
   catalog and works between shifts only (not during a shift); it is off at the pond. In the garden you can build floors, walls, fences and
   props on the open lawn, but not on the four lands, the worker house, the bird nest or the doormat and entry point (red cells in the grid). A wall, fence or
   prop that would close the last way from the entry point to the garden's exit is refused with a message (when drawing a
@@ -440,6 +480,9 @@ WebSocket from the same origin. Then either:
   piece is dragged into the yard from the Build panel. (The old **Mèo Pochi** and **Chuồng thú cưng** pieces are no
   longer sold; ones already placed keep working.) Art: Cat Pack - Pochi by ToffeeCraft (cut by
   `client/assets-src/tools/cut_pet.py`; check the pack's licence before redistributing the art).
+- Christmas furniture (group **🎄 Noel**: two trees, fireplace, snowman, gift pile, reindeer chair, wreath, stockings,
+  light string, rug) is only sold while the Noel event runs; the group appears and disappears live. Pieces you
+  own stay when the event ends and can still be moved and sold.
 - **🔨 Xây** in the yard or the garden (build mode) uses the same gestures as decorating for the one-cell pieces (trees,
   outdoor props, furniture): with no material picked, click a placed piece to select it, drag it to move it
   (green cell = fits, red = can't), drop it on **🗑** or press **Delete** to sell it back for 50%, **R** /
@@ -463,14 +506,14 @@ WebSocket from the same origin. Then either:
   - Otherwise JSON files in `server/data/shops/` (`DATA_DIR` env to change the folder) — fine locally.
   - The server logs which one it uses at startup (`Saving shops to …`).
 - Database (`server/src/persistence/ShopStore.ts`): a **users** collection (name, createdAt, lastSeenAt, `shopId`)
-  and a **shops** collection (money + furniture + garden + progression). A user record is created the first time a
+  and a **shops** collection (money + furniture + house + garden + progression). A user record is created the first time a
   name joins, and links to that user's shop by `shopId`. Redis keys: `boba:user:<id>`, `boba:shop:<shopId>`; files: `data/users/`,
-  `data/shops/`. The garden's absolute deadlines are replayed on restore (`SharedShop.tickFarm` → `advanceFarm`), so
+  `data/shops/`. The event config is one more record (`boba:events:config`, `data/events/config.json`). The garden's absolute deadlines are replayed on restore (`SharedShop.tickFarm` → `advanceFarm`), so
   crops, workers and birds catch up while the shop was closed without processing the same span twice
   (`farm.processedAt`). The garden catches up to now before it accepts any action, so new seeds always need their full
   grow time; while it is still behind, actions are refused with "Vườn đang cập nhật, thử lại sau giây lát".
 - Admin API for backups / restores, enabled when `ADMIN_TOKEN` is set (header `Authorization: Bearer <token>`):
-  - `GET /admin/users/<name>`: user record + shop (money + furniture + progression).
+  - `GET /admin/users/<name>`: user record + shop (money + furniture + house + progression).
   - `PUT /admin/users/<name>/shop` with a shop save as JSON body (`{"money": 100, "decorations": [...]}`): replaces
     those parts of that user's shop, live (open rooms update right away). Fields missing from the body keep their
     current value, so a body with only `money` leaves the furniture, EXP, rod and garden alone. The answer has
@@ -499,6 +542,21 @@ pieces and can delete them, unless a shop still owns one.
 In production the portal runs on the game server at `https://tea-party-two-player.onrender.com/portal`; `/portal` on the
 game domain redirects there (`redirects` in `vercel.json`).
 
+### Events via the portal
+
+**🎄 Event** in the admin portal (works on a phone) shows whether the Noel event is running and how many players took the
+current gift.
+
+- Switches apply at once: the whole event, **Trang trí**, **Tuyết rơi**, **Menu Noel**, **Hộp quà ngoài sân** and the gift.
+  Noel furniture is on sale while the event as a whole runs.
+- Gift: amount (up to $100000) and message. **Phát lại quà** starts a new round, so everyone can take the gift once more.
+- Optional start and end dates; with no end the event runs until it is switched off.
+- API: `GET /events` (public) gives the config and the server time. With the admin token: `GET /admin/events`,
+  `PUT /admin/events/noel` with any part of the config (`{"enabled": false}`, `{"gift": {"amount": 500}}`, `{"endAt": null}`)
+  and `POST /admin/events/noel/replay-gift` with `{"round": <current round>}`.
+- Rolling the server back to a version without gifts loses the "already taken" marks of every shop it saves meanwhile:
+  those players get the current gift again after the next deploy.
+
 ### Setting up Upstash (free)
 
 1. Create a free account at upstash.com → **Create Database** (Redis, pick a region near the Render server,
@@ -520,7 +578,7 @@ game domain redirects there (`redirects` in `vercel.json`).
   in the shift picker.
 - In the garden: watch the plots and staff in the **🌱 Vườn** tab; buy lands and seeds, hire and buy birds in the
   **🛒 Cửa hàng** tab, and sell the harvest and pests with the single **Bán hết** button in **🏚️ Nhà kho**. The action key does nothing there.
-- **🔨 Xây** (yard, garden, tea shop, restaurant): **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
+- **🔨 Xây** (yard, garden, tea shop, restaurant, house): **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
   side artworks can turn), **Delete** sells the selected piece, **Esc** (or a click on an empty cell) deselects.
 - Actions below: on phones the buttons are in the **💃 Cảm xúc** grid of the side panel instead of the bottom-left bar, and a red button above the action button stops the running one. An action that is running always keeps its stop button, also at the pond during a fishing session; actions you can't start while holding, hugging or kissing the other player are hidden. You can't cast while holding someone, being held or sleeping, and starting a shift ends every action.
 - Dance: the **💃 Múa** button (bottom-left of the game box) toggles the dance for Cô bé dơi and Cậu bé pha thuốc; it is hidden for other characters, while lying or sitting, and while fishing at the pond.

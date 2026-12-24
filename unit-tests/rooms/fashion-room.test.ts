@@ -10,7 +10,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { Client, type Room } from "@colyseus/sdk";
 import {
-  DECOR_ROOMS, FASHION, FASHION_ITEMS, FASHION_RESULT, ROOM_NAME, canPlaceDecoration, decodeLook, defaultLook, equip, scaled, usernameKey,
+  DECOR_ROOMS, areaOf, tileKey, housesForSale, vietnamDay, FASHION, FASHION_ITEMS, FASHION_RESULT, ROOM_NAME, canPlaceDecoration, decodeLook, defaultLook, equip, scaled, usernameKey,
   type CreateCharacterResponse, type FashionAction, type FashionResultEvent, type PlayerFashionResponse, type ShopSave,
 } from "../../shared/src/index.ts";
 import { parseShopSave } from "../../server/src/persistence/ShopStore.ts";
@@ -39,7 +39,7 @@ before(async () => {
   const { port } = probe.address() as AddressInfo;
   await new Promise((r) => probe.close(r));
   base = `http://localhost:${port}`;
-  const env: NodeJS.ProcessEnv = { ...process.env, PORT: String(port), DATA_DIR: data, DEBUG_WARP: "1" };
+  const env: NodeJS.ProcessEnv = { ...process.env, PORT: String(port), DATA_DIR: data, DEBUG_WARP: "1", ADMIN_TOKEN: "test", EVENTS_DEFAULT: "off", EVENTS_RECORD: "" };
   for (const name of ["UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "NODE_TEST_CONTEXT"]) delete env[name];
   server = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], { cwd: path.join(root, "server"), env, stdio: ["ignore", "pipe", "pipe"] });
   for (const out of [server.stdout!, server.stderr!]) out.on("data", (d) => (log += d));
@@ -101,10 +101,15 @@ test("old player: asked again until done, one gift, everything else identical in
     return [];
   });
   assert.ok(spots.length > 0);
+  assert.ok(spots.some((s) => areaOf(s) === "house"));
   const save = parseShopSave({
-    version: 1, money: 54_321, rodLevel: 4, caught: { ca_ro: 3 }, decorations: spots, tiles: {}, progress: { xp: 900, shopShifts: 5, earnedMoney: 777 },
+    version: 1, money: 54_321, rodLevel: 4, caught: { ca_ro: 3 }, decorations: spots, tiles: { [tileKey(4, 20, "floor")]: "path_dirt" },
+    house: { kind: housesForSale()[0].id, cx: 25, cy: 14, paid: 123 }, eventGifts: { noel: { round: 1, amount: 2000, seen: true } },
+    giftBoxDay: { day: vietnamDay(Date.now()), count: 3 }, progress: { xp: 900, shopShifts: 5, earnedMoney: 777 },
     farm: { cropsV2: true, plots: Array.from({ length: 24 }, (_, id) => ({ id, owned: id < 12, tilled: id < 4 })), storage: { seeds: { carrot: 2 } } },
   });
+  assert.equal(save.house!.paid, 123);
+  assert.ok(save.eventGifts!.noel && save.giftBoxDay && Object.keys(save.tiles!).length);
   const { wardrobe: _none, ...before } = save;
   await oldPlayer(name, before);
 
@@ -211,4 +216,35 @@ test("client from before fashion: joins and plays, every character can do every 
     a.room.send(message);
     await until(`${message} over`, () => !me[field]);
   }
+});
+
+test("Christmas clothes are on sale only while the event runs; what was bought stays", async () => {
+  const name = "Noel Sau";
+  await oldPlayer(name, { money: 5_000_000 });
+  await create(name, defaultLook("linh"), "kimono");
+  const { room, ask } = await enter(name);
+  await until("own player", () => playerIn(room, name));
+  const setNoel = async (enabled: boolean) => {
+    const res = await fetch(`${base}/admin/events/noel`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer test" },
+      body: JSON.stringify({ enabled, startAt: null, endAt: null }),
+    });
+    assert.equal(res.status, 200);
+  };
+  const [hat, other] = Object.values(FASHION_ITEMS).filter((i) => i.event === "noel" && (i.slot === "mu" || i.slot === "co")).sort((a) => (a.slot === "mu" ? -1 : 1));
+  const buy = (id: string) => ask({ action: "buy", kind: "item", id });
+
+  assert.deepEqual((await ask({ action: "get" })).activeEvents, []);
+  assert.equal((await buy(hat.id)).ok, false);
+  await setNoel(true);
+  assert.deepEqual((await ask({ action: "get" })).activeEvents, ["noel"]);
+  const bought = await buy(hat.id);
+  assert.equal(bought.ok, true);
+  await setNoel(false);
+  assert.equal((await buy(other.id)).ok, false);
+  const worn = await ask({ action: "wear", look: equip(bought.wardrobe.look, hat.id) });
+  assert.equal(worn.ok, true);
+  assert.ok(worn.wardrobe.owned.includes(hat.id));
+  assert.equal(worn.wardrobe.look.items.mu, hat.id);
 });

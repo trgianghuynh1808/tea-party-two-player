@@ -66,6 +66,8 @@ export interface JoinOptions {
    * skipped for the host or a player who still has a seat in the room.
    */
   inviteToken?: string;
+  /** This client can show event gifts (EVENT_GIFT): the server gives none to a client that cannot. */
+  eventGifts?: boolean;
 }
 
 /** Matchmaking errors (thrown by the room, shown in the lobby). */
