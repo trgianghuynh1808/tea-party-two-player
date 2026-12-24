@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Client, type Room } from "@colyseus/sdk";
 import {
-  CHARACTERS,
+  LEGACY_CHARACTERS,
   HOUSES,
   Messages,
   ROOM_NAME,
@@ -87,7 +87,7 @@ test("a real server answers bad messages from one room while another keeps runni
     await waitFor("server start", () => fetch(`${url}/health`).then((r) => r.ok, () => false), 40_000);
     const headers = { "Content-Type": "application/json", Authorization: "Bearer t" };
     const enter = async (username: string) => {
-      const body = JSON.stringify({ username, characterId: CHARACTERS[0].id });
+      const body = JSON.stringify({ username, characterId: LEGACY_CHARACTERS[0].id });
       assert.equal((await fetch(`${url}/player-character`, { method: "POST", headers, body })).status, 200);
       const room = await new Client(url).create(ROOM_NAME, { username, deviceId: username });
       room.onMessage("*", () => {});

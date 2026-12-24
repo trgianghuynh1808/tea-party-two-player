@@ -852,7 +852,7 @@ test("T12: a placed piece let go over the panel goes back to its place, and on t
   };
   /** Keep holding the piece, move onto the middle of the 🗑 zone (bottom centre of the canvas) and let go there. */
   const letGoOnTrash = async () => {
-    const box = (await page.locator("canvas").boundingBox())!;
+    const box = (await page.locator("#game canvas").boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height * ((WORLD_HEIGHT - 40) / WORLD_HEIGHT), { steps: 4 });
     await page.mouse.up();
   };

@@ -10,8 +10,8 @@ export class Player extends Schema {
   @type("string") direction: string = "down"; // "up" | "down" | "left" | "right"
   @type("string") heldItem: string = ""; // "" | "cup" | "cup:black_tea,milk" (see makeCup)
   @type("number") colorIndex: number = 0;
-  @type("string") gender: string = "male"; // "male" | "female" (see Gender in @boba/shared)
-  @type("string") character: string = "young_master"; // CharacterDef.id (see CHARACTERS in @boba/shared)
+  @type("string") gender: string = "male"; // "male" | "female"
+  @type("string") character: string = "young_master"; // for clients from before fashion (see LEGACY_CHARACTERS)
   /** This player's own wallet (saved per username, carried across rooms). */
   @type("number") money: number = 0;
   /** true = opened this room: the shop uses their furniture and only they can decorate. */
@@ -24,21 +24,21 @@ export class Player extends Schema {
   @type("string") seatId: string = "";
   /** Which place of the seat (SeatSpot.slots index) the player uses; 0 for plain chairs and when standing. */
   @type("number") seatSlot: number = 0;
-  /** true while the player dances in place (only characters with a dance sheet, see canDance). */
+  /** true while the player dances in place. */
   @type("boolean") dancing: boolean = false;
-  /** true while the player lies on the floor throwing a tantrum (only characters with a tantrum sheet, see canTantrum). */
+  /** true while the player lies on the floor throwing a tantrum. */
   @type("boolean") tantrum: boolean = false;
-  /** true while the player sleeps on the floor (only characters with a sleep sheet, see canSleep). */
+  /** true while the player sleeps on the floor. */
   @type("boolean") sleeping: boolean = false;
-  /** sessionId of the player this player carries on the back; "" = carrying nobody (see canCarryPair). */
+  /** sessionId of the player this player carries on the back; "" = carrying nobody. */
   @type("string") carrying: string = "";
   /** True on the carrier while they hold the other player in the arms (cradle, T138) instead of on the back. */
   @type("boolean") carryArms: boolean = false;
   /** sessionId of the player who carries this player (they follow it and cannot walk); "" = walking by themselves. */
   @type("string") carriedBy: string = "";
-  /** sessionId of the player this player hugs (set on BOTH, symmetric); "" = not hugging (see canHugPair). */
+  /** sessionId of the player this player hugs (set on BOTH, symmetric); "" = not hugging. */
   @type("string") hugWith: string = "";
-  /** sessionId of the player this player kisses (set on BOTH, symmetric); "" = not kissing (see canKissPair). */
+  /** sessionId of the player this player kisses (set on BOTH, symmetric); "" = not kissing. */
   @type("string") kissWith: string = "";
   /** Bumped when the server moves the player itself (spawn, shift start, rejected move): the client must snap. */
   @type("number") teleportSeq: number = 0;
@@ -94,6 +94,12 @@ export class Player extends Schema {
   @type("number") fishingSessions: number = 0;
   @type("number") harvests: number = 0;
   @type("number") earnedMoney: number = 0;
+
+  /**
+   * How the player looks (see encodeLook / decodeLook), mirrored from their own wardrobe. Never empty on a server that
+   * knows fashion. `gender` / `character` above stay for older clients. Keep new fields last.
+   */
+  @type("string") look: string = "";
 }
 
 export class Station extends Schema {

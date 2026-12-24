@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import { Client } from "@colyseus/sdk";
 import { expect, test, type APIRequestContext, type Browser, type Page } from "@playwright/test";
 import {
-  CHARACTERS,
+  LEGACY_CHARACTERS,
   DISHES,
   DOCK,
   DRINKS,
@@ -148,7 +148,7 @@ async function startShift(page: Page, venue: "shop" | "restaurant") {
 for (const size of SIZES) {
   const tag = `${size.width}x${size.height}`;
   test.describe(tag, () => {
-    test("T1: the character picker shows its confirm button at once", async ({ browser }) => {
+    test("T1: the character creator shows its confirm button at once", async ({ browser }) => {
       await onPhone(
         browser,
         size,
@@ -156,13 +156,13 @@ for (const size of SIZES) {
           await page.goto("/?test=1");
           await page.locator("#username-input").fill(user);
           await page.locator("#name-form button[type=submit]").tap();
-          await page.locator("#character-step").waitFor();
-          await expect(page.locator("#char-picker .char-option").first()).toBeVisible();
+          const creator = page.locator(".fw-creator");
+          await expect(creator.locator(".fw-item").first()).toBeVisible();
           await page.screenshot({ path: `.agents/screenshots/t5-${tag}-picker.png` });
-          expect(await outOfReach(page, "#confirm-character-btn, #character-back-btn")).toEqual([]);
-          await page.locator("#char-picker .char-option").last().tap();
-          expect(await outOfReach(page, "#confirm-character-btn")).toEqual([]);
-          await page.locator("#confirm-character-btn").tap();
+          expect(await outOfReach(page, ".fw-creator .fw-foot .primary, .fw-creator .fw-close")).toEqual([]);
+          await creator.locator(".fw-item", { hasText: "Tuấn" }).tap();
+          expect(await outOfReach(page, ".fw-creator .fw-foot .primary")).toEqual([]);
+          await creator.locator(".fw-foot .primary").tap();
           await expect(page.locator("#lobby-main")).toBeVisible();
         },
         false,
@@ -390,7 +390,7 @@ for (const size of [...SIZES, { width: 740, height: 360 }]) {
     test.setTimeout(90_000);
     await onPhone(browser, size, async (page) => {
       const username = uniqueUser();
-      const saved = await request.post(`${TEST_SERVER_URL}${PLAYER_CHARACTER_PATH}`, { data: { username, characterId: CHARACTERS[0].id } });
+      const saved = await request.post(`${TEST_SERVER_URL}${PLAYER_CHARACTER_PATH}`, { data: { username, characterId: LEGACY_CHARACTERS[0].id } });
       expect(saved.ok()).toBe(true);
       const roomId = await page.evaluate(() => (window as TestWindow).__GAME__!.room.roomId);
       const mate = await new Client(TEST_SERVER_URL).joinById(roomId, { username, deviceId: `device-${username}` });
@@ -457,6 +457,8 @@ for (const size of [...SIZES, { width: 740, height: 360 }]) {
         });
         expect(title).toBe(false);
 
+        // By day: the night's tint takes a third of the contrast the doormat is told by.
+        await send(page, "debug_weather", { slot: 0 });
         // The tea shop during a shift, which can't start before the (20 s) fishing session is over.
         await expect.poll(() => page.evaluate(() => (window as TestWindow).__GAME__!.state.fishPhase), { timeout: 30_000 }).toBe("ended");
         await startShift(page, "shop");
@@ -504,7 +506,7 @@ async function expectLabelOnMat(page: Page, roomX: number) {
 async function expectStatusGoes(page: Page, request: APIRequestContext) {
   expect((await ui(page)).status).toBeNull();
   const username = uniqueUser();
-  const saved = await request.post(`${TEST_SERVER_URL}${PLAYER_CHARACTER_PATH}`, { data: { username, characterId: CHARACTERS[0].id } });
+  const saved = await request.post(`${TEST_SERVER_URL}${PLAYER_CHARACTER_PATH}`, { data: { username, characterId: LEGACY_CHARACTERS[0].id } });
   expect(saved.ok()).toBe(true);
   await startShift(page, "restaurant");
   await warp(page, RESTAURANT_ENTRY_SPAWN);

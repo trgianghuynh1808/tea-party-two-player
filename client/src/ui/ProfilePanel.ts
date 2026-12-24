@@ -1,6 +1,9 @@
 import type { Room } from "@colyseus/sdk";
-import { getCharacter, levelFromExp, type Area, type CharacterDef } from "@boba/shared";
+import { levelFromExp, type Area } from "@boba/shared";
 import type { BobaShopState, Player } from "@boba/shared/schema";
+import { LookPreview } from "../fashion/LookPreview";
+import { lookOf } from "../fashion/playerView";
+import { fashionComposer } from "../fashion/sceneFashion";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
   Object.assign(document.createElement(tag), { className, textContent: text });
@@ -8,11 +11,11 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text 
 /** How often the button + popup re-read the local player's mirrored progression (cheap DOM updates). */
 const UPDATE_MS = 300;
 
-/** applySprite from main.ts: points a .char-sprite at a character's sheet. */
-type ApplySprite = (node: HTMLElement, c: CharacterDef) => void;
+/** Changes exactly when the drawn look does. */
+const lookKey = (player: Player) => player.look || player.gender;
 
 /**
- * The profile popup content (T129): avatar, name, level + EXP bar, turns per activity, wallet and
+ * The profile popup content (T129): the turning character, name, level + EXP bar, turns per activity, wallet and
  * lifetime earnings. `update(player)` re-reads one mirrored Player; it is used for the local player
  * (ProfilePanel) and for another player (OtherProfilePopup).
  */
@@ -20,6 +23,9 @@ export class ProfileCard {
   readonly popup: HTMLElement;
 
   private readonly popAvatar: HTMLElement;
+  /** Only while the popup is on the page: it keeps its picture alive and turns. */
+  private preview: LookPreview | undefined;
+  private shownLook = "";
   private readonly popName: HTMLElement;
   private readonly popLevel: HTMLElement;
   private readonly popExp: HTMLElement;
@@ -31,14 +37,8 @@ export class ProfileCard {
   private readonly popMoney: HTMLElement;
   private readonly popEarned: HTMLElement;
 
-  /** Character id whose sprite is already applied to the avatar (re-apply only on change). */
-  private characterId = "";
-
-  constructor(
-    private readonly sprite: ApplySprite,
-    extraClass = "",
-  ) {
-    this.popAvatar = el("span", "profile-avatar char-sprite");
+  constructor(extraClass = "") {
+    this.popAvatar = el("div", "profile-avatar");
     this.popLevel = el("strong", "profile-level", "Cấp 1");
     this.popExp = el("span", "profile-exp", "0 / 50 EXP · tổng 0 EXP");
     this.popBar = el("i");
@@ -86,11 +86,7 @@ export class ProfileCard {
 
   update(player: Player | undefined) {
     this.popName.textContent = player?.name ?? "";
-    const character = player ? getCharacter(player.character) : undefined;
-    if (character && character.id !== this.characterId) {
-      this.characterId = character.id;
-      this.sprite(this.popAvatar, character);
-    }
+    this.updatePreview(player);
 
     const info = levelFromExp(player?.xp ?? 0);
     const pct = info.needed > 0 ? Math.round((info.into / info.needed) * 100) : 0;
@@ -105,6 +101,22 @@ export class ProfileCard {
     this.popMoney.textContent = `$${player?.money ?? 0}`;
     this.popEarned.textContent = `$${player?.earnedMoney ?? 0}`;
   }
+
+  destroy() {
+    this.preview?.destroy();
+    this.preview = undefined;
+  }
+
+  private updatePreview(player: Player | undefined) {
+    if (!this.popup.isConnected) return this.destroy();
+    if (!player) return;
+    const key = lookKey(player);
+    if (!this.preview) {
+      this.preview = new LookPreview(fashionComposer(), lookOf(player));
+      this.popAvatar.append(this.preview.el);
+    } else if (key !== this.shownLook) this.preview.setLook(lookOf(player));
+    this.shownLook = key;
+  }
 }
 
 /** Another player's profile in the shared modal (T129); refreshes every UPDATE_MS while open. */
@@ -117,9 +129,8 @@ export class OtherProfilePopup {
   constructor(
     private readonly room: Room<BobaShopState>,
     private readonly sessionId: string,
-    sprite: ApplySprite,
   ) {
-    this.card = new ProfileCard(sprite, "other");
+    this.card = new ProfileCard("other");
     this.popup = this.card.popup;
     this.refresh();
     this.timer = setInterval(() => this.refresh(), UPDATE_MS);
@@ -132,9 +143,11 @@ export class OtherProfilePopup {
 
   destroy() {
     clearInterval(this.timer);
+    this.card.destroy();
   }
 
-  private refresh() {
+  /** Read the player again; call it once the popup is on the page. */
+  refresh() {
     this.card.update(this.room.state?.players?.get(this.sessionId));
   }
 }
@@ -149,22 +162,21 @@ export class ProfilePanel {
   readonly button: HTMLButtonElement;
   readonly popup: HTMLElement;
 
-  private readonly btnAvatar: HTMLElement;
+  private readonly btnAvatar: HTMLCanvasElement;
   private readonly btnLevel: HTMLElement;
   private readonly btnBar: HTMLElement;
   private readonly btnName: HTMLElement;
 
   private readonly card: ProfileCard;
   private readonly timer: ReturnType<typeof setInterval>;
-  /** Character id whose sprite is already applied to the button avatar (re-apply only on change). */
-  private characterId = "";
+  /** Look drawn on the button (drawn again only on change). */
+  private shownLook = "";
 
-  constructor(
-    private readonly room: Room<BobaShopState>,
-    private readonly sprite: ApplySprite,
-  ) {
+  constructor(private readonly room: Room<BobaShopState>) {
     // Corner button: avatar + name on top, "Lv N" + a thin EXP bar below.
-    this.btnAvatar = el("span", "profile-avatar char-sprite");
+    this.btnAvatar = el("canvas", "profile-avatar");
+    this.btnAvatar.width = 72;
+    this.btnAvatar.height = 80;
     this.btnName = el("span", "profile-name");
     this.btnName.id = "profile-name";
     this.btnLevel = el("span", "profile-level", "Lv 1");
@@ -183,7 +195,7 @@ export class ProfilePanel {
     this.button.append(this.btnAvatar, btnText);
 
     // Popup content (shown in the shared modal; the same nodes update while it is open).
-    this.card = new ProfileCard(sprite);
+    this.card = new ProfileCard();
     this.popup = this.card.popup;
 
     this.render();
@@ -197,17 +209,18 @@ export class ProfilePanel {
 
   destroy() {
     clearInterval(this.timer);
+    this.card.destroy();
     this.button.remove();
   }
 
-  private render() {
+  /** Read the player again; call it once the popup is on the page. */
+  render() {
     // The panel is built as soon as the room is joined; the first state patch can still be on its way.
     const me = this.room.state?.players?.get(this.room.sessionId);
     this.btnName.textContent = me?.name ?? "";
-    const character = me ? getCharacter(me.character) : undefined;
-    if (character && character.id !== this.characterId) {
-      this.characterId = character.id;
-      this.sprite(this.btnAvatar, character);
+    if (me && lookKey(me) !== this.shownLook) {
+      const key = (this.shownLook = lookKey(me));
+      void fashionComposer().snapshot(lookOf(me), this.btnAvatar, { x: 36, y: 78, scale: 1, stale: () => key !== this.shownLook });
     }
 
     const info = levelFromExp(me?.xp ?? 0);

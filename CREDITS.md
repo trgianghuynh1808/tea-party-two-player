@@ -117,6 +117,12 @@ The mermaid and the merman do not come from these packs.
 - Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (attribution not required, given anyway)
 - Used for: two weeds (`weed-leaf.png`, `weed-fern.png`).
 
+## Not third-party: fashion
+
+Every picture in `client/public/assets/fashion/` (characters, hair, clothes, shoes, hats and accessories) is drawn from
+scratch by this project's own scripts in `client/assets-src/fashion/tools/`. No third-party art is used or read.
+The Santa hat that customers, staff and the chef wear comes from there too.
+
 ## Player houses
 
 The pictures in `client/public/assets/houses/` are **modified**: cut out, reassembled, scaled by whole numbers, old

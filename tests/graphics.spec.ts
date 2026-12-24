@@ -224,8 +224,8 @@ function fullSave() {
   for (let i = 0; i < FARM_BIRD_MAX; i++) farm.birds.push({ level: 1, nextActAt: now });
   const decorations: { id: string; kind: string; x: number; y: number; rotation: number }[] = [];
   const kinds = DECORATION_CATALOG.filter((d) => d.image);
-  for (const room of [{ x: 0, y: 0, width: 960, height: 600 }, RESTAURANT]) {
-    for (let tries = 0, placed = 0; tries < 60_000 && placed < 25; tries++) {
+  for (const room of [{ x: 0, y: 0, width: 960, height: 600 }, RESTAURANT, HOUSE]) {
+    for (let tries = 0, placed = 0; tries < 60_000 && placed < (room === HOUSE ? 15 : 25); tries++) {
       const { kind } = kinds[Math.floor(rnd() * kinds.length)];
       const x = Math.round((room.x + rnd() * room.width) / 10) * 10;
       const y = Math.round((room.y + rnd() * room.height) / 10) * 10;
@@ -389,6 +389,8 @@ test("T6: a stored level and a blocked sessionStorage do not stop an older brows
   page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript(() => {
     Reflect.deleteProperty(Object, "hasOwn");
+    Reflect.deleteProperty(window, "structuredClone");
+    Reflect.deleteProperty(CanvasRenderingContext2D.prototype, "roundRect");
     Object.defineProperty(window, "sessionStorage", {
       get: () => {
         throw new DOMException("blocked", "SecurityError");

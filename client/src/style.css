@@ -141,92 +141,16 @@ h1 {
   font-size: 14px;
 }
 
-/* Character picker. main.ts sets per character (see CHARACTERS in shared/src/characters.ts):
-   --sheet, --fw/--fh (frame size), --cols, --col (standing column), --below (rows under the feet),
-   --k (scale so every body has the same height). Rows top→bottom: down, left, right, up. */
-.char-sprite {
-  --px: 3; /* on-screen px per sheet px for a 20 px tall body */
-  --s: calc(var(--px) * var(--k, 1));
-  display: block;
-  width: calc(var(--fw, 32) * 1px * var(--s));
-  height: calc(var(--fh, 32) * 1px * var(--s));
-  background-image: var(--sheet);
-  background-repeat: no-repeat;
-  background-size: calc(var(--fw, 32) * var(--cols, 1) * 1px * var(--s)) calc(var(--fh, 32) * 4px * var(--s));
-  background-position-x: calc(var(--col, 0) * var(--fw, 32) * -1px * var(--s));
-  background-position-y: 0;
-  image-rendering: pixelated;
-}
-
+/* The player's character in the lobby (LookPreview); whole multiples of its 72x88 picture. */
 .char-stage {
-  --feet: 36px; /* height of the feet line above the stage bottom */
-  position: relative;
   width: 144px;
-  height: 132px;
-  margin: 4px auto 0;
-  border-radius: 50%;
-  background: radial-gradient(circle at 50% 60%, #fff 0%, #efe3d2 70%);
+  height: 176px;
+  margin: 8px auto 0;
 }
 
-.char-stage .char-sprite {
-  --px: 4.5;
-  position: absolute;
-  left: 50%;
-  bottom: calc(var(--feet) - var(--below, 8) * 1px * var(--s));
-  transform: translateX(-50%);
-  z-index: 1;
-}
-
-/* Smaller stage for the lobby, above the create-room form. */
-.char-stage.lobby {
-  --feet: 26px;
-  width: 104px;
-  height: 92px;
-  margin: 12px auto 0;
-}
-
-.char-stage.lobby .char-sprite {
-  --px: 3;
-}
-
-.char-stage.lobby .char-shadow {
-  bottom: 15px;
-  width: 44px;
-  height: 10px;
-}
-
-.char-shadow {
-  position: absolute;
-  left: 50%;
-  bottom: 22px;
-  width: 64px;
-  height: 14px;
-  border-radius: 50%;
-  background: rgba(61, 44, 41, 0.18);
-  transform: translateX(-50%);
-}
-
-/* Turn around: down → left → up → right. */
-.char-sprite.spin {
-  animation: char-spin 2.4s step-end infinite;
-}
-
-@keyframes char-spin {
-  0% { background-position-y: 0; }
-  25% { background-position-y: calc(var(--fh, 32) * -1px * var(--s)); }
-  50% { background-position-y: calc(var(--fh, 32) * -3px * var(--s)); }
-  75% { background-position-y: calc(var(--fh, 32) * -2px * var(--s)); }
-}
-
-/* Small hop when a character is picked. */
-.char-sprite.pop {
-  animation: char-pop 0.3s ease-out, char-spin 2.4s step-end 0.3s infinite;
-}
-
-@keyframes char-pop {
-  0% { transform: translateX(-50%) translateY(0); }
-  40% { transform: translateX(-50%) translateY(-14px); }
-  100% { transform: translateX(-50%) translateY(0); }
+.char-stage .look-preview,
+.profile-popup .look-preview {
+  height: 100%;
 }
 
 .char-name {
@@ -234,111 +158,6 @@ h1 {
   margin: 6px 0 12px;
   font-size: 15px;
   font-weight: 700;
-}
-
-.char-picker {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
-  gap: 10px;
-}
-
-/* Gender: segmented switch above the character cards. */
-.gender-tabs {
-  display: flex;
-  gap: 4px;
-  margin: 0 auto 10px;
-  padding: 4px;
-  width: fit-content;
-  border-radius: 999px;
-  background: #ece2d4;
-}
-
-.gender-tab {
-  padding: 6px 16px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: #6b5b57;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.gender-tab.selected {
-  background: #fff;
-  color: #e76f51;
-  box-shadow: 0 1px 4px rgba(61, 44, 41, 0.18);
-}
-
-.gender-tab:focus-visible {
-  outline: 3px solid #457b9d;
-  outline-offset: 2px;
-}
-
-.char-option {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end; /* sprites differ in height: keep the names on one line */
-  gap: 2px;
-  padding: 6px 8px 8px;
-  border: 2px solid #d8cbb9;
-  border-radius: 12px;
-  background: #fff;
-  color: #6b5b57;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: border-color 0.15s, background 0.15s, transform 0.05s;
-}
-
-.char-option .char-sprite {
-  --px: 2;
-  opacity: 0.6;
-  filter: grayscale(0.5);
-  transition: opacity 0.15s, filter 0.15s;
-}
-
-.char-option:hover {
-  border-color: #b8a99a;
-}
-
-.char-option:active {
-  transform: translateY(1px);
-}
-
-.char-option.selected {
-  border-color: #e76f51;
-  background: #fff4ee;
-  color: #3d2c29;
-  box-shadow: 0 0 0 3px rgba(231, 111, 81, 0.18);
-}
-
-.char-option.selected .char-sprite {
-  opacity: 1;
-  filter: none;
-}
-
-.char-option.selected::after {
-  content: "✓";
-  position: absolute;
-  top: -8px;
-  right: -8px;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: #e76f51;
-  color: #fff;
-  font-size: 13px;
-  line-height: 22px;
-}
-
-.char-option:focus-visible {
-  outline: 3px solid #457b9d;
-  outline-offset: 2px;
 }
 
 .lobby-status {
@@ -358,13 +177,6 @@ h1 {
 }
 
 /* Step 1: username */
-.character-actions {
-  display: flex;
-  justify-content: center;
-  gap: 1rem;
-  margin-top: 1rem;
-}
-
 .name-form {
   display: flex;
   flex-direction: column;
@@ -2278,7 +2090,9 @@ h1 {
 
 /* Small avatar in the corner button. */
 .profile-button .profile-avatar {
-  --px: 2.4;
+  width: 54px;
+  height: 60px;
+  margin: -4px -4px -4px -6px;
   flex: none;
 }
 
@@ -2354,7 +2168,8 @@ h1 {
 }
 
 .profile-popup .profile-avatar {
-  --px: 3;
+  width: 144px;
+  height: 176px;
   flex: none;
 }
 
@@ -3021,27 +2836,12 @@ body.force-landscape .rotate-hint {
   }
 
   .char-stage {
-    --feet: 24px;
-    width: 104px;
-    height: 92px;
-  }
-
-  .char-stage .char-sprite {
-    --px: 3;
-  }
-
-  .char-shadow {
-    bottom: 15px;
-    width: 44px;
-    height: 10px;
+    width: 72px;
+    height: 88px;
   }
 
   .char-name {
     margin: 2px 0 8px;
-  }
-
-  .char-option .char-sprite {
-    --px: 1.5;
   }
 
   .lobby-status {
@@ -3467,7 +3267,9 @@ body.force-landscape .rotate-hint {
   }
 
   .profile-button .profile-avatar {
-    --px: 1.7;
+    width: 36px;
+    height: 40px;
+    margin: 0 -4px 0 -2px;
   }
 
   .profile-button .profile-name,
@@ -3821,36 +3623,6 @@ body.force-landscape .rotate-hint {
   .farm-row .farm-count {
     min-width: 0;
     font-size: 12px;
-  }
-
-  /* Character picker: the confirm button is always in view. */
-  #character-step h2 {
-    margin: 0;
-    font-size: 16px;
-    overflow-wrap: anywhere;
-  }
-
-  #character-step > p:not(.char-name) {
-    margin: 4px 0;
-    font-size: 12px;
-  }
-
-  .character-actions .link-btn {
-    white-space: nowrap;
-  }
-
-  .character-actions {
-    position: sticky;
-    bottom: 0;
-    z-index: 2;
-    margin: 8px -20px 0;
-    padding: 8px 20px max(8px, env(safe-area-inset-bottom));
-    background: #f6efe6;
-  }
-
-  .character-actions .btn,
-  .character-actions .link-btn {
-    min-height: 44px;
   }
 }
 

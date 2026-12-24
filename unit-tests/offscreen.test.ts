@@ -56,3 +56,17 @@ test("drawings: the box holds rectangles, arcs, paths and line widths, wherever 
   assert.equal(shows(drawing([16, 900, 0, ...commands], 700, 1300)), true); // moves its own origin: drawn
   assert.equal(shows(drawing([], 0, 0)), true); // empty: not measurable, drawn
 });
+
+test("dressed characters: alone, mirrored as a pair, lying in bed", () => {
+  // A composed frame: 72 x 88 with its own pivot between the feet.
+  const body = (more: Fake = {}) => at(0, 28, { type: "Sprite", width: 72, height: 88, displayOriginX: 36, displayOriginY: 84, ...more });
+  const player = (x: number, y: number, ...list: Fake[]) => at(x, y, { type: "Container", list });
+  assert.equal(shows(player(970, 1300, body())), true);
+  assert.equal(shows(player(900, 1300, body())), false);
+  // The pair stands beside the player whose own sprite is hidden; a negative scale turns it to the other side.
+  const pair = (scaleX: number) => body({ x: 20, width: 140, displayOriginX: 36, scaleX });
+  assert.equal(shows(player(870, 1300, body({ visible: false }), pair(1))), true);
+  assert.equal(shows(player(2050, 1300, body({ visible: false }), pair(-1))), true);
+  assert.equal(shows(player(850, 1300, body({ visible: false }), pair(-1))), false);
+  assert.equal(shows(player(1500, 1680, body({ x: 11, y: 14, rotation: -Math.PI / 2 }))), true);
+});

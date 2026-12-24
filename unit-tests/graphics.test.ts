@@ -15,6 +15,7 @@ import {
   setGraphicsLevel,
   type GraphicsConfig,
 } from "../client/src/graphics.ts";
+import { DEFAULT_COMPOSER_LIMITS } from "../client/src/fashion/composer.ts";
 import { watchFrameRate } from "../client/src/ui/GraphicsPanel.ts";
 
 /** Feed `seconds` of frames at `fps`; how many times the line was asked for. */
@@ -129,4 +130,13 @@ test("the background ticker keeps its rate at any frame rate and stops at 0", ()
 test("Bình thường keeps the whole Noel scene: 90 flakes on a computer, 36 on a touch screen, glows and blinking", () => {
   const { noelFlakes, noelFlakesTouch, noelGlow, noelTwinkle } = GRAPHICS_LEVELS.normal;
   assert.deepEqual([noelFlakes, noelFlakesTouch, noelGlow, noelTwinkle], [90, 36, true, true]);
+});
+
+test("character sheets nobody wears follow the level in use", () => {
+  const before = graphicsLevel();
+  for (const { id } of GRAPHICS_MENU) {
+    setGraphicsLevel(id);
+    assert.equal(DEFAULT_COMPOSER_LIMITS.idleBytes, GRAPHICS_LEVELS[id].idleCharacterMB * 1024 * 1024, id);
+  }
+  setGraphicsLevel(before);
 });

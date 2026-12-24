@@ -25,7 +25,6 @@ import {
   YARD,
   emptyFarmSave,
   farmGrowthSeconds,
-  getCharacter,
   getFarmCrop,
   farmPestSellPrice,
   farmStorageSellValue,
@@ -1267,20 +1266,8 @@ const readProgress = (page: Page): Promise<ProgressSnap> =>
     };
   });
 
-/** The popup avatar's --sheet value next to the local player's character sheet. */
-const avatarSheetOf = (page: Page): Promise<{ sheet: string; applied: string }> =>
-  page.evaluate(() => {
-    const g = (
-      window as unknown as {
-        __GAME__: { room: { sessionId: string }; state: { players: { get(id: string): { character: string } } } };
-      }
-    ).__GAME__;
-    const avatar = document.querySelector<HTMLElement>(".profile-popup .profile-avatar");
-    return {
-      sheet: g.state.players.get(g.room.sessionId).character,
-      applied: avatar?.style.getPropertyValue("--sheet") ?? "",
-    };
-  });
+/** The popup shows the player's own dressed figure. */
+const expectFigure = (page: Page) => expect(page.locator("#modal .look-preview:not(.loading) canvas")).toBeVisible();
 
 const openProfile = async (page: Page): Promise<void> => {
   await page.locator("#profile-button").click();
@@ -1323,8 +1310,7 @@ test("T81 T1: harvesting levels the doer and selling credits the host, then both
     await expect(popup(host).locator(".profile-exp")).toHaveText("0 / 50 EXP · tổng 0 EXP");
     await expect(popup(host).locator(".profile-stats b")).toHaveText(["0", "0", "0", "0"]);
     await expect(popup(host).locator(".profile-money-list b")).toHaveText(["$200", "$0"]);
-    const hostAvatar = await avatarSheetOf(host);
-    expect(hostAvatar.applied).toContain(getCharacter(hostAvatar.sheet)!.sheet);
+    await expectFigure(host);
 
     // The close button puts the modal away and leaves the HUD button.
     await host.locator("#modal-close").click();
@@ -1407,8 +1393,7 @@ test("T81 T1: harvesting levels the doer and selling credits the host, then both
     await expect(popup(guest).locator(".profile-exp")).toHaveText("0 / 100 EXP · tổng 50 EXP");
     await expect(popup(guest).locator(".profile-stats b")).toHaveText(["0", "0", "0", "1"]);
     await expect(popup(guest).locator(".profile-money-list b")).toHaveText(["$40", "$0"]);
-    const guestAvatar = await avatarSheetOf(guest);
-    expect(guestAvatar.applied).toContain(getCharacter(guestAvatar.sheet)!.sheet);
+    await expectFigure(guest);
   } finally {
     await hostCtx.close();
     await guestCtx.close();

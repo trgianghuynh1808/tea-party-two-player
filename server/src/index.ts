@@ -7,7 +7,7 @@ import { defineRoom, defineServer, matchMaker } from "colyseus";
 import {
   MAX_PLAYERS,
   PLAYER_CHARACTER_PATH,
-  getCharacter,
+  getLegacyCharacter,
   normalizeUsername,
   usernameKey,
   type PlayerCharacterResponse,
@@ -21,6 +21,8 @@ import {
 import { BobaShopRoom } from "./rooms/BobaShopRoom.js";
 import { PresenceRoom } from "./rooms/PresenceRoom.js";
 import { registerAdminRoutes } from "./admin.js";
+import { setFashionEventSource } from "./fashion/events.js";
+import { registerFashionRoutes } from "./fashion/players.js";
 import { flushEventsWithin, isEventRunning, loadEvents, registerEventRoutes } from "./events/EventStore.js";
 import { flushAllShops } from "./shop/SharedShop.js";
 import { loadCustomCatalog, registerCustomDecorRoutes } from "./customDecor.js";
@@ -98,7 +100,7 @@ const server = defineServer({
     });
     app.post(PLAYER_CHARACTER_PATH, express.json(), async (req, res) => {
       const name = normalizeUsername(req.body?.username);
-      const character = getCharacter(req.body?.characterId);
+      const character = getLegacyCharacter(req.body?.characterId);
       if (!name || !character) return res.sendStatus(400);
       try {
         const characterId = await confirmUserCharacter(name, usernameKey(name), character.id);
@@ -107,6 +109,7 @@ const server = defineServer({
         res.sendStatus(503);
       }
     });
+    registerFashionRoutes(app);
     registerAdminRoutes(app);
     registerEventRoutes(app);
     // Public custom-furniture catalog + artwork PNGs (fetched by the client on page load).
@@ -136,6 +139,8 @@ const server = defineServer({
 // pieces whose kind is missing from the catalog, so this finishes before the server listens.
 const customDecors = await loadCustomCatalog();
 await loadEvents();
+// Christmas clothes are on sale only while the event runs.
+setFashionEventSource((id) => isEventRunning(id));
 
 // Runs once every room is closed: shops still waiting for storage (or changed by the admin API) get a last chance.
 server.onShutdown(async () => {

@@ -31,7 +31,7 @@ import {
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { loadImages } from "../noelExtras/lazyImages";
-import { HEAD_Y } from "./characterArt";
+import { FEET_Y } from "./characterArt";
 import { addSceneArt } from "./sceneArt";
 import { HOUSE_PLACING, type HousePlaceRequest, type HousePlacing } from "../ui/BuildPanel";
 
@@ -151,8 +151,10 @@ function drawHouse(scene: Phaser.Scene, box: Phaser.GameObjects.Container, def: 
 /** Strip under the room (world px): the view is 600 / HOUSE_ZOOM high, the room HOUSE.height. */
 const FRONT_EDGE = WORLD_HEIGHT / HOUSE_ZOOM - HOUSE.height;
 const FRONT_COLOR = 0x774a31;
+/** A person in a tall hat, from the feet. */
+const TALLEST_PERSON_PX = 84;
 /** Bottom of the hint above the door, from the front wall: over the name (large on phones) of somebody standing at the wall. */
-const HINT_RISE = PLAYER_RADIUS + HEAD_Y - 8 - 18;
+const HINT_RISE = PLAYER_RADIUS + FEET_Y - TALLEST_PERSON_PX - 8 - 18;
 /** What the camera shows inside: exactly one view. */
 export const HOUSE_VIEW_BOX = { x: HOUSE.x, y: HOUSE.y, width: HOUSE.width, height: HOUSE.height + FRONT_EDGE };
 

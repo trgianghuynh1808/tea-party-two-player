@@ -57,9 +57,8 @@ const MISS_STACK_S = 0.5;
 
 const rodTexture = (level: number, bent: boolean) => `rod_${level}${bent ? "_bent" : ""}`;
 const rodArt = (level: number) => ROD_ART[level] ?? ROD_ART[1];
-/** Where the hands hold the rod, from the player's position: chest height, a little towards the side faced. */
-const HAND_X = 4;
-const HAND_Y = FEET_Y - 24;
+/** Where the rod is held when the player's hands are unknown, from their position. */
+const HAND_FALLBACK = { x: -11, y: FEET_Y - 25 };
 /** The float sits this far under WATER.top, on the water line of the background. */
 const FLOAT_DY = 14;
 /** Straight pieces used to draw the slack line between the rod and the float. */
@@ -159,7 +158,7 @@ interface AnglerView {
   hook: Phaser.GameObjects.Image;
   /** Whether the hook is out now (rod, line, float and hook drawn). */
   out: boolean;
-  /** Side the rod points to: the last sideways direction the player faced. */
+  /** Side the rod points to: the side of the body the hands are on. */
   side: 1 | -1;
   /** Predicted hook y, drawn instead of the schema's patchy value (see predictHookY). */
   hookY: number;
@@ -212,9 +211,9 @@ export class PondView {
   constructor(
     private readonly scene: Phaser.Scene,
     private readonly room: Room<BobaShopState>,
-    /** Where each player's sprite is drawn this frame (already interpolated by ShopScene); the
+    /** Where each player's sprite is drawn this frame (already interpolated by ShopScene) and where its hands are; the
      *  rod and line follow it so they don't lag a patch behind the walking angler. Falls back to the schema. */
-    private readonly playerPos: (id: string) => { x: number; y: number } | undefined,
+    private readonly playerPos: (id: string) => { x: number; y: number; hand?: { x: number; y: number } } | undefined,
     /** Keeps a text readable on phones; `px` = its design size. */
     private readonly sized: (px: number, text: Phaser.GameObjects.Text) => unknown,
   ) {
@@ -632,15 +631,16 @@ export class PondView {
     angler.out = true;
     this.linesDrawn = true;
 
-    // The rod: gripped at chest height, pointing the way the angler faces, behind them when their back is turned.
-    const pos = this.playerPos(id) ?? player;
-    if (player.direction === "right") angler.side = 1;
-    else if (player.direction === "left") angler.side = -1;
+    // The rod: gripped in the hands, pointing to the side they are on, behind the angler when their back is turned.
+    const at = this.playerPos(id);
+    const pos = at ?? player;
+    const hand = at?.hand ?? HAND_FALLBACK;
+    angler.side = hand.x < 0 ? -1 : 1;
     const { side } = angler;
     const pose = rodArt(player.rodLevel)[bent ? "bent" : "straight"];
     const key = rodTexture(player.rodLevel, bent);
-    const handX = pos.x + side * HAND_X;
-    const handY = pos.y + HAND_Y;
+    const handX = pos.x + hand.x;
+    const handY = pos.y + hand.y;
     const hasRod = textures.exists(key);
     if (hasRod && rod.texture.key !== key) rod.setTexture(key);
     rod

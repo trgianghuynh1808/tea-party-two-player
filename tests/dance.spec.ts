@@ -1,46 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
-import { joinAsHost } from "./helpers";
+import { joinAsGuest, joinAsHost } from "./helpers";
 
 /**
- * Dance action for bat_girl and potion_boy (task .agents/tasks/2026-12-06-task-130-lam-cho-toi-hanh-dong-mua-cho-2-nhan-vat.md):
+ * Dance action (task .agents/tasks/2026-12-06-task-130-lam-cho-toi-hanh-dong-mua-cho-2-nhan-vat.md):
  * - T1: two players, the dance button shows for their own character, the dance is synced to the other player,
  *   and walking stops it.
- * - T2: a character without a dance sheet gets no button, and the server refuses a dance message from it.
+ * - T2: every character has the button and may dance.
  */
 
 /** Usernames are at most 16 characters (USERNAME_MAX) and the shop save is keyed by the full name. */
 const uniqueUser = (tag: string) => `${tag}${Math.random().toString(36).slice(2, 10)}`;
-
-/** Pick a character in the first-time picker and confirm it (same flow as tests/character-picker.spec.ts). */
-async function selectAndConfirm(page: Page, gender: "female" | "male", name: string): Promise<void> {
-  await page.locator(`.gender-tab[data-gender="${gender}"]`).click();
-  const option = page.locator("#char-picker .char-option", { hasText: name });
-  await expect(option).toHaveCount(1);
-  await option.click();
-  await expect(option).toHaveAttribute("aria-checked", "true");
-  await page.locator("#confirm-character-btn").click();
-  await expect(page.locator("#character-step")).toBeHidden();
-}
-
-/**
- * Join an existing room as a guest who picks a character. Mirrors joinAsGuest in tests/player-profile.spec.ts,
- * but a new username always lands on the character picker first.
- */
-async function joinAsGuest(page: Page, roomId: string, username: string, gender: "female" | "male", name: string): Promise<void> {
-  await page.goto(`/?test=1&room=${encodeURIComponent(roomId)}`);
-  await page.locator("#username-input").fill(username);
-  await page.locator("#name-form button[type=submit]").click();
-  await page.waitForFunction(
-    () =>
-      !!(window as { __GAME__?: unknown }).__GAME__ ||
-      !!document.querySelector("#character-step:not([hidden])") ||
-      !!document.querySelector("#lobby-main:not([hidden])"),
-  );
-  if (await page.locator("#character-step").isVisible()) {
-    await selectAndConfirm(page, gender, name);
-  }
-  await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
-}
 
 const send = (page: Page, type: string, payload?: unknown) =>
   page.evaluate(([t, p]) => (window as { __GAME__?: { send(type: string, payload?: unknown): void } }).__GAME__?.send(t, p), [type, payload] as const);
@@ -72,51 +41,42 @@ const sleepingOf = (page: Page, sessionId: string) =>
 const renderOf = (page: Page, sessionId: string) =>
   page.evaluate(
     (id) =>
-      (window as { __GAME__?: { playerRender(s: string): { frame: number; moving: boolean; textureKey: string } | null } }).__GAME__?.playerRender(id) ??
+      (window as { __GAME__?: { playerRender(s: string): { pose: string; moving: boolean; look: { base: string } } | null } }).__GAME__?.playerRender(id) ??
       null,
     sessionId,
   );
 
-/** Sample the sprite's frame index for `ms` milliseconds and return the distinct values seen. */
-async function framesSeen(page: Page, sessionId: string, ms: number): Promise<Set<number>> {
-  const seen = new Set<number>();
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
-    const info = await renderOf(page, sessionId);
-    if (info) seen.add(info.frame);
-    await page.waitForTimeout(50);
-  }
-  return seen;
-}
+/** Who is drawn and what they do, e.g. "linh walk" or "khoa cradle" (the pose without its direction and frame). */
+const drawnOf = async (page: Page, sessionId: string) => {
+  const info = await renderOf(page, sessionId);
+  return info && `${info.look.base} ${info.pose.split("_")[0]}`;
+};
 
 /**
- * The loop a sprite plays, every drawn frame of it: waits for the first frame from `first` on (the intro runs on the
- * game's clock, which falls behind the wall clock when the machine draws only a few frames a second), then watches for
- * at least `ms` and until a second frame is drawn. All frames must stay in `first`..`last` and the loop must move.
+ * The pictures a sprite goes through, every drawn frame of it: watches for at least `ms` and until `min` different ones
+ * were drawn (the game's clock falls behind the wall clock when the machine draws only a few frames a second).
+ * All must match `wanted`. Sleeping, hugging and kissing have a single picture (min 1).
  */
-async function expectLoop(page: Page, sessionId: string, first: number, last: number, ms: number): Promise<void> {
-  await expect.poll(async () => (await renderOf(page, sessionId))?.frame ?? -1, { timeout: 20_000 }).toBeGreaterThanOrEqual(first);
+async function expectPoses(page: Page, sessionId: string, wanted: RegExp, ms: number, min = 2): Promise<void> {
+  await expect.poll(async () => (await renderOf(page, sessionId))?.pose ?? "", { timeout: 20_000 }).toMatch(wanted);
   const seen = await page.evaluate(
-    ([id, minMs]) =>
-      new Promise<number[]>((resolve) => {
-        const frames = new Set<number>();
+    ([id, minMs, count]) =>
+      new Promise<string[]>((resolve) => {
+        const poses = new Set<string>();
         const start = performance.now();
         const step = () => {
-          const info = (window as { __GAME__?: { playerRender(s: string): { frame: number } | null } }).__GAME__?.playerRender(id);
-          if (info) frames.add(info.frame);
+          const info = (window as { __GAME__?: { playerRender(s: string): { pose: string } | null } }).__GAME__?.playerRender(id);
+          if (info) poses.add(info.pose);
           const passed = performance.now() - start;
-          if ((passed >= minMs && frames.size >= 2) || passed > 10_000) resolve([...frames]);
+          if ((passed >= minMs && poses.size >= count) || passed > 10_000) resolve([...poses]);
           else requestAnimationFrame(step);
         };
         step();
       }),
-    [sessionId, ms] as const,
+    [sessionId, ms, min] as const,
   );
-  expect(seen.length).toBeGreaterThanOrEqual(2);
-  for (const f of seen) {
-    expect(f).toBeGreaterThanOrEqual(first);
-    expect(f).toBeLessThanOrEqual(last);
-  }
+  expect(seen.length).toBeGreaterThanOrEqual(min);
+  for (const pose of seen) expect(pose).toMatch(wanted);
 }
 
 test("T1: dance is shown to the other player, and walking stops it", async ({ browser }) => {
@@ -128,26 +88,20 @@ test("T1: dance is shown to the other player, and walking stops it", async ({ br
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
   try {
-    // Host: bat_girl (Cô bé dơi), creates the room.
-    await host.goto("/?test=1");
-    await host.locator("#username-input").fill(hostName);
-    await host.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(host, "female", "Cô bé dơi");
-    await host.locator("#lobby-main").waitFor();
-    await host.locator("#create-btn").click();
-    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Linh, creates the room.
+    await joinAsHost(host, hostName, "Linh");
     const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
     const hostId = await sessionIdOf(host);
 
-    // Guest: potion_boy (Cậu bé pha thuốc), joins the same room.
-    await joinAsGuest(guest, roomId, guestName, "male", "Cậu bé pha thuốc");
+    // Guest: Khoa, joins the same room.
+    await joinAsGuest(guest, roomId, guestName, "Khoa");
     const guestId = await sessionIdOf(guest);
     await expect.poll(() => dancingOf(guest, hostId)).toBe(false);
 
-    // 1. The button shows for the host's character, and the sprite is the walking sheet.
+    // 1. The button shows for the host's character, and the sprite is the walking art.
     await expect(host.locator("#dance-btn")).toBeVisible();
     await expect(host.locator("#dance-btn")).toHaveText("💃 Múa");
-    expect((await renderOf(host, hostId))?.textureKey).toBe("char-bat_girl");
+    expect(await drawnOf(host, hostId)).toBe("linh walk");
 
     // 2. Click to dance.
     await host.locator("#dance-btn").click();
@@ -156,24 +110,21 @@ test("T1: dance is shown to the other player, and walking stops it", async ({ br
     await expect.poll(() => dancingOf(guest, hostId)).toBe(true);
 
     // 4. Both pages draw the dance sheet, and the frame advances.
-    await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-dance-bat_girl");
-    await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-dance-bat_girl");
-    const hostFrames = await framesSeen(host, hostId, 1000);
-    expect(hostFrames.size).toBeGreaterThanOrEqual(2);
-    for (const f of hostFrames) expect(f).toBeGreaterThanOrEqual(0);
-    const guestFrames = await framesSeen(guest, hostId, 600);
-    expect(guestFrames.size).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => drawnOf(host, hostId)).toBe("linh dance");
+    await expect.poll(() => drawnOf(guest, hostId)).toBe("linh dance");
+    await expectPoses(host, hostId, /^dance_[0-5]$/, 1000);
+    await expectPoses(guest, hostId, /^dance_[0-5]$/, 600);
 
-    // The guest's own button shows for potion_boy.
+    // The guest's own button shows for Khoa.
     await expect(guest.locator("#dance-btn")).toBeVisible();
 
-    // 5. Click again: the label flips, dancing stops on both pages and the walking sheet comes back.
+    // 5. Click again: the label flips, dancing stops on both pages and the walking art comes back.
     await expect(host.locator("#dance-btn")).toHaveText("⏹ Dừng múa");
     await host.locator("#dance-btn").click();
     await expect.poll(() => dancingOf(host, hostId)).toBe(false);
     await expect.poll(() => dancingOf(guest, hostId)).toBe(false);
-    await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-bat_girl");
-    await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-bat_girl");
+    await expect.poll(() => drawnOf(host, hostId)).toBe("linh walk");
+    await expect.poll(() => drawnOf(guest, hostId)).toBe("linh walk");
 
     // 6. Dance again, then walk: the server clears the dance on movement.
     await host.locator("#dance-btn").click();
@@ -190,24 +141,21 @@ test("T1: dance is shown to the other player, and walking stops it", async ({ br
   }
 });
 
-test("T2: a character without a dance sheet has no button and the server refuses the dance", async ({ page }) => {
-  const name = uniqueUser("dn");
-  await joinAsHost(page, name);
-  const sessionId = await sessionIdOf(page);
-
-  // The default character must not be one of the dancing characters for this test to mean anything.
-  const character = await page.evaluate(
-    (id) => (window as { __GAME__?: { state: { players: Map<string, { character: string }> } } }).__GAME__?.state.players.get(id)?.character ?? "",
-    sessionId,
-  );
-  expect(["bat_girl", "potion_boy"]).not.toContain(character);
-
-  await expect(page.locator("#dance-btn")).toBeHidden();
-
-  await send(page, "dance");
-  await page.waitForTimeout(500);
-  expect(await dancingOf(page, sessionId)).toBe(false);
-  await expect(page.locator("#dance-btn")).toBeHidden();
+test("T2: every character has the dance button and the server accepts it", async ({ browser }) => {
+  for (const base of ["Mai", "Linh", "Khoa", "Tuấn"] as const) {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    try {
+      await joinAsHost(page, uniqueUser("dn"), base);
+      const sessionId = await sessionIdOf(page);
+      await expect(page.locator("#dance-btn")).toBeVisible();
+      await send(page, "dance");
+      await expect.poll(() => dancingOf(page, sessionId)).toBe(true);
+      await expect(page.locator("#dance-btn")).toContainText("⏹");
+    } finally {
+      await context.close();
+    }
+  }
 });
 
 test("tantrum T1: crying is shown to the other player, and dance, walking and the toggle stop it", async ({ browser }) => {
@@ -219,25 +167,19 @@ test("tantrum T1: crying is shown to the other player, and dance, walking and th
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
   try {
-    // Host: bat_girl (Cô bé dơi), creates the room.
-    await host.goto("/?test=1");
-    await host.locator("#username-input").fill(hostName);
-    await host.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(host, "female", "Cô bé dơi");
-    await host.locator("#lobby-main").waitFor();
-    await host.locator("#create-btn").click();
-    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Linh, creates the room.
+    await joinAsHost(host, hostName, "Linh");
     const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
     const hostId = await sessionIdOf(host);
 
-    // Guest: potion_boy (Cậu bé pha thuốc), joins the same room.
-    await joinAsGuest(guest, roomId, guestName, "male", "Cậu bé pha thuốc");
+    // Guest: Khoa, joins the same room.
+    await joinAsGuest(guest, roomId, guestName, "Khoa");
     await expect.poll(() => tantrumOf(guest, hostId)).toBe(false);
 
-    // 1. The button shows for the host's character, with the crying label, and the sprite is the walking sheet.
+    // 1. The button shows for the host's character, with the crying label, and the sprite is the walking art.
     await expect(host.locator("#tantrum-btn")).toBeVisible();
     await expect(host.locator("#tantrum-btn")).toHaveText("😭 Ăn vạ");
-    expect((await renderOf(host, hostId))?.textureKey).toBe("char-bat_girl");
+    expect(await drawnOf(host, hostId)).toBe("linh walk");
 
     // 2. Click to cry.
     await host.locator("#tantrum-btn").click();
@@ -246,12 +188,12 @@ test("tantrum T1: crying is shown to the other player, and dance, walking and th
     await expect.poll(() => tantrumOf(guest, hostId)).toBe(true);
 
     // 4. Both pages draw the tantrum sheet, and the frame advances.
-    await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-tantrum-bat_girl");
-    await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-tantrum-bat_girl");
-    await expectLoop(host, hostId, 0, 3, 1000);
-    await expectLoop(guest, hostId, 0, 3, 600);
+    await expect.poll(() => drawnOf(host, hostId)).toBe("linh cry");
+    await expect.poll(() => drawnOf(guest, hostId)).toBe("linh cry");
+    await expectPoses(host, hostId, /^cry_[01]$/, 1000);
+    await expectPoses(guest, hostId, /^cry_[01]$/, 600);
 
-    // The guest's own button shows for potion_boy, and the two buttons do not overlap.
+    // The guest's own button shows for Khoa, and the two buttons do not overlap.
     await expect(guest.locator("#tantrum-btn")).toBeVisible();
     const danceBox = await host.locator("#dance-btn").boundingBox();
     const tantrumBox = await host.locator("#tantrum-btn").boundingBox();
@@ -271,19 +213,19 @@ test("tantrum T1: crying is shown to the other player, and dance, walking and th
     await expect.poll(() => tantrumOf(guest, hostId)).toBe(false);
     await expect.poll(() => dancingOf(host, hostId)).toBe(true);
     await expect.poll(() => dancingOf(guest, hostId)).toBe(true);
-    await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-dance-bat_girl");
-    await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-dance-bat_girl");
+    await expect.poll(() => drawnOf(host, hostId)).toBe("linh dance");
+    await expect.poll(() => drawnOf(guest, hostId)).toBe("linh dance");
 
     // 6. Click the crying button while dancing: the dance stops and the crying starts.
     await host.locator("#tantrum-btn").click();
     await expect.poll(() => dancingOf(host, hostId)).toBe(false);
     await expect.poll(() => tantrumOf(host, hostId)).toBe(true);
 
-    // 7. Click again: crying stops and the walking sheet comes back.
+    // 7. Click again: crying stops and the walking art comes back.
     await host.locator("#tantrum-btn").click();
     await expect.poll(() => tantrumOf(host, hostId)).toBe(false);
-    await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-bat_girl");
-    await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-bat_girl");
+    await expect.poll(() => drawnOf(host, hostId)).toBe("linh walk");
+    await expect.poll(() => drawnOf(guest, hostId)).toBe("linh walk");
 
     // 8. Cry again, then walk: the server clears the crying on movement.
     await host.locator("#tantrum-btn").click();
@@ -299,24 +241,21 @@ test("tantrum T1: crying is shown to the other player, and dance, walking and th
   }
 });
 
-test("tantrum T2: a character without a tantrum sheet has no button and the server refuses the tantrum", async ({ page }) => {
-  const name = uniqueUser("tn");
-  await joinAsHost(page, name);
-  const sessionId = await sessionIdOf(page);
-
-  // The default character must not be one of the crying characters for this test to mean anything.
-  const character = await page.evaluate(
-    (id) => (window as { __GAME__?: { state: { players: Map<string, { character: string }> } } }).__GAME__?.state.players.get(id)?.character ?? "",
-    sessionId,
-  );
-  expect(["bat_girl", "potion_boy"]).not.toContain(character);
-
-  await expect(page.locator("#tantrum-btn")).toBeHidden();
-
-  await send(page, "tantrum");
-  await page.waitForTimeout(500);
-  expect(await tantrumOf(page, sessionId)).toBe(false);
-  await expect(page.locator("#tantrum-btn")).toBeHidden();
+test("tantrum T2: every character has the tantrum button and the server accepts it", async ({ browser }) => {
+  for (const base of ["Mai", "Linh", "Khoa", "Tuấn"] as const) {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    try {
+      await joinAsHost(page, uniqueUser("tn"), base);
+      const sessionId = await sessionIdOf(page);
+      await expect(page.locator("#tantrum-btn")).toBeVisible();
+      await send(page, "tantrum");
+      await expect.poll(() => tantrumOf(page, sessionId)).toBe(true);
+      await expect(page.locator("#tantrum-btn")).toContainText("⏹");
+    } finally {
+      await context.close();
+    }
+  }
 });
 
 test("sleep T1: sleep is shown to the other player, and dance, crying, walking and the toggle stop it", async ({ browser }) => {
@@ -328,50 +267,33 @@ test("sleep T1: sleep is shown to the other player, and dance, crying, walking a
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
   try {
-    // Host: bat_girl (Cô bé dơi), creates the room.
-    await host.goto("/?test=1");
-    await host.locator("#username-input").fill(hostName);
-    await host.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(host, "female", "Cô bé dơi");
-    await host.locator("#lobby-main").waitFor();
-    await host.locator("#create-btn").click();
-    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Linh, creates the room.
+    await joinAsHost(host, hostName, "Linh");
     const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
     const hostId = await sessionIdOf(host);
 
-    // Guest: potion_boy (Cậu bé pha thuốc), joins the same room.
-    await joinAsGuest(guest, roomId, guestName, "male", "Cậu bé pha thuốc");
+    // Guest: Khoa, joins the same room.
+    await joinAsGuest(guest, roomId, guestName, "Khoa");
     await expect.poll(() => sleepingOf(guest, hostId)).toBe(false);
 
-    // 1. The button shows for the host's character, and the sprite is the walking sheet.
+    // 1. The button shows for the host's character, and the sprite is the walking art.
     await expect(host.locator("#sleep-btn")).toBeVisible();
     await expect(host.locator("#sleep-btn")).toHaveText("😴 Ngủ");
-    expect((await renderOf(host, hostId))?.textureKey).toBe("char-bat_girl");
+    expect(await drawnOf(host, hostId)).toBe("linh walk");
 
-    // 2. Click to sleep, noting the first sleep frame drawn (the intro may be over before a poll gets to look).
-    await host.evaluate((id) => {
-      const w = window as { __GAME__?: { playerRender(s: string): { frame: number; textureKey: string } | null }; __firstSleepFrame?: number };
-      const step = () => {
-        const info = w.__GAME__?.playerRender(id);
-        if (info?.textureKey === "char-sleep-bat_girl") w.__firstSleepFrame = info.frame;
-        else requestAnimationFrame(step);
-      };
-      step();
-    }, hostId);
+    // 2. Click to sleep.
     await host.locator("#sleep-btn").click();
 
     // 3. The guest sees the host asleep.
     await expect.poll(() => sleepingOf(guest, hostId)).toBe(true);
 
-    // 4. Both pages draw the sleep sheet. The intro frames (0-4) come first, then the loop (5-9) keeps going.
-    await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-sleep-bat_girl");
-    await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-sleep-bat_girl");
-    await expect.poll(() => host.evaluate(() => (window as { __firstSleepFrame?: number }).__firstSleepFrame ?? -1)).toBeGreaterThanOrEqual(0);
-    expect(await host.evaluate(() => (window as { __firstSleepFrame?: number }).__firstSleepFrame)).toBeLessThan(5);
-    await expectLoop(host, hostId, 5, 9, 1000);
-    await expectLoop(guest, hostId, 5, 9, 600);
+    // 4. Both pages draw the host asleep.
+    await expect.poll(() => drawnOf(host, hostId)).toBe("linh sleep");
+    await expect.poll(() => drawnOf(guest, hostId)).toBe("linh sleep");
+    await expectPoses(host, hostId, /^sleep_0$/, 1000, 1);
+    await expectPoses(guest, hostId, /^sleep_0$/, 600, 1);
 
-    // The guest's own button shows for potion_boy, and the three buttons in the action bar do not overlap.
+    // The guest's own button shows for Khoa, and the three buttons in the action bar do not overlap.
     await expect(guest.locator("#sleep-btn")).toBeVisible();
     await expect(host.locator("#dance-btn")).toBeVisible();
     await expect(host.locator("#tantrum-btn")).toBeVisible();
@@ -397,7 +319,7 @@ test("sleep T1: sleep is shown to the other player, and dance, crying, walking a
     await expect.poll(() => sleepingOf(guest, hostId)).toBe(false);
     await expect.poll(() => dancingOf(host, hostId)).toBe(true);
     await expect.poll(() => dancingOf(guest, hostId)).toBe(true);
-    await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-dance-bat_girl");
+    await expect.poll(() => drawnOf(guest, hostId)).toBe("linh dance");
 
     // 6. Sleep while dancing: the dance stops. Then crying: the sleep stops and the crying starts.
     await host.locator("#sleep-btn").click();
@@ -407,13 +329,13 @@ test("sleep T1: sleep is shown to the other player, and dance, crying, walking a
     await expect.poll(() => sleepingOf(host, hostId)).toBe(false);
     await expect.poll(() => tantrumOf(host, hostId)).toBe(true);
 
-    // 7. Sleep, then click again: sleeping stops and the walking sheet comes back.
+    // 7. Sleep, then click again: sleeping stops and the walking art comes back.
     await host.locator("#sleep-btn").click();
     await expect.poll(() => sleepingOf(host, hostId)).toBe(true);
     await host.locator("#sleep-btn").click();
     await expect.poll(() => sleepingOf(host, hostId)).toBe(false);
-    await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-bat_girl");
-    await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-bat_girl");
+    await expect.poll(() => drawnOf(host, hostId)).toBe("linh walk");
+    await expect.poll(() => drawnOf(guest, hostId)).toBe("linh walk");
 
     // 8. Sleep again, then walk: the server clears the sleep on movement.
     await host.locator("#sleep-btn").click();
@@ -429,24 +351,21 @@ test("sleep T1: sleep is shown to the other player, and dance, crying, walking a
   }
 });
 
-test("sleep T2: a character without a sleep sheet has no button and the server refuses the sleep", async ({ page }) => {
-  const name = uniqueUser("sn");
-  await joinAsHost(page, name);
-  const sessionId = await sessionIdOf(page);
-
-  // The default character must not be one of the sleeping characters for this test to mean anything.
-  const character = await page.evaluate(
-    (id) => (window as { __GAME__?: { state: { players: Map<string, { character: string }> } } }).__GAME__?.state.players.get(id)?.character ?? "",
-    sessionId,
-  );
-  expect(["bat_girl", "potion_boy"]).not.toContain(character);
-
-  await expect(page.locator("#sleep-btn")).toBeHidden();
-
-  await send(page, "sleep");
-  await page.waitForTimeout(500);
-  expect(await sleepingOf(page, sessionId)).toBe(false);
-  await expect(page.locator("#sleep-btn")).toBeHidden();
+test("sleep T2: every character has the sleep button and the server accepts it", async ({ browser }) => {
+  for (const base of ["Mai", "Linh", "Khoa", "Tuấn"] as const) {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    try {
+      await joinAsHost(page, uniqueUser("sn"), base);
+      const sessionId = await sessionIdOf(page);
+      await expect(page.locator("#sleep-btn")).toBeVisible();
+      await send(page, "sleep");
+      await expect.poll(() => sleepingOf(page, sessionId)).toBe(true);
+      await expect(page.locator("#sleep-btn")).toContainText("⏹");
+    } finally {
+      await context.close();
+    }
+  }
 });
 
 const carryOf = (page: Page, sessionId: string) =>
@@ -463,7 +382,7 @@ const positionOf = (page: Page, sessionId: string) =>
     sessionId,
   );
 
-test("carry T1: bat_girl carries potion_boy, both see the same sprite, the rider follows, and putting down ends it", async ({ browser }) => {
+test("carry T1: Linh carries Khoa, both see the same sprite, the rider follows, and putting down ends it", async ({ browser }) => {
   const hostName = uniqueUser("ch");
   const guestName = uniqueUser("cg");
 
@@ -472,19 +391,13 @@ test("carry T1: bat_girl carries potion_boy, both see the same sprite, the rider
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
   try {
-    // Host: bat_girl (Cô bé dơi), creates the room.
-    await host.goto("/?test=1");
-    await host.locator("#username-input").fill(hostName);
-    await host.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(host, "female", "Cô bé dơi");
-    await host.locator("#lobby-main").waitFor();
-    await host.locator("#create-btn").click();
-    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Linh, creates the room.
+    await joinAsHost(host, hostName, "Linh");
     const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
     const hostId = await sessionIdOf(host);
 
-    // Guest: potion_boy (Cậu bé pha thuốc), joins the same room.
-    await joinAsGuest(guest, roomId, guestName, "male", "Cậu bé pha thuốc");
+    // Guest: Khoa, joins the same room.
+    await joinAsGuest(guest, roomId, guestName, "Khoa");
     const guestId = await sessionIdOf(guest);
     await expect.poll(() => carryOf(guest, hostId)).toEqual({ carrying: "", carriedBy: "" });
 
@@ -502,18 +415,18 @@ test("carry T1: bat_girl carries potion_boy, both see the same sprite, the rider
     await expect.poll(async () => (await carryOf(guest, guestId))?.carriedBy).toBe(hostId);
     await expect.poll(async () => (await carryOf(guest, hostId))?.carrying).toBe(guestId);
 
-    // 4. Both pages draw the carry sheet on the carrier, standing still after the intro (frame 5).
-    await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-carry-bat_girl");
-    await expect.poll(async () => (await renderOf(guest, hostId))?.textureKey).toBe("char-carry-bat_girl");
-    await expect.poll(async () => (await renderOf(host, hostId))?.frame, { timeout: 20_000 }).toBe(5);
-    await expect.poll(async () => (await renderOf(guest, hostId))?.frame, { timeout: 20_000 }).toBe(5);
+    // 4. Both pages draw the carry sheet on the carrier, standing still.
+    await expect.poll(() => drawnOf(host, hostId)).toBe("linh carry");
+    await expect.poll(() => drawnOf(guest, hostId)).toBe("linh carry");
+    await expectPoses(host, hostId, /^carry_1$/, 300, 1);
+    await expectPoses(guest, hostId, /^carry_1$/, 300, 1);
     await expect(host.locator("#carry-btn")).toHaveText("⬇ Thả xuống");
     await expect(guest.locator("#carry-btn")).toHaveText("⬇ Xuống");
 
-    // 5. The host walks: the carrier's frames stay in the walking cycle (6..12), and the rider follows.
+    // 5. The host walks: the carrier's frames stay in the walking cycle (carry_0..2), and the rider follows.
     const riderBefore = (await positionOf(guest, guestId))?.x ?? 0;
     await host.keyboard.down("d");
-    await expectLoop(host, hostId, 6, 12, 500);
+    await expectPoses(host, hostId, /^carry_[012]$/, 500);
     await host.keyboard.up("d");
     await expect.poll(async () => (await positionOf(guest, guestId))?.x ?? 0).toBeGreaterThan(riderBefore);
     await expect
@@ -532,10 +445,10 @@ test("carry T1: bat_girl carries potion_boy, both see the same sprite, the rider
     // 7. The rider clicks to get down.
     await guest.locator("#carry-btn").click();
 
-    // 8. Both pages clear the pair, and the carrier goes back to the walking sheet.
+    // 8. Both pages clear the pair, and the carrier goes back to the walking art.
     await expect.poll(() => carryOf(host, hostId)).toEqual({ carrying: "", carriedBy: "" });
     await expect.poll(() => carryOf(guest, guestId)).toEqual({ carrying: "", carriedBy: "" });
-    await expect.poll(async () => (await renderOf(host, hostId))?.textureKey).toBe("char-bat_girl");
+    await expect.poll(() => drawnOf(host, hostId)).toBe("linh walk");
 
     // The rider can walk again.
     const guestBefore = (await positionOf(guest, guestId))?.x ?? 0;
@@ -549,7 +462,7 @@ test("carry T1: bat_girl carries potion_boy, both see the same sprite, the rider
   }
 });
 
-test("carry T2: potion_boy carries bat_girl, a far player is refused, and the carrier puts down with the same button", async ({ browser }) => {
+test("carry T2: Khoa carries Linh, a far player is refused, and the carrier puts down with the same button", async ({ browser }) => {
   const hostName = uniqueUser("kh");
   const guestName = uniqueUser("kg");
 
@@ -558,19 +471,13 @@ test("carry T2: potion_boy carries bat_girl, a far player is refused, and the ca
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
   try {
-    // Host: bat_girl (Cô bé dơi), creates the room.
-    await host.goto("/?test=1");
-    await host.locator("#username-input").fill(hostName);
-    await host.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(host, "female", "Cô bé dơi");
-    await host.locator("#lobby-main").waitFor();
-    await host.locator("#create-btn").click();
-    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Linh, creates the room.
+    await joinAsHost(host, hostName, "Linh");
     const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
     const hostId = await sessionIdOf(host);
 
-    // Guest: potion_boy (Cậu bé pha thuốc), joins the same room.
-    await joinAsGuest(guest, roomId, guestName, "male", "Cậu bé pha thuốc");
+    // Guest: Khoa, joins the same room.
+    await joinAsGuest(guest, roomId, guestName, "Khoa");
     const guestId = await sessionIdOf(guest);
 
     // 1. The host moves far away (more than CARRY_REACH = 110 px).
@@ -592,11 +499,11 @@ test("carry T2: potion_boy carries bat_girl, a far player is refused, and the ca
     await send(host, "debug_warp", { x: guestNow.x + 40, y: guestNow.y });
     await expect.poll(async () => Math.abs(((await positionOf(guest, hostId))?.x ?? 0) - guestNow.x)).toBeLessThan(110);
 
-    // 4. The guest carries the host (potion_boy carries bat_girl).
+    // 4. The guest carries the host (Khoa carries Linh).
     await guest.locator("#carry-btn").click();
     await expect.poll(async () => (await carryOf(guest, guestId))?.carrying).toBe(hostId);
     await expect.poll(async () => (await carryOf(host, hostId))?.carriedBy).toBe(guestId);
-    await expect.poll(async () => (await renderOf(guest, guestId))?.textureKey).toBe("char-carry-potion_boy");
+    await expect.poll(() => drawnOf(guest, guestId)).toBe("khoa carry");
     await expect(guest.locator("#carry-btn")).toHaveText("⬇ Thả xuống");
     await expect(host.locator("#carry-btn")).toHaveText("⬇ Xuống");
 
@@ -604,14 +511,14 @@ test("carry T2: potion_boy carries bat_girl, a far player is refused, and the ca
     await guest.locator("#carry-btn").click();
     await expect.poll(() => carryOf(guest, guestId)).toEqual({ carrying: "", carriedBy: "" });
     await expect.poll(() => carryOf(host, hostId)).toEqual({ carrying: "", carriedBy: "" });
-    await expect.poll(async () => (await renderOf(guest, guestId))?.textureKey).toBe("char-potion_boy");
+    await expect.poll(() => drawnOf(guest, guestId)).toBe("khoa walk");
   } finally {
     await hostCtx.close();
     await guestCtx.close();
   }
 });
 
-test("carry T3: two bat_girls cannot carry each other", async ({ browser }) => {
+test("carry T3: two players with the same character can carry each other", async ({ browser }) => {
   const hostName = uniqueUser("nh");
   const guestName = uniqueUser("ng");
 
@@ -620,27 +527,20 @@ test("carry T3: two bat_girls cannot carry each other", async ({ browser }) => {
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
   try {
-    // Host: bat_girl (Cô bé dơi), creates the room.
-    await host.goto("/?test=1");
-    await host.locator("#username-input").fill(hostName);
-    await host.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(host, "female", "Cô bé dơi");
-    await host.locator("#lobby-main").waitFor();
-    await host.locator("#create-btn").click();
-    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Linh, creates the room.
+    await joinAsHost(host, hostName, "Linh");
     const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
     const hostId = await sessionIdOf(host);
 
-    // Guest: bat_girl too (Cô bé dơi).
-    await joinAsGuest(guest, roomId, guestName, "female", "Cô bé dơi");
+    // Guest: Linh too.
+    await joinAsGuest(guest, roomId, guestName, "Linh");
     const guestId = await sessionIdOf(guest);
 
-    // 1. The host clicks carry: refused, nothing is paired.
+    // 1. The host clicks carry: both pages agree and draw it.
     await host.locator("#carry-btn").click();
-    await host.waitForTimeout(500);
-    expect(await carryOf(host, hostId)).toEqual({ carrying: "", carriedBy: "" });
-    expect(await carryOf(guest, guestId)).toEqual({ carrying: "", carriedBy: "" });
-    expect((await renderOf(host, hostId))?.textureKey).toBe("char-bat_girl");
+    await expect.poll(() => carryOf(host, hostId)).toEqual({ carrying: guestId, carriedBy: "" });
+    await expect.poll(() => carryOf(guest, guestId)).toEqual({ carrying: "", carriedBy: hostId });
+    await expect.poll(() => drawnOf(guest, hostId)).toBe("linh carry");
   } finally {
     await hostCtx.close();
     await guestCtx.close();
@@ -653,7 +553,7 @@ const carryArmsOf = (page: Page, sessionId: string) =>
     sessionId,
   );
 
-test("cradle T1: bat_girl asks potion_boy to hold her, both see the same sprite, the held player follows, and the same button puts her down", async ({ browser }) => {
+test("cradle T1: Khoa holds Linh, both see the same sprite, the held player follows, and the same button puts her down", async ({ browser }) => {
   const hostName = uniqueUser("bh");
   const guestName = uniqueUser("bg");
 
@@ -662,19 +562,13 @@ test("cradle T1: bat_girl asks potion_boy to hold her, both see the same sprite,
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
   try {
-    // Host: bat_girl (Cô bé dơi), creates the room.
-    await host.goto("/?test=1");
-    await host.locator("#username-input").fill(hostName);
-    await host.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(host, "female", "Cô bé dơi");
-    await host.locator("#lobby-main").waitFor();
-    await host.locator("#create-btn").click();
-    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Linh, creates the room.
+    await joinAsHost(host, hostName, "Linh");
     const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
     const hostId = await sessionIdOf(host);
 
-    // Guest: potion_boy (Cậu bé pha thuốc), joins the same room.
-    await joinAsGuest(guest, roomId, guestName, "male", "Cậu bé pha thuốc");
+    // Guest: Khoa, joins the same room.
+    await joinAsGuest(guest, roomId, guestName, "Khoa");
     const guestId = await sessionIdOf(guest);
     await expect.poll(() => carryOf(guest, hostId)).toEqual({ carrying: "", carriedBy: "" });
 
@@ -684,8 +578,8 @@ test("cradle T1: bat_girl asks potion_boy to hold her, both see the same sprite,
     await expect(guest.locator("#cradle-btn")).toBeVisible();
     await expect(guest.locator("#cradle-btn")).toHaveText("🤲 Bế");
 
-    // 2. The host clicks to be held.
-    await host.locator("#cradle-btn").click();
+    // 2. The guest clicks to hold the host: whoever presses holds the other one.
+    await guest.locator("#cradle-btn").click();
 
     // 3. Both pages agree on the pair, and the carrier holds with arms.
     await expect.poll(async () => (await carryOf(host, hostId))?.carriedBy).toBe(guestId);
@@ -694,23 +588,20 @@ test("cradle T1: bat_girl asks potion_boy to hold her, both see the same sprite,
     await expect.poll(() => carryArmsOf(guest, guestId)).toBe(true);
     await expect.poll(() => carryArmsOf(host, guestId)).toBe(true);
 
-    // 4. Both pages draw the cradle sheet on the carrier, standing still after the intro (frames 3..6).
-    await expect.poll(async () => (await renderOf(host, guestId))?.textureKey).toBe("char-cradle");
-    await expect.poll(async () => (await renderOf(guest, guestId))?.textureKey).toBe("char-cradle");
-    await host.waitForTimeout(1500);
-    await expect.poll(async () => (await renderOf(host, guestId))?.frame ?? -1).toBeGreaterThanOrEqual(3);
-    await expect.poll(async () => (await renderOf(host, guestId))?.frame ?? -1).toBeLessThanOrEqual(6);
-    await expect.poll(async () => (await renderOf(guest, guestId))?.frame ?? -1).toBeGreaterThanOrEqual(3);
-    await expect.poll(async () => (await renderOf(guest, guestId))?.frame ?? -1).toBeLessThanOrEqual(6);
+    // 4. Both pages draw the cradle sheet on the carrier, standing still.
+    await expect.poll(() => drawnOf(host, guestId)).toBe("khoa cradle");
+    await expect.poll(() => drawnOf(guest, guestId)).toBe("khoa cradle");
+    await expectPoses(host, guestId, /^cradle_1$/, 300, 1);
+    await expectPoses(guest, guestId, /^cradle_1$/, 300, 1);
     await expect(host.locator("#carry-btn")).toBeHidden();
     await expect(guest.locator("#carry-btn")).toBeHidden();
     await expect(guest.locator("#cradle-btn")).toHaveText("⬇ Thả xuống");
     await expect(host.locator("#cradle-btn")).toHaveText("⬇ Xuống");
 
-    // 5. The carrier walks: the carrier's frames stay in the walking cycle (7..14), and the held player follows.
+    // 5. The carrier walks: the carrier's frames stay in the walking cycle (cradle_0..2), and the held player follows.
     const heldBefore = (await positionOf(guest, hostId))?.x ?? 0;
     await guest.keyboard.down("d");
-    await expectLoop(guest, guestId, 7, 14, 500);
+    await expectPoses(guest, guestId, /^cradle_[012]$/, 500);
     await guest.keyboard.up("d");
     await expect.poll(async () => (await positionOf(host, hostId))?.x ?? 0).toBeGreaterThan(heldBefore);
     await expect
@@ -729,11 +620,11 @@ test("cradle T1: bat_girl asks potion_boy to hold her, both see the same sprite,
     // 7. The held player clicks to get down.
     await host.locator("#cradle-btn").click();
 
-    // 8. Both pages clear the pair, and the carrier goes back to the walking sheet.
+    // 8. Both pages clear the pair, and the carrier goes back to the walking art.
     await expect.poll(() => carryOf(host, hostId)).toEqual({ carrying: "", carriedBy: "" });
     await expect.poll(() => carryOf(guest, guestId)).toEqual({ carrying: "", carriedBy: "" });
     await expect.poll(() => carryArmsOf(guest, guestId)).toBe(false);
-    await expect.poll(async () => (await renderOf(guest, guestId))?.textureKey).toBe("char-potion_boy");
+    await expect.poll(() => drawnOf(guest, guestId)).toBe("khoa walk");
 
     // The held player can walk again.
     const hostBefore = (await positionOf(host, hostId))?.x ?? 0;
@@ -746,7 +637,7 @@ test("cradle T1: bat_girl asks potion_boy to hold her, both see the same sprite,
   }
 });
 
-test("cradle T2: potion_boy asks bat_girl to hold her, a far player is refused, and the carrier puts her down with the same button", async ({ browser }) => {
+test("cradle T2: a far player is refused, and the carrier puts her down with the same button", async ({ browser }) => {
   const hostName = uniqueUser("ah");
   const guestName = uniqueUser("ag");
 
@@ -755,19 +646,13 @@ test("cradle T2: potion_boy asks bat_girl to hold her, a far player is refused, 
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
   try {
-    // Host: bat_girl (Cô bé dơi), creates the room.
-    await host.goto("/?test=1");
-    await host.locator("#username-input").fill(hostName);
-    await host.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(host, "female", "Cô bé dơi");
-    await host.locator("#lobby-main").waitFor();
-    await host.locator("#create-btn").click();
-    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Linh, creates the room.
+    await joinAsHost(host, hostName, "Linh");
     const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
     const hostId = await sessionIdOf(host);
 
-    // Guest: potion_boy (Cậu bé pha thuốc), joins the same room.
-    await joinAsGuest(guest, roomId, guestName, "male", "Cậu bé pha thuốc");
+    // Guest: Khoa, joins the same room.
+    await joinAsGuest(guest, roomId, guestName, "Khoa");
     const guestId = await sessionIdOf(guest);
 
     // 1. The host moves far away (more than CARRY_REACH = 110 px).
@@ -789,12 +674,12 @@ test("cradle T2: potion_boy asks bat_girl to hold her, a far player is refused, 
     await send(host, "debug_warp", { x: guestNow.x + 40, y: guestNow.y });
     await expect.poll(async () => Math.abs(((await positionOf(guest, hostId))?.x ?? 0) - guestNow.x)).toBeLessThan(110);
 
-    // 4. The guest holds the host (potion_boy always carries bat_girl).
+    // 4. The guest holds the host (whoever presses holds).
     await guest.locator("#cradle-btn").click();
     await expect.poll(async () => (await carryOf(guest, guestId))?.carrying).toBe(hostId);
     await expect.poll(async () => (await carryOf(host, hostId))?.carriedBy).toBe(guestId);
     await expect.poll(() => carryArmsOf(guest, guestId)).toBe(true);
-    await expect.poll(async () => (await renderOf(guest, guestId))?.textureKey).toBe("char-cradle");
+    await expect.poll(() => drawnOf(guest, guestId)).toBe("khoa cradle");
     await expect(guest.locator("#cradle-btn")).toHaveText("⬇ Thả xuống");
     await expect(host.locator("#cradle-btn")).toHaveText("⬇ Xuống");
 
@@ -803,15 +688,15 @@ test("cradle T2: potion_boy asks bat_girl to hold her, a far player is refused, 
     await expect.poll(() => carryOf(guest, guestId)).toEqual({ carrying: "", carriedBy: "" });
     await expect.poll(() => carryOf(host, hostId)).toEqual({ carrying: "", carriedBy: "" });
     await expect.poll(() => carryArmsOf(guest, guestId)).toBe(false);
-    await expect.poll(async () => (await renderOf(guest, guestId))?.textureKey).toBe("char-potion_boy");
+    await expect.poll(() => drawnOf(guest, guestId)).toBe("khoa walk");
   } finally {
     await hostCtx.close();
     await guestCtx.close();
   }
 });
 
-test("cradle T3: a carrier cannot switch to piggyback, and two bat_girls cannot hold each other", async ({ browser }) => {
-  // Case A: potion_boy holds bat_girl, then sends the piggyback toggle.
+test("cradle T3: a carrier cannot switch to piggyback, and two players with the same character can hold each other", async ({ browser }) => {
+  // Case A: Khoa holds Linh, then sends the piggyback toggle.
   {
     const hostName = uniqueUser("oh");
     const guestName = uniqueUser("og");
@@ -821,17 +706,11 @@ test("cradle T3: a carrier cannot switch to piggyback, and two bat_girls cannot 
     const host = await hostCtx.newPage();
     const guest = await guestCtx.newPage();
     try {
-      await host.goto("/?test=1");
-      await host.locator("#username-input").fill(hostName);
-      await host.locator("#name-form button[type=submit]").click();
-      await selectAndConfirm(host, "female", "Cô bé dơi");
-      await host.locator("#lobby-main").waitFor();
-      await host.locator("#create-btn").click();
-      await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+      await joinAsHost(host, hostName, "Linh");
       const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
       const hostId = await sessionIdOf(host);
 
-      await joinAsGuest(guest, roomId, guestName, "male", "Cậu bé pha thuốc");
+      await joinAsGuest(guest, roomId, guestName, "Khoa");
       const guestId = await sessionIdOf(guest);
 
       // 1. The guest holds the host.
@@ -844,15 +723,15 @@ test("cradle T3: a carrier cannot switch to piggyback, and two bat_girls cannot 
       const armsNow = await carryArmsOf(guest, guestId);
       const carryNow = await carryOf(guest, guestId);
       expect(armsNow === true || carryNow?.carrying === "").toBe(true);
-      expect((await renderOf(guest, guestId))?.textureKey).not.toBe("char-carry-potion_boy");
-      expect((await renderOf(host, guestId))?.textureKey).not.toBe("char-carry-potion_boy");
+      expect(await drawnOf(guest, guestId)).not.toBe("khoa carry");
+      expect(await drawnOf(host, guestId)).not.toBe("khoa carry");
     } finally {
       await hostCtx.close();
       await guestCtx.close();
     }
   }
 
-  // Case B: two bat_girls in a new room.
+  // Case B: two Linhs in a new room.
   {
     const hostName = uniqueUser("nh");
     const guestName = uniqueUser("ng");
@@ -862,27 +741,21 @@ test("cradle T3: a carrier cannot switch to piggyback, and two bat_girls cannot 
     const host = await hostCtx.newPage();
     const guest = await guestCtx.newPage();
     try {
-      // Host: bat_girl (Cô bé dơi), creates the room.
-      await host.goto("/?test=1");
-      await host.locator("#username-input").fill(hostName);
-      await host.locator("#name-form button[type=submit]").click();
-      await selectAndConfirm(host, "female", "Cô bé dơi");
-      await host.locator("#lobby-main").waitFor();
-      await host.locator("#create-btn").click();
-      await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+      // Host: Linh, creates the room.
+      await joinAsHost(host, hostName, "Linh");
       const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
       const hostId = await sessionIdOf(host);
 
-      // Guest: bat_girl too (Cô bé dơi).
-      await joinAsGuest(guest, roomId, guestName, "female", "Cô bé dơi");
+      // Guest: Linh too.
+      await joinAsGuest(guest, roomId, guestName, "Linh");
       const guestId = await sessionIdOf(guest);
 
-      // 3. The host clicks the cradle button: refused, nothing is paired.
+      // 3. The host clicks the cradle button and holds the guest.
       await host.locator("#cradle-btn").click();
-      await host.waitForTimeout(500);
-      expect(await carryOf(host, hostId)).toEqual({ carrying: "", carriedBy: "" });
-      expect(await carryOf(guest, guestId)).toEqual({ carrying: "", carriedBy: "" });
-      expect((await renderOf(host, hostId))?.textureKey).toBe("char-bat_girl");
+      await expect.poll(() => carryOf(host, hostId)).toEqual({ carrying: guestId, carriedBy: "" });
+      await expect.poll(() => carryOf(guest, guestId)).toEqual({ carrying: "", carriedBy: hostId });
+      await expect.poll(() => carryArmsOf(guest, hostId)).toBe(true);
+      await expect.poll(() => drawnOf(guest, hostId)).toBe("linh cradle");
     } finally {
       await hostCtx.close();
       await guestCtx.close();
@@ -896,7 +769,7 @@ const hugOf = (page: Page, sessionId: string) =>
     sessionId,
   );
 
-test("hug T1: bat_girl hugs potion_boy, both see the same sprite, and walking ends the hug", async ({ browser }) => {
+test("hug T1: Linh hugs Khoa, both see the same sprite, and walking ends the hug", async ({ browser }) => {
   const hostName = uniqueUser("oh");
   const guestName = uniqueUser("og");
 
@@ -905,23 +778,17 @@ test("hug T1: bat_girl hugs potion_boy, both see the same sprite, and walking en
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
   try {
-    // Host: bat_girl (Cô bé dơi), creates the room.
-    await host.goto("/?test=1");
-    await host.locator("#username-input").fill(hostName);
-    await host.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(host, "female", "Cô bé dơi");
-    await host.locator("#lobby-main").waitFor();
-    await host.locator("#create-btn").click();
-    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Linh, creates the room.
+    await joinAsHost(host, hostName, "Linh");
     const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
     const hostId = await sessionIdOf(host);
 
-    // Guest: potion_boy (Cậu bé pha thuốc), joins the same room.
-    await joinAsGuest(guest, roomId, guestName, "male", "Cậu bé pha thuốc");
+    // Guest: Khoa, joins the same room.
+    await joinAsGuest(guest, roomId, guestName, "Khoa");
     const guestId = await sessionIdOf(guest);
     // The player with the smaller sessionId draws the hug sprite for both.
     const anchorId = [hostId, guestId].sort()[0];
-    const anchorTexture = anchorId === hostId ? "char-bat_girl" : "char-potion_boy";
+    const anchor = anchorId === hostId ? "linh" : "khoa";
     await expect.poll(() => hugOf(guest, hostId)).toBe("");
 
     // 1. Both buttons show with the hug label.
@@ -937,11 +804,11 @@ test("hug T1: bat_girl hugs potion_boy, both see the same sprite, and walking en
     await expect.poll(() => hugOf(host, hostId)).toBe(guestId);
     await expect.poll(() => hugOf(guest, guestId)).toBe(hostId);
 
-    // 4. Both pages draw the hug sheet on the anchor; after the intro (frames 0-7) the loop (8-15) plays.
-    await expect.poll(async () => (await renderOf(host, anchorId))?.textureKey).toBe("char-hug");
-    await expect.poll(async () => (await renderOf(guest, anchorId))?.textureKey).toBe("char-hug");
-    await expectLoop(host, anchorId, 8, 15, 1000);
-    await expectLoop(guest, anchorId, 8, 15, 600);
+    // 4. Both pages draw the hug sheet on the anchor.
+    await expect.poll(() => drawnOf(host, anchorId)).toBe(`${anchor} hug`);
+    await expect.poll(() => drawnOf(guest, anchorId)).toBe(`${anchor} hug`);
+    await expectPoses(host, anchorId, /^hug_0$/, 1000, 1);
+    await expectPoses(guest, anchorId, /^hug_0$/, 600, 1);
     await expect(host.locator("#hug-btn")).toHaveText("✋ Buông ra");
     await expect(guest.locator("#hug-btn")).toHaveText("✋ Buông ra");
     await expect
@@ -960,12 +827,12 @@ test("hug T1: bat_girl hugs potion_boy, both see the same sprite, and walking en
     // 6. The guest walks: the server ends the hug for both.
     await guest.keyboard.down("d");
 
-    // 7. Both pages clear the pair, the sprite goes back to the walking sheet and the button shows the hug label again.
+    // 7. Both pages clear the pair, the sprite goes back to the walking art and the button shows the hug label again.
     await expect.poll(() => hugOf(host, hostId)).toBe("");
     await guest.keyboard.up("d");
     await expect.poll(() => hugOf(guest, guestId)).toBe("");
-    await expect.poll(async () => (await renderOf(host, anchorId))?.textureKey).toBe(anchorTexture);
-    await expect.poll(async () => (await renderOf(guest, anchorId))?.textureKey).toBe(anchorTexture);
+    await expect.poll(() => drawnOf(host, anchorId)).toBe(`${anchor} walk`);
+    await expect.poll(() => drawnOf(guest, anchorId)).toBe(`${anchor} walk`);
     await expect(host.locator("#hug-btn")).toHaveText("🤗 Ôm");
     await expect(guest.locator("#hug-btn")).toHaveText("🤗 Ôm");
   } finally {
@@ -974,7 +841,7 @@ test("hug T1: bat_girl hugs potion_boy, both see the same sprite, and walking en
   }
 });
 
-test("hug T2: potion_boy hugs bat_girl, a far player is refused, and either player ends the hug with the same button", async ({ browser }) => {
+test("hug T2: Khoa hugs Linh, a far player is refused, and either player ends the hug with the same button", async ({ browser }) => {
   const hostName = uniqueUser("ph");
   const guestName = uniqueUser("pg");
 
@@ -983,22 +850,16 @@ test("hug T2: potion_boy hugs bat_girl, a far player is refused, and either play
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
   try {
-    // Host: bat_girl (Cô bé dơi), creates the room.
-    await host.goto("/?test=1");
-    await host.locator("#username-input").fill(hostName);
-    await host.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(host, "female", "Cô bé dơi");
-    await host.locator("#lobby-main").waitFor();
-    await host.locator("#create-btn").click();
-    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Linh, creates the room.
+    await joinAsHost(host, hostName, "Linh");
     const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
     const hostId = await sessionIdOf(host);
 
-    // Guest: potion_boy (Cậu bé pha thuốc), joins the same room.
-    await joinAsGuest(guest, roomId, guestName, "male", "Cậu bé pha thuốc");
+    // Guest: Khoa, joins the same room.
+    await joinAsGuest(guest, roomId, guestName, "Khoa");
     const guestId = await sessionIdOf(guest);
     const anchorId = [hostId, guestId].sort()[0];
-    const anchorTexture = anchorId === hostId ? "char-bat_girl" : "char-potion_boy";
+    const anchor = anchorId === hostId ? "linh" : "khoa";
 
     // 1. The host moves far away (more than HUG_REACH = 110 px).
     const hostPos = await positionOf(host, hostId);
@@ -1028,12 +889,12 @@ test("hug T2: potion_boy hugs bat_girl, a far player is refused, and either play
       })
       .toBeLessThan(110);
 
-    // 4. The guest hugs the host (potion_boy with bat_girl): both pages agree and draw the hug sheet.
+    // 4. The guest hugs the host (Khoa with Linh): both pages agree and draw the hug sheet.
     await guest.locator("#hug-btn").click();
     await expect.poll(() => hugOf(guest, guestId)).toBe(hostId);
     await expect.poll(() => hugOf(host, hostId)).toBe(guestId);
-    await expect.poll(async () => (await renderOf(guest, anchorId))?.textureKey).toBe("char-hug");
-    await expect.poll(async () => (await renderOf(host, anchorId))?.textureKey).toBe("char-hug");
+    await expect.poll(() => drawnOf(guest, anchorId)).toBe(`${anchor} hug`);
+    await expect.poll(() => drawnOf(host, anchorId)).toBe(`${anchor} hug`);
     await expect(guest.locator("#hug-btn")).toHaveText("✋ Buông ra");
     await expect(host.locator("#hug-btn")).toHaveText("✋ Buông ra");
 
@@ -1041,7 +902,7 @@ test("hug T2: potion_boy hugs bat_girl, a far player is refused, and either play
     await host.locator("#hug-btn").click();
     await expect.poll(() => hugOf(host, hostId)).toBe("");
     await expect.poll(() => hugOf(guest, guestId)).toBe("");
-    await expect.poll(async () => (await renderOf(guest, anchorId))?.textureKey).toBe(anchorTexture);
+    await expect.poll(() => drawnOf(guest, anchorId)).toBe(`${anchor} walk`);
     await expect(guest.locator("#hug-btn")).toHaveText("🤗 Ôm");
     await expect(host.locator("#hug-btn")).toHaveText("🤗 Ôm");
   } finally {
@@ -1056,7 +917,7 @@ const kissOf = (page: Page, sessionId: string) =>
     sessionId,
   );
 
-test("kiss T1: bat_girl kisses potion_boy, both see the same sprite, and walking ends the kiss", async ({ browser }) => {
+test("kiss T1: Linh kisses Khoa, both see the same sprite, and walking ends the kiss", async ({ browser }) => {
   const hostName = uniqueUser("kih");
   const guestName = uniqueUser("kig");
 
@@ -1065,23 +926,17 @@ test("kiss T1: bat_girl kisses potion_boy, both see the same sprite, and walking
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
   try {
-    // Host: bat_girl (Cô bé dơi), creates the room.
-    await host.goto("/?test=1");
-    await host.locator("#username-input").fill(hostName);
-    await host.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(host, "female", "Cô bé dơi");
-    await host.locator("#lobby-main").waitFor();
-    await host.locator("#create-btn").click();
-    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Linh, creates the room.
+    await joinAsHost(host, hostName, "Linh");
     const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
     const hostId = await sessionIdOf(host);
 
-    // Guest: potion_boy (Cậu bé pha thuốc), joins the same room.
-    await joinAsGuest(guest, roomId, guestName, "male", "Cậu bé pha thuốc");
+    // Guest: Khoa, joins the same room.
+    await joinAsGuest(guest, roomId, guestName, "Khoa");
     const guestId = await sessionIdOf(guest);
     // The player with the smaller sessionId draws the kiss sprite for both.
     const anchorId = [hostId, guestId].sort()[0];
-    const anchorTexture = anchorId === hostId ? "char-bat_girl" : "char-potion_boy";
+    const anchor = anchorId === hostId ? "linh" : "khoa";
     await expect.poll(() => kissOf(guest, hostId)).toBe("");
 
     // 1. Both buttons show with the kiss label.
@@ -1097,23 +952,11 @@ test("kiss T1: bat_girl kisses potion_boy, both see the same sprite, and walking
     await expect.poll(() => kissOf(host, hostId)).toBe(guestId);
     await expect.poll(() => kissOf(guest, guestId)).toBe(hostId);
 
-    // 4. Both pages draw the kiss sheet on the anchor; after the intro (frames 0-7) the loop (8-13) plays.
-    await expect.poll(async () => (await renderOf(host, anchorId))?.textureKey).toBe("char-kiss");
-    await expect.poll(async () => (await renderOf(guest, anchorId))?.textureKey).toBe("char-kiss");
-    await expect.poll(async () => (await renderOf(host, anchorId))?.frame ?? -1, { timeout: 10000 }).toBeGreaterThanOrEqual(8);
-    const kissFrames = await framesSeen(host, anchorId, 1000);
-    expect(kissFrames.size).toBeGreaterThanOrEqual(2);
-    for (const f of kissFrames) {
-      expect(f).toBeGreaterThanOrEqual(8);
-      expect(f).toBeLessThanOrEqual(13);
-    }
-    // The guest page's game clock can run behind wall time under load, so wait until its intro is done too.
-    await expect.poll(async () => (await renderOf(guest, anchorId))?.frame ?? -1, { timeout: 10000 }).toBeGreaterThanOrEqual(8);
-    const guestFrames = await framesSeen(guest, anchorId, 600);
-    for (const f of guestFrames) {
-      expect(f).toBeGreaterThanOrEqual(8);
-      expect(f).toBeLessThanOrEqual(13);
-    }
+    // 4. Both pages draw the kiss sheet on the anchor.
+    await expect.poll(() => drawnOf(host, anchorId)).toBe(`${anchor} kiss`);
+    await expect.poll(() => drawnOf(guest, anchorId)).toBe(`${anchor} kiss`);
+    await expectPoses(host, anchorId, /^kiss_0$/, 1000, 1);
+    await expectPoses(guest, anchorId, /^kiss_0$/, 600, 1);
     await expect(host.locator("#kiss-btn")).toHaveText("✋ Dừng hôn");
     await expect(guest.locator("#kiss-btn")).toHaveText("✋ Dừng hôn");
     await expect
@@ -1134,11 +977,11 @@ test("kiss T1: bat_girl kisses potion_boy, both see the same sprite, and walking
     await guest.waitForTimeout(300);
     await guest.keyboard.up("d");
 
-    // 7. Both pages clear the pair, the sprite goes back to the walking sheet and the button shows the kiss label again.
+    // 7. Both pages clear the pair, the sprite goes back to the walking art and the button shows the kiss label again.
     await expect.poll(() => kissOf(host, hostId)).toBe("");
     await expect.poll(() => kissOf(guest, guestId)).toBe("");
-    await expect.poll(async () => (await renderOf(host, anchorId))?.textureKey).toBe(anchorTexture);
-    await expect.poll(async () => (await renderOf(guest, anchorId))?.textureKey).toBe(anchorTexture);
+    await expect.poll(() => drawnOf(host, anchorId)).toBe(`${anchor} walk`);
+    await expect.poll(() => drawnOf(guest, anchorId)).toBe(`${anchor} walk`);
     await expect(host.locator("#kiss-btn")).toHaveText("😘 Hôn");
     await expect(guest.locator("#kiss-btn")).toHaveText("😘 Hôn");
   } finally {
@@ -1147,7 +990,7 @@ test("kiss T1: bat_girl kisses potion_boy, both see the same sprite, and walking
   }
 });
 
-test("kiss T2: potion_boy kisses bat_girl, a far player is refused, a hug is refused during a kiss, and either player ends the kiss with the same button", async ({ browser }) => {
+test("kiss T2: Khoa kisses Linh, a far player is refused, a hug is refused during a kiss, and either player ends the kiss with the same button", async ({ browser }) => {
   const hostName = uniqueUser("kph");
   const guestName = uniqueUser("kpg");
 
@@ -1156,22 +999,16 @@ test("kiss T2: potion_boy kisses bat_girl, a far player is refused, a hug is ref
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
   try {
-    // Host: bat_girl (Cô bé dơi), creates the room.
-    await host.goto("/?test=1");
-    await host.locator("#username-input").fill(hostName);
-    await host.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(host, "female", "Cô bé dơi");
-    await host.locator("#lobby-main").waitFor();
-    await host.locator("#create-btn").click();
-    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Linh, creates the room.
+    await joinAsHost(host, hostName, "Linh");
     const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
     const hostId = await sessionIdOf(host);
 
-    // Guest: potion_boy (Cậu bé pha thuốc), joins the same room.
-    await joinAsGuest(guest, roomId, guestName, "male", "Cậu bé pha thuốc");
+    // Guest: Khoa, joins the same room.
+    await joinAsGuest(guest, roomId, guestName, "Khoa");
     const guestId = await sessionIdOf(guest);
     const anchorId = [hostId, guestId].sort()[0];
-    const anchorTexture = anchorId === hostId ? "char-bat_girl" : "char-potion_boy";
+    const anchor = anchorId === hostId ? "linh" : "khoa";
 
     // 1. The host moves far away (more than KISS_REACH = 110 px).
     const hostPos = await positionOf(host, hostId);
@@ -1201,12 +1038,12 @@ test("kiss T2: potion_boy kisses bat_girl, a far player is refused, a hug is ref
       })
       .toBeLessThan(110);
 
-    // 4. The guest kisses the host (potion_boy with bat_girl): both pages agree and draw the kiss sheet.
+    // 4. The guest kisses the host (Khoa with Linh): both pages agree and draw the kiss sheet.
     await guest.locator("#kiss-btn").click();
     await expect.poll(() => kissOf(guest, guestId)).toBe(hostId);
     await expect.poll(() => kissOf(host, hostId)).toBe(guestId);
-    await expect.poll(async () => (await renderOf(guest, anchorId))?.textureKey).toBe("char-kiss");
-    await expect.poll(async () => (await renderOf(host, anchorId))?.textureKey).toBe("char-kiss");
+    await expect.poll(() => drawnOf(guest, anchorId)).toBe(`${anchor} kiss`);
+    await expect.poll(() => drawnOf(host, anchorId)).toBe(`${anchor} kiss`);
     await expect(guest.locator("#kiss-btn")).toHaveText("✋ Dừng hôn");
     await expect(host.locator("#kiss-btn")).toHaveText("✋ Dừng hôn");
 
@@ -1221,7 +1058,7 @@ test("kiss T2: potion_boy kisses bat_girl, a far player is refused, a hug is ref
     await host.locator("#kiss-btn").click();
     await expect.poll(() => kissOf(host, hostId)).toBe("");
     await expect.poll(() => kissOf(guest, guestId)).toBe("");
-    await expect.poll(async () => (await renderOf(guest, anchorId))?.textureKey).toBe(anchorTexture);
+    await expect.poll(() => drawnOf(guest, anchorId)).toBe(`${anchor} walk`);
     await expect(guest.locator("#kiss-btn")).toHaveText("😘 Hôn");
     await expect(host.locator("#kiss-btn")).toHaveText("😘 Hôn");
   } finally {

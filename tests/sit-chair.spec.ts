@@ -41,8 +41,8 @@ import { TEST_SERVER_URL } from "./ports";
  * - T60 T1: a chair built in the yard can be sat on before and during a shift, and selling it frees the sitter.
  * - T126 T1: two players soak in one bath tub, each in its own slot; leaving is independent.
  * - T126 T2: seat capacity rules (tub has 2 slots, chair has 1) and the "full" wording for tubs.
- * - T133 T1: potion_boy sits on a chair with the sit sheet, the other player sees it, standing up restores the walk sprite.
- * - T133 T2: a character without a sit sheet keeps the walking sprite while seated.
+ * - T133 T1: Khoa sits on a chair with the sit sheet, the other player sees it, standing up restores the walk sprite.
+ * - T133 T2: the default character sits too.
  * - T141 T1: on an ordinary chair the sit sheet is drawn uncropped (cropHeight null).
   * - T143 T1: the sitter is lifted onto the seat top by seatSitLift while seated and returns to the floor on standing up.
   * - T144 T1: a bath tub sitter is lifted 14 px and shows more of the body (sitVisibleShare 0.75, cut line unchanged).
@@ -458,35 +458,25 @@ test("T126 T1: two players soak in one bath tub, each in its own slot, and leave
   }
 });
 
-/** Pick a character in the first-time picker and confirm it (same flow as tests/dance.spec.ts). */
-async function selectAndConfirm(page: Page, gender: "female" | "male", name: string): Promise<void> {
-  await page.locator(`.gender-tab[data-gender="${gender}"]`).click();
-  const option = page.locator("#char-picker .char-option", { hasText: name });
-  await expect(option).toHaveCount(1);
-  await option.click();
-  await expect(option).toHaveAttribute("aria-checked", "true");
-  await page.locator("#confirm-character-btn").click();
-  await expect(page.locator("#character-step")).toBeHidden();
-}
-
-/** Texture key the scene draws for `sessionId` on this page (char-<id> walking, char-sit-<id> seated). */
-const textureOf = (page: Page, sessionId: string) =>
+/** What the scene draws for a player on this page. */
+const renderOf = (page: Page, sessionId: string) =>
   page.evaluate(
     (id) =>
-      (window as { __GAME__?: { playerRender(s: string): { textureKey: string } | null } }).__GAME__?.playerRender(id)?.textureKey ?? null,
+      (window as { __GAME__?: { playerRender(s: string): { y: number; pose: string; cropHeight: number | null; look: { base: string } } | null } })
+        .__GAME__?.playerRender(id) ?? null,
     sessionId,
   );
+
+/** Who is drawn and what they do, e.g. "linh walk" or "khoa cradle" (the pose without its direction and frame). */
+const drawnOf = async (page: Page, sessionId: string) => {
+  const info = await renderOf(page, sessionId);
+  return info && `${info.look.base} ${info.pose.split("_")[0]}`;
+};
 
 const sessionIdOf = (page: Page) =>
   page.evaluate(() => (window as { __GAME__?: GameHook }).__GAME__?.room.sessionId ?? "");
 
-const frameOf = (page: Page, sessionId: string) =>
-  page.evaluate(
-    (id) => (window as { __GAME__?: { playerRender(s: string): { frame: number } | null } }).__GAME__?.playerRender(id)?.frame ?? null,
-    sessionId,
-  );
-
-test("T133 T1: potion_boy sits with the sit sheet, the other player sees it, and standing up restores the walk sprite", async ({
+test("T133 T1: Khoa sits with the sit sheet, the other player sees it, and standing up restores the walk sprite", async ({
   browser,
   request,
 }) => {
@@ -497,14 +487,8 @@ test("T133 T1: potion_boy sits with the sit sheet, the other player sees it, and
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
   try {
-    // Host: potion_boy (Cậu bé pha thuốc), creates the room.
-    await host.goto("/?test=1");
-    await host.locator("#username-input").fill(hostName);
-    await host.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(host, "male", "Cậu bé pha thuốc");
-    await host.locator("#lobby-main").waitFor();
-    await host.locator("#create-btn").click();
-    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Khoa, creates the room.
+    await joinAsHost(host, hostName, "Khoa");
     const roomId = await host.evaluate(() => (window as { __GAME__?: GameHook }).__GAME__!.room.roomId);
     const hostId = await sessionIdOf(host);
     expect(roomId).toBeTruthy();
@@ -517,29 +501,22 @@ test("T133 T1: potion_boy sits with the sit sheet, the other player sees it, and
     await joinAsGuest(guest, roomId, guestName);
     await expect.poll(() => playersSize(guest)).toBe(2);
 
-    // 1. Standing, potion_boy draws the walking sheet.
+    // 1. Standing, Khoa draws the walking sheet.
     await warpNextToSeat(host, chair);
-    await expect.poll(() => textureOf(host, hostId)).toBe("char-potion_boy");
+    await expect.poll(() => drawnOf(host, hostId)).toBe("khoa walk");
 
     // 2. Sit on the chair.
     await send(host, "interact");
     await expect.poll(async () => (await me(host))?.seatId).toBe(chair.id);
 
     // 3. Both pages draw the sit sheet.
-    await expect.poll(() => textureOf(host, hostId)).toBe("char-sit-potion_boy");
-    await expect.poll(() => textureOf(guest, hostId)).toBe("char-sit-potion_boy");
+    await expect.poll(() => drawnOf(host, hostId)).toBe("khoa sit");
+    await expect.poll(() => drawnOf(guest, hostId)).toBe("khoa sit");
 
-    // 4. The guest samples the frame while the host sits: the sit sheet has rows 0-3 and the first row is "down".
-    const seen = new Set<number>();
+    // 4. The guest keeps seeing the host seated, facing the way the chair does.
     for (let i = 0; i < 16; i++) {
-      const frame = await frameOf(guest, hostId);
-      if (frame !== null) seen.add(frame);
-      await guest.waitForTimeout(250);
-    }
-    expect(seen.size).toBeGreaterThanOrEqual(2);
-    for (const f of seen) {
-      expect(f).toBeGreaterThanOrEqual(0);
-      expect(f).toBeLessThanOrEqual(2);
+      expect((await renderOf(guest, hostId))?.pose).toBe("sit_down");
+      await guest.waitForTimeout(100);
     }
 
     // 5. Standing up clears the seat.
@@ -547,8 +524,8 @@ test("T133 T1: potion_boy sits with the sit sheet, the other player sees it, and
     await expect.poll(async () => (await me(host))?.seatId).toBe("");
 
     // 6. Both pages go back to the walking sprite.
-    await expect.poll(() => textureOf(host, hostId)).toBe("char-potion_boy");
-    await expect.poll(() => textureOf(guest, hostId)).toBe("char-potion_boy");
+    await expect.poll(() => drawnOf(host, hostId)).toBe("khoa walk");
+    await expect.poll(() => drawnOf(guest, hostId)).toBe("khoa walk");
   } finally {
     await hostCtx.close();
     await guestCtx.close();
@@ -559,7 +536,7 @@ test("T133 T1: potion_boy sits with the sit sheet, the other player sees it, and
   }
 });
 
-test("T133 T2: a character without a sit sheet keeps the walking sprite while seated", async ({ page, request }) => {
+test("T133 T2: the default character sits too", async ({ page, request }) => {
   const name = uniqueUser();
   try {
     await joinAsHost(page, name);
@@ -572,27 +549,18 @@ test("T133 T2: a character without a sit sheet keeps the walking sprite while se
     await send(page, "interact");
     await expect.poll(async () => (await me(page))?.seatId).toBe(chair.id);
 
-    const texture = await textureOf(page, sessionId);
-    expect(texture).not.toBeNull();
-    expect(texture!.startsWith("char-")).toBe(true);
-    expect(texture!.includes("char-sit-")).toBe(false);
+    await expect.poll(() => drawnOf(page, sessionId)).toBe("mai sit");
   } finally {
     await rm(shopFile(name), { force: true });
     await rm(userFile(name), { force: true });
   }
 });
 
-test("T141 T1: potion_boy on an ordinary chair draws the whole sit sheet, uncropped", async ({ page, request }) => {
+test("T141 T1: Khoa on an ordinary chair draws the whole sit sheet, uncropped", async ({ page, request }) => {
   const name = uniqueUser();
   try {
-    // Host: potion_boy (Cậu bé pha thuốc), creates the room.
-    await page.goto("/?test=1");
-    await page.locator("#username-input").fill(name);
-    await page.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(page, "male", "Cậu bé pha thuốc");
-    await page.locator("#lobby-main").waitFor();
-    await page.locator("#create-btn").click();
-    await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Khoa, creates the room.
+    await joinAsHost(page, name, "Khoa");
     const hostId = await sessionIdOf(page);
 
     await setMoney(request, name, 5000);
@@ -604,18 +572,11 @@ test("T141 T1: potion_boy on an ordinary chair draws the whole sit sheet, uncrop
     await expect.poll(async () => (await me(page))?.seatId).toBe(chair.id);
 
     // The ordinary chair shows the sit sheet with no crop (cropHeight null), now and after a moment.
-    const cropOf = (sessionId: string) =>
-      page.evaluate(
-        (id) =>
-          (window as { __GAME__?: { playerRender(s: string): { textureKey: string; cropHeight: number | null } | null } })
-            .__GAME__?.playerRender(id) ?? null,
-        sessionId,
-      );
-    await expect.poll(async () => (await cropOf(hostId))?.textureKey).toBe("char-sit-potion_boy");
-    expect((await cropOf(hostId))?.cropHeight).toBeNull();
+    await expect.poll(async () => await drawnOf(page, hostId)).toBe("khoa sit");
+    expect((await renderOf(page, hostId))?.cropHeight).toBeNull();
     await page.waitForTimeout(1000);
-    const later = await cropOf(hostId);
-    expect(later?.textureKey).toBe("char-sit-potion_boy");
+    const later = await renderOf(page, hostId);
+    expect(later?.pose).toBe("sit_down");
     expect(later?.cropHeight).toBeNull();
   } finally {
     await rm(shopFile(name), { force: true });
@@ -629,14 +590,8 @@ test("T143 T1: the sitter is lifted onto the seat top while seated and drops bac
 }) => {
   const name = uniqueUser();
   try {
-    // Host: potion_boy (Cậu bé pha thuốc), creates the room.
-    await page.goto("/?test=1");
-    await page.locator("#username-input").fill(name);
-    await page.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(page, "male", "Cậu bé pha thuốc");
-    await page.locator("#lobby-main").waitFor();
-    await page.locator("#create-btn").click();
-    await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Khoa, creates the room.
+    await joinAsHost(page, name, "Khoa");
     const hostId = await sessionIdOf(page);
 
     await setMoney(request, name, 5000);
@@ -651,20 +606,15 @@ test("T143 T1: the sitter is lifted onto the seat top while seated and drops bac
     await expect.poll(async () => (await me(page))?.seatId).toBe(chair.id);
 
     // Seated: the sit sheet is drawn `lift` px above the seat point.
-    const yOf = (sessionId: string) =>
-      page.evaluate(
-        (id) => (window as { __GAME__?: { playerRender(s: string): { y: number; textureKey: string } | null } }).__GAME__?.playerRender(id) ?? null,
-        sessionId,
-      );
-    await expect.poll(async () => (await yOf(hostId))?.textureKey).toBe("char-sit-potion_boy");
-    const seatedY = (await yOf(hostId))!.y;
+    await expect.poll(async () => await drawnOf(page, hostId)).toBe("khoa sit");
+    const seatedY = (await renderOf(page, hostId))!.y;
     expect(seatedY).toBe(seat.sit.y - lift);
 
     // Standing up drops the player back to the floor, below the lifted position.
     await send(page, "leave_seat");
     await expect.poll(async () => (await me(page))?.seatId).toBe("");
-    await expect.poll(async () => (await yOf(hostId))?.textureKey).toBe("char-potion_boy");
-    expect((await yOf(hostId))!.y).toBeGreaterThan(seatedY);
+    await expect.poll(async () => await drawnOf(page, hostId)).toBe("khoa walk");
+    expect((await renderOf(page, hostId))!.y).toBeGreaterThan(seatedY);
   } finally {
     await rm(shopFile(name), { force: true });
     await rm(userFile(name), { force: true });
@@ -677,14 +627,8 @@ test("T144 T1: a bath tub sitter is lifted 14 px and shows more of the body, the
 }) => {
   const name = uniqueUser();
   try {
-    // Host: potion_boy (Cậu bé pha thuốc), creates the room.
-    await page.goto("/?test=1");
-    await page.locator("#username-input").fill(name);
-    await page.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(page, "male", "Cậu bé pha thuốc");
-    await page.locator("#lobby-main").waitFor();
-    await page.locator("#create-btn").click();
-    await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Khoa, creates the room.
+    await joinAsHost(page, name, "Khoa");
     const hostId = await sessionIdOf(page);
 
     await setMoney(request, name, 5000);
@@ -699,28 +643,21 @@ test("T144 T1: a bath tub sitter is lifted 14 px and shows more of the body, the
     await send(page, "interact");
     await expect.poll(async () => (await me(page))?.seatId).toBe(tub.id);
 
-    // Seated: the sit sheet is drawn `lift` px above the first slot, cropped to 39.5 px (51 - (1 - 0.75) * 46).
-    const renderOf = (sessionId: string) =>
-      page.evaluate(
-        (id) =>
-          (window as { __GAME__?: { playerRender(s: string): { y: number; textureKey: string; cropHeight: number | null } | null } })
-            .__GAME__?.playerRender(id) ?? null,
-        sessionId,
-      );
-    await expect.poll(async () => (await renderOf(hostId))?.textureKey).toBe("char-sit-potion_boy");
-    const render = (await renderOf(hostId))!;
+    // Seated: the sit sheet is drawn `lift` px above the first slot, cropped to 65.5 px (81 - (1 - 0.75) * 62).
+    await expect.poll(async () => await drawnOf(page, hostId)).toBe("khoa sit");
+    const render = (await renderOf(page, hostId))!;
     expect(render.y).toBe(seat.slots[0]!.y - lift);
     expect(render.cropHeight).not.toBeNull();
-    expect(Math.abs(render.cropHeight! - 39.5)).toBeLessThanOrEqual(0.01);
-    // The old crop (0.45 share, no lift) showed 51 - 0.55 * 46 = 25.7 px of the sheet; now more is visible.
-    expect(render.cropHeight!).toBeGreaterThan(51 - 0.55 * 46);
+    expect(Math.abs(render.cropHeight! - 65.5)).toBeLessThanOrEqual(0.01);
+    // The old crop (0.45 share, no lift) would show 81 - 0.55 * 62 = 46.9 px of the picture; now more is visible.
+    expect(render.cropHeight!).toBeGreaterThan(81 - 0.55 * 62);
   } finally {
     await rm(shopFile(name), { force: true });
     await rm(userFile(name), { force: true });
   }
 });
 
-test("T134 T1: bat_girl sits with the sit sheet, the other player sees it, and standing up restores the walk sprite", async ({
+test("T134 T1: Linh sits with the sit sheet, the other player sees it, and standing up restores the walk sprite", async ({
   browser,
   request,
 }) => {
@@ -731,14 +668,8 @@ test("T134 T1: bat_girl sits with the sit sheet, the other player sees it, and s
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
   try {
-    // Host: bat_girl (Cô bé dơi, female tab), creates the room.
-    await host.goto("/?test=1");
-    await host.locator("#username-input").fill(hostName);
-    await host.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(host, "female", "Cô bé dơi");
-    await host.locator("#lobby-main").waitFor();
-    await host.locator("#create-btn").click();
-    await host.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Linh, creates the room.
+    await joinAsHost(host, hostName, "Linh");
     const roomId = await host.evaluate(() => (window as { __GAME__?: GameHook }).__GAME__!.room.roomId);
     const hostId = await sessionIdOf(host);
     expect(roomId).toBeTruthy();
@@ -751,29 +682,22 @@ test("T134 T1: bat_girl sits with the sit sheet, the other player sees it, and s
     await joinAsGuest(guest, roomId, guestName);
     await expect.poll(() => playersSize(guest)).toBe(2);
 
-    // 1. Standing, bat_girl draws the walking sheet.
+    // 1. Standing, Linh draws the walking sheet.
     await warpNextToSeat(host, chair);
-    await expect.poll(() => textureOf(host, hostId)).toBe("char-bat_girl");
+    await expect.poll(() => drawnOf(host, hostId)).toBe("linh walk");
 
     // 2. Sit on the chair.
     await send(host, "interact");
     await expect.poll(async () => (await me(host))?.seatId).toBe(chair.id);
 
     // 3. Both pages draw the sit sheet.
-    await expect.poll(() => textureOf(host, hostId)).toBe("char-sit-bat_girl");
-    await expect.poll(() => textureOf(guest, hostId)).toBe("char-sit-bat_girl");
+    await expect.poll(() => drawnOf(host, hostId)).toBe("linh sit");
+    await expect.poll(() => drawnOf(guest, hostId)).toBe("linh sit");
 
-    // 4. The guest samples the frame while the host sits: the sit sheet has rows 0-3 and the first row is "down".
-    const seen = new Set<number>();
+    // 4. The guest keeps seeing the host seated, facing the way the chair does.
     for (let i = 0; i < 16; i++) {
-      const frame = await frameOf(guest, hostId);
-      if (frame !== null) seen.add(frame);
-      await guest.waitForTimeout(250);
-    }
-    expect(seen.size).toBeGreaterThanOrEqual(2);
-    for (const f of seen) {
-      expect(f).toBeGreaterThanOrEqual(0);
-      expect(f).toBeLessThanOrEqual(2);
+      expect((await renderOf(guest, hostId))?.pose).toBe("sit_down");
+      await guest.waitForTimeout(100);
     }
 
     // 5. Standing up clears the seat.
@@ -781,8 +705,8 @@ test("T134 T1: bat_girl sits with the sit sheet, the other player sees it, and s
     await expect.poll(async () => (await me(host))?.seatId).toBe("");
 
     // 6. Both pages go back to the walking sprite.
-    await expect.poll(() => textureOf(host, hostId)).toBe("char-bat_girl");
-    await expect.poll(() => textureOf(guest, hostId)).toBe("char-bat_girl");
+    await expect.poll(() => drawnOf(host, hostId)).toBe("linh walk");
+    await expect.poll(() => drawnOf(guest, hostId)).toBe("linh walk");
   } finally {
     await hostCtx.close();
     await guestCtx.close();
@@ -820,14 +744,8 @@ test("T145 T1: the lilac sofa is a seat: the player sits on it at the seat point
 }) => {
   const name = uniqueUser();
   try {
-    // Host: potion_boy (Cậu bé pha thuốc), creates the room.
-    await page.goto("/?test=1");
-    await page.locator("#username-input").fill(name);
-    await page.locator("#name-form button[type=submit]").click();
-    await selectAndConfirm(page, "male", "Cậu bé pha thuốc");
-    await page.locator("#lobby-main").waitFor();
-    await page.locator("#create-btn").click();
-    await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+    // Host: Khoa, creates the room.
+    await joinAsHost(page, name, "Khoa");
 
     await setMoney(request, name, 5000);
     await send(page, "debug_warp", SHOP_ENTRY_SPAWN);
