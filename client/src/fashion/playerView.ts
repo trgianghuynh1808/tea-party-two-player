@@ -22,8 +22,8 @@ const HANDS: readonly [number, number] = [0, -21];
  */
 const BED_HEAD = { x: 14, y: -11 };
 const BED_CUT_X = 46;
-/** Half a head: from the pillow point up to the top of the hair. */
-const BED_HEAD_TOP = -20;
+/** How much lower the top of the head (or hat) is than when standing: the same art, turned upright around the pillow. */
+const BED_LOWER = 32;
 
 /** Seats that hide the legs (bath tub): height of a seated figure and the row of its feet in the frame. */
 const SIT_HEIGHT = 62;
@@ -61,7 +61,7 @@ interface PairView {
   sheet: FashionSheet | undefined;
   release(): void;
   /** The sheet of the same pair in other clothes, kept until the new one is ready. */
-  before: { release(): void } | undefined;
+  before: PairView | undefined;
 }
 
 export class PlayerBody {
@@ -171,8 +171,8 @@ export class PlayerBody {
   /** Top of the head (or hat) in the container; steady while the pose moves. */
   get top(): number {
     if (this.pair?.sprite) return FEET_Y + (this.pair.sheet?.frames[`${this.pair.kind}_0`]?.top ?? HEAD_TOP);
-    if (this.action === "bed") return BED_HEAD_TOP;
     const { person } = this;
+    if (this.action === "bed") return FEET_Y + BED_LOWER + (person.top("walk_down_1") ?? HEAD_TOP);
     const top =
       this.action === "dance"
         ? Math.min(...[0, 1, 2, 3, 4, 5].map((n) => person.top(`dance_${n}`) ?? HEAD_TOP))
@@ -201,22 +201,30 @@ export class PlayerBody {
 
   private startPair(key: string, kind: PairKind, a: Look, b: Look) {
     // Same two people in new clothes: the old picture stays until the new one is there.
-    const old = this.pair?.kind === kind ? this.pair : undefined;
-    if (!old) this.endPair();
-    old?.before?.release();
+    const last = this.pair?.kind === kind ? this.pair : undefined;
+    if (!last) this.endPair();
+    // The one whose picture is on screen: `last`, or the one before if the picture of `last` never came.
+    const old = last?.before ?? last;
+    if (last && last !== old) {
+      last.before = undefined;
+      last.release();
+    }
     const pair: PairView = { key, kind, sprite: old?.sprite, frame: old?.frame ?? `${kind}_0`, sheet: old?.sheet, release: () => undefined, before: old };
     this.pair = pair;
     const handle = sceneFashion(this.scene).acquirePair(kind, a, b, (texture, sheet) => {
       // The plain figure stands for one person only: two of those, apart, say more than one for both.
-      if (this.pair !== pair || sheet.standIn) return;
-      pair.sheet = sheet;
-      if (!pair.sprite) {
-        pair.sprite = this.scene.add.sprite(0, FEET_Y, texture, pair.frame).setVisible(false);
+      // `pair` may be the old clothes by now: a better picture of them frees the one on screen, so show it.
+      const now = this.pair;
+      if (sheet.standIn || !now || (now !== pair && now.before !== pair)) return;
+      now.sheet = sheet;
+      if (!now.sprite) {
+        now.sprite = this.scene.add.sprite(0, FEET_Y, texture, now.frame).setVisible(false);
         const { parentContainer } = this.sprite;
-        parentContainer?.addAt(pair.sprite, parentContainer.getIndex(this.sprite) + 1);
-        pair.sprite.setVisible(true);
+        parentContainer?.addAt(now.sprite, parentContainer.getIndex(this.sprite) + 1);
+        now.sprite.setVisible(true);
         this.sprite.setVisible(false);
-      } else pair.sprite.setTexture(texture, pair.frame);
+      } else now.sprite.setTexture(texture, now.frame);
+      if (now !== pair) return;
       pair.before?.release();
       pair.before = undefined;
     });

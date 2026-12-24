@@ -23,7 +23,7 @@ export interface FrameBox {
   oy: number;
   /** Where something is held, relative to the feet (already mirrored in `right` frames). */
   hand?: [number, number];
-  /** Highest drawn px of the head (hair and hat, not wings), relative to the feet: names and umbrellas go above it. */
+  /** Highest drawn px of the head (hair and hat, not wings; the hearts of a kiss too), relative to the feet: names and umbrellas go above it. */
   top?: number;
 }
 export interface FashionSheet {
@@ -44,7 +44,8 @@ export interface FashionSheet {
 export const WALK_CYCLE: readonly number[] = [0, 1, 2, 1];
 
 const SETS: Record<Exclude<PoseSet, "full">, RegExp> = { walk: /^walk_/, guest: /^(walk|hold|sit)_/, work: /^((walk|hold)_|(sit|fish)_left|dance_0$)/ };
-const LAYER_ORDER = ["than", "toc", "ao", "quan", "bo", "giay", "mu", "kinh", "co", "lung", "duoi"];
+/** `fx` = effects of a pair (the heart of a kiss), not worn by anybody. */
+const LAYER_ORDER = ["than", "toc", "ao", "quan", "bo", "giay", "mu", "kinh", "co", "lung", "duoi", "fx"];
 /** z from which `zhead` applies in pairs (the head and everything on it). */
 const HEAD_Z = 18;
 
@@ -127,7 +128,8 @@ class Entry {
 export class SheetHandle {
   private shown: Entry | null = null;
   private wanted: Entry | null = null;
-  private listener: ((s: FashionSheet) => void) | null = null;
+  /** Listening to `shown` as well as `wanted`: a better sheet for the old clothes frees the one on screen. */
+  private readonly listeners = new Map<Entry, (s: FashionSheet) => void>();
   private released = false;
 
   constructor(
@@ -140,34 +142,45 @@ export class SheetHandle {
     if (this.released || entry === this.wanted) return;
     this.leaveWanted();
     this.wanted = entry;
-    this.listener = (sheet) => {
-      if (this.released || this.wanted !== entry) return;
-      const before = this.shown;
-      this.shown = entry;
-      this.onSheet(sheet);
-      if (before && before !== entry) this.owner.drop(before);
-    };
-    entry.listeners.add(this.listener);
-    if (entry !== this.shown) this.owner.keep(entry);
-    if (entry.sheet) {
-      const { listener } = this;
-      queueMicrotask(() => entry.sheet && listener(entry.sheet));
+    if (entry !== this.shown) {
+      this.listen(entry);
+      this.owner.keep(entry);
     }
+    const listener = this.listeners.get(entry)!;
+    if (entry.sheet) queueMicrotask(() => entry.sheet && listener(entry.sheet));
   }
 
   release() {
     if (this.released) return;
     this.leaveWanted();
-    if (this.shown) this.owner.drop(this.shown);
+    if (this.shown) this.leave(this.shown);
     this.shown = null;
     this.released = true;
   }
 
   private leaveWanted() {
     if (!this.wanted) return;
-    if (this.listener) this.wanted.listeners.delete(this.listener);
-    if (this.wanted !== this.shown) this.owner.drop(this.wanted);
+    if (this.wanted !== this.shown) this.leave(this.wanted);
     this.wanted = null;
+  }
+
+  private listen(entry: Entry) {
+    const listener = (sheet: FashionSheet) => {
+      if (this.listeners.get(entry) !== listener) return;
+      if (entry !== this.wanted) return this.onSheet(sheet);
+      const before = this.shown;
+      this.shown = entry;
+      this.onSheet(sheet);
+      if (before && before !== entry) this.leave(before);
+    };
+    this.listeners.set(entry, listener);
+    entry.listeners.add(listener);
+  }
+
+  private leave(entry: Entry) {
+    entry.listeners.delete(this.listeners.get(entry)!);
+    this.listeners.delete(entry);
+    this.owner.drop(entry);
   }
 }
 
@@ -176,6 +189,9 @@ export interface LookHandle {
   setLook(look: Look): void;
   release(): void;
 }
+
+/** Not structuredClone: missing before Safari 15.4 / Chrome 98. */
+const cloneLook = (look: Look): Look => ({ ...look, items: { ...look.items } });
 
 export class FashionComposer {
   /** Called right before a sheet's canvas is freed (the Phaser layer drops its texture here). */
@@ -204,7 +220,7 @@ export class FashionComposer {
 
   acquire(look: Look, poses: PoseSet, onSheet: (s: FashionSheet) => void): LookHandle {
     const handle = new SheetHandle(this, onSheet);
-    const setLook = (next: Look) => handle.want(this.lookEntry(structuredClone(next), poses));
+    const setLook = (next: Look) => handle.want(this.lookEntry(cloneLook(next), poses));
     setLook(look);
     return { setLook, release: () => handle.release() };
   }
@@ -212,7 +228,7 @@ export class FashionComposer {
   /** Both people of a carry / cradle / hug / kiss in one sheet; frames are `<kind>_<n>`. `a` carries or cradles. */
   acquirePair(kind: PairKind, a: Look, b: Look, onSheet: (s: FashionSheet) => void): { release(): void } {
     const handle = new SheetHandle(this, onSheet);
-    handle.want(this.pairEntry(kind, structuredClone(a), structuredClone(b)));
+    handle.want(this.pairEntry(kind, cloneLook(a), cloneLook(b)));
     return handle;
   }
 
@@ -328,8 +344,8 @@ export class FashionComposer {
       const sheet = await e.build();
       if (e.refs === 0) return this.free(sheet);
       const before = e.sheet;
-      // Still the same gaps: keep the sheet that is on screen.
-      if (before && sheet.missing.length && sheet.missing.join() === before.missing.join()) this.free(sheet);
+      // Still the same gaps, or only the plain figure now: keep the sheet that is on screen.
+      if (before && ((sheet.standIn && !before.standIn) || (sheet.missing.length && sheet.missing.join() === before.missing.join()))) this.free(sheet);
       else {
         e.sheet = sheet;
         for (const l of [...e.listeners]) l(sheet);
@@ -475,23 +491,24 @@ export class FashionComposer {
       const atlas = file && (await this.assets.atlas(file).catch(() => null));
       if (atlas) effects.set(fx!, atlas); // decoration only: the pair is drawn without it
     }
+    const layersIn = ({ who, fx }: PairPass): Layer[] => {
+      if (!fx) return (who === "b" ? rb : ra).layers;
+      const atlas = effects.get(fx);
+      return atlas ? [{ id: fx, atlas }] : [];
+    };
     const anchor = def.passes.find((p) => p.who === "a") ?? def.passes[0];
     // Hug and kiss stand side by side: anchored between the two. Carry and cradle: at the feet of the one walking.
     const sides = def.passes.filter((p) => p.who).map((p) => p.ox);
     const ox = Math.round((Math.min(...sides) + Math.max(...sides)) / 2);
     const cells = frameNumbers(def.frames).map((f) => {
-      const tops = def.passes.map((p) => (p.fx ? 0 : p.oy - anchor.oy + this.topOf(m, (p.who === "b" ? rb : ra).layers, p.pose.replace("{f}", f))));
+      const tops = def.passes.map((p) => (p.oy - anchor.oy + this.topOf(m, layersIn(p), p.pose.replace("{f}", f))));
       return { name: `${kind}_${f}`, from: f, w: def.w, h: def.h, ox, oy: anchor.oy, top: Math.min(...tops) };
     });
     return this.draw(cells, [...ra.missing, ...rb.missing], late, (ctx, cell) => {
       const groups = new Map<number, Drawn[]>();
       for (const pass of def.passes) {
         const pose = pass.pose.replace("{f}", cell.from);
-        const fx = pass.fx ? effects.get(pass.fx) : undefined;
-        if (pass.fx && !fx) continue;
-        const boxes = fx
-          ? this.pieces(m, a, [{ id: pass.fx!, atlas: fx }], pose)
-          : this.pieces(m, pass.who === "b" ? b : a, (pass.who === "b" ? rb : ra).layers, pose);
+        const boxes = this.pieces(m, pass.who === "b" ? b : a, layersIn(pass), pose);
         const list = groups.get(pass.group ?? 0) ?? [];
         groups.set(pass.group ?? 0, list);
         for (const d of boxes) {

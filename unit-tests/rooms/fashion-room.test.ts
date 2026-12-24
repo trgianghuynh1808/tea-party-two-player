@@ -10,7 +10,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { Client, type Room } from "@colyseus/sdk";
 import {
-  DECOR_ROOMS, areaOf, tileKey, housesForSale, vietnamDay, FASHION, FASHION_ITEMS, FASHION_RESULT, ROOM_NAME, canPlaceDecoration, decodeLook, defaultLook, equip, scaled, usernameKey,
+  DECOR_ROOMS, LEGACY_CHARACTERS, areaOf, tileKey, housesForSale, vietnamDay, FASHION, FASHION_ITEMS, FASHION_RESULT, ROOM_NAME, canPlaceDecoration, decodeLook, defaultLook, equip, scaled, usernameKey,
   type CreateCharacterResponse, type FashionAction, type FashionResultEvent, type PlayerFashionResponse, type ShopSave,
 } from "../../shared/src/index.ts";
 import { parseShopSave } from "../../server/src/persistence/ShopStore.ts";
@@ -124,7 +124,7 @@ test("old player: asked again until done, one gift, everything else identical in
   const saved = await until("wardrobe on disk", async () => ((await read("shops", name))?.wardrobe ? read("shops", name) : undefined));
   assert.equal(saved.wardrobe.owned.length, 1);
   for (const [field, value] of Object.entries(JSON.parse(JSON.stringify(before)))) {
-    const strip = (v: any) => (field === "farm" ? { ...v, processedAt: 0 } : v); // the garden's clock runs on
+    const strip = (v: any) => (field === "farm" || field === "livestock" ? { ...v, processedAt: 0 } : v); // their clocks run on
     assert.deepEqual(strip(saved[field]), strip(value), field);
   }
   assert.equal((await read("users", name)).characterId, "maid");
@@ -139,6 +139,24 @@ test("a shop saved before user records existed: a returning player, not stuck in
   assert.equal(res.ok, true);
   const saved = await until("saved", async () => { const s = await read("shops", name); return s?.wardrobe?.created ? s : null; });
   assert.equal(saved.money, 321);
+});
+
+test("every old character, and every trace of an earlier visit, makes a returning player", async () => {
+  for (const { id } of LEGACY_CHARACTERS) {
+    const name = `Cu ${id.slice(0, 12)}`;
+    await oldPlayer(name, {}, id);
+    assert.deepEqual(await status(name), { created: false, returning: true }, id);
+  }
+  const plots = Array.from({ length: 24 }, (_, id) => ({ id, owned: id < 6 }));
+  const traces: [string, unknown][] = [
+    ["money", 5], ["rodLevel", 2], ["caught", { ca_ro: 1 }], ["farm", { cropsV2: true, plots }], ["progress", { xp: 15 }],
+    ["tiles", { [tileKey(4, 20, "floor")]: "path_dirt" }], ["house", { kind: housesForSale()[0].id, cx: 25, cy: 14 }],
+  ];
+  for (const [field, value] of [...traces, ["nothing", 0] as const]) {
+    const name = `Dau ${field}`;
+    await writeFile(file("shops", name), JSON.stringify({ version: 1, money: 0, decorations: [], [field]: value }));
+    assert.deepEqual(await status(name), { created: false, returning: field !== "nothing" }, field);
+  }
 });
 
 test("new player: no record from looking, no gift, can join without an old character", async () => {

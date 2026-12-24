@@ -280,9 +280,12 @@ const buildItems = (): Record<string, FashionItem> => {
 /** Every item by id, including the free defaults and the staff uniforms. Look ids up with getFashionItem. */
 export const FASHION_ITEMS: Readonly<Record<string, FashionItem>> = buildItems();
 
+/** Not Object.hasOwn: missing before Safari 15.4 / Chrome 93, and the lobby already needs this. */
+export const hasOwn = (o: object, key: string): boolean => Object.prototype.hasOwnProperty.call(o, key);
+
 /** Safe lookup for untrusted ids ("constructor" and non-strings give undefined). */
 export const getFashionItem = (id: unknown): FashionItem | undefined =>
-  typeof id === "string" && Object.hasOwn(FASHION_ITEMS, id) ? FASHION_ITEMS[id] : undefined;
+  typeof id === "string" && hasOwn(FASHION_ITEMS, id) ? FASHION_ITEMS[id] : undefined;
 
 export const HAIR_COLORS: readonly ColorDef[] = [
   { id: "den", name: "Đen", price: 50, swatch: "#35303e" },

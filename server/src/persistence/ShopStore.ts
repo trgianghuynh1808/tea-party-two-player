@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { encodeLivestockSave, getCharacter, parseLivestockSave, sanitizeGiftBoxDay, sanitizeWardrobe } from "@boba/shared";
+import { encodeLivestockSave, getLegacyCharacter, parseLivestockSave, sanitizeGiftBoxDay, sanitizeWardrobe } from "@boba/shared";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -157,7 +157,7 @@ export async function loadUser(usernameKey: string): Promise<UserRecord | undefi
   if (raw === undefined) return undefined;
   const data = JSON.parse(raw) as Partial<UserRecord>;
   if (data.key !== usernameKey || !isValidShopId(data.shopId)) throw new Error(`Corrupt user record for ${usernameKey}`);
-  if (data.characterId !== undefined && !getCharacter(data.characterId)) throw new Error("Unknown saved character");
+  if (data.characterId !== undefined && !getLegacyCharacter(data.characterId)) throw new Error("Unknown saved character");
   return data as UserRecord;
 }
 
@@ -257,7 +257,7 @@ export function upsertUser(name: string, usernameKey: string, seen = true): Prom
 }
 
 export async function confirmUserCharacter(name: string, key: string, characterId: string): Promise<string> {
-  if (!getCharacter(characterId)) throw new Error("Unknown character");
+  if (!getLegacyCharacter(characterId)) throw new Error("Unknown character");
   const user = await updateUser(name, key, false, characterId);
   return user.characterId!;
 }

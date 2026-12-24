@@ -1759,7 +1759,10 @@ export class ShopScene extends Phaser.Scene {
   /** The name, what is held and the 💤, placed around the figure as it is drawn now. Runs every frame for every view. */
   private placeOverhead(view: PlayerView) {
     const { body, nameLabel, heldLabel, heldCup, zzz } = view;
-    let y = body.top - NAME_GAP;
+    // The other half of a hug or kiss: both names go above the picture of the two (its hats, and the hearts).
+    const drawnBy = view.drawnByOther ? this.players.get(view.hugWith || view.kissWith) : undefined;
+    const top = drawnBy ? drawnBy.body.top + drawnBy.container.y - view.container.y : body.top;
+    let y = top - NAME_GAP;
     if (view.umbrellaMode !== "") y -= UMBRELLA_PLACEMENT[view.umbrellaMode].nameLift;
     // Hugging and kissing people stand so close that their names would cover each other.
     if (view.drawnByOther) y -= PAIR_NAME_LIFT;

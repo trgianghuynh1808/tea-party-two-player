@@ -4,7 +4,7 @@ import type { LivestockRenderInfo } from "../client/src/scenes/LivestockView";
 import noelAtlas from "../client/src/noel/atlas.json" with { type: "json" };
 import { NOEL_LAYOUT } from "../client/src/noel/noelLayout";
 import { PEN_PLANS } from "../client/src/scenes/livestockMotion";
-import { joinAsGuest, joinAsHost, writeShopSave } from "./helpers";
+import { createCharacter, joinAsGuest, joinAsHost, writeShopSave } from "./helpers";
 import { fullLivestock, makeAnimal } from "./livestockSave";
 
 /**
@@ -21,6 +21,7 @@ import { fullLivestock, makeAnimal } from "./livestockSave";
  *   the panel covers neither the farm nor the action button.
  * - T10: the signs in the street around the gate are clear of each other and of the Noel pieces, on phones too.
  * - T11: a sold animal never shows up in its pen again, however late the change of the state arrives.
+ * - T12: a player from before the wardrobe creates a character and then opens a farm; workers and player are dressed.
  */
 
 type Hook = {
@@ -319,6 +320,28 @@ test("T11: a sold animal does not come back when the state arrives after the new
   expect(seen.inState, "the news came first").toBeGreaterThan(0);
   expect(seen).toMatchObject({ drawnAgain: 0, gone: true });
   expect((await farm(page)).animals).toHaveLength(23);
+  await close(page);
+});
+
+test("T12: a player from before the wardrobe makes a character, then walks in and starts a farm", async ({ browser }) => {
+  const name = user("lso");
+  await writeShopSave(name, { version: 1, money: 5000, decorations: [], tiles: {}, progress: { xp: 260 } }); // neither wardrobe nor farm
+  const page = await (await browser.newContext()).newPage();
+  await page.goto("/?test=1");
+  await page.locator("#username-input").fill(name);
+  await page.locator("#name-form button[type=submit]").click();
+  await expect(page.locator(".fw-creator .gifts .fw-item").first()).toBeVisible(); // known as a returning player
+  await createCharacter(page, "Khoa");
+  await page.locator("#create-btn").click();
+  await ready(page);
+  await send(page, "debug_warp", middle(LIVESTOCK_ENTER_ZONE));
+  await expect.poll(() => area(page)).toBe("livestock");
+  await send(page, "livestock_action", { action: "buy_barn", barn: "coop" });
+  await send(page, "livestock_action", { action: "hire_worker", look: "leaf_hat" });
+  await send(page, "livestock_action", { action: "buy_animal", species: "chicken", count: 1 });
+  await expect.poll(async () => (await farm(page)).animals.length, { timeout: 20_000 }).toBe(1);
+  await expect.poll(async () => (await farm(page)).workers.map((w) => w.shown && w.dressed), { timeout: 20_000 }).toEqual([true]);
+  await page.screenshot({ path: ".agents/screenshots/t42-old-player-farm.png" });
   await close(page);
 });
 

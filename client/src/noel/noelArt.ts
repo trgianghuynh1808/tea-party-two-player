@@ -1,5 +1,5 @@
 import Phaser from "phaser";
-import { CHARACTERS, CHEF_CHARACTER, STAFF_CHARACTER, type Area } from "@boba/shared";
+import type { Area } from "@boba/shared";
 import atlas from "./atlas.json";
 
 /**
@@ -30,13 +30,9 @@ const FARM_IMAGES = [
   "land-wild-0",
   "land-wild-1",
 ] as const;
-/** Characters with a hat sheet of their own (same frame grid as their walk sheet); the others wear the plain "hat". */
-const HAT_IDS = new Set(["maid", "young_master", "schoolgirl", "schoolboy", "pink_girl", "staff", "chef"]);
-const HAT_CHARACTERS = [...CHARACTERS, STAFF_CHARACTER, CHEF_CHARACTER].filter((c) => HAT_IDS.has(c.id));
 
 const noelKey = (name: string) => `noel-${name}`;
 const farmName = (art: string) => `farm/${art}`;
-const hatName = (characterId: string) => `hats/${characterId}`;
 export const ATLAS_KEY = noelKey(ATLAS);
 /** Animation of a picture with frames that play by themselves. */
 export const animKey = (art: string) => noelKey(art);
@@ -58,10 +54,6 @@ const AREA_FILES: Partial<Record<Area, string[]>> = {
 /** Fetch what an area still needs (see `load`). */
 export const loadAreaArt = (scene: Phaser.Scene, area: Area, onReady: () => void) =>
   load(scene, [ATLAS, ...(AREA_FILES[area] ?? [])], onReady);
-
-/** The hat sheet drawn for this character, if there is one: fetched when somebody first wears it. */
-export const ownHatKey = (characterId: string) => (HAT_IDS.has(characterId) ? noelKey(hatName(characterId)) : undefined);
-export const loadHat = (scene: Phaser.Scene, characterId: string, onReady: () => void) => load(scene, [hatName(characterId)], onReady);
 
 /**
  * Fetch what is missing. `onReady` runs once everything is in, or has failed for now (it is tried again later, and
@@ -105,10 +97,7 @@ function load(scene: Phaser.Scene, names: string[], onReady: () => void): () => 
 }
 
 function addTexture(scene: Phaser.Scene, name: string, img: HTMLImageElement) {
-  const wearer = HAT_CHARACTERS.find((c) => hatName(c.id) === name);
-  const texture = wearer
-    ? scene.textures.addSpriteSheet(noelKey(name), img, { frameWidth: wearer.frameWidth, frameHeight: wearer.frameHeight })
-    : scene.textures.addImage(noelKey(name), img);
+  const texture = scene.textures.addImage(noelKey(name), img);
   texture?.setFilter(Phaser.Textures.FilterMode.NEAREST);
   if (texture && name === ATLAS) cutAtlas(scene, texture);
 }

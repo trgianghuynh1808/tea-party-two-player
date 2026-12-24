@@ -33,7 +33,11 @@ npm run dev   # server: ws://localhost:2567, client: http://localhost:5173
 Open http://localhost:5173:
 
 1. Pick a username (no password; remembered by the browser).
-   A name with no character yet first shows a one-time picker under **Nữ** or **Nam** (preview, then confirm; the choice is permanent and saved on the server per username, so the same name gets the same character on any browser or room). Names that already have one go straight to the lobby. **Cô bé dơi** (Nữ) and **Cậu bé pha thuốc** (Nam) are player-only looks.
+   A name without a character first creates one: one of four people (**Mai**, **Linh**, **Khoa**, **Tuấn**), a free
+   hairstyle, and the hair and eye colours. Leaving halfway saves nothing; the name is asked again next time. Players from
+   before the wardrobe existed are asked once too: they also pick one whole outfit as a gift, and their money, EXP, shop,
+   house, pets, garden, rod and fish stay as they were. The character is saved per username. Later changes of clothes, hair
+   and colours are made in the wardrobe (**👗 Thời trang**); the person itself stays.
 2. Press **Tạo phòng** to open your own room. The lobby also lists other open rooms (title, who's inside,
    players/2). Press **Xin vào** on someone else's room to ask its host to let you in; the host sees a
    **Đồng ý / Từ chối** popup (several requests queue up). Accepting lets you in straight away if you are still
@@ -83,39 +87,23 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   machines, then carries it to the table or the delivery counter of the most urgent order that still waits for it. Her payment is the
   same as a player's delivery. A thought bubble beside her head shows what she is doing (the next ingredient, or "Giao" while she carries
   a finished drink). She does nothing in the restaurant.
-- **Múa** (only **Cô bé dơi** and **Cậu bé pha thuốc**): the **💃 Múa** button in the bottom-left corner of the game
-  box (on phones: in the **💃 Cảm xúc** grid, like the other actions below) starts a 6-frame dance in place; the other player sees it too. Press it again (**⏹ Dừng múa**), or walk, sit,
-  lie down, use a door, interact or fish, to stop. Other looks have no button.
-- **Ăn vạ** (same two characters): the **😭 Ăn vạ** button, next to **💃 Múa**, makes the character lie on the floor and kick
-  in a 4-frame tantrum; the other player sees it too. Press it again (**⏹ Dừng ăn vạ**), or walk, sit, lie down, use a door,
-  interact or fish, to stop. Starting a dance stops the tantrum, and the other way round.
-- **Ngủ** (same two characters): the **😴 Ngủ** button, next to **💃 Múa** and **😭 Ăn vạ**, makes the character sit down, lie
-  down and sleep on the floor (a short settling-in animation, then a looping sleep with floating **z**); the other player sees it
-  too. Press it again (**⏹ Thức dậy**), or walk, sit, lie down, use a door, interact or fish, to stop. Sleeping, dancing, crying and
-  carrying exclude each other: starting one stops the others.
-- **Cõng** (only the pair **Cô bé dơi** and **Cậu bé pha thuốc**): the **🫂 Cõng** button, in the same bottom-left bar, makes the
-  player who presses it carry the other one on their back (Cô bé dơi carries Cậu bé pha thuốc and the other way round). The other
-  player must be close (within about 110 px, same area) and not busy (not in bed, on a seat, fishing, or already carrying or
-  carried). Both players see the same sprite; the carried player cannot walk, dance, cry, sleep or interact, and follows the
-  carrier through doors. The carrier presses **⬇ Thả xuống** to put them down, or the carried player presses **⬇ Xuống** to get
-  down. Other pairs (two of the same look, or any other look) are refused.
-- **Bế** (same pair): the **🤲 Bế** button, in the same bottom-left bar, makes Cậu bé pha thuốc hold Cô bé dơi in his arms. Either
-  player may press it, but Cậu bé pha thuốc is always the one holding. The same closeness and busy rules as Cõng apply, and Cõng
-  and Bế exclude each other. Both players see the same sprite; the held player follows and cannot walk, dance, cry, sleep or
-  interact. The holder presses **⬇ Thả xuống** to put her down, or the held player presses **⬇ Xuống** to get down. Other pairs
-  are refused.
-- **Ôm** (only the pair **Cô bé dơi** and **Cậu bé pha thuốc**): the **🤗 Ôm** button, in the same bottom-left bar, makes the
-  two players hug. Either player may press it; the other player must be close (within about 110 px, same area) and not busy
-  (not in bed, on a seat, fishing, carrying, carried, or already hugging). The other player is pulled next to the one who
-  pressed, and both see the same hugging sprite. Pressing **✋ Buông ra** (either player) lets go. Walking, using a door,
-  sitting, lying down, fishing or starting a shift also ends the hug. Dancing, crying, sleeping, carrying, kissing and interacting are
-  refused while hugging; starting a hug stops the dance, crying and sleep of both players.
-- **Hôn** (only the pair **Cô bé dơi** and **Cậu bé pha thuốc**): the **😘 Hôn** button, in the same bottom-left bar, makes the
-  two players kiss. Either player may press it; the same closeness and busy rules as Ôm apply. The other player is pulled next to
-  the one who pressed, and both see the same kissing sprite. Pressing **✋ Dừng hôn** (either player) stops it. Walking, using a
-  door, sitting, lying down, fishing or starting a shift also ends the kiss. Dancing, crying, sleeping, carrying, hugging and
-  interacting are refused while kissing; starting a kiss stops the dance, crying and sleep of both players. Hugging and kissing
-  exclude each other: pressing **🤗 Ôm** during a kiss is refused, and pressing **😘 Hôn** during a hug is refused.
+- **👗 Thời trang** (side panel, while in a room) opens the wardrobe: hair, eye colour, tops, bottoms, whole outfits, shoes, hats
+  and ears, glasses, neck, back and tail. Tap a thing to try it on and drag the figure to turn it; only what you buy is paid
+  for, from your own wallet, and it is yours for good (nothing can be sold back). Everything fits all four people. A whole outfit
+  replaces top and bottom and the other way round; a slot without anything shows the plain default clothes. **Bộ phối** keeps
+  three outfits. The other player sees the change at once. Clothes are for looks only. The Christmas clothes are sold only while
+  the Noel event runs; bought ones stay.
+- The actions below work for every character, in the clothes they wear; both players see the same. The buttons are in the
+  bottom-left corner of the game box (on phones: in the **💃 Cảm xúc** grid).
+- **Múa**, **Ăn vạ**, **Ngủ** (**💃 / 😭 / 😴**): dance in place, lie on the floor and kick, or lie down and sleep on the floor.
+  Press the button again, or walk, sit, lie down, use a door, interact or fish, to stop. Starting one stops the others.
+- **Cõng** and **Bế** (**🫂 / 🤲**): whoever presses carries the other player on the back, or holds them in the arms. The other
+  player must be close (within about 110 px, same area) and not busy (in bed, on a seat, fishing, or in another pair action).
+  The carried player follows through doors and cannot walk, dance, cry, sleep or interact. The carrier presses
+  **⬇ Thả xuống**, or the carried player **⬇ Xuống**, to end it. The two exclude each other.
+- **Ôm** and **Hôn** (**🤗 / 😘**): same closeness and busy rules; the other player is pulled next to the one who pressed. Either
+  player ends it (**✋ Buông ra** / **✋ Dừng hôn**); walking, using a door, sitting, lying down, fishing or starting a shift ends it
+  too. Other actions are refused meanwhile. The two exclude each other.
 - **Nhân viên nhà hàng** (free, always there): during a restaurant shift this NPC makes the glass drinks (orange juice, black coffee,
   latte) from start to finish at the restaurant's crates and machines, then carries each one to the table or the take-away
   counter that ordered it. Her payment is the same as a player's delivery. Finished drinks she can't deliver to a waiting order are
@@ -139,9 +127,7 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   you up in front of it. One player per bed; starting a shift, selling / erasing or moving the bed gets the sleeper
   up / moves them with it (`BedSpot`, `bedSpots`, `findBedSpot` in `shared/src/index.ts`).
 - Seats (furniture with `role: "seat"` in `shared/src/decor.ts`): stand next to a chair with empty hands and press
-  Space to sit down (the character is drawn on the seat; Cậu bé pha thuốc and Cô bé dơi have their own cross-legged
-  sitting animation that blinks and is lifted onto the seat top (`seatSitLift` in `shared/src/decor.ts`), other
-  characters keep their walking sprite cut off at the seat). Works for chairs in the tea shop and the restaurant, and for
+  Space to sit down (the character is drawn sitting on it, in their own clothes). Works for chairs in the tea shop and the restaurant, and for
   chairs built in the yard. Space or walking gets you up in front of it. One player per seat; NPC customers never pick
   a seat a player is using; starting a shift, selling / erasing or moving the seat gets the sitter up / moves them with
   it. While a shift is running the indoor chairs (tea shop and restaurant, whichever venue the shift plays at) are
@@ -255,7 +241,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - Levels start at 1; going from level L to L+1 costs `50 × L` EXP and the remainder carries over. There are no
   level rewards yet.
 - A profile button sits in the top-left corner (your character's avatar, level and an EXP bar); clicking it opens
-  a popup with the EXP inside the level / total EXP, turns per activity (tea-shop shifts, restaurant shifts,
+  a popup with your character (drag to turn it), the EXP inside the level / total EXP, turns per activity (tea-shop shifts, restaurant shifts,
   fishing sessions, garden harvests), your wallet balance and **Tiền đã kiếm (từ khi ra mắt)**. It keeps updating
   while the popup is open.
 - Click another player's character in the room to open their profile in the same popup (name, avatar, level and
@@ -622,11 +608,6 @@ current gift.
 - **🔨 Xây** (yard, garden, tea shop, restaurant, house): **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
   side artworks can turn), **Delete** sells the selected piece, **Esc** (or a click on an empty cell) deselects.
 - Actions below: on phones the buttons are in the **💃 Cảm xúc** grid of the side panel instead of the bottom-left bar, and a red button above the action button stops the running one. An action that is running always keeps its stop button, also at the pond during a fishing session; actions you can't start while holding, hugging or kissing the other player are hidden. You can't cast while holding someone, being held or sleeping, and starting a shift ends every action.
-- Dance: the **💃 Múa** button (bottom-left of the game box) toggles the dance for Cô bé dơi and Cậu bé pha thuốc; it is hidden for other characters, while lying or sitting, and while fishing at the pond.
-- Tantrum: the **😭 Ăn vạ** button, placed next to **💃 Múa** in the same bottom-left bar, toggles the tantrum for the same two characters, with the same hiding rules.
-- Sleep: the **😴 Ngủ** button, in the same bottom-left bar, toggles sleeping for the same two characters (label **⏹ Thức dậy** while asleep); hidden for other characters, while lying or sitting, and while fishing at the pond.
-- Carry: the **🫂 Cõng** button, in the same bottom-left bar, starts or ends carrying the other player (label **⬇ Thả xuống** for the carrier, **⬇ Xuống** for the carried player); hidden for other characters, while lying or sitting, and while fishing at the pond. Only Cô bé dơi and Cậu bé pha thuốc can pair up.
-- Bế: the **🤲 Bế** button, in the same bottom-left bar, starts or ends holding the other player in your arms (label **⬇ Thả xuống** for the holder, **⬇ Xuống** for the held player); the same two characters and the same rules as Cõng. While one of them is running, the other button is hidden.
-- Hug: the **🤗 Ôm** button, in the same bottom-left bar, starts or ends a hug with the other player (label **✋ Buông ra** while hugging); the same two characters and the same hiding rules as Carry, and either player may press it.
-- Kiss: the **😘 Hôn** button, in the same bottom-left bar, starts or ends a kiss with the other player (label **✋ Dừng hôn** while kissing); the same two characters and the same rules as Hug, and it cannot be used while hugging (and the other way round).
+- Buttons **💃 Múa**, **😭 Ăn vạ**, **😴 Ngủ**, **🫂 Cõng**, **🤲 Bế**, **🤗 Ôm**, **😘 Hôn** (bottom-left of the game box) start and stop an action. They are hidden while lying or sitting and while fishing at the pond; the last four also need the other player close by.
+- Wardrobe: **👗 Thời trang** in the side panel; drag the figure sideways to turn it, also in both profile popups.
 - Touch devices: touch anywhere on the left half for a floating joystick (8 directions); the round button on the right is the action button and shows what it will do. Add `?touch=1` to the URL to force touch controls on desktop.

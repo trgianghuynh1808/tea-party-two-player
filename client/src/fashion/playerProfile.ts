@@ -2,9 +2,9 @@
 import {
   PLAYER_CHARACTER_PATH,
   PLAYER_FASHION_PATH,
-  defaultCharacterOf,
+  defaultLegacyCharacter,
   defaultLook,
-  getCharacter,
+  getLegacyCharacter,
   type CreateCharacterResponse,
   type Look,
   type PlayerCharacterResponse,
@@ -44,7 +44,7 @@ export async function createPlayerFashion(endpoint: string, username: string, lo
   return body.created && body; // also when another tab was first (error "created")
 }
 
-const plainLook = (characterId: string): Look => defaultLook(getCharacter(characterId)?.gender === "male" ? "khoa" : "mai");
+const plainLook = (characterId: string): Look => defaultLook(getLegacyCharacter(characterId)?.gender === "male" ? "khoa" : "mai");
 
 async function loadOldCharacter(endpoint: string, username: string): Promise<Look | undefined> {
   const url = new URL(PLAYER_CHARACTER_PATH, endpoint);
@@ -57,7 +57,7 @@ async function loadOldCharacter(endpoint: string, username: string): Promise<Loo
 
 /** An older server lets nobody in without an old character: take the first one. They create a real one once it is updated. */
 async function registerOldCharacter(endpoint: string, username: string): Promise<Look> {
-  const res = await fetch(new URL(PLAYER_CHARACTER_PATH, endpoint), post({ username, characterId: defaultCharacterOf("female").id }));
+  const res = await fetch(new URL(PLAYER_CHARACTER_PATH, endpoint), post({ username, characterId: defaultLegacyCharacter("female").id }));
   if (!res.ok) throw new Error(`profile: ${res.status}`);
   return plainLook(((await res.json()) as PlayerCharacterResponse).characterId ?? "");
 }

@@ -3,10 +3,13 @@
 import assert from "node:assert/strict";
 import { afterEach, before, test } from "node:test";
 import {
+  createCharacter,
+  defaultLook,
   emptyFarmSave,
   emptyLivestockSave,
   encodeLivestockSave,
   getLivestockAnimal,
+  GIFT_OUTFITS,
   LIVESTOCK_BARNS,
   LIVESTOCK_MILL_PRICE,
   LIVESTOCK_PET_SECONDS,
@@ -82,6 +85,34 @@ test("a save from before the farm opens with an empty one and keeps everything e
   await shop.flush();
   assert.equal(saved(shop).money, 78);
   assert.deepEqual(saved(shop).livestock.animals, []);
+});
+
+test("a save with only a wardrobe or only a livestock farm loads, and writing it keeps both", async () => {
+  const dressed = await open();
+  dressed.wardrobe = createCharacter(dressed.wardrobe, defaultLook("khoa"), { returning: true, gift: GIFT_OUTFITS[0] })!;
+  dressed.earn(100_000);
+  settle(dressed);
+  await dressed.flush();
+  const { wardrobe, livestock } = saved(dressed);
+  assert.ok(wardrobe.created && livestock.animals.length === 2);
+
+  const clothesOnly = await open({ money: 9, wardrobe });
+  assert.deepEqual({ ...clothesOnly.livestock, processedAt: 0 }, emptyLivestockSave());
+  const farmOnly = await open({ money: 9, livestock });
+  assert.equal(farmOnly.wardrobe.created, false);
+  assert.equal(farmOnly.livestock.animals.length, 2);
+  for (const shop of [clothesOnly, farmOnly]) {
+    shop.earn(1);
+    await shop.flush();
+  }
+  assert.deepEqual(saved(clothesOnly).wardrobe, wardrobe);
+  assert.equal(saved(farmOnly).livestock.animals.length, 2);
+  // The owner of the farm gets a character later: the farm stays.
+  farmOnly.wardrobe = createCharacter(farmOnly.wardrobe, defaultLook("mai"), { returning: true, gift: GIFT_OUTFITS[1] })!;
+  farmOnly.earn(1);
+  await farmOnly.flush();
+  assert.equal(saved(farmOnly).wardrobe.look.base, "mai");
+  assert.equal(saved(farmOnly).livestock.animals.length, 2);
 });
 
 test("bought once, paid once, written with the money and read back", async () => {

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { Client } from "@colyseus/sdk";
-import { CHARACTERS, FARM, FARM_BIRD_NEST, FARM_ENTRY_SPAWN, FARM_WORKER_HOME, PLAYER_CHARACTER_PATH, ROOM_NAME, SHOP_ENTRY_SPAWN, emptyFarmSave, farmLandSpot, getFarmCrop, type FarmSave } from "@boba/shared";
+import { LEGACY_CHARACTERS, FARM, FARM_BIRD_NEST, FARM_ENTRY_SPAWN, FARM_WORKER_HOME, PLAYER_CHARACTER_PATH, ROOM_NAME, SHOP_ENTRY_SPAWN, emptyFarmSave, farmLandSpot, getFarmCrop, type FarmSave } from "@boba/shared";
 import { joinAsGuest, joinAsHost, writeShopSave } from "./helpers";
 import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
 
@@ -200,7 +200,7 @@ test("T5: garden texts are readable on a small phone", async ({ browser }) => {
 /** Another player, connected over the SDK (no browser). */
 async function sdkPlayer(request: APIRequestContext) {
   const username = uniqueUser();
-  const res = await request.post(`${TEST_SERVER_URL}${PLAYER_CHARACTER_PATH}`, { data: { username, characterId: CHARACTERS[0].id } });
+  const res = await request.post(`${TEST_SERVER_URL}${PLAYER_CHARACTER_PATH}`, { data: { username, characterId: LEGACY_CHARACTERS[0].id } });
   expect(res.ok()).toBe(true);
   return { client: new Client(TEST_SERVER_URL), options: { username, deviceId: `device-${username}` } };
 }

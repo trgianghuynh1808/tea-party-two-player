@@ -532,7 +532,7 @@ test("carry T3: two players with the same character can carry each other", async
     const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
     const hostId = await sessionIdOf(host);
 
-    // Guest: Linh too (Cô bé dơi).
+    // Guest: Linh too.
     await joinAsGuest(guest, roomId, guestName, "Linh");
     const guestId = await sessionIdOf(guest);
 
@@ -746,7 +746,7 @@ test("cradle T3: a carrier cannot switch to piggyback, and two players with the 
       const roomId = await host.evaluate(() => (window as { __GAME__?: { room: { roomId: string } } }).__GAME__!.room.roomId);
       const hostId = await sessionIdOf(host);
 
-      // Guest: Linh too (Cô bé dơi).
+      // Guest: Linh too.
       await joinAsGuest(guest, roomId, guestName, "Linh");
       const guestId = await sessionIdOf(guest);
 
