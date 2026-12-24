@@ -116,7 +116,8 @@ const STORAGE_KEY = "boba-graphics";
 
 /** The level a stored value stands for; anything unknown is the default. */
 export function parseLevel(stored: string | null | undefined): GraphicsLevel {
-  return stored && Object.hasOwn(GRAPHICS_LEVELS, stored) ? (stored as GraphicsLevel) : DEFAULT_LEVEL;
+  // Not Object.hasOwn: missing before Safari 15.4 / Chrome 93, and this runs while the page loads.
+  return stored && Object.prototype.hasOwnProperty.call(GRAPHICS_LEVELS, stored) ? (stored as GraphicsLevel) : DEFAULT_LEVEL;
 }
 
 function readStored(): string | null {
