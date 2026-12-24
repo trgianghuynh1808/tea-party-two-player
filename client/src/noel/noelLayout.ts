@@ -164,7 +164,7 @@ export const NOEL_LAYOUT: Record<Area, NoelLayout> = {
   // The player's own room: nothing of ours in it.
   house: { flat: [], standing: [], hung: [], strings: [] },
   livestock: {
-    flat: [{ art: "yard-snow", x: LIVESTOCK.x, y: LIVESTOCK.y, depth: GRASS_SNOW_DEPTH, tile: LIVESTOCK, alpha: 0.9 }],
+    flat: [{ art: "yard-snow", x: LIVESTOCK.x, y: LIVESTOCK.y, depth: GRASS_SNOW_DEPTH, tile: LIVESTOCK, alpha: 0.7 }],
     standing: [
       { art: "tree", x: LIVESTOCK.x + 166, y: 420, scale: 0.8 },
       { art: "gift-pile", x: LIVESTOCK.x + 150, y: 440 },

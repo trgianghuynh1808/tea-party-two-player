@@ -17,6 +17,8 @@ import {
   HOUSE,
   HOUSES,
   HOUSE_ENTRY_SPAWN,
+  LIVESTOCK,
+  LIVESTOCK_YARD_SPAWN,
   NOEL_ACTIVE,
   NOEL_ALL_PARTS,
   RESTAURANT,
@@ -32,6 +34,7 @@ import {
   type Area,
 } from "@boba/shared";
 import { shopIdOf, submitPlayerName } from "./helpers";
+import { fullLivestock } from "./livestockSave";
 import { OWN_ADMIN_TOKEN, startOwnClient, startOwnServer, type OwnServer } from "./ownServer";
 
 /**
@@ -53,6 +56,8 @@ const PLACES: { name: string; area: Area; x: number; y: number }[] = [
   { name: "yard, built land", area: "yard", x: 1080, y: 1980 },
   { name: "garden", area: "farm", x: 4680, y: 200 },
   { name: "pond", area: "pond", x: 3480, y: 110 },
+  { name: "yard, livestock gate", area: "yard", x: LIVESTOCK_YARD_SPAWN.x, y: LIVESTOCK_YARD_SPAWN.y },
+  { name: "livestock farm", area: "livestock", x: LIVESTOCK.x + 430, y: 332 },
   { name: "yard, castle door", area: "yard", ...houseDoor(CASTLE)!.outsideSpawn },
   { name: "house", area: "house", ...HOUSE_ENTRY_SPAWN },
 ];
@@ -84,6 +89,7 @@ type Hook = {
   furniture(): { kind: string; textureKey?: string }[];
   pets(): { id: string; kind: string; mode: string; source: string; drawn?: boolean }[];
   mapFrameStats(): { area: Area } | null;
+  livestock(): { ready: boolean; animals: { shown: boolean }[]; workers: { shown: boolean; dressed: boolean }[] } | null;
   textureStats(): { pending: boolean } | null;
 };
 type ProbedWindow = { __PROBE__: Probe; __GAME__?: Hook };
@@ -149,7 +155,7 @@ function probe() {
   requestAnimationFrame(frame);
 }
 
-/** Money, both buildings furnished, a built yard, and a garden with everything in it. */
+/** Money, both buildings furnished, a built yard, a garden and a livestock farm with everything in them. */
 function fullSave(): Record<string, unknown> {
   const now = Date.now();
   let seed = 42;
@@ -213,7 +219,7 @@ function fullSave(): Record<string, unknown> {
   for (const crop of FARM_CROPS) farm.storage.seeds[crop.id] = 500;
   for (let i = 0; i < FARM_WORKER_MAX; i++) farm.workers.push({ nextActAt: now, appearance: i % 2 ? "sunflower" : "mushroom" });
   for (let i = 0; i < FARM_BIRD_MAX; i++) farm.birds.push({ level: 1 + (i % FARM_BIRD_MAX_LEVEL), nextActAt: now });
-  return { version: 1, money: 500_000, rodLevel: 5, decorations, tiles, tileRotations: {}, caught: {}, farm, house: CASTLE };
+  return { version: 1, money: 500_000, rodLevel: 5, decorations, tiles, tileRotations: {}, caught: {}, farm, house: CASTLE, livestock: fullLivestock(now) };
 }
 
 // Recording a trace runs code of its own in the page, which would count as the game's.
@@ -366,6 +372,14 @@ for (const noel of [false, true]) {
         if (area === "house") {
           const pets = await page.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.pets().filter((p) => p.source === "decor" && p.drawn).map((p) => p.kind));
           expect(pets).toEqual(expect.arrayContaining(HOUSE_PETS));
+        }
+        if (area === "livestock") {
+          const drawn = () =>
+            page.evaluate(() => {
+              const { ready, animals, workers } = (window as unknown as ProbedWindow).__GAME__!.livestock()!;
+              return [ready, animals.filter((a) => a.shown).length, workers.filter((w) => w.shown && w.dressed).length];
+            });
+          await expect.poll(drawn, { timeout: 20_000 }).toEqual([true, 24, 3]);
         }
         const cost = await frameCost(page, cdp);
         const where = `${name}, ${slot === DAY ? "day" : "night"}`;

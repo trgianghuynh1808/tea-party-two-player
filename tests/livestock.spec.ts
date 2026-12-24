@@ -1,0 +1,327 @@
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import { LIVESTOCK, LIVESTOCK_ENTER_ZONE, LIVESTOCK_ENTRY_SPAWN, LIVESTOCK_EXIT_ZONE, LIVESTOCK_GATE, LIVESTOCK_YARD_SPAWN, emptyLivestockSave, encodeLivestockSave } from "@boba/shared";
+import type { LivestockRenderInfo } from "../client/src/scenes/LivestockView";
+import { joinAsGuest, joinAsHost, writeShopSave } from "./helpers";
+import { fullLivestock, makeAnimal } from "./livestockSave";
+
+/**
+ * The livestock farm as a place (its rules are in unit-tests/livestock*.test.ts):
+ * - T1: through the gate in the street and out again; the gate blocks the way; its pictures load only near it.
+ * - T2: both players see the same herd and the same workers, every animal in the picture of its age and state.
+ * - T3: pens and mill that are not bought yet.
+ * - T4: workers feed, mill, collect eggs, milk and shear with the right tool in hand.
+ * - T5: petting: a heart on both screens; a second tap, a far animal and a worker open the panel.
+ * - T6: a sold animal is led to the truck, which drives off and comes back.
+ * - T7: a client that does not know the farm stays outside and stays connected.
+ * - T8: carrying, dancing, hugging and jumping between places in the farm; no lamp glow at "Siêu nhẹ".
+ */
+
+type Hook = {
+  room: { roomId: string; sessionId: string };
+  state: {
+    players: Map<string, { x: number; y: number; money: number; dancing: boolean; carrying: string; carriedBy: string; hugWith: string }>;
+    livestock: { enabled: boolean; animals: Map<string, { id: number; petUntil: number }> };
+  };
+  send(type: string, payload?: unknown): void;
+  livestock(): LivestockRenderInfo | null;
+  mapFrameStats(): { area: string } | null;
+  worldToScreen(x: number, y: number): { x: number; y: number } | null;
+  lights(): { kind: string; alpha: number }[];
+};
+type Win = { __GAME__?: Hook; __OPENED__?: unknown[] };
+
+const user = (tag: string) => `${tag}${Math.random().toString(36).slice(2, 9)}`;
+const send = (page: Page, type: string, payload?: unknown) => page.evaluate(([t, p]) => (window as Win).__GAME__!.send(t as string, p), [type, payload] as const);
+const area = (page: Page) => page.evaluate(() => (window as Win).__GAME__!.mapFrameStats()?.area);
+const farm = (page: Page) => page.evaluate(() => (window as Win).__GAME__!.livestock()!);
+const me = (page: Page) =>
+  page.evaluate(() => {
+    const g = (window as Win).__GAME__!;
+    const { x, y, money, dancing, carrying, carriedBy, hugWith } = g.state.players.get(g.room.sessionId)!;
+    return { x, y, money, dancing, carrying: !!carrying, carriedBy: !!carriedBy, hugging: !!hugWith };
+  });
+const ready = (page: Page) => page.waitForFunction(() => !!(window as Win).__GAME__?.mapFrameStats());
+const middle = (r: { left: number; right: number; top: number; bottom: number }) => ({ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
+
+async function host(browser: Browser, livestock?: Record<string, unknown>): Promise<Page> {
+  const name = user("lsh");
+  if (livestock) await writeShopSave(name, { version: 1, money: 100_000, decorations: [], tiles: {}, livestock });
+  const page = await (await browser.newContext()).newPage();
+  await joinAsHost(page, name, "Linh");
+  await ready(page);
+  return page;
+}
+async function guest(browser: Browser, of: Page, before?: (page: Page) => Promise<void>): Promise<Page> {
+  const page = await (await browser.newContext()).newPage();
+  await before?.(page);
+  await joinAsGuest(page, await of.evaluate(() => (window as Win).__GAME__!.room.roomId), user("lsg"), "Khoa");
+  await ready(page);
+  return page;
+}
+/** Stand in the farm (area coordinates) with everything drawn. */
+async function enter(page: Page, x = 430, y = 332) {
+  await send(page, "debug_warp", { x: LIVESTOCK.x + x, y });
+  await expect.poll(async () => (await farm(page)).ready, { timeout: 20_000 }).toBe(true);
+}
+const close = (...pages: Page[]) => Promise.all(pages.map((p) => p.context().close()));
+const tap = async (page: Page, x: number, y: number) => {
+  const p = await page.evaluate(([px, py]) => (window as Win).__GAME__!.worldToScreen(px, py)!, [LIVESTOCK.x + x, y]);
+  await page.mouse.click(p.x, p.y);
+};
+const listen = (page: Page) =>
+  page.evaluate(() => {
+    const opened: unknown[] = ((window as Win).__OPENED__ = []);
+    window.addEventListener("livestock-open", (e) => opened.push((e as CustomEvent).detail));
+  });
+const opened = (page: Page) => page.evaluate(() => (window as Win).__OPENED__!);
+
+test("T1: through the gate and out again; it blocks the way; pictures only load near it", async ({ browser }) => {
+  const page = await (await browser.newContext()).newPage();
+  const fetched: string[] = [];
+  page.on("request", (r) => void (/assets\/livestock\/.*png/.test(r.url()) && fetched.push(r.url())));
+  await joinAsHost(page, user("lsh"), "Linh");
+  await ready(page);
+  await send(page, "debug_warp", { x: 260, y: 1500 });
+  await expect.poll(() => area(page)).toBe("yard");
+  await page.waitForTimeout(500);
+  expect(fetched).toEqual([]);
+
+  await send(page, "debug_warp", { x: LIVESTOCK_GATE.left + 50, y: LIVESTOCK_GATE.bottom + 60 });
+  await expect.poll(async () => (await farm(page)).gate, { timeout: 15_000 }).toBe(true);
+  expect(fetched.length).toBe(3);
+  await page.keyboard.down("KeyW");
+  await page.waitForTimeout(1500);
+  await page.keyboard.up("KeyW");
+  const stopped = await me(page);
+  expect(stopped.y).toBeGreaterThanOrEqual(LIVESTOCK_GATE.bottom);
+  expect(stopped.y).toBeLessThan(LIVESTOCK_GATE.bottom + 40);
+
+  await send(page, "debug_warp", middle(LIVESTOCK_ENTER_ZONE));
+  await expect.poll(() => area(page)).toBe("livestock");
+  expect((await me(page)).x).toBe(LIVESTOCK_ENTRY_SPAWN.x);
+  await expect(page.locator("#build-btn")).toBeDisabled();
+  await expect(page.locator("#shift-overlay")).toBeHidden();
+  await page.waitForTimeout(800); // the door does not answer twice in a row
+  await page.keyboard.down("KeyS"); // down the path to the exit
+  await expect.poll(() => area(page), { timeout: 10_000 }).toBe("yard");
+  await page.keyboard.up("KeyS");
+  expect(Math.abs((await me(page)).x - LIVESTOCK_YARD_SPAWN.x)).toBeLessThan(40);
+  expect((await farm(page)).animals).toEqual([]);
+  await close(page);
+});
+
+test("T2: both players see the same herd and workers, each animal as its age and state", async ({ browser }) => {
+  const now = Date.now();
+  const a = await host(browser, fullLivestock(now));
+  const b = await guest(browser, a);
+  for (const page of [a, b]) {
+    await send(page, "debug_weather", { slot: 0 });
+    await enter(page, page === a ? 400 : 440);
+  }
+  await expect.poll(async () => (await farm(b)).workers.filter((w) => w.shown && w.dressed).length, { timeout: 20_000 }).toBe(3);
+  let near = 0;
+  let total = 0;
+  for (let i = 0; i < 6; i++) {
+    await a.waitForTimeout(1500);
+    const [one, two] = await Promise.all([farm(a), farm(b)]);
+    expect(one.animals.map((v) => v.id).sort()).toEqual(two.animals.map((v) => v.id).sort());
+    for (const v of one.animals) {
+      const w = two.animals.find((o) => o.id === v.id)!;
+      total += 1;
+      if (Math.hypot(v.x - w.x, v.y - w.y) < 45) near += 1;
+    }
+    expect(one.workers.map((w) => w.task)).toEqual(two.workers.map((w) => w.task));
+  }
+  expect(near / total).toBeGreaterThan(0.9);
+  const { animals, barns, troughs } = await farm(a);
+  expect(animals).toHaveLength(24);
+  expect(animals.every((v) => v.shown && v.x > 200 && v.x < 960 && v.y > 80 && v.y < 580)).toBe(true);
+  const sets = new Set(animals.map((v) => v.set));
+  for (const age of ["non", "choai", "lon", "gia"]) expect([...sets].some((s) => s.includes(`_${age}`)), age).toBe(true);
+  for (const [id, set] of [[18, "heo_non"], [21, "bo_gia"]] as const) expect(animals.find((v) => v.id === id)?.set).toContain(set.split("_")[0]);
+  expect(barns.coop).toEqual({ owned: true, label: "Gà, vịt 10/10" });
+  expect(troughs).toEqual({ coop: "full", pen: "full", sty: "full", cowshed: "full" });
+
+  // At night everybody sleeps where nobody else does.
+  await send(a, "debug_weather", { slot: 1 });
+  await expect.poll(async () => (await farm(a)).animals.filter((v) => v.pose.startsWith("sleep")).length, { timeout: 30_000 }).toBeGreaterThan(18);
+  await expect.poll(() => a.evaluate(() => (window as Win).__GAME__!.lights().filter((l) => l.kind.startsWith("livestock") && l.alpha > 0.1).length), { timeout: 15_000 }).toBe(8);
+  await close(a, b);
+});
+
+test("T3: what is not bought is a sign with a faint picture; hungry animals show what they miss", async ({ browser }) => {
+  const now = Date.now();
+  const save = emptyLivestockSave(now);
+  save.barns = ["coop"];
+  save.workers = [{ look: "braids", freeAt: now }];
+  save.animals = [makeAnimal(1, "chicken", now, { eatUntil: 0, trough: 0 }), makeAnimal(2, "duck", now, { eatUntil: 0, trough: 0 })];
+  save.nextId = 3;
+  const page = await host(browser, encodeLivestockSave(save));
+  await send(page, "debug_weather", { slot: 0 });
+  await enter(page);
+  const info = await farm(page);
+  expect(info.barns).toEqual({
+    coop: { owned: true, label: "Gà, vịt 2/10" }, pen: { owned: false, label: "Dê, cừu: chưa có chuồng" },
+    sty: { owned: false, label: "Heo: chưa có chuồng" }, cowshed: { owned: false, label: "Bò: chưa có chuồng" },
+  });
+  expect(info.mill).toBe("none");
+  expect(info.troughs).toEqual({ coop: "empty", pen: "none", sty: "none", cowshed: "none" });
+  expect(info.animals.map((v) => v.act)).toEqual(["hungry", "hungry"]);
+  // Buying shows at once: the new barn, its first animal walking in through the gate.
+  await send(page, "livestock_action", { action: "buy_barn", barn: "cowshed" });
+  await expect.poll(async () => (await farm(page)).barns.cowshed.owned).toBe(true);
+  await send(page, "livestock_action", { action: "buy_animal", species: "cow", count: 1 });
+  await expect.poll(async () => (await farm(page)).animals.find((v) => v.species === "cow")?.set).toBe("bo_non");
+  await close(page);
+});
+
+test("T4: workers do each job with its tool in hand", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const now = Date.now();
+  const livestock = fullLivestock(now, (animals) => {
+    const give = (id: number, more: object) => Object.assign(animals.find((a) => a.id === id)!, more);
+    give(1, { level: 9, ready: 2, readyValue: 60 });
+    give(9, { level: 9, ready: 1, readyValue: 40 });
+    give(12, { level: 9, ready: 1, readyValue: 60 });
+    give(14, { level: 9, ready: 1, readyValue: 90 });
+    give(23, { level: 9, ready: 1, readyValue: 150 });
+    give(19, { level: 9, kg: 95, ready: 1, readyValue: 60, unweighed: 9 });
+    give(16, { trough: 0 });
+  });
+  const page = await host(browser, livestock);
+  await send(page, "debug_weather", { slot: 0 });
+  await enter(page);
+  const seen = new Set<string>();
+  const tools = { basket_ga: "basket_ga", bucket: "bucket", shears: "shears", stool: "stool", sack: "sack_" };
+  await expect
+    .poll(async () => {
+      for (const w of (await farm(page)).workers) {
+        if (!w.shown) continue;
+        for (const [name, frame] of Object.entries(tools)) if (w.tool.includes(frame)) seen.add(name);
+        if (w.task === "weigh") seen.add("weigh");
+        // Whoever works holds something; the hand is part of the pose.
+        if (w.phase === "working" && w.task !== "weigh") expect(w.tool, w.task).not.toBe("");
+      }
+      return [...seen].sort();
+    }, { timeout: 100_000, intervals: [200] })
+    .toEqual([...Object.keys(tools), "weigh"].sort());
+  await close(page);
+});
+
+test("T5: a tap pets a near animal, on both screens; other taps open the panel", async ({ browser }) => {
+  const save = emptyLivestockSave(Date.now());
+  save.barns = ["cowshed", "pen"];
+  save.workers = [{ look: "leaf_hat", freeAt: Date.now() }];
+  save.animals = [makeAnimal(1, "cow", Date.now()), makeAnimal(2, "goat", Date.now())];
+  save.nextId = 3;
+  const a = await host(browser, encodeLivestockSave(save));
+  const b = await guest(browser, a);
+  for (const page of [a, b]) await enter(page);
+  await send(a, "debug_weather", { slot: 1 }); // asleep they stay in one place
+  await listen(b);
+  await b.waitForTimeout(9000);
+  const at = async (id: number) => (await farm(b)).animals.find((v) => v.id === id)!;
+  // Far away: the panel opens for that animal, nobody is petted.
+  const goat = await at(2);
+  await tap(b, goat.x, goat.y - 8);
+  await expect.poll(() => opened(b)).toEqual([{ id: 2 }]);
+
+  const cow = await at(1);
+  await send(b, "debug_warp", { x: LIVESTOCK.x + cow.x + 50, y: cow.y + 24 });
+  await b.waitForTimeout(600);
+  await tap(b, cow.x, cow.y - 10);
+  for (const page of [a, b]) await expect.poll(async () => (await farm(page)).hearts, { intervals: [50] }).toEqual([1]);
+  await expect.poll(() => b.evaluate(() => (window as Win).__GAME__!.state.livestock.animals.get("1")!.petUntil)).toBeGreaterThan(Date.now());
+  expect(await opened(b)).toHaveLength(1);
+  await b.waitForTimeout(1000);
+  await tap(b, cow.x, cow.y - 10);
+  await expect.poll(() => opened(b)).toEqual([{ id: 2 }, { id: 1 }]);
+  const [worker] = (await farm(b)).workers;
+  await tap(b, worker.x, worker.y - 20);
+  await expect.poll(() => opened(b)).toEqual([{ id: 2 }, { id: 1 }, {}]);
+  await close(a, b);
+});
+
+test("T6: a sold animal is led to the truck and driven off, on both screens", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const a = await host(browser, fullLivestock());
+  const b = await guest(browser, a);
+  for (const page of [a, b]) await enter(page);
+  const before = (await me(a)).money;
+  await send(a, "livestock_action", { action: "sell_animal", id: 21 });
+  await expect.poll(async () => (await me(a)).money).toBeGreaterThan(before);
+  const phases = [new Set<string>(), new Set<string>()];
+  await expect
+    .poll(async () => {
+      const both = await Promise.all([farm(a), farm(b)]);
+      both.forEach(({ truck, animals }, i) => {
+        phases[i].add(truck.phase);
+        if (["fetch", "lead", "load"].includes(truck.phase)) expect(truck.cargo).toEqual([21]);
+        expect(animals.some((v) => v.id === 21)).toBe(false);
+      });
+      return both.every((s, i) => s.truck.phase === "idle" && phases[i].size > 3);
+    }, { timeout: 60_000, intervals: [150] })
+    .toBe(true);
+  for (const seen of phases) expect([...seen]).toEqual(expect.arrayContaining(["fetch", "lead", "drive", "away", "back", "idle"]));
+  // Leaving in the middle of the next one leaves nothing behind.
+  await send(a, "livestock_action", { action: "sell_animal", id: 22 });
+  await expect.poll(async () => (await farm(a)).truck.phase, { intervals: [100] }).toBe("fetch");
+  await send(a, "debug_warp", LIVESTOCK_YARD_SPAWN);
+  await expect.poll(async () => (await farm(a)).truck).toEqual({ phase: "idle", cargo: [], waiting: 0 });
+  await close(a, b);
+});
+
+test("T7: a client that does not know the farm stays outside, connected", async ({ browser }) => {
+  const a = await host(browser, fullLivestock());
+  const b = await guest(browser, a, (page) =>
+    page.route("**/matchmake/**", (route) => {
+      const body = route.request().postDataJSON() as Record<string, unknown> | null;
+      if (!body || !("livestock" in body)) return route.continue();
+      delete body.livestock;
+      return route.continue({ postData: JSON.stringify(body) });
+    }),
+  );
+  await enter(a);
+  await send(b, "debug_warp", middle(LIVESTOCK_ENTER_ZONE));
+  await b.waitForTimeout(2500);
+  expect(await area(b)).toBe("yard");
+  await send(a, "livestock_action", { action: "sell_animal", id: 21 });
+  await b.waitForTimeout(1000);
+  expect(await b.evaluate(() => (window as Win).__GAME__!.state.players.size)).toBe(2);
+  expect(await area(a)).toBe("livestock");
+  await close(a, b);
+});
+
+test("T8: carrying, dancing and hugging in the farm, in and out together; Siêu nhẹ has no glow", async ({ browser }) => {
+  const a = await host(browser, fullLivestock());
+  const b = await guest(browser, a);
+  await send(a, "debug_warp", { x: LIVESTOCK_YARD_SPAWN.x, y: LIVESTOCK_YARD_SPAWN.y + 20 });
+  await send(b, "debug_warp", { x: LIVESTOCK_YARD_SPAWN.x + 36, y: LIVESTOCK_YARD_SPAWN.y + 20 });
+  await a.waitForTimeout(500);
+  await send(a, "carry");
+  await expect.poll(async () => (await me(a)).carrying).toBe(true);
+  await send(a, "debug_warp", middle(LIVESTOCK_ENTER_ZONE));
+  for (const page of [a, b]) await expect.poll(() => area(page)).toBe("livestock");
+  await send(a, "carry");
+  await expect.poll(async () => (await me(b)).carriedBy).toBe(false);
+  await send(b, "dance");
+  await expect.poll(async () => (await me(b)).dancing).toBe(true);
+  await send(b, "dance");
+  await send(a, "debug_warp", { x: LIVESTOCK.x + 560, y: 332 });
+  await send(b, "debug_warp", { x: LIVESTOCK.x + 596, y: 332 });
+  await a.waitForTimeout(500);
+  await send(a, "hug");
+  await expect.poll(async () => (await me(a)).hugging).toBe(true);
+  await send(a, "hug");
+
+  await send(a, "debug_weather", { slot: 1 });
+  const glows = () => a.evaluate(() => (window as Win).__GAME__!.lights().filter((l) => l.kind.startsWith("livestock")).length);
+  await expect.poll(glows).toBe(8);
+  await a.evaluate(() => ["#graphics-btn", ".graphics-level[data-level=ultra]", "#modal-close"].forEach((s) => document.querySelector<HTMLElement>(s)!.click()));
+  await a.waitForTimeout(500);
+  expect((await farm(a)).animals).toHaveLength(24);
+  await send(a, "debug_warp", middle(LIVESTOCK_EXIT_ZONE));
+  await expect.poll(() => area(a)).toBe("yard");
+  expect(await glows()).toBe(0);
+  await close(a, b);
+});

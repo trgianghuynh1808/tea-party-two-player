@@ -68,12 +68,10 @@ export const LIVESTOCK_PET_REACH = 96;
 
 const GROUND_DEPTH = -1000;
 const FLAT_DEPTH = -950;
-/** Pen names lie over the fence and whoever walks behind it, under weather and night. */
-const LABEL_DEPTH = 1000;
 const HEART_DEPTH = 9000;
 const HEART_MS = 1100;
-/** The pictures are fetched when the player comes this near to the gate outside. */
-const LOAD_DISTANCE = 900;
+/** The pictures are fetched when the player comes this near to the gate outside: just before it is in view. */
+const LOAD_DISTANCE = 720;
 const READ_FPS = 8;
 /** px per second: strolling, and called by a worker or to the trough. */
 const STROLL = { chicken: 34, duck: 32, goat: 40, sheep: 34, pig: 34, cow: 32 } as const;
@@ -210,7 +208,10 @@ export class LivestockView {
       return;
     }
     if (!ensureLivestockArt(this.scene)) return;
-    if (!this.built) this.build();
+    if (!this.built) {
+      this.build();
+      ensurePetAtlas(this.scene); // the hearts
+    }
     if (dt > 1) this.settle = true; // the tab was asleep
     if (this.settle || this.reading.due(dt, READ_FPS)) this.read();
     const { backgroundFps } = gfx();
@@ -551,7 +552,7 @@ export class LivestockView {
       const label = add
         .text(X + LABEL_AT[id].x, LABEL_AT[id].y, "", { fontFamily: "sans-serif", fontSize: "12px", fontStyle: "bold", color: "#3d2c29", backgroundColor: "#fdf6ece6", padding: { x: 5, y: 2 } })
         .setOrigin(0, 0.5)
-        .setDepth(LABEL_DEPTH);
+        .setDepth(LABEL_AT[id].y + 12); // hangs on the rails: whoever walks past is in front of it
       this.sized(12, label);
       this.labels.set(id, label);
       this.fixed.push(label);
