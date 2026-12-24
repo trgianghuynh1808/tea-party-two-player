@@ -769,25 +769,29 @@ test("actions: every item while fishing and holding a cup, on both screens", asy
     await closeUp(guest, ids.host, "cau-ca");
     await expect.poll(fishPhase, { timeout: 60_000 }).toBe("ended");
 
-    // The tea shop: a cup.
-    await send(host, "start_shift", { venue: "shop" });
-    await expect.poll(async () => (await player(host, ids.host)).x).toBeLessThan(960);
-    for (const [page, id, shelfId] of [[host, ids.host, "cup_shelf"], [guest, ids.guest, "cup_shelf_2"]] as const) {
-      const shelf = ALL_STATIONS.find((s) => s.id === shelfId)!;
-      await send(page, "debug_warp", { x: shelf.x + (shelf.x < 480 ? 20 : -20), y: shelf.y + shelf.height / 2 + 24 });
-      await page.waitForTimeout(300);
-      await faceUp(page, id);
-      await send(page, "interact");
-      await expect.poll(async () => (await player(page, id)).heldItem).not.toBe("");
-      await face(p, page, id, "down");
-    }
+    // The tea shop: a cup. A shift lasts 4 minutes: a busy machine may need another one.
+    const takeCups = async () => {
+      const phase = () => host.evaluate(() => (window as unknown as Win).__GAME__.state.phase);
+      if ((await phase()) !== "playing") {
+        await send(host, "start_shift", { venue: "shop" });
+        await expect.poll(phase).toBe("playing");
+      }
+      for (const [page, id, shelfId] of [[host, ids.host, "cup_shelf"], [guest, ids.guest, "cup_shelf_2"]] as const) {
+        if ((await player(page, id)).heldItem) continue;
+        const shelf = ALL_STATIONS.find((s) => s.id === shelfId)!;
+        await send(page, "debug_warp", { x: shelf.x + (shelf.x < 480 ? 20 : -20), y: shelf.y + shelf.height / 2 + 24 });
+        await page.waitForTimeout(300);
+        await faceUp(page, id);
+        await send(page, "interact");
+        await expect.poll(async () => (await player(page, id)).heldItem).not.toBe("");
+        await face(p, page, id, "down");
+      }
+    };
+    await takeCups();
     const inside = await daylight(p, true);
     const [, handY] = manifest.poses.hold_down_1!.hand!;
     const cup = { left: -12, right: 12, top: handY - 14, bottom: handY + 14 };
-    const stillHeld = async () => {
-      for (const [page, id] of [[host, ids.host], [guest, ids.guest]] as const) expect((await player(page, id)).heldItem, "the shift ended too soon").not.toBe("");
-    };
-    wrong.push(...(await everyItemWhile(p, "holding a cup", inside, ALONE, { behind: cup, covers: true, keep: { only: /^hold_down_1$/, up: stillHeld } })));
+    wrong.push(...(await everyItemWhile(p, "holding a cup", inside, ALONE, { behind: cup, covers: true, keep: { only: /^hold_down_1$/, up: takeCups } })));
     await closeUp(guest, ids.host, "cam-ly");
     expect(wrong).toEqual([]);
   });
