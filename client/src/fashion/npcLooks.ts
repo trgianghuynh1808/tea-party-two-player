@@ -1,6 +1,7 @@
 // What the game's own people wear: customers (from a seed the server hands out, so both players see the same person)
 // and the uniformed staff. Pure rules, no Phaser and no loading.
 import { defaultLook, equip, getFashionItem, randomLook, unequip, type Look } from "../../../shared/src/fashion";
+import type { LivestockWorkerLook } from "../../../shared/src/livestock";
 
 /** Uniforms are not for players, so `equip` refuses them: put on directly. */
 const uniform = (look: Look, bo: string): Look => ({ ...look, items: { ...look.items, bo } });
@@ -12,6 +13,14 @@ export const STAFF_LOOK: Look = uniform(
 );
 /** The restaurant's chef. */
 export const CHEF_LOOK: Look = uniform(equip(equip(defaultLook("khoa"), "mu_bep"), "giay_tay"), "dp_dau_bep");
+
+const dressed = (look: Look, ...items: string[]): Look => items.reduce(equip, look);
+/** The livestock farm's workers: overalls, a straw hat and yellow boots (the three people of the design sheet). */
+export const LIVESTOCK_LOOKS: Record<LivestockWorkerLook, Look> = {
+  braids: dressed({ ...defaultLook("linh"), hairColor: "den", eyeColor: "xanh_la" }, "toc_tet_doi", "yem_jean", "mu_rom", "ung"),
+  leaf_hat: dressed({ ...defaultLook("khoa"), hairColor: "hat_de", eyeColor: "xanh_duong" }, "toc_ngan_roi", "yem_jean", "non_la", "ung"),
+  pigtails: dressed({ ...defaultLook("mai"), hairColor: "nau", eyeColor: "nau" }, "toc_hai_chum", "yem_hong", "khan_ran", "mu_rom", "ung"),
+};
 
 /**
  * A customer's own clothes. The room id and the order id both come from the server and are the same for everyone in
