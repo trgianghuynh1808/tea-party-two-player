@@ -67,6 +67,7 @@ import { KissButton } from "./ui/KissButton";
 import { buildGraphicsPanel, showSlowHint, watchFrameRate } from "./ui/GraphicsPanel";
 import { FishGuide } from "./ui/FishGuide";
 import { FarmPanel } from "./ui/FarmPanel";
+import { LivestockPanel } from "./ui/LivestockPanel";
 import { SERVER_NOW_KEY } from "./scenes/FarmView";
 import { InvitePanel } from "./ui/InvitePanel";
 import { InvitePopup } from "./ui/InvitePopup";
@@ -148,6 +149,7 @@ let fishingPanel: FishingPanel | undefined;
 let actionMenu: ActionMenu | undefined;
 let fishGuide: FishGuide | undefined;
 let farmPanel: FarmPanel | undefined;
+let livestockPanel: LivestockPanel | undefined;
 let decorPanel: DecorPanel | undefined;
 let decorating = false;
 /** The single "Xây" button is on: the panel and controller follow the area (yard: Build, shop/restaurant/house: Decorate). */
@@ -157,7 +159,7 @@ let currentArea: Area = "shop";
 /** Rooms with furniture: "Xây" decorates there. */
 const isDecorArea = (area: Area) => area === "shop" || area === "restaurant" || area === "house";
 /** Places without orders to look at: the side panel shows something else (or nothing) instead. */
-const hidesOrders = (area: Area) => area === "pond" || area === "farm" || area === "house";
+const hidesOrders = (area: Area) => area === "pond" || area === "farm" || area === "house" || area === "livestock";
 let buildPanel: BuildPanel | undefined;
 let building = false;
 /** Last build tool picked ("" = none; the panel is rebuilt for every room). */
@@ -743,6 +745,7 @@ function startGame(room: Room<BobaShopState>) {
   fishGuide = new FishGuide(fishGuideRoot, room);
   // The garden's own panel: plots, shop and warehouse (shown while in the garden).
   farmPanel = new FarmPanel(farmPanelRoot, room, serverNow);
+  livestockPanel = new LivestockPanel(farmPanelRoot, room, serverNow);
   // The local player's profile HUD: corner button (avatar, level, EXP bar) + popup in the modal.
   profilePanel = new ProfilePanel(room, applySprite);
   hudRow.append(profilePanel.button);
@@ -831,6 +834,7 @@ function startGame(room: Room<BobaShopState>) {
     fishingPanel?.setArea(next);
     fishGuide?.setArea(next);
     farmPanel?.setArea(next);
+    livestockPanel?.setArea(next);
     profilePanel?.setArea(next);
     buildPanel?.setArea(next);
     decorPanel?.setArea(next);
@@ -921,6 +925,8 @@ function stopGame() {
   fishGuide = undefined;
   farmPanel?.destroy();
   farmPanel = undefined;
+  livestockPanel?.destroy();
+  livestockPanel = undefined;
   profilePanel?.destroy();
   profilePanel = undefined;
   weatherHud?.destroy();
