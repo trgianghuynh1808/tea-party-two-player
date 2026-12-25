@@ -778,6 +778,50 @@ h1 {
   line-height: 1.4;
 }
 
+/* How many seeds one click buys. */
+.farm-qty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+}
+
+.farm-qty h3 {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+/* Guests buy nothing: only the list's title is left. */
+.farm-qty.guest > :not(h3) {
+  display: none;
+}
+
+.farm-qty span {
+  margin-right: 2px;
+}
+
+.farm-qty-btn {
+  flex: 1;
+  min-width: 34px;
+  min-height: 32px;
+  padding: 2px;
+  border: 2px solid #d8cbb9;
+  border-radius: 8px;
+  background: #fff;
+  color: #3d2c29;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.farm-qty-btn.selected {
+  border-color: #2a9d8f;
+  background: #e0f2ef;
+  font-weight: 700;
+}
+
 /* In view next to every seed button, however long the list is. */
 .farm-seed-warn {
   position: sticky;
@@ -925,6 +969,7 @@ h1 {
 
 .farm-buy-label small {
   display: block;
+  white-space: pre-line;
   font-size: 12px;
   font-weight: 400;
 }
@@ -3602,6 +3647,41 @@ body.force-landscape .rotate-hint {
   }
 
   .farm-panel .btn {
+    min-height: 40px;
+  }
+
+  /* Picture over name: side by side the longest word is wider than half the panel. */
+  .farm-worker-picks,
+  .farm-bird-picks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .farm-worker-pick,
+  .farm-bird-pick {
+    flex-direction: column;
+    gap: 2px;
+    padding: 3px 2px;
+    text-align: center;
+  }
+
+  .farm-qty {
+    margin-bottom: 4px;
+    font-size: 12px;
+  }
+
+  /* Title and label share a line; the four buttons need the panel's width for a finger each. */
+  .farm-qty h3 {
+    flex: none;
+  }
+
+  .farm-qty span {
+    flex: 1 0 50%;
+    margin: 0;
+    text-align: right;
+  }
+
+  .farm-qty-btn {
+    min-width: 40px;
     min-height: 40px;
   }
 

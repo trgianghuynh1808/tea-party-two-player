@@ -32,3 +32,12 @@
 - Test hay rớt, code cũ cũng rớt: một số bài trong `fishing.spec`; `dance` T1 đếm khung theo giờ thật.
 - Hàng rào vẫn có thể nhốt người đứng chỗ khác trong vườn; tên người chơi bị ô thời tiết che một phần ở mép phải bến ao; viền vàng quanh sofa đã xoay bị lệch.
 - ~6,5 MB ảnh nội thất vẫn tải ngầm; `BobaShopRoom.ts` và `ShopScene.ts` quá dài, nên tách dần; `npm audit` có 18 cảnh báo qua Colyseus, đừng chạy `npm audit fix --force`.
+
+## Tồn đọng sau round Noel/nhà/thời trang/trại (25/12/2026)
+- Ship sau: xoá `client/public/assets/characters/` (22 hình nhân vật cũ, giữ cho client cũ) cùng `tests/sprite-paths.spec.ts`.
+- Không quay server về bản trước thời trang hoặc trước trại: server cũ bỏ `wardrobe` / `livestock` ở lần lưu đầu, mất đồ đã mua. Có lỗi thì vá tiến; bắt buộc phải lùi thì sao lưu trước.
+- Giá và tiền lời của trại mới tính bằng mô phỏng, chưa chỉnh theo người chơi thật. Chưa ai xác nhận độ mượt trên Android thật.
+- Thời trang, lỗi nhỏ: thẻ nhân vật và avatar không tự vẽ lại khi tải hình lỗi (`CharacterCreator.ts`, `ProfilePanel.ts`); mua được nhưng bước mặc quá 8 s thì báo như mua hỏng (`WardrobePanel.ts`); nhận lời mời đúng lúc server vừa cập nhật thì phải mời lại (`main.ts`).
+- `Array.at` trong `shared/src/pets.ts` có thể lỗi ở Safari trước 15.4.
+- Trại: nhân viên làm xong khi chủ đứng ngoài trại rồi chủ rời phòng thì mất dòng tóm tắt (EXP, sản phẩm vẫn đủ). Hình nhà ngừng tải lại sau khoảng 80 s mất mạng.
+- Docker của dự án khác tạo/xoá card mạng làm e2e rớt với `ERR_NETWORK_CHANGED`: xem trace, chạy lại riêng bài đó.

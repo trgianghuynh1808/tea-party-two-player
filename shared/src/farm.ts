@@ -188,7 +188,7 @@ export const FARM_BIRD_OUTBOUND_SECONDS = 2;
 export const FARM_BIRD_RETURN_SECONDS = 2.5;
 
 /** At most this many seeds per purchase (payload cap). */
-export const FARM_SEED_BUY_MAX = 20;
+export const FARM_SEED_BUY_MAX = 100;
 
 /**
  * At most this many simulated events per advanceFarm call, so one catch-up never blocks the server for long.

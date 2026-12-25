@@ -14,6 +14,7 @@ import {
   FARM_WORKER_MAX,
   FARM_WORKER_TASK_LABELS,
   FARM_WORKER_WORK_SECONDS,
+  FARM_SEED_BUY_MAX,
   Messages,
   type FarmCropDef,
   type FarmStaffWorkEvent,
@@ -48,8 +49,17 @@ const SELL_ALL_ASK_MS = 6000;
 /** Emoji of each worker task, shown in the garden's worker status lines. */
 const TASK_EMOJI: Record<FarmWorkerTask, string> = { till: "⛏️", sow: "🌱", water: "💧", harvest: "🧺" };
 
-/** Second line of a seed button: price, total grow time and EXP per hand harvest. */
-const seedFacts = (crop: FarmCropDef): string => `$${crop.seedPrice} · ${farmCropGrowSeconds(crop)}s · +${crop.exp} EXP`;
+/** How many seeds one click can buy; the server refuses more than FARM_SEED_BUY_MAX at once. */
+const SEED_COUNTS = [1, 10, 50, FARM_SEED_BUY_MAX];
+/** After buying several seeds the button stays locked this long: a double click must not buy the lot twice. */
+const SEED_LOCK_MS = 500;
+
+/** Under the crop's name: price of `count` seeds, then what `money` lacks for them or the grow time and EXP per hand harvest. */
+const seedFacts = (crop: FarmCropDef, count: number, money: number): string => {
+  const total = crop.seedPrice * count;
+  const price = count > 1 ? `x${count} · $${total}\n` : `$${total} · `;
+  return price + (money < total ? `Còn thiếu $${total - money}` : `${farmCropGrowSeconds(crop)}s · +${crop.exp} EXP`);
+};
 
 /** Wait before fetching a picture that failed to load again, doubling up to the maximum. */
 const IMG_RETRY_MS = 2000;
@@ -109,7 +119,8 @@ const birdAvatar = (level: number) => {
  *   tend the garden; the panel has no plot picking and no tending buttons.
  * - 🛒 Cửa hàng: all host-only. Mua ô is one button that always buys the next land (computed from
  *   the synced plots when clicked); then workers (up to FARM_WORKER_MAX, each does all four tasks;
- *   the host picks the look), the next bird and, last because it is long, the seed list.
+ *   the host picks the look), the next bird and, last because it is long, the seed list
+ *   (one picker above it sets how many seeds every buy button takes).
  * - 🏚️ Nhà kho: three grids (seeds / produce / pests) of square cells, only the stocked ones shown;
  *   #farm-sell-all sells all produce and pests at once (host only, money to the host).
  * The buttons are built once and only their text / disabled / bar width change per render, so a
@@ -152,6 +163,13 @@ export class FarmPanel {
   private readonly birdStatusRows: { row: HTMLElement; state: HTMLElement }[] = [];
   private birdEmptyEl?: HTMLElement;
   private readonly buySeedsBtns = new Map<string, HTMLButtonElement>();
+  private readonly seedFactEls = new Map<string, HTMLElement>();
+  private readonly seedQtyEl = el("div", "farm-qty");
+  private readonly seedQtyBtns = new Map<number, HTMLButtonElement>();
+  /** Seeds per click, for every seed button. */
+  private seedQty = 1;
+  /** Crop id -> until when (performance.now) its button is locked. */
+  private readonly seedLocks = new Map<string, number>();
   private readonly seedRows = new Map<string, HTMLElement>();
   private readonly seedCounts = new Map<string, HTMLElement>();
   private readonly workerTitle = el("h3", "");
@@ -264,7 +282,23 @@ export class FarmPanel {
     wire(this.buyPlotBtn, () => ({ action: "buy_land", land: this.nextLandToBuy() }));
     land.append(this.buyPlotBtn);
     const seeds = el("div", "farm-section");
-    seeds.append(el("h3", "", "Hạt giống"), this.seedWarnEl);
+    this.seedQtyEl.id = "farm-seed-qty";
+    this.seedQtyEl.setAttribute("role", "group");
+    this.seedQtyEl.setAttribute("aria-label", "Số hạt mua mỗi lần");
+    this.seedQtyEl.append(el("h3", "", "Hạt giống"), el("span", "", "Mua mỗi lần:"));
+    for (const qty of SEED_COUNTS) {
+      const btn = el("button", "farm-qty-btn", String(qty)) as HTMLButtonElement;
+      btn.type = "button";
+      btn.dataset.qty = String(qty);
+      btn.addEventListener("click", () => {
+        this.seedQty = qty;
+        this.render();
+        btn.blur(); // keep Space for the game
+      });
+      this.seedQtyBtns.set(qty, btn);
+      this.seedQtyEl.append(btn);
+    }
+    seeds.append(this.seedQtyEl, this.seedWarnEl);
     for (const crop of FARM_CROPS) {
       const row = el("div", "farm-row");
       const btn = el("button", "btn small farm-buy-seeds") as HTMLButtonElement;
@@ -273,9 +307,17 @@ export class FarmPanel {
       // The shop thumbnail shows the finished produce (item), not the seed sprout.
       const thumb = farmImg("farm-thumb", farmItemArtUrl(crop.id), "", "🌱");
       const label = el("span", "farm-buy-label");
-      label.append(el("strong", "", crop.name), el("small", "", seedFacts(crop)));
+      const facts = el("small");
+      this.seedFactEls.set(crop.id, facts);
+      label.append(el("strong", "", crop.name), facts);
       btn.append(thumb, label);
-      wire(btn, () => ({ action: "buy_seed", species: crop.id, count: 1 }));
+      btn.addEventListener("click", () => {
+        btn.blur(); // keep Space for the game
+        send({ action: "buy_seed", species: crop.id, count: this.seedQty });
+        if (this.seedQty === 1) return;
+        this.seedLocks.set(crop.id, performance.now() + SEED_LOCK_MS);
+        this.render();
+      });
       const count = el("span", "farm-count", "0 hạt");
       this.buySeedsBtns.set(crop.id, btn);
       this.seedRows.set(crop.id, row);
@@ -531,13 +573,24 @@ export class FarmPanel {
     const warning = `⚠️ Bạn chưa ${missing.join(" và ")}: hạt mua bây giờ chưa gieo được. Vẫn mua để dành được.`;
     if (missing.length && this.seedWarnEl.textContent !== warning) this.seedWarnEl.textContent = warning;
 
+    this.seedQtyEl.classList.toggle("guest", !host);
+    for (const [qty, btn] of this.seedQtyBtns) {
+      btn.classList.toggle("selected", qty === this.seedQty);
+      btn.setAttribute("aria-pressed", String(qty === this.seedQty));
+    }
     for (const crop of FARM_CROPS) {
       const btn = this.buySeedsBtns.get(crop.id)!;
       const have = farm.seeds.get(crop.id) ?? 0;
-      btn.disabled = !host || money < crop.seedPrice;
+      const total = crop.seedPrice * this.seedQty;
+      btn.disabled = !host || money < total || performance.now() < (this.seedLocks.get(crop.id) ?? 0);
       btn.title = !host
         ? "Chỉ chủ vườn mua hạt"
-        : `Mua 1 hạt ${crop.name} (đang có ${have})`;
+        : money < total
+          ? `Không đủ tiền (cần $${total})`
+          : `Mua ${this.seedQty} hạt ${crop.name} (đang có ${have})`;
+      const facts = seedFacts(crop, this.seedQty, host ? money : Infinity);
+      const factsEl = this.seedFactEls.get(crop.id)!;
+      if (factsEl.textContent !== facts) factsEl.textContent = facts;
       this.seedCounts.get(crop.id)!.textContent = `${have} hạt`;
     }
 

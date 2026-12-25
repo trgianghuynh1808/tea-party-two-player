@@ -273,7 +273,8 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   khoai tây, khoai lang, cà chua, ớt, súp lơ, vú sữa, nấm, dâu tây, bông, lúa gạo, mía, nho, mận, đào, hoa hồng,
   hoa nhài, chanh, chuối, dừa, cây cao su, dứa, dưa hấu, ca cao, cà phê). Each species has its own seed price
   ($5 to $70 before the price scale), sell price (about 2.5× the seed), growth time and harvest EXP (the seed row
-  shows the price, the total grow time and the EXP; e.g. cà rốt $5 / $13, grows in about 30s, 5 EXP; cà phê
+  shows the price, the total grow time and the EXP; **Mua mỗi lần: 1 / 10 / 50 / 100** above the list sets how many seeds
+  one click buys, the rows then show the total, and a lot you can't afford is locked with what is missing; e.g. cà rốt $5 / $13, grows in about 30s, 5 EXP; cà phê
   $70 / $175, about 105s, 48 EXP). Workers sow one of the species still in the shared seed store (catalog order,
   cà rốt first); a watered crop grows through seed → sprout → mature → ripe (5/5/20s × the species' growth factor);
   an unwatered plot waits at "đã gieo, chờ tưới".
@@ -363,7 +364,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   and each looks after 8 animals. The feed mill costs $1500.
 - Feed is never bought. The mill turns 10 crops from the garden's warehouse into 60 portions in 20 s, one crop per
   species: corn (gà), wheat (vịt), carrot (dê), lettuce (cừu), potato (heo), sugarcane (bò). In **Kho** the host sets
-  how much of each crop the mill must leave. The garden's **Bán hết** still sells those too, and asks twice.
+  how much of each crop the mill must leave, and a row whose feed and crop are both out says what to plant. The garden's **Bán hết** still sells those too, and asks twice.
 - Animals grow by meals, not by time: con non (level 1–3), choai (4–6), trưởng thành (7–14) and già (15). Bigger ones eat
   more. A hungry animal just waits: nothing dies, and no level is lost.
 - Grown animals give eggs, duck eggs, goat milk, wool, truffles or milk, worth 2% more per level (not truffles); old ones give 4 where

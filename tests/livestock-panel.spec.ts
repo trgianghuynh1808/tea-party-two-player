@@ -383,6 +383,9 @@ for (const size of SIZES) {
         await expect(row("corn").locator(".ls-amount")).toHaveText("20");
         await expect(row("lettuce")).toHaveClass(/short/);
         await expect(row("wheat")).not.toHaveClass(/short/);
+        // Neither feed nor crop: the row says what to plant.
+        await expect(row("lettuce").getByText("Trồng xà lách ở vườn để có cám")).toBeVisible();
+        await expect(page.locator(".ls-crop").getByText(/^Trồng/).filter({ visible: true })).toHaveCount(1);
         await shot(page, "store");
         await checkLayout(page, "store");
 

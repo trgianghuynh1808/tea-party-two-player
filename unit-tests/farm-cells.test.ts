@@ -1,7 +1,7 @@
 // Pure rule tests for the 24-plot garden (no pots) (4 lands x 6 plots). No browser, no randomness.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FARM_CROPS, FARM_LAND_PRICES, emptyFarmSave, farmPestSellPrice, getFarmCrop, type FarmSave } from "@boba/shared";
+import { FARM_CROPS, FARM_LAND_PRICES, emptyFarmSave, farmPestSellPrice, getFarmCrop, parseFarmAction, type FarmSave } from "@boba/shared";
 import { advanceFarm, applyFarmAction } from "../server/src/shop/Farm.ts";
 
 const NOW = 1_800_000_000_000;
@@ -12,6 +12,20 @@ const farmWithLands = (lands: number): FarmSave => {
   for (let i = 0; i < lands * 6; i++) farm.plots[i].owned = true;
   return farm;
 };
+
+test("buy_seed takes 1 to 100 whole seeds at once and charges for each", () => {
+  const buy = (count: unknown) => parseFarmAction({ action: "buy_seed", species: "carrot", count });
+  for (const count of [1, 10, 50, 100]) assert.deepEqual(buy(count), { action: "buy_seed", species: "carrot", count });
+  for (const count of [101, 0, -1, -50, 1.5, 99.5, NaN, Infinity, "10", null, undefined]) assert.equal(buy(count), undefined, String(count));
+
+  const farm = emptyFarmSave(NOW);
+  const total = getFarmCrop("carrot")!.seedPrice * 100;
+  const lot = { action: "buy_seed", species: "carrot", count: 100 } as const;
+  assert.equal(applyFarmAction(farm, lot, NOW, host(total - 1)).ok, false);
+  assert.deepEqual(farm.storage.seeds, {});
+  assert.deepEqual(applyFarmAction(farm, lot, NOW, host(total + 3)), { ok: true, money: 3 });
+  assert.deepEqual(farm.storage.seeds, { carrot: 100 });
+});
 
 test("buy_land opens the 6 plots of the land and refuses a wrong order", () => {
   const farm = emptyFarmSave(NOW);

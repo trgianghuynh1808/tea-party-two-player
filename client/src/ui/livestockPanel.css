@@ -481,6 +481,10 @@
   font-weight: 400;
 }
 
+.ls-label small[hidden] {
+  display: none;
+}
+
 .ls-label .ls-why {
   color: #a5321a;
   font-weight: 700;

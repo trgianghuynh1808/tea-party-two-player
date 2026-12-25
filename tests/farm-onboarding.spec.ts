@@ -16,6 +16,8 @@ import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
  * - T7: work done while only a guest was in the room is told after that room closed.
  * - T8: the scenery pictures are on screen, and buying a land swaps its picture for both players.
  * - T9: with the scenery blocked the garden is plain but playable, and the pictures come once they can be fetched.
+ * - T10: seeds are bought 1 / 10 / 50 / 100 at a time; the price is the total and a double click buys one lot.
+ * - T11: a server that takes fewer seeds at once refuses the lot: nothing is paid and the button works again.
  */
 
 type Box = { left: number; top: number; right: number; bottom: number };
@@ -337,6 +339,119 @@ test("T8: the scenery pictures are shown, and buying a land swaps its picture fo
     await hostCtx.close();
     await guestCtx.close();
   }
+});
+
+for (const size of [
+  { width: 1280, height: 800 },
+  { width: 640, height: 360 },
+  { width: 360, height: 800 },
+]) {
+  const tag = `${size.width}x${size.height}`;
+  test(`T10: buying seeds in lots at ${tag}`, async ({ browser }) => {
+    const phone = size.width < 1000;
+    const context = await browser.newContext({ baseURL: TEST_CLIENT_URL, viewport: size, hasTouch: phone, isMobile: phone });
+    try {
+      const page = await context.newPage();
+      // The first tap would go fullscreen and resize the page.
+      await page.addInitScript(() => {
+        Element.prototype.requestFullscreen = () => Promise.reject(new Error("off in tests"));
+      });
+      const user = uniqueUser();
+      await writeShopSave(user, { ...saveOf(emptyFarmSave(Date.now())), money: 120 });
+      await joinAsHost(page, user);
+      await enterFarm(page);
+      const later = page.locator("#shift-overlay .link-btn");
+      if (await later.isVisible()) await later.click();
+      const stock = () =>
+        page.evaluate(() => {
+          const g = (window as TestWindow).__GAME__!;
+          return { money: g.state.players.get(g.room.sessionId)!.money, seeds: Object.fromEntries(g.state.farm.seeds.entries()) };
+        });
+      const seed = (id: string) => page.locator(`.farm-buy-seeds[data-species="${id}"]`);
+      const lot = (n: number) => page.locator(`.farm-qty-btn[data-qty="${n}"]`);
+
+      await page.locator('.farm-tab[data-tab="shop"]').click();
+      await expect(page.locator(".farm-qty-btn")).toHaveText(["1", "10", "50", "100"]);
+      await expect(lot(1)).toHaveAttribute("aria-pressed", "true");
+      await expect(seed("carrot")).toContainText("$5 · 30s");
+
+      await lot(10).click();
+      await expect(lot(10)).toHaveAttribute("aria-pressed", "true");
+      await expect(lot(1)).toHaveAttribute("aria-pressed", "false");
+      await expect(seed("carrot")).toContainText("x10 · $50 30s");
+      // Two clicks in a row, as fast as they come: one lot.
+      await seed("carrot").evaluate((btn: HTMLElement) => [1, 2].forEach(() => btn.click()));
+      await expect.poll(stock).toEqual({ money: 70, seeds: { carrot: 10 } });
+      await expect(seed("carrot")).toBeEnabled();
+      expect(await stock()).toEqual({ money: 70, seeds: { carrot: 10 } });
+
+      // Too little for the lot: locked, with what is missing, though one seed is affordable.
+      await expect(seed("corn")).toBeDisabled();
+      await expect(seed("corn")).toContainText("x10 · $80 Còn thiếu $10");
+      await expect(seed("lettuce")).toBeEnabled();
+
+      // Each lot size is a finger wide; the picker, the warning and the first two seeds fit one view.
+      await page.locator("#farm-seed-warn").evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.screenshot({ path: `.agents/screenshots/t43-${tag}-lots.png` });
+      const sizes = await page.locator(".farm-qty-btn").evaluateAll((els) => els.map((el) => [(el as HTMLElement).offsetWidth, (el as HTMLElement).offsetHeight, (el as HTMLElement).offsetTop]));
+      if (phone) for (const [w, h] of sizes) expect(Math.min(w, h)).toBeGreaterThanOrEqual(40);
+      expect(new Set(sizes.map(([, , top]) => top)).size).toBe(1);
+      for (const it of [lot(1), lot(100), seed("carrot"), seed("lettuce")]) {
+        await expect(it).toBeInViewport({ ratio: 1 });
+        await it.click({ trial: true }); // nothing on top
+      }
+      const heights = await page.locator(".farm-buy-seeds").evaluateAll((els) => els.map((el) => (el as HTMLElement).offsetHeight));
+      expect(Math.max(...heights)).toBeLessThanOrEqual(56);
+      const wide = await page.locator(".farm-page[data-page=shop]").evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect(wide).toBeLessThanOrEqual(0);
+      await page.locator("#farm-buy-bird").evaluate((el) => el.scrollIntoView({ block: "end" }));
+      await page.screenshot({ path: `.agents/screenshots/t43-${tag}-picks.png` });
+
+      // The choice stays while the panel lives.
+      await page.locator('.farm-tab[data-tab="store"]').click();
+      await page.locator('.farm-tab[data-tab="shop"]').click();
+      await expect(lot(10)).toHaveAttribute("aria-pressed", "true");
+      await lot(50).click();
+      await expect(seed("carrot")).toContainText("x50 · $250 Còn thiếu $180");
+      await expect(seed("carrot")).toBeDisabled();
+      await lot(1).click();
+      await expect(seed("corn")).toBeEnabled();
+      await seed("corn").click();
+      await expect.poll(stock).toEqual({ money: 62, seeds: { carrot: 10, corn: 1 } });
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+test("T11: a server with a smaller limit refuses the lot and nothing is stuck", async ({ page }) => {
+  const user = uniqueUser();
+  await writeShopSave(user, saveOf(emptyFarmSave(Date.now())));
+  await joinAsHost(page, user);
+  await enterFarm(page);
+  // 101 is to this server what 50 is to one that still stops at 20.
+  await page.evaluate(() => {
+    const room = (window as TestWindow).__GAME__!.room as unknown as { send(type: string, payload?: object): void };
+    const real = room.send.bind(room);
+    room.send = (type, payload) => {
+      room.send = real;
+      real(type, { ...payload, count: 101 });
+    };
+  });
+  const stock = () =>
+    page.evaluate(() => {
+      const g = (window as TestWindow).__GAME__!;
+      return { money: g.state.players.get(g.room.sessionId)!.money, carrots: g.state.farm.seeds.get("carrot") ?? 0 };
+    });
+  await page.locator('.farm-tab[data-tab="shop"]').click();
+  await page.locator('.farm-qty-btn[data-qty="50"]').click();
+  const buy = page.locator('.farm-buy-seeds[data-species="carrot"]');
+  await buy.click();
+  await expect(page.locator("#farm-msg")).toContainText("Không rõ thao tác vườn");
+  expect(await stock()).toEqual({ money: 1000, carrots: 0 });
+  await expect(buy).toBeEnabled();
+  await buy.click(); // same room, same button
+  await expect.poll(stock).toEqual({ money: 750, carrots: 50 });
 });
 
 test("T9: without the scenery pictures the garden still works, and they show once they load", async ({ page }) => {
