@@ -147,6 +147,8 @@ interface BuyRow {
 interface CropRow {
   row: HTMLElement;
   stock: HTMLElement;
+  /** What to plant, while feed and crop are both out. */
+  grow: HTMLElement;
   amount: HTMLElement;
   less: HTMLButtonElement;
   more: HTMLButtonElement;
@@ -629,7 +631,9 @@ export class LivestockPanel {
       const cropName = getFarmCrop(crop)!.name;
       const label = el("span", "ls-label");
       const stock = el("small");
-      label.append(el("strong", "", cropName), stock);
+      const grow = el("small", "ls-why", `Trồng ${cropName.toLocaleLowerCase("vi")} ở vườn để có cám`);
+      grow.hidden = true;
+      label.append(el("strong", "", cropName), stock, grow);
       const less = button("ls-step-btn", "−");
       less.setAttribute("aria-label", `Giữ lại ít ${cropName} hơn`);
       const amount = el("span", "ls-amount");
@@ -640,7 +644,7 @@ export class LivestockPanel {
       const keep = el("span", "ls-keep");
       keep.append(less, amount, more);
       row.append(art(28, `crop_${ART_KIND[id]}`).holder, label, keep);
-      this.crops.set(crop, { row, stock, amount, less, more });
+      this.crops.set(crop, { row, stock, grow, amount, less, more });
       this.sections.set(`crop:${crop}`, row);
       return row;
     });
@@ -844,7 +848,7 @@ export class LivestockPanel {
 
     const short = new Set(outOfFeed(steps).map((s) => s.crop));
     for (const { crop, name } of LIVESTOCK_ANIMALS) {
-      const { row, stock, amount, less, more } = this.crops.get(crop)!;
+      const { row, stock, grow, amount, less, more } = this.crops.get(crop)!;
       const synced = save.keep[crop] ?? 0;
       const draft = this.drafts.get(crop);
       if (draft?.sentAt && (draft.amount === synced || performance.now() - draft.sentAt > ANSWER_MS)) this.drafts.delete(crop);
@@ -856,6 +860,7 @@ export class LivestockPanel {
       setDisabled(less, keep <= 0);
       setDisabled(more, keep >= LIVESTOCK_KEEP_MAX);
       row.classList.toggle("short", short.has(crop));
+      setHidden(grow, !short.has(crop) || this.stockOf(crop) > 0);
     }
   }
 }
