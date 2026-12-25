@@ -189,11 +189,81 @@ export const HOUSE_EXIT_ZONE: Rect = { left: HOUSE.x + 260, top: HOUSE.height - 
 /** Where a player walking into the house appears. */
 export const HOUSE_ENTRY_SPAWN = { x: HOUSE.x + 300, y: HOUSE.height - 70 };
 
-/** Where a position is: in the tea shop, the restaurant, at the pond, in the garden, in the player's house, or outdoors. */
-export type Area = "shop" | "restaurant" | "yard" | "pond" | "farm" | "house";
+// ---------------------------------------------------------------- Livestock farm (right of the house's room)
+//
+// Its gate stands on the street between the pond and the restaurant. Clients from before the farm know neither the
+// gate nor the area: for them the gate is not there (see JoinOptions.livestock, resolveCollisions and doorsWith).
+
+/** The farm's gate seen from outside (blocks movement), as wide as the garden's. */
+export const LIVESTOCK_GATE: Rect = { left: -1200, top: YARD.y + 40, right: -940, bottom: YARD.y + 320 };
+export const LIVESTOCK_GATE_DOOR_X = (LIVESTOCK_GATE.left + LIVESTOCK_GATE.right) / 2;
+/** Stepping on the doormat in front of the gate goes to the farm. */
+export const LIVESTOCK_ENTER_ZONE: Rect = {
+  left: LIVESTOCK_GATE_DOOR_X - 26,
+  top: LIVESTOCK_GATE.bottom,
+  right: LIVESTOCK_GATE_DOOR_X + 26,
+  bottom: LIVESTOCK_GATE.bottom + 28,
+};
+/** Where a player coming out of the farm appears. */
+export const LIVESTOCK_YARD_SPAWN = { x: LIVESTOCK_GATE_DOOR_X, y: LIVESTOCK_GATE.bottom + 70 };
+
+/** The farm's interior (world px): a fixed 960×600 view, like the garden's. Nothing can be built here. */
+export const LIVESTOCK = { x: 6240, y: 0, width: 960, height: 600 } as const;
+/** Inside: the way out is on the bottom-left, as in the garden. */
+export const LIVESTOCK_EXIT_ZONE: Rect = { left: LIVESTOCK.x + 24, top: 560, right: LIVESTOCK.x + 96, bottom: 590 };
+/** Where a player walking in appears: on the path, far enough from the exit mat not to bounce back. */
+export const LIVESTOCK_ENTRY_SPAWN = { x: LIVESTOCK.x + 77, y: 430 };
+/** Feet stay inside the outer fence of the picture (area coordinates). */
+export const LIVESTOCK_WALK: Rect = { left: 30, top: 44, right: 930, bottom: 582 };
+
+/** Foot of the four pens' fences (area coordinates); the gate in the side facing the middle path stays open. */
+const PENS: readonly Rect[] = [
+  { left: 196, top: 80, right: 524, bottom: 310 },
+  { left: 556, top: 80, right: 948, bottom: 310 },
+  { left: 196, top: 376, right: 524, bottom: 574 },
+  { left: 556, top: 376, right: 948, bottom: 574 },
+];
+/** Where a pen's gate starts from its left side, and how wide it is (a player is 36 px wide). */
+const PEN_GATE = { left: 155, width: 50 };
+const PEN_RAIL = 6;
+const PEN_POST = 8;
+function penRails({ left, top, right, bottom }: Rect): Rect[] {
+  const gateOnTop = top > LIVESTOCK.height / 2;
+  const [gateLeft, gateRight] = [left + PEN_GATE.left, left + PEN_GATE.left + PEN_GATE.width];
+  const withGate = (y: number): Rect[] => [
+    { left, top: y, right: gateLeft, bottom: y + PEN_RAIL },
+    { left: gateRight, top: y, right, bottom: y + PEN_RAIL },
+  ];
+  return [
+    ...(gateOnTop ? withGate(top) : [{ left, top, right, bottom: top + PEN_RAIL }]),
+    // Behind the lower pens there is no room to walk: their fence goes on to the edge.
+    ...(gateOnTop ? [{ left, top: bottom - PEN_RAIL, right, bottom: LIVESTOCK.height + 40 }] : withGate(bottom - PEN_RAIL)),
+    { left, top, right: left + PEN_POST, bottom },
+    { left: right - PEN_POST, top, right, bottom },
+  ];
+}
+
+/**
+ * What players can't walk through in the farm (area coordinates), matching the picture (LIVESTOCK_LAYOUT in
+ * client/src/scenes/livestockFrames.ts; unit-tests/livestock-area.test.ts compares them).
+ */
+export const LIVESTOCK_BLOCKS: readonly Rect[] = [
+  ...PENS.flatMap(penRails),
+  { left: 12, top: 40, right: 140, bottom: 138 }, // the workers' house
+  { left: 213, top: 142, right: 311, bottom: 172 }, // coop
+  { left: 571, top: 166, right: 709, bottom: 206 }, // cowshed
+  { left: 210, top: 438, right: 326, bottom: 478 }, // goats and sheep
+  { left: 571, top: 434, right: 693, bottom: 474 }, // sty
+  { left: 118, top: 270, right: 190, bottom: 300 }, // mill
+  { left: 396, top: 218, right: 480, bottom: 252 }, // duck pond
+];
+
+/** Where a position is: in the tea shop, the restaurant, at the pond, in the garden, the player's house, the livestock farm, or outdoors. */
+export type Area = "shop" | "restaurant" | "yard" | "pond" | "farm" | "house" | "livestock";
 export function areaOf(p: { x: number; y: number }): Area {
   if (isInYard(p)) return "yard";
   // Boxes further right are classified first (each threshold also covers everything beyond it).
+  if (p.x >= LIVESTOCK.x - 200) return "livestock";
   if (p.x >= HOUSE.x - 200) return "house";
   if (p.x >= FARM.x - 200) return "farm";
   if (p.x >= POND.x - 200) return "pond";
@@ -208,7 +278,7 @@ export interface DoorDef {
   insideSpawn: { x: number; y: number };
   outsideSpawn: { x: number; y: number };
 }
-/** The doors that never move; the house's depends on where it stands (doorsWith in houses.ts). */
+/** The doors that never move; the house's depends on where it stands, the livestock farm's on the client (doorsWith in houses.ts). */
 export const DOORS: readonly DoorDef[] = [
   { inside: "shop", enter: SHOP_ENTER_ZONE, exit: SHOP_EXIT_ZONE, insideSpawn: SHOP_ENTRY_SPAWN, outsideSpawn: YARD_SPAWN },
   {
@@ -233,6 +303,15 @@ export const DOORS: readonly DoorDef[] = [
     outsideSpawn: FARM_YARD_SPAWN,
   },
 ];
+
+/** The livestock farm's gate: not in DOORS, because older clients must not be sent through it (doorsWith). */
+export const LIVESTOCK_DOOR: DoorDef = {
+  inside: "livestock",
+  enter: LIVESTOCK_ENTER_ZONE,
+  exit: LIVESTOCK_EXIT_ZONE,
+  insideSpawn: LIVESTOCK_ENTRY_SPAWN,
+  outsideSpawn: LIVESTOCK_YARD_SPAWN,
+};
 
 /**
  * The door whose doormat (outside, or inside) is under `p` (with `margin` px of slack).

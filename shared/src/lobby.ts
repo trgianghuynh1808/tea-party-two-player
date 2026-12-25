@@ -68,6 +68,11 @@ export interface JoinOptions {
   inviteToken?: string;
   /** This client can show event gifts (EVENT_GIFT): the server gives none to a client that cannot. */
   eventGifts?: boolean;
+  /**
+   * This client knows the livestock farm (its area, gate and messages in livestockNet.ts). For everyone else the gate
+   * stays shut and does not block the way, so nobody ends up in a place their game can't show.
+   */
+  livestock?: boolean;
 }
 
 /** Matchmaking errors (thrown by the room, shown in the lobby). */

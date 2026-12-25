@@ -7,6 +7,7 @@ import {
   GamePhase,
   StationType,
   Messages,
+  LIVESTOCK,
   POND,
   POSITION_SEND_INTERVAL_MS,
   ALL_STATIONS,
@@ -97,6 +98,7 @@ import { PetCare, preloadPetTextures } from "./petArt";
 import type { PetRenderInfo } from "./DecorController";
 import { UMBRELLA_PLACEMENT, UMBRELLA_TEXTURE_KEY, UMBRELLA_WIDTH_PX, preloadUmbrellaTexture, type UmbrellaMode } from "./umbrellaArt";
 import { FARM_TOOL_LONG_EDGE_PX, FARM_TOOL_SECONDS, farmToolTextureKey, preloadFarmToolTextures } from "./farmToolArt";
+import { LivestockView, type LivestockRenderInfo } from "./LivestockView";
 import { RestaurantView, addExitMat } from "./RestaurantView";
 import { addSceneArt, cutSceneArt, isSceneArt, preloadSceneArt } from "./sceneArt";
 import { STATION_ART_RISE, counterArt, tableArt, type StationBodyInfo } from "./stationArt";
@@ -354,6 +356,7 @@ export class ShopScene extends Phaser.Scene {
   private decorLoadPending = false;
   private pond?: PondView;
   private farmView?: FarmView;
+  private livestockView?: LivestockView;
   private staffView?: StaffView;
   private weatherView?: WeatherView;
   private lightView?: LightView;
@@ -573,6 +576,14 @@ export class ShopScene extends Phaser.Scene {
     );
     // The garden's interior (plots, pots, crops, pests, automation), redrawn from state.farm.
     this.farmView = new FarmView(this, room, (px, text) => this.sized(px / FONT_SCALE, text));
+    // The livestock farm: herd, workers and truck, redrawn from state.livestock (see LivestockView).
+    this.livestockView = new LivestockView(
+      this,
+      room,
+      (px, text) => this.sized(px / FONT_SCALE, text),
+      () => this.players.get(room.sessionId)?.container,
+      (reason) => this.toast(reason, "#e63946"),
+    );
     this.staffView = new StaffView(this, room, "tea", staffBubbleIcon);
     this.chefView = new StaffView(this, room, "chef", staffBubbleIcon);
     // Global weather overlay (T139): colour tint and particles, driven by state.weatherSlot.
@@ -580,7 +591,7 @@ export class ShopScene extends Phaser.Scene {
     // Night glow of lamps (visual only): Decorate pieces (DecorController) plus Build lamp props (YardView).
     // Only the lamps of the area on screen: the others are hidden with their furniture.
     this.lightView = new LightView(this, () =>
-      [...(this.decor?.lightSources() ?? []), ...(this.yard?.lightSources() ?? [])].filter((l) => !this.area || areaOf(l) === this.area),
+      [...(this.decor?.lightSources() ?? []), ...(this.yard?.lightSources() ?? []), ...(this.livestockView?.lightSources() ?? [])].filter((l) => !this.area || areaOf(l) === this.area),
     );
 
     // Noel decorations over every area while the event is on (self-contained, see client/src/noel).
@@ -785,6 +796,8 @@ export class ShopScene extends Phaser.Scene {
       this.farmRenders += 1;
     }
 
+    this.livestockView?.update(dt, this.area === "livestock");
+
     this.updateStationHighlight();
   }
 
@@ -817,7 +830,7 @@ export class ShopScene extends Phaser.Scene {
     } else if (local) {
       const moving = dx !== 0 || dy !== 0;
       if (moving) {
-        const next = stepMovement(local.container, dx, dy, dt, this.tiles, this.room.state.house);
+        const next = stepMovement(local.container, dx, dy, dt, this.tiles, this.room.state.house, this.livestockView?.enabled);
         local.container.setPosition(next.x, next.y);
         this.localDirection = directionFromInput(dx, dy, this.localDirection);
         local.direction = this.localDirection;
@@ -834,6 +847,10 @@ export class ShopScene extends Phaser.Scene {
       this.handlePondAction(k.isDown("Space"), pressedSpace || tappedAction);
     } else if (this.area === "farm") {
       // In the garden every action lives in the farm panel: the action key does nothing here.
+    } else if (this.area === "livestock") {
+      // Workers do the farm's work; the action key pets the nearest animal.
+      const id = pressedSpace || tappedAction ? this.livestockView?.petTarget() : undefined;
+      if (id !== undefined) this.livestockView!.pet(id);
     } else if (pressedSpace || tappedAction) {
       this.room.send(Messages.Interact);
     }
@@ -864,7 +881,7 @@ export class ShopScene extends Phaser.Scene {
   /** Standing on a doormat (outside) or at an exit (inside): ask the server to go through the door. */
   private checkDoor(local: PlayerView) {
     const now = performance.now();
-    if (!doorAt(local.container, 0, doorsWith(this.room!.state.house)) || now - this.lastDoorAt < DOOR_RESEND_MS) return;
+    if (!doorAt(local.container, 0, doorsWith(this.room!.state.house, this.livestockView?.enabled)) || now - this.lastDoorAt < DOOR_RESEND_MS) return;
     this.lastDoorAt = now;
     this.room!.send(Messages.UseDoor);
   }
@@ -896,6 +913,8 @@ export class ShopScene extends Phaser.Scene {
               ? FARM
               : area === "house"
                 ? HOUSE_VIEW_BOX
+                : area === "livestock"
+                ? LIVESTOCK
                 : { x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT };
     this.zoomed?.setZoom(area === "house" ? HOUSE_ZOOM : 1);
     this.fitCloseTexts();
@@ -1256,6 +1275,11 @@ export class ShopScene extends Phaser.Scene {
     const left = rect.left + at.x * scale;
     const top = rect.top + at.y * scale;
     return isPageRotated() ? { x: window.innerWidth - top, y: left } : { x: left, y: top };
+  }
+
+  /** The livestock farm as drawn (test hook). */
+  livestockRenderInfo(): LivestockRenderInfo | null {
+    return this.livestockView?.renderInfo() ?? null;
   }
 
   /** Number of `update` calls so far and how many of them had a delta over 25 ms (e2e smoothness check). */
@@ -1766,7 +1790,7 @@ export class ShopScene extends Phaser.Scene {
 
   private updateShiftText(state: BobaShopState) {
     // At the pond and in the garden their own panels own the top-right HUD; in the house there are no shifts. Hide the shift status.
-    const visible = !((this.area === "pond" || this.area === "farm" || this.area === "house") && state.phase !== GamePhase.Playing);
+    const visible = !((this.area === "pond" || this.area === "farm" || this.area === "house" || this.area === "livestock") && state.phase !== GamePhase.Playing);
     if (this.shiftText.visible !== visible) this.shiftText.setVisible(visible);
     let text: string;
     let color: string;
@@ -1861,6 +1885,19 @@ export class ShopScene extends Phaser.Scene {
       this.lastActionKey = "farm";
       this.touch?.setAction("🥕");
       this.actionHint.setVisible(false);
+      return;
+    }
+
+    // The livestock farm: nothing to pick up, animals to pet.
+    if (this.area === "livestock") {
+      this.setStationHighlight();
+      this.tableHighlight.setVisible(false);
+      const label = this.livestockView?.petTarget() === undefined ? "" : "❤ Vuốt ve";
+      const key = `livestock|${label}`;
+      if (key === this.lastActionKey) return;
+      this.lastActionKey = key;
+      this.touch?.setAction(label || "🐄");
+      this.actionHint.setText(`[Space] ${label}`).setColor("#2a9d8f").setVisible(!this.touch && !!label);
       return;
     }
 

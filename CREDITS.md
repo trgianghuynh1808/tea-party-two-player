@@ -253,3 +253,15 @@ The pictures in `client/public/assets/items/noel/` are original art drawn by
 
 The furniture in `client/public/assets/decor/noel/` is original art drawn by
 `client/assets-src/noel-extras/draw_noel_furniture.py`; no outside sources.
+
+## Livestock farm
+
+The pictures in `client/public/assets/livestock/` are built by `client/assets-src/livestock/build_livestock.py`
+(`workers.png` by `build_worker_faces.py` next to it, from this game's own outfit pictures in `client/public/assets/fashion/`).
+
+- **Drawn for this game** by script (`draw_livestock.py`, `draw_props.py`; no third-party art): the animals, their houses,
+  feed mill, sacks, troughs, pond, mud, pen fences and gates, lamp, truck, scale, tools, effects and product icons. The
+  vegetables on the sacks and crates are the game's own `client/public/assets/farm/crops/*-item.png`.
+- **Modified pack art**: `background.png` (grass, paths, outer fence, plants, exit planks) and the `sign` in `props.png`
+  cut and combine pieces of [LPC Revised] 4-Season Terrain, [LPC] Farm and LPC Sign Post: same authors, sources and
+  licences as in "Garden scenery" above.

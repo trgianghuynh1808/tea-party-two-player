@@ -309,7 +309,7 @@ for (const size of SIZES) {
     test("T6: yard signs are readable and apart", async ({ browser }) => {
       await onPhone(browser, size, async (page) => {
         const { scale, signs } = await ui(page);
-        expect(signs.filter((s) => s.text.startsWith("Bước lên thảm"))).toHaveLength(4);
+        expect(signs.filter((s) => s.text.startsWith("Bước lên thảm"))).toHaveLength(5);
         for (const s of signs) expect(s.fontSize * scale, s.text).toBeGreaterThanOrEqual(11);
         const pairs = signs.flatMap((a, i) => signs.slice(i + 1).filter((b) => overlap(a, b)).map((b) => `${a.text} x ${b.text}`));
         expect(pairs).toEqual([]);

@@ -176,6 +176,11 @@
       </table>
     </div>
 
+    <div class="card">
+      <h2>Trại chăn nuôi</h2>
+      <div id="livestockInfo"></div>
+    </div>
+
     <div class="row">
       <button id="removeSelectedBtn" class="danger">Xoá món đã chọn (hoàn tiền đủ)</button>
       <button id="removeRestaurantBtn" class="danger">Xoá toàn bộ nhà hàng của user (hoàn tiền đủ)</button>
@@ -324,6 +329,20 @@ function resetZone() {
 
 function fmtMoney(n) { return "$" + n; }
 
+/** One line about a user's livestock farm ("—" from a server that doesn't have it yet). */
+function livestockText(farm) {
+  if (!farm) return "—";
+  if (!farm.barns.length && !farm.workers && !farm.mill) return "chưa có";
+  const animals = farm.species.map((s) => s.count + " " + s.name.toLowerCase()).join(", ") || "chưa có con vật";
+  return [
+    farm.barns.join(", ") || "chưa có chuồng",
+    animals,
+    farm.workers + " nhân viên",
+    farm.mill ? "có máy xay" : "chưa có máy xay",
+    farm.products + " sản phẩm trong kho (" + fmtMoney(farm.productsValue) + ")",
+  ].join(" · ");
+}
+
 function fmtDate(iso) {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString("vi-VN");
@@ -368,8 +387,9 @@ function renderUsers() {
 async function deleteUser(u) {
   const pieces = u.counts.shop + u.counts.restaurant + (u.counts.house ?? 0);
   const house = u.house ? ", nhà \"" + u.house.label + "\"" : "";
+  const farm = u.livestock && u.livestock.animals ? ", " + u.livestock.animals + " con vật trong trại" : "";
   const confirmed = window.confirm(
-    "Xoá user " + u.name + "? Sẽ mất " + fmtMoney(u.money) + house + " và " + pieces + " món trang trí. Không hoàn tác được.",
+    "Xoá user " + u.name + "? Sẽ mất " + fmtMoney(u.money) + house + farm + " và " + pieces + " món trang trí. Không hoàn tác được.",
   );
   if (!confirmed) return;
   try {
@@ -485,6 +505,7 @@ async function loadDetail(name) {
   renderPieces("shopPiecesBody", shop);
   renderPieces("restaurantPiecesBody", restaurant);
   renderPieces("housePiecesBody", inHouse);
+  $("livestockInfo").textContent = livestockText(data.livestock);
   renderTiles(tileData.tiles);
 }
 

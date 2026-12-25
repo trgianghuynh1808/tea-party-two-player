@@ -32,8 +32,15 @@ import {
   refundFor,
   snapToGrid,
   tileKey,
+  emptyLivestockSave,
   emptyWardrobe,
   encodeCaught,
+  encodeLivestockSave,
+  applyLivestockAction,
+  isLivestockWorkEmpty,
+  mergeLivestockWork,
+  emptyLivestockWork,
+  parseLivestockSave,
   farmCropExp,
   getFish,
   parseCaught,
@@ -48,6 +55,11 @@ import {
   type FarmSave,
   type FarmStaffWorkEvent,
   type HouseAction,
+  type LivestockAction,
+  type LivestockActionResult,
+  type LivestockSave,
+  type LivestockWork,
+  type LivestockWorkEvent,
   type HousePlan,
   type PlacedDecoration,
   type PlacedHouse,
@@ -58,7 +70,7 @@ import {
 import { GIFT_BOX_DAILY_LIMIT, sanitizeGiftBoxDay, vietnamDay, type GiftBoxDay } from "@boba/shared";
 import { loadShop, mergeShopSave, saveShop, upsertUser } from "../persistence/ShopStore.js";
 import { noteGiftClaims } from "../events/giftClaims.js";
-import { advanceFarm, applyFarmAction, type FarmActionResult } from "./Farm.js";
+import { advanceFarmAndLivestock, applyFarmAction, type FarmActionResult } from "./Farm.js";
 
 /** Wait this long after the last change before writing the save (batches rapid edits). */
 const SAVE_DEBOUNCE_MS = 1000;
@@ -129,6 +141,8 @@ export type ShopEvent =
    * synchronously (the next tick may mutate it further).
    */
   | { type: "farm"; farm: FarmSave }
+  /** The livestock farm changed. `livestock` is the shop's live save too: read it synchronously. */
+  | { type: "livestock"; livestock: LivestockSave }
   /** The player's progression changed (EXP, activity turns, earned money). */
   | { type: "progress"; progress: ProgressSave };
 
@@ -156,6 +170,13 @@ export class SharedShop {
    * the garden. A room the owner is in reports and clears it; only in memory, so a server restart drops it.
    */
   farmWork?: FarmStaffWorkEvent;
+  /**
+   * The livestock farm (see shared/src/livestock.ts), saved with the shop. It lives on the garden's harvest, so tickFarm
+   * advances both on one timeline; actions go through runLivestockAction.
+   */
+  livestock: LivestockSave = emptyLivestockSave();
+  /** What the livestock workers did since their employer was last told; reported and cleared like farmWork. */
+  livestockWork?: LivestockWorkEvent;
   /**
    * The player's progression (see shared/src/progression.ts), saved with the shop and mirrored into
    * every room the player sits in ("progress" events); changed by recordProgress, and by setExp (admin).
@@ -354,15 +375,37 @@ export class SharedShop {
   }
 
   /**
-   * Advance the garden to `now`: offline catch-up and the sparse tick open rooms run. Two rooms
+   * Validate and apply one livestock action (see applyLivestockAction), like runFarmAction: caught up first, then the
+   * wallet and the farm change together, in one save. `message` is ready to show the player.
+   */
+  runLivestockAction(action: LivestockAction, isHost: boolean): LivestockActionResult {
+    const now = Date.now();
+    this.tickFarm(now);
+    if (this.farm.processedAt < now) return { ok: false, reason: "Trại đang cập nhật, thử lại sau giây lát" };
+    const result = applyLivestockAction(this.livestock, action, now, { money: this.money, isHost });
+    if (!result.ok) return result;
+    if (result.money !== this.money) {
+      this.money = result.money;
+      this.emit({ type: "money", money: this.money });
+    }
+    if (result.earned || result.exp) this.recordProgress({ earnedMoney: result.earned ?? 0, xp: result.exp ?? 0 });
+    this.emit({ type: "livestock", livestock: this.livestock });
+    this.scheduleSave();
+    return result;
+  }
+
+  /**
+   * Advance the garden and the livestock farm to `now`: offline catch-up and the sparse tick open rooms run. Two rooms
    * ticking the same shop never double the garden's progress: they share this one instance, and
-   * advanceFarm never re-processes a span (the processedAt marker only ever moves forward).
+   * a span is never processed twice (the processedAt markers only ever move forward).
    */
   tickFarm(now: number = Date.now()): void {
-    const before = this.farmFingerprint();
+    const before = fingerprint(this.farm);
+    const livestockBefore = fingerprint(this.livestock);
     const seeds = { ...this.farm.storage.seeds };
-    const harvested = advanceFarm(this.farm, now);
+    const { harvested, livestock: work } = advanceFarmAndLivestock(this.farm, this.livestock, now);
     this.noteFarmWork(seeds, harvested);
+    this.noteLivestockWork(work);
     // Hired workers harvest for the garden's owner: credit this shop's progression (also on offline catch-up).
     if (harvested.length > 0) {
       this.recordProgress({
@@ -370,9 +413,18 @@ export class SharedShop {
         xp: harvested.reduce((sum, species) => sum + farmCropExp(species), 0),
       });
     }
-    if (this.farmFingerprint() === before) return;
-    this.emit({ type: "farm", farm: this.farm });
-    this.scheduleSave();
+    // Collecting gives the owner EXP too, whoever is around.
+    if (work.exp) this.recordProgress({ xp: work.exp });
+    const farmChanged = fingerprint(this.farm) !== before;
+    const livestockChanged = fingerprint(this.livestock) !== livestockBefore;
+    if (farmChanged) this.emit({ type: "farm", farm: this.farm });
+    if (livestockChanged) this.emit({ type: "livestock", livestock: this.livestock });
+    if (farmChanged || livestockChanged) this.scheduleSave();
+  }
+
+  private noteLivestockWork(work: LivestockWork): void {
+    if (isLivestockWorkEmpty(work)) return;
+    mergeLivestockWork((this.livestockWork ??= { ...emptyLivestockWork(), away: false }), work);
   }
 
   /** Add one advance of the garden to farmWork: only workers sow there, so the seeds gone since `seedsBefore` are theirs. */
@@ -387,11 +439,6 @@ export class SharedShop {
       work.harvested[id] = (work.harvested[id] ?? 0) + 1;
       work.exp += farmCropExp(id);
     }
-  }
-
-  /** The garden minus its processed marker: two equal fingerprints mean nothing observable changed. */
-  private farmFingerprint(): string {
-    return JSON.stringify({ ...this.farm, processedAt: undefined });
   }
 
   /**
@@ -783,6 +830,7 @@ export class SharedShop {
       giftBoxDay: this.giftBoxDay,
       caught: { ...this.caught },
       farm: this.farm,
+      livestock: encodeLivestockSave(this.livestock),
       progress: { ...this.progress },
       house: this.house ? { ...this.house } : null,
       eventGifts: this.eventGifts,
@@ -813,6 +861,7 @@ export class SharedShop {
     this.emit({ type: "caught", log: encodeCaught(this.caught) });
     this.emit({ type: "progress", progress: this.progress });
     this.emit({ type: "farm", farm: this.farm });
+    this.emit({ type: "livestock", livestock: this.livestock });
     this.scheduleSave();
     await this.flush();
     return dropped;
@@ -977,6 +1026,8 @@ export class SharedShop {
     this.wardrobe = save.wardrobe ?? emptyWardrobe();
     // Old saves have no garden: starts empty (parseShopSave already rebuilt and filtered it).
     this.farm = save.farm ?? emptyFarmSave();
+    // Old saves have no livestock farm. parseShopSave already paid back what no longer fits.
+    this.livestock = parseLivestockSave(save.livestock).livestock;
     // Old saves have no progression: starts at level 1 with zero stats (fields re-clamped here
     // to guard saves that bypassed parseShopSave).
     this.progress = parseProgressSave(save.progress);
@@ -1009,7 +1060,9 @@ export class SharedShop {
       let y = d.y;
       // A room may have shrunk since the save: pull old restaurant and house pieces back inside its floor (or wall) box
       // (clamped with their footprint) before nudging, so they move into the smaller room instead of being dropped.
-      const area = areaOf({ x, y });
+      // Nothing can be placed in the livestock farm: a piece saved that far right missed the house's room.
+      const at = areaOf({ x, y });
+      const area = at === "livestock" ? "house" : at;
       const room = area === "restaurant" || area === "house" ? DECOR_ROOMS.find((r) => r.area === area) : undefined;
       if (def && room) {
         const box = def.layer === "wall" ? room.wall : room.floor;
@@ -1037,6 +1090,9 @@ export class SharedShop {
     return dropped;
   }
 }
+
+/** A garden or livestock farm minus its processed marker: two equal fingerprints mean nothing observable changed. */
+const fingerprint = (farm: FarmSave | LivestockSave): string => JSON.stringify({ ...farm, processedAt: undefined });
 
 /** Wait for `work` (or just for the time when there is none), but never longer than `ms`. */
 async function waitAtMost(work: Promise<void> | undefined, ms: number): Promise<void> {

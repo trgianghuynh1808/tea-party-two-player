@@ -1,6 +1,7 @@
 import {
   FARM,
   FARM_GATE,
+  LIVESTOCK,
   OUTDOOR,
   POND,
   POND_BUILDING,
@@ -96,14 +97,14 @@ export const NOEL_LAYOUT: Record<Area, NoelLayout> = {
       // The restaurant's square.
       { art: "tree", x: -856, y: 1346 },
       { art: "tree", x: -384, y: 1346 },
-      { art: "snowman", x: -800, y: 1452 },
-      { art: "gift-pile", x: -436, y: 1452 },
+      { art: "snowman", x: -478, y: 1452 },
+      { art: "gift-pile", x: -394, y: 1452 },
       { art: "candy-cane", x: -704, y: 1330 },
       { art: "candy-cane", x: -536, y: 1330, flip: true },
-      // Between the restaurant and the pond.
-      { art: "pine-snow", x: -1010, y: 1306 },
-      { art: "pine-snow", x: -950, y: 1336 },
-      { art: "tree", x: -1070, y: 1410 },
+      // The livestock farm's gate: beside its hint and above the signposts, which are wider on phones.
+      { art: "pine-snow", x: -1220, y: 1330 },
+      { art: "candy-cane", x: -1200, y: 1404 },
+      { art: "candy-cane", x: -940, y: 1404, flip: true },
       // The pond's gate.
       { art: "pine-snow", x: -1806, y: 1330 },
       { art: "candy-cane", x: -1664, y: 1326 },
@@ -162,6 +163,16 @@ export const NOEL_LAYOUT: Record<Area, NoelLayout> = {
   },
   // The player's own room: nothing of ours in it.
   house: { flat: [], standing: [], hung: [], strings: [] },
+  livestock: {
+    flat: [{ art: "yard-snow", x: LIVESTOCK.x, y: LIVESTOCK.y, depth: GRASS_SNOW_DEPTH, tile: LIVESTOCK, alpha: 0.7 }],
+    standing: [
+      { art: "tree", x: LIVESTOCK.x + 166, y: 420, scale: 0.8 },
+      { art: "gift-pile", x: LIVESTOCK.x + 150, y: 440 },
+      { art: "snowman", x: LIVESTOCK.x + 134, y: 384 },
+    ],
+    hung: [],
+    strings: [{ art: "lights", x: LIVESTOCK.x + 214, y: 4, count: 9, depth: FARM_GROUND_DEPTH }],
+  },
   shop: {
     flat: [],
     standing: [

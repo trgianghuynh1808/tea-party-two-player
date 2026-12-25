@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { getLegacyCharacter, sanitizeGiftBoxDay, sanitizeWardrobe } from "@boba/shared";
+import { encodeLivestockSave, getLegacyCharacter, parseLivestockSave, sanitizeGiftBoxDay, sanitizeWardrobe } from "@boba/shared";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -297,7 +297,9 @@ const checkId = (shopId: string) => {
 export function parseShopSave(data: unknown): ShopSave {
   const save = (data && typeof data === "object" ? data : {}) as Partial<ShopSave>;
   // Garden parts over the current limits are dropped and refunded into this save's wallet.
-  const { farm, refund } = parseFarmSave(save.farm);
+  const { farm, refund: farmRefund } = parseFarmSave(save.farm);
+  const { livestock, refund: livestockRefund } = parseLivestockSave(save.livestock, Date.now());
+  const refund = farmRefund + livestockRefund;
   const money = Number.isFinite(save.money) ? Math.max(0, Math.floor(save.money!)) : 0;
   return {
     version: 1,
@@ -317,6 +319,8 @@ export function parseShopSave(data: unknown): ShopSave {
     caught: parseCaughtLog(save.caught),
     // Old saves have no garden: starts empty. Ids, counts, levels and deadlines are re-filtered.
     farm,
+    // Old saves have no livestock farm: starts empty. Kept as written (encoded), see ShopSave.livestock.
+    livestock: encodeLivestockSave(livestock),
     // Old saves have no progression: starts at level 1 with zero stats.
     progress: parseProgressSave(save.progress),
     // Old saves have no house. Whether it still fits the yard is checked when the shop loads (SharedShop.apply).
@@ -359,6 +363,8 @@ export function mergeShopSave(data: unknown, current: ShopSave): ShopSave {
   if (Array.isArray(given.decorations)) merged.decorations = given.decorations;
   if (isRecord(given.tiles)) merged.tileRotations = {};
   for (const field of ["tiles", "tileRotations", "caught", "farm"]) if (isRecord(given[field])) merged[field] = given[field];
+  // A backup from before the livestock farm (or with an unreadable one) keeps the current farm.
+  if (isRecord(given.livestock) && !Array.isArray(given.livestock)) merged.livestock = given.livestock;
   // null = explicitly no house (what a backup of a shop without one says); an unreadable house keeps the current one.
   if (given.house === null) merged.house = null;
   else if (isRecord(given.house) && hasHouseCell(given.house) && parseHouse(given.house)) merged.house = given.house;

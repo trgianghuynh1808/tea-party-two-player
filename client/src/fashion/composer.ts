@@ -8,8 +8,8 @@ import { BASES, FASHION_ITEMS, layersOf, unequip, type Look } from "../../../sha
 import { gfx } from "../graphics";
 import { FashionAssets, makeCanvas, type Atlas, type Build, type Manifest, type PairPass, type Piece, type Tint } from "./assets";
 
-/** Which poses a sheet holds: previews only walk, guests walk, carry a cup and sit, players do everything. */
-export type PoseSet = "walk" | "guest" | "full";
+/** Which poses a sheet holds: previews only walk, guests walk, carry a cup and sit, farm workers also hold tools up and wave, players do everything. */
+export type PoseSet = "walk" | "guest" | "work" | "full";
 export type PairKind = "carry" | "cradle" | "hug" | "kiss";
 export type Direction = "down" | "left" | "right" | "up";
 
@@ -43,7 +43,7 @@ export interface FashionSheet {
 /** Walk cycle of `walk_<dir>_<n>` / `hold_<dir>_<n>`; 1 = standing. */
 export const WALK_CYCLE: readonly number[] = [0, 1, 2, 1];
 
-const SETS: Record<Exclude<PoseSet, "full">, RegExp> = { walk: /^walk_/, guest: /^(walk|hold|sit)_/ };
+const SETS: Record<Exclude<PoseSet, "full">, RegExp> = { walk: /^walk_/, guest: /^(walk|hold|sit)_/, work: /^((walk|hold)_|(sit|fish)_left|dance_0$)/ };
 /** `fx` = effects of a pair (the heart of a kiss), not worn by anybody. */
 const LAYER_ORDER = ["than", "toc", "ao", "quan", "bo", "giay", "mu", "kinh", "co", "lung", "duoi", "fx"];
 /** z from which `zhead` applies in pairs (the head and everything on it). */

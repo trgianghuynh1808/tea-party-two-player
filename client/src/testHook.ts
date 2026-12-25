@@ -12,6 +12,7 @@ import type { PondRenderInfo, PondRodInfo } from "./scenes/PondView";
 import type { WeatherRenderInfo } from "./scenes/WeatherView";
 import type { StationBodyInfo } from "./scenes/stationArt";
 import type { HouseRenderInfo } from "./scenes/HouseView";
+import type { LivestockRenderInfo } from "./scenes/LivestockView";
 
 /**
  * Per-map performance counters for the e2e sampler: `textRedraws` is the running count of Phaser Text canvas
@@ -76,6 +77,7 @@ type StationLabelScene = {
   petRenderInfo(): PetRenderInfo[];
   houseRenderInfo(): HouseRenderInfo | null;
   petHearts(): string[];
+  livestockRenderInfo(): LivestockRenderInfo | null;
   chefRenderInfo(): StaffRenderInfo | null;
   guestRenderInfo(): GuestRenderInfo[];
   farmBirdRenderInfo(): BirdRenderInfo | null;
@@ -145,6 +147,8 @@ export type GameTestHook = {
   house(): HouseRenderInfo | null;
   /** Ids of the pets with hearts over them right now (patted by either player). */
   petHearts(): string[];
+  /** The livestock farm as drawn: animals, workers with their tools, the truck, pens, mill, hearts; null without a scene. */
+  livestock(): LivestockRenderInfo | null;
   /** The tea-shop staff NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
   staffRender(): StaffRenderInfo | null;
   /** The restaurant chef NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
@@ -210,6 +214,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     pets: () => getShopScene()?.petRenderInfo() ?? [],
     house: () => getShopScene()?.houseRenderInfo() ?? null,
     petHearts: () => getShopScene()?.petHearts() ?? [],
+    livestock: () => getShopScene()?.livestockRenderInfo() ?? null,
     staffRender: () => getShopScene()?.staffRenderInfo() ?? null,
     chefRender: () => getShopScene()?.chefRenderInfo() ?? null,
     guests: () => getShopScene()?.guestRenderInfo() ?? [],

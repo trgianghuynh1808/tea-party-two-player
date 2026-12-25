@@ -7,6 +7,9 @@ import {
   FARM_ENTER_ZONE,
   FARM,
   FARM_GATE,
+  LIVESTOCK_ENTER_ZONE,
+  LIVESTOCK_GATE,
+  LIVESTOCK_GATE_DOOR_X,
   FARM_GATE_DOOR_X,
   OUTDOOR,
   POND_BUILDING,
@@ -130,6 +133,8 @@ interface RotationGetter {
 
 /** Door hints wrap past this width (world px): one line at their design size, two on phones, clear of the signposts. */
 const DOOR_HINT_WIDTH = 220;
+/** Middle of a signpost under its gate's foot: below the second line of the hint next to it. */
+const SIGNPOST_BELOW = 114;
 
 /**
  * The yard outside the shop: grass, the shop's front (with its door), and the host's buildings (tiles synced in
@@ -150,6 +155,7 @@ export class YardView {
   /** What redraws the props of a kind whose artwork was missing, by catalog kind (one each: redraws ask again and again). */
   private readonly artWaits = new Map<string, () => void>();
   private destroyed = false;
+  private livestockGate = false;
   private readonly tiles: TileGetter;
   private readonly rotations: RotationGetter;
 
@@ -236,6 +242,11 @@ export class YardView {
 
   /** Move every yard house cat (called each frame with the wall clock and every player's world position). */
   update(nowMs: number, players: readonly { x: number; y: number }[]) {
+    // The state may arrive after the yard is drawn.
+    if (!this.livestockGate && this.room.state.livestock?.enabled) {
+      this.livestockGate = true;
+      this.drawLivestockFront();
+    }
     for (const p of this.pets.values()) {
       const pose = p.actor.update({
         nowMs,
@@ -614,21 +625,8 @@ export class YardView {
         .setDepth(b.bottom + 0.6), // over the little pond (and its winter ice): on phones the hint has two lines
     );
 
-    // Signpost on the restaurant's side pointing to the pond.
-    this.sized(
-      15,
-      this.scene.add
-        .text(b.right + 24, b.bottom - 60, "⬅ 🎣 Khu câu cá", {
-          fontFamily: "sans-serif",
-          fontSize: "15px",
-          fontStyle: "bold",
-          color: "#3d2c29",
-          backgroundColor: "#fdf6ecd9",
-          padding: { x: 6, y: 3 },
-        })
-        .setOrigin(0, 0.5)
-        .setDepth(FLOOR_DEPTH + 1),
-    );
+    // Signpost on the street, between this gate and the livestock farm's.
+    this.addSignpost(b.right + 6, b.bottom + SIGNPOST_BELOW, "⬅ 🎣 Khu câu cá");
 
     // Lanterns hanging from the posts.
     for (const px of [b.left + 47, b.right - 47] as const) {
@@ -671,6 +669,56 @@ export class YardView {
         .setAlign("center")
         .setWordWrapWidth(DOOR_HINT_WIDTH)
         .setDepth(FLOOR_DEPTH + 3),
+    );
+  }
+
+  /** The livestock farm's gate, between the pond and the restaurant. Only where the server lets players through it. */
+  private drawLivestockFront() {
+    const b = LIVESTOCK_GATE;
+    const door = LIVESTOCK_GATE_DOOR_X;
+    const mat = LIVESTOCK_ENTER_ZONE;
+    addSceneArt(this.scene, b.left, b.top, "front-farm", 0x966141).setOrigin(0).setDepth(b.bottom);
+    this.addDoormat("farm", mat, 0x4b9160);
+    this.sized(
+      16,
+      this.scene.add
+        .text(door, b.top + 54, "🐄 Trại chăn nuôi", { fontFamily: "sans-serif", fontSize: "16px", fontStyle: "bold", color: "#fdf6ec" })
+        .setOrigin(0.5)
+        .setDepth(b.bottom + 1),
+    );
+    this.sized(
+      12,
+      this.scene.add
+        .text(door, mat.bottom + 5, "Bước lên thảm để vào trại", {
+          fontFamily: "sans-serif",
+          fontSize: "12px",
+          color: "#3d2c29",
+          backgroundColor: "#fdf6ecd9",
+          padding: { x: 4, y: 1 },
+        })
+        .setOrigin(0.5, 0)
+        .setAlign("center")
+        .setWordWrapWidth(DOOR_HINT_WIDTH)
+        .setDepth(FLOOR_DEPTH + 3),
+    );
+    this.addSignpost(b.right + 6, b.bottom + SIGNPOST_BELOW, "⬅ 🐄 Trại chăn nuôi");
+  }
+
+  /** A name with an arrow beside the street, starting at `x`. */
+  private addSignpost(x: number, y: number, text: string) {
+    this.sized(
+      15,
+      this.scene.add
+        .text(x, y, text, {
+          fontFamily: "sans-serif",
+          fontSize: "15px",
+          fontStyle: "bold",
+          color: "#3d2c29",
+          backgroundColor: "#fdf6ecd9",
+          padding: { x: 6, y: 3 },
+        })
+        .setOrigin(0, 0.5)
+        .setDepth(FLOOR_DEPTH + 1),
     );
   }
 

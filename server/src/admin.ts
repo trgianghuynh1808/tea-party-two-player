@@ -11,6 +11,9 @@ import {
   MAX_GIFT_MESSAGE_LENGTH,
   addCustomDecoration,
   areaOf,
+  getLivestockBarn,
+  LIVESTOCK_ANIMALS,
+  livestockProductsValue,
   decorPropKind,
   getHouse,
   isCustomDecoration,
@@ -34,9 +37,11 @@ import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from
  * - GET    /admin/users                     -> all users with money, level, xp, furniture counts per venue (tea shop,
  *   restaurant, house) and the house they own
  * - GET    /admin/users/:name               -> the user record + their shop (money + furniture), live from the server
+ *   and everything else in the save, the garden and the livestock farm included: keep it as the backup
  * - PUT    /admin/users/:name/shop          -> body = a shop save ({ money, decorations }): replaces that user's shop
  *   (creates the user if they never played); fields missing from the body keep their current value
- *   (`house: null` removes the house, without a refund).
+ *   (`house: null` removes the house, without a refund). A backup from before the livestock farm keeps the current farm;
+ *   { livestock } alone brings back only the farm.
  *   `saved: false` = applied, but the storage write failed and is being retried. Works while the server runs: open rooms update right away.
  * - DELETE /admin/users/:name               -> body { confirm: true }: deletes the user's record and shop save
  *   (money + furniture) from storage, no backup. 409 while the user is in a room; the shop's late
@@ -96,6 +101,24 @@ function houseInfo(shop: SharedShop) {
   if (!house) return null;
   const def = getHouse(house.kind);
   return { kind: house.kind, label: def?.label ?? house.kind, price: def?.price ?? 0, cx: house.cx, cy: house.cy };
+}
+
+/** What stands in the livestock farm, for the user list and the user's page. */
+function livestockInfo({ livestock }: SharedShop) {
+  const products = Object.values(livestock.products).reduce((sum, p) => sum + p.count, 0);
+  const { barns, workers, mill } = livestock;
+  return {
+    animals: livestock.animals.length,
+    species: LIVESTOCK_ANIMALS.flatMap(({ id, name }) => {
+      const count = livestock.animals.filter((a) => a.species === id).length;
+      return count ? [{ id, name, count }] : [];
+    }),
+    barns: barns.map((id) => getLivestockBarn(id)?.name ?? id),
+    workers: workers.length,
+    mill: !!mill,
+    products,
+    productsValue: livestockProductsValue(livestock),
+  };
 }
 
 /** Kind for a new custom piece: custom_<slug from the label>, with a random suffix while the slug is taken. */
@@ -159,6 +182,7 @@ export function registerAdminRoutes(app: Application): void {
               tiles: shop.tiles.size,
             },
             house: houseInfo(shop),
+            livestock: livestockInfo(shop),
           };
         }),
       );
@@ -190,7 +214,7 @@ export function registerAdminRoutes(app: Application): void {
       const shop = await openShop(name, usernameKey(name), false);
       const dropped = await shop.replace(req.body);
       console.log(`[admin] restored shop of ${name}: $${shop.money}, ${shop.pieces.length} decorations (${dropped} dropped)`);
-      res.json({ ok: true, shopId: shop.shopId, money: shop.money, decorations: shop.pieces.length, dropped, saved: !shop.hasUnsavedChanges(), storage: storageName });
+      res.json({ ok: true, shopId: shop.shopId, money: shop.money, decorations: shop.pieces.length, dropped, livestock: livestockInfo(shop), saved: !shop.hasUnsavedChanges(), storage: storageName });
     } catch (err) {
       console.error("[admin] restore failed", err);
       res.status(500).json({ error: String(err) });
@@ -228,7 +252,7 @@ export function registerAdminRoutes(app: Application): void {
       const found = await shopOfUser(name);
       if ("error" in found) return void res.status(404).json({ error: "user not found" });
       const { money, progress } = found.shop;
-      res.json({ name, money, xp: progress.xp, ...levelFromExp(progress.xp), maxLevel: ADMIN_MAX_LEVEL, house: houseInfo(found.shop), pieces: found.shop.piecesByVenue() });
+      res.json({ name, money, xp: progress.xp, ...levelFromExp(progress.xp), maxLevel: ADMIN_MAX_LEVEL, house: houseInfo(found.shop), livestock: livestockInfo(found.shop), pieces: found.shop.piecesByVenue() });
     } catch (err) {
       console.error("[admin] read decorations failed", err);
       res.status(500).json({ error: String(err) });

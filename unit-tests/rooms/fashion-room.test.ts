@@ -124,7 +124,7 @@ test("old player: asked again until done, one gift, everything else identical in
   const saved = await until("wardrobe on disk", async () => ((await read("shops", name))?.wardrobe ? read("shops", name) : undefined));
   assert.equal(saved.wardrobe.owned.length, 1);
   for (const [field, value] of Object.entries(JSON.parse(JSON.stringify(before)))) {
-    const strip = (v: any) => (field === "farm" ? { ...v, processedAt: 0 } : v); // the garden's clock runs on
+    const strip = (v: any) => (field === "farm" || field === "livestock" ? { ...v, processedAt: 0 } : v); // their clocks run on
     assert.deepEqual(strip(saved[field]), strip(value), field);
   }
   assert.equal((await read("users", name)).characterId, "maid");
