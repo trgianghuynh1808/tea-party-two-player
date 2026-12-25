@@ -50,7 +50,7 @@ const SELL_ALL_ASK_MS = 6000;
 const TASK_EMOJI: Record<FarmWorkerTask, string> = { till: "⛏️", sow: "🌱", water: "💧", harvest: "🧺" };
 
 /** How many seeds one click can buy; the server refuses more than FARM_SEED_BUY_MAX at once. */
-const SEED_COUNTS = [1, 5, 10, FARM_SEED_BUY_MAX];
+const SEED_COUNTS = [1, 10, 50, FARM_SEED_BUY_MAX];
 /** After buying several seeds the button stays locked this long: a double click must not buy the lot twice. */
 const SEED_LOCK_MS = 500;
 

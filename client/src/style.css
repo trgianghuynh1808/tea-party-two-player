@@ -3650,6 +3650,20 @@ body.force-landscape .rotate-hint {
     min-height: 40px;
   }
 
+  /* Picture over name: side by side the longest word is wider than half the panel. */
+  .farm-worker-picks,
+  .farm-bird-picks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .farm-worker-pick,
+  .farm-bird-pick {
+    flex-direction: column;
+    gap: 2px;
+    padding: 3px 2px;
+    text-align: center;
+  }
+
   .farm-qty {
     margin-bottom: 4px;
     font-size: 12px;
