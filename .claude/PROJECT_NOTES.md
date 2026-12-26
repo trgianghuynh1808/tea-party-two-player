@@ -41,3 +41,8 @@
 - `Array.at` trong `shared/src/pets.ts` có thể lỗi ở Safari trước 15.4.
 - Trại: nhân viên làm xong khi chủ đứng ngoài trại rồi chủ rời phòng thì mất dòng tóm tắt (EXP, sản phẩm vẫn đủ). Hình nhà ngừng tải lại sau khoảng 80 s mất mạng.
 - Docker của dự án khác tạo/xoá card mạng làm e2e rớt với `ERR_NETWORK_CHANGED`: xem trace, chạy lại riêng bài đó.
+
+## Tồn đọng sau round UX máy xay cám (26/12/2026)
+- `client/src/ui/livestockPanel.css` (khoảng dòng 798-807): `:has()` nằm chung danh sách selector nên trình duyệt cũ (Safari trước 15.4, Chrome trước 105) bỏ cả rule, mất bố cục gọn trên điện thoại. Tách thành rule riêng (mới đọc code, chưa thử).
+- Trên điện thoại, khi chưa mua máy, nhãn 3 dòng của máy xay che nửa dưới nhân viên đứng trước nhà và phần trên của máy (`LivestockView.ts`).
+- Chưa xem giao diện máy xay với giá thật $1.500 (test chạy ở $150), chưa thử trên máy thật.

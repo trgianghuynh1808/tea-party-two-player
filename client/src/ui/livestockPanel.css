@@ -189,11 +189,35 @@
   display: block;
 }
 
+/* The way to the mill: looks like the button it leads to. */
+.ls-offer {
+  display: block;
+  width: fit-content;
+  margin-top: 4px;
+  padding: 5px 10px;
+  border: 2px solid #b3533b;
+  border-radius: 8px;
+  background: #c4502f;
+  color: #fff;
+  font-weight: 700;
+}
+
 /* Phones only, see "compact" at the end. */
 .ls-short,
 .ls-calm,
 .ls-pick {
   display: none;
+}
+
+/* Right after buying the mill, in the place its box had. */
+.held .ls-calm {
+  display: block;
+  padding: 6px 8px;
+  border: 2px solid #2a9d8f;
+  border-radius: 8px;
+  background: #e0f2ef;
+  color: #1f5f57;
+  font-size: 12.5px;
 }
 
 /* While the player was away. */
@@ -580,6 +604,28 @@
   background: #fff;
 }
 
+.ls-mill-state,
+.ls-mill-todo {
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.ls-mill-todo {
+  color: #8a3a00;
+  font-weight: 700;
+}
+
+.ls-guide {
+  color: #75655f;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ls-guide ol {
+  margin: 0;
+  padding-left: 18px;
+}
+
 .ls-crop {
   display: flex;
   align-items: center;
@@ -753,7 +799,9 @@
   .compact .ls-log,
   .compact .ls-alert strong,
   .compact .ls-full,
-  .compact .ls-alert:not([hidden]) ~ .ls-alert,
+  .compact .ls-offer,
+  .compact .ls-alert:not([hidden]) ~ .ls-alert:not(.no-mill),
+  .compact .ls-alerts:has(> .no-mill:not([hidden])) > .ls-alert:not(.no-mill),
   .compact .ls-filters:not(.open) {
     display: none;
   }
@@ -783,6 +831,15 @@
   .compact .ls-alert {
     margin: 0;
     padding-right: 18px;
+  }
+
+  /* Without a mill nothing eats: that goes before everything else, and looks like a button to the one who can buy. */
+  .compact .ls-alert.buy {
+    border-color: #b3533b;
+    background-color: #c4502f;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 12'%3E%3Cpath d='M1 1l5 5-5 5' fill='none' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E");
+    color: #fff;
+    font-weight: 700;
   }
 
   .ls-calm {

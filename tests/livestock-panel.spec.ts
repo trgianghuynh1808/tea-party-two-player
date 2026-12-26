@@ -2,6 +2,7 @@ import { rm } from "node:fs/promises";
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import {
   FARM_ENTRY_SPAWN,
+  LIVESTOCK,
   LIVESTOCK_ENTRY_SPAWN,
   LIVESTOCK_MILL_PRICE,
   LIVESTOCK_WORKER_PRICE,
@@ -15,6 +16,7 @@ import {
   type LivestockSave,
   type LivestockSpecies,
 } from "@boba/shared";
+import { MILL } from "../client/src/scenes/livestockMotion";
 import { joinAsGuest, joinAsHost, shopFile, userFile, writeShopSave } from "./helpers";
 import { TEST_CLIENT_URL } from "./ports";
 
@@ -31,6 +33,8 @@ import { TEST_CLIENT_URL } from "./ports";
  * - T7: the garden's "Bán hết" warns about crops the animals eat and takes a second tap.
  * - T9: a running farm: on phones one line for the steps and a button for the kinds; the first card is whole without
  *   scrolling at every size.
+ * - T10: a farm that only lacks the mill: a tap on the mill in the scene leads to buying it, once; the next tap says why
+ *   it rests. The same from the box and from the store, where nothing moves under the finger; too little money; a guest.
  * - T8: texts >= 12px, touch targets >= 40px high, nothing wider than the panel.
  */
 
@@ -50,6 +54,8 @@ type Hook = {
   };
   send(type: string, payload?: unknown): void;
   playerRender(id: string): unknown;
+  livestock(): { ready: boolean; millLabel: string } | null;
+  worldToScreen(x: number, y: number): { x: number; y: number } | null;
 };
 type TestWindow = { __GAME__?: Hook; __SENT__?: Sent[] };
 
@@ -534,6 +540,130 @@ for (const size of SIZES) {
           await enter(guest);
           await expect.poll(() => inView(guest)).toBe(true);
           await expect(guest.locator("#livestock-guest")).toBeVisible();
+        }, (guest, user) => joinAsGuest(guest, roomId, user));
+      });
+    });
+
+    test("T10: the mill is found, bought once and explains itself", async ({ browser }) => {
+      test.setTimeout(180_000);
+      const price = `$${LIVESTOCK_MILL_PRICE.toLocaleString("vi-VN")}`;
+      const ready: Partial<LivestockSave> = { barns: ["coop"], nextId: 2, animals: [animal("chicken", 1)], workers: [{ look: "braids", freeAt: 0 }] };
+      const picture = (page: Page, name: string) => page.screenshot({ path: `.claude/screenshots/t45-${tag}-${name}.png` });
+      const box = (page: Page) => page.locator('.ls-alert[data-step="feed"]');
+      const buy = (page: Page) => page.locator('[data-buy="mill"]');
+      const buyInStore = (page: Page) => page.locator('[data-buy="mill-store"]');
+      const card = (page: Page) => page.locator('[data-section="millwork"]');
+      const sign = (page: Page) => page.evaluate(() => (window as TestWindow).__GAME__!.livestock()!.millLabel);
+      const enterDrawn = async (page: Page) => {
+        await enter(page);
+        await send(page, "debug_weather", { slot: 0 });
+        await expect.poll(() => page.evaluate(() => (window as TestWindow).__GAME__!.livestock()?.ready), { timeout: 20_000 }).toBe(true);
+        await page.waitForTimeout(3000); // full daylight for the pictures
+      };
+      const tapMill = async (page: Page) => {
+        const at = await page.evaluate(([x, y]) => (window as TestWindow).__GAME__!.worldToScreen(x, y)!, [LIVESTOCK.x + MILL.x, MILL.y - 20]);
+        await (phone ? page.touchscreen.tap(at.x, at.y) : page.mouse.click(at.x, at.y));
+      };
+      /** Nothing of the box's text is cut off (on phones it has two lines). */
+      const whole = (page: Page) => box(page).evaluate((el) => [el, ...el.children].every((n) => !n.clientHeight || n.scrollHeight <= n.clientHeight + 1));
+      /** Its top left corner as the player sees it; on a turned page (360x800) that is the top right one. */
+      const place = (target: Locator) =>
+        target.evaluate((el, turned) => {
+          const { left, right, top } = el.getBoundingClientRect();
+          return [turned ? right : left, top];
+        }, size.viewport.width < size.viewport.height);
+      const still = async (target: Locator, before: number[]) => {
+        const after = await place(target);
+        expect(Math.hypot(after[0] - before[0], after[1] - before[1]), "moved under the finger").toBeLessThan(2);
+      };
+
+      await play(browser, size, saveOf(ready), async (page) => {
+        await enterDrawn(page);
+        await expect.poll(() => sign(page)).toContain("chạm để mua");
+        await expect(box(page)).toContainText(`Mua máy xay cám ${price}`);
+        expect(await whole(page)).toBe(true);
+        await picture(page, "no-mill");
+        await checkLayout(page, "no mill");
+        await tapMill(page);
+        await expect(tab(page, "shop")).toHaveClass(/selected/);
+        await expect(page.locator('[data-page="shop"] .ls-section').first()).toHaveAttribute("data-section", "mill");
+        await expect(buy(page)).toBeEnabled();
+        await expect(buy(page)).toContainText(price);
+        await reachable(buy(page));
+        await page.waitForTimeout(1500); // the blink
+        await picture(page, "shop");
+        await checkLayout(page, "the mill in the shop");
+        const before = await place(buy(page));
+        await pressTwice(page, buy(page));
+        await expect(buy(page)).toContainText("Đã có");
+        await still(buy(page), before);
+        expect(await sentActions(page, "buy_mill")).toHaveLength(1);
+        expect(await farm(page)).toMatchObject({ money: 5000 - LIVESTOCK_MILL_PRICE, hasMill: true });
+        await picture(page, "bought");
+
+        await tapMill(page);
+        await expect(tab(page, "store")).toHaveClass(/selected/);
+        await expect(card(page).locator(".ls-mill-state")).toHaveText("Đang nghỉ: thiếu bắp cho gà");
+        await expect(card(page).locator(".ls-mill-todo")).toHaveText("Trồng bắp ở vườn rồi thu hoạch");
+        await reachable(card(page).locator(".ls-mill-state"));
+        await expect(buyInStore(page)).toBeHidden();
+        await page.waitForTimeout(1500);
+        await picture(page, "resting");
+        await checkLayout(page, "a resting mill");
+      });
+
+      // From the box to the shop; then from the store, with corn that is all kept back.
+      await play(browser, size, saveOf({ ...ready, keep: { corn: 10 } }, { vegetables: { corn: 10 } }), async (page) => {
+        await enterDrawn(page);
+        await press(box(page));
+        await reachable(buy(page));
+        await press(tab(page, "store"));
+        await expect(card(page)).toContainText("Chưa có máy xay cám");
+        await buyInStore(page).scrollIntoViewIfNeeded();
+        await reachable(buyInStore(page));
+        await picture(page, "store-buy");
+        await checkLayout(page, "the mill in the store");
+        const next = page.locator('[data-section="feed"]');
+        const before = await place(next);
+        await pressTwice(page, buyInStore(page));
+        await expect(card(page).locator(".ls-mill-state")).toHaveText("Đang nghỉ: đang giữ lại hết bắp cho gà");
+        await still(next, before);
+        expect(await sentActions(page, "buy_mill")).toHaveLength(1);
+        expect((await farm(page)).money).toBe(5000 - LIVESTOCK_MILL_PRICE);
+        await press(page.locator('.ls-crop[data-crop="corn"] .ls-step-btn').first());
+        await expect(card(page).locator(".ls-mill-state")).toHaveText(/^Đang xay 10 bắp thành 60 phần cám, còn \d+ giây$/, { timeout: 20_000 });
+        await tapMill(page);
+        await reachable(card(page).locator(".ls-mill-state"));
+        await page.waitForTimeout(1500);
+        await picture(page, "running");
+        await checkLayout(page, "a running mill");
+      });
+
+      // Too little money, and a guest who can only look.
+      await play(browser, size, saveOf(ready, { money: LIVESTOCK_MILL_PRICE - 5 }), async (page) => {
+        await enterDrawn(page);
+        await tapMill(page);
+        await expect(buy(page)).toBeDisabled();
+        await expect(buy(page)).toContainText("Còn thiếu $5");
+        await press(tab(page, "store"));
+        await expect(buyInStore(page)).toBeDisabled();
+        await expect(buyInStore(page)).toContainText("Còn thiếu $5");
+        const roomId = await page.evaluate(() => (window as TestWindow).__GAME__!.room.roomId);
+        await play(browser, size, undefined, async (guest) => {
+          await enterDrawn(guest);
+          await expect.poll(() => sign(guest)).toContain("chưa có");
+          await expect(box(guest)).toContainText("chủ trại mua được");
+          await expect(box(guest).locator(".ls-offer")).toBeHidden();
+          expect(await box(guest).innerText()).not.toContain("$");
+          expect(await whole(guest)).toBe(true);
+          await picture(guest, "guest");
+          await tapMill(guest);
+          await expect(buy(guest)).toBeDisabled();
+          await expect(buy(guest)).toContainText("Chỉ chủ trại mua được");
+          await press(tab(guest, "store"));
+          await expect(card(guest)).toContainText("Chưa có máy xay cám, chỉ chủ trại mua được");
+          await expect(buyInStore(guest)).toBeHidden();
+          await checkLayout(guest, "guest without a mill");
         }, (guest, user) => joinAsGuest(guest, roomId, user));
       });
     });

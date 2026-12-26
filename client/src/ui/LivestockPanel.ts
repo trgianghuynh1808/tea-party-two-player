@@ -5,10 +5,8 @@ import {
   LIVESTOCK_ANIMALS,
   LIVESTOCK_BARNS,
   LIVESTOCK_KEEP_MAX,
-  LIVESTOCK_MILL_BATCH,
   LIVESTOCK_MILL_PRICE,
   LIVESTOCK_MILL_SECONDS,
-  LIVESTOCK_PORTIONS_PER_CROP,
   LIVESTOCK_PRODUCTS,
   LIVESTOCK_RESULT,
   LIVESTOCK_WORK,
@@ -42,7 +40,7 @@ import {
 } from "@boba/shared";
 import { layoutRect } from "../forceLandscape";
 import { ART_AGE, ART_KIND, LIVESTOCK_SHEETS, animalRect, animalSet, propRect, type PropFrame } from "../scenes/livestockArt";
-import { alertText, animalBlock, animalName, careText, duration, growth, money, outOfFeed, sellHint, shortAlert, shortOf, stageText, statusText, workLine, workLines } from "./livestockView";
+import { MILL_NAME, alertText, animalBlock, animalName, careText, growth, millOffer, millStatus, money, outOfFeed, sellHint, shortAlert, shortOf, stageText, statusText, workLine, workLines } from "./livestockView";
 import "./livestockPanel.css";
 
 /** Window event that opens the panel while the player is in the farm (a tap on an animal, a worker, the mill...). */
@@ -52,6 +50,8 @@ export interface LivestockOpenDetail {
   /** Show this animal's card. */
   id?: number;
   page?: LivestockPage;
+  /** The mill: where to buy it, or its card once it is there. */
+  section?: "mill";
 }
 
 const UPDATE_MS = 300;
@@ -114,6 +114,14 @@ function setArt(node: HTMLElement, name: "animals" | "props", key: string, { x, 
     imageRendering: scale < 1 ? "auto" : "pixelated",
   });
 }
+/** How feed is made, next to the mill wherever it is shown. */
+const millGuide = () => {
+  const guide = el("div", "ls-guide");
+  const list = el("ol");
+  list.append(...["Trồng nông sản ở vườn", "Nhân viên tự xay thành cám", "Nhân viên tự cho ăn"].map((line) => el("li", "", line)));
+  guide.append(list, el("p", "", "Bạn không phải tự xay."));
+  return guide;
+};
 const art = (box: number, frame?: PropFrame) => {
   const holder = el("span", "ls-art");
   const picture = el("i");
@@ -139,6 +147,8 @@ interface Card {
   question: HTMLElement;
 }
 interface BuyRow {
+  /** What a click sends: one lock for all buttons that buy the same thing. */
+  action: string;
   btn: HTMLButtonElement;
   facts: HTMLElement;
   why: HTMLElement;
@@ -167,7 +177,7 @@ interface KeepDraft {
  * On a phone, once there are a barn, a worker and an animal ("compact"), one line stands for all of that: what is
  * missing, else the workers' latest news; the kinds to choose from fold into a button next to it.
  * - Con vật: one card per animal; selling asks once more.
- * - Cửa hàng: barns, workers, young, mill.
+ * - Cửa hàng: barns, workers, young, mill (the mill first when it is all that is missing).
  * - Kho: products (sell all), the mill, feed and how much of each crop the mill must leave.
  * Workers do all feeding and collecting, so there is no button for that. Guests see everything and trade nothing.
  *
@@ -202,7 +212,7 @@ export class LivestockPanel {
   private readonly tabs = new Map<LivestockPage, HTMLButtonElement>();
   private readonly pages: Record<LivestockPage, HTMLElement>;
   private readonly steps = new Map<string, HTMLButtonElement>();
-  private readonly alerts = new Map<string, { box: HTMLButtonElement; text: HTMLElement; short: HTMLElement }>();
+  private readonly alerts = new Map<string, { box: HTMLButtonElement; text: HTMLElement; short: HTMLElement; offer: HTMLElement }>();
   private readonly guestNote = el("p", "ls-note");
   private readonly awayBox = el("div", "ls-away");
   private readonly awayList = el("ul");
@@ -210,6 +220,8 @@ export class LivestockPanel {
   private readonly log = el("p", "ls-log");
   /** Phones: the one line while nothing is missing, and the button that unfolds the kinds. */
   private readonly calm = el("p", "ls-calm");
+  /** Holds the boxes and the calm line. */
+  private readonly nowLine = el("div", "ls-now");
   private readonly pick = button("ls-pick");
   private readonly filters = new Map<string, HTMLButtonElement>();
   private readonly filterRow = el("div", "ls-filters");
@@ -224,7 +236,13 @@ export class LivestockPanel {
   private look: LivestockWorkerLook = LIVESTOCK_WORKER_LOOKS[0];
   private readonly products = new Map<LivestockProductId, { cell: HTMLElement; count: HTMLElement }>();
   private readonly sellAll = button("btn small primary");
-  private readonly millState = el("span", "ls-sub");
+  private readonly millTitle = el("h3");
+  /** The mill stands first in the shop. Only changes when the page is opened, never under a finger. */
+  private millFirst = false;
+  private readonly millCard = el("div", "ls-mill");
+  private readonly millState = el("span", "ls-mill-state");
+  private readonly millTodo = el("span", "ls-mill-todo");
+  private readonly millTrack = el("div", "ls-bar");
   private readonly millBar = el("i");
   private readonly crops = new Map<string, CropRow>();
 
@@ -243,6 +261,7 @@ export class LivestockPanel {
     this.toggle.append(el("span", "", "🐄 Trại chăn nuôi"), el("span", "ls-arrow", "▾"));
     this.toggle.addEventListener("click", () => {
       this.open = !this.open;
+      if (this.open) this.settle();
       this.render();
     });
     this.guestNote.id = "livestock-guest";
@@ -286,6 +305,7 @@ export class LivestockPanel {
   }
 
   setArea(area: Area) {
+    if (area !== this.area) this.settle();
     this.area = area;
     setHidden(this.root, area !== "livestock");
     if (area === "livestock") {
@@ -318,9 +338,10 @@ export class LivestockPanel {
 
   // ---------------------------------------------------------------- Opening and moving around
 
-  private openAt({ id, page }: LivestockOpenDetail) {
+  private openAt({ id, page, section }: LivestockOpenDetail) {
     if (this.area !== "livestock") return;
     this.open = true;
+    if (section === "mill") return this.room.state.livestock.hasMill ? this.goTo("store", "millwork") : this.goTo("shop", "mill");
     if (id === undefined || !this.room.state.livestock.animals.has(String(id))) {
       this.showPage(page ?? this.page);
       return;
@@ -331,6 +352,26 @@ export class LivestockPanel {
     if (card) this.scrollTo(card.root);
   }
 
+  /** The player looks somewhere else: things may take their right places again. */
+  private settle() {
+    this.nowLine.style.minHeight = this.millCard.style.minHeight = "";
+    this.nowLine.classList.remove("held");
+    const { hasMill, barns, workers, animals } = this.room.state.livestock;
+    const first = !hasMill && !!barns && workers.length > 0 && animals.size > 0;
+    if (first === this.millFirst) return;
+    this.millFirst = first;
+    this.scrolls.shop = 0;
+    const mill = this.sections.get("mill")!;
+    if (first) this.pages.shop.prepend(mill);
+    else this.pages.shop.append(mill);
+  }
+
+  /** Buying the mill empties the box above and shortens its card: both keep their height, so nothing moves under the finger. */
+  private holdStill() {
+    for (const node of [this.nowLine, this.millCard]) node.style.minHeight = `${node.offsetHeight}px`;
+    this.nowLine.classList.add("held");
+  }
+
   private showPage(page: LivestockPage) {
     const side = this.root.parentElement!;
     const changed = page !== this.page;
@@ -339,6 +380,7 @@ export class LivestockPanel {
       this.asking = undefined;
       this.page = page;
     }
+    this.settle();
     this.render();
     if (changed) side.scrollTop = this.scrolls[page] ?? 0;
   }
@@ -454,8 +496,7 @@ export class LivestockPanel {
     const list = el("div", "ls-steps");
     list.id = "livestock-steps";
     const boxes = el("div", "ls-alerts");
-    const line = el("div", "ls-now");
-    line.append(boxes, this.calm, this.pick);
+    this.nowLine.append(boxes, this.calm, this.pick);
     // Names and order come from the rules. The room's state is not here yet.
     livestockSteps(emptyLivestockSave(), {}).forEach(({ id, label }, i) => {
       const step = button("ls-step");
@@ -469,12 +510,13 @@ export class LivestockPanel {
       box.dataset.step = id;
       const text = el("span", "ls-full");
       const short = el("span", "ls-short");
-      box.append(el("strong", "", `Bước ${i + 1}: ${label}`), text, short);
+      const offer = el("span", "ls-offer", millOffer());
+      box.append(el("strong", "", `Bước ${i + 1}: ${label}`), text, offer, short);
       box.addEventListener("click", () => this.goToStep(id));
-      this.alerts.set(id, { box, text, short });
+      this.alerts.set(id, { box, text, short, offer });
       boxes.append(box);
     });
-    return [list, line];
+    return [list, this.nowLine];
   }
 
   private buildAnimals() {
@@ -549,7 +591,7 @@ export class LivestockPanel {
   }
 
   /** One thing to buy: a big button (picture, name, facts, why not) and how many there are. */
-  private buyRow(key: string, name: string, picture: HTMLElement | undefined, action: () => LivestockAction) {
+  private buyRow(key: string, name: string, picture: HTMLElement | undefined, action: () => LivestockAction, sendAs = key) {
     const row = el("div", "ls-row");
     const btn = button("btn small ls-buy");
     btn.dataset.buy = key;
@@ -559,10 +601,13 @@ export class LivestockPanel {
     label.append(el("strong", "", name), facts, why);
     if (picture) btn.append(picture);
     btn.append(label);
-    btn.addEventListener("click", () => this.act(key, action()));
+    btn.addEventListener("click", () => {
+      if (sendAs === "mill") this.holdStill();
+      this.act(sendAs, action());
+    });
     const count = el("span", "ls-count");
     row.append(btn, count);
-    this.buys.set(key, { btn, facts, why, count });
+    this.buys.set(key, { action: sendAs, btn, facts, why, count });
     return row;
   }
 
@@ -593,12 +638,12 @@ export class LivestockPanel {
       setAnimalArt(picture, { species: def.id, level: 1, kg: 0, ready: 0 }, 36);
       return this.buyRow(def.id, def.name, holder, () => ({ action: "buy_animal", species: def.id, count: 1 }));
     });
-    const mill = this.buyRow("mill", "Máy xay cám", art(36, "mill_rest").holder, () => ({ action: "buy_mill" }));
+    const mill = this.buyRow("mill", MILL_NAME, art(36, "mill_rest").holder, () => ({ action: "buy_mill" }));
     page.append(
       this.section("barn", "1. Chuồng", ...barns),
       this.section("worker", this.workerTitle, this.workerNote, looks, hire),
       this.section("animal", "3. Con giống", ...young),
-      this.section("mill", "4. Máy xay", el("p", "ls-note", "Nhân viên lấy nông sản trong kho vườn đem xay thành cám."), mill),
+      this.section("mill", this.millTitle, mill, millGuide()),
     );
     return page;
   }
@@ -618,12 +663,10 @@ export class LivestockPanel {
     this.sellAll.id = "livestock-sell-all";
     this.sellAll.addEventListener("click", () => this.act("sell_products", { action: "sell_products" }));
 
-    const millCard = el("div", "ls-mill");
     const millInfo = el("div", "ls-info");
-    const track = el("div", "ls-bar");
-    track.append(this.millBar);
-    millInfo.append(this.millState, track);
-    millCard.append(art(52, "mill_rest").holder, millInfo);
+    this.millTrack.append(this.millBar);
+    millInfo.append(this.millState, this.millTrack, this.millTodo, this.buyRow("mill-store", "Mua máy xay cám", undefined, () => ({ action: "buy_mill" }), "mill"));
+    this.millCard.append(art(52, "mill_rest").holder, millInfo);
 
     const rows = LIVESTOCK_ANIMALS.map(({ crop, id }) => {
       const row = el("div", "ls-crop");
@@ -652,7 +695,7 @@ export class LivestockPanel {
     title.append(el("h3", "", "Cám"), el("span", "ls-sub", "giữ lại để bán"));
     page.append(
       this.section("products", "Sản phẩm", grid, this.sellAll),
-      this.section("millwork", "Máy xay cám", millCard),
+      this.section("millwork", MILL_NAME, this.millCard, millGuide()),
       this.section("feed", title, ...rows, el("p", "ls-note", "Máy xay chừa lại số nông sản này trong kho vườn. Nút Bán hết ở vườn vẫn bán cả phần đó.")),
     );
     return page;
@@ -680,7 +723,8 @@ export class LivestockPanel {
   private isHost = () => !!this.room.state.players.get(this.room.sessionId)?.host;
   private read = () => livestockFromState(this.room.state.livestock);
   private stockOf = (crop: string) => this.room.state.farm.vegetables.get(crop) ?? 0;
-  private readSteps = (save: LivestockSave) => livestockSteps(save, Object.fromEntries(LIVESTOCK_ANIMALS.map(({ crop }) => [crop, this.stockOf(crop)])));
+  private readVegetables = () => Object.fromEntries(LIVESTOCK_ANIMALS.map(({ crop }) => [crop, this.stockOf(crop)]));
+  private readSteps = (save: LivestockSave) => livestockSteps(save, this.readVegetables());
 
   private render() {
     this.checkSent();
@@ -700,14 +744,14 @@ export class LivestockPanel {
     setHidden(this.guestNote, host);
     setText(this.guestNote, `Bạn là khách: xem được mọi thứ, còn mua bán là của ${this.room.state.hostName || "chủ trại"}.`);
     this.root.classList.toggle("compact", save.barns.length > 0 && save.workers.length > 0 && save.animals.length > 0);
-    this.renderSteps(steps);
+    this.renderSteps(steps, host);
     if (this.page !== "animals") setHidden(this.pick, true);
     if (this.page === "animals") this.renderAnimals(save, host, now);
     else if (this.page === "shop") this.renderShop(save, host, wallet);
-    else this.renderStore(save, steps, host, now);
+    else this.renderStore(save, steps, host, wallet, now);
   }
 
-  private renderSteps(steps: readonly LivestockStep[]) {
+  private renderSteps(steps: readonly LivestockStep[], host: boolean) {
     const next = steps.find((s) => !s.done && !s.locked)?.id;
     for (const { id, label, done, locked, alerts } of steps) {
       const step = this.steps.get(id)!;
@@ -716,11 +760,15 @@ export class LivestockPanel {
       step.classList.toggle("locked", locked);
       const title = `${label}: ${done ? "xong" : locked ? "chờ bước trước" : "còn thiếu"}`;
       if (step.title !== title) step.title = title;
-      const { box, text, short } = this.alerts.get(id)!;
+      const { box, text, short, offer } = this.alerts.get(id)!;
       setHidden(box, locked || !alerts.length);
+      const noMill = alerts.some((a) => a.code === "no_mill");
+      box.classList.toggle("no-mill", noMill);
+      box.classList.toggle("buy", noMill && host);
+      setHidden(offer, !noMill || !host);
       if (alerts.length) {
-        setText(text, alertText(alerts));
-        setText(short, shortAlert(alerts));
+        setText(text, alertText(alerts, host));
+        setText(short, shortAlert(alerts, host));
       }
     }
     setHidden(this.calm, steps.some((s) => s.alerts.length > 0));
@@ -803,7 +851,7 @@ export class LivestockPanel {
     setHidden(row.why, !why);
     setText(row.count, count);
     setHidden(row.count, !count);
-    setDisabled(row.btn, !!why || this.sent.has(key));
+    setDisabled(row.btn, !!why || this.sent.has(row.action));
     row.btn.classList.toggle("owned", !!owned);
   }
 
@@ -822,10 +870,11 @@ export class LivestockPanel {
       const have = save.animals.filter((a) => a.species === def.id).length;
       this.renderBuy(def.id, host, `${money(def.price)} · ăn ${getFarmCrop(def.crop)!.name.toLocaleLowerCase("vi")}`, animalBlock(save, def, wallet), { count: have ? `${have} con` : "" });
     }
-    this.renderBuy("mill", host, money(LIVESTOCK_MILL_PRICE), shortOf(LIVESTOCK_MILL_PRICE, wallet), save.mill ? { owned: "✓ Đã có" } : {});
+    setText(this.millTitle, this.millFirst ? (save.mill ? MILL_NAME : `Còn thiếu: ${MILL_NAME}`) : `4. ${MILL_NAME}`);
+    this.renderBuy("mill", host, save.mill ? "đang ở trại" : `${money(LIVESTOCK_MILL_PRICE)} · mua là có ngay ở trại`, shortOf(LIVESTOCK_MILL_PRICE, wallet), save.mill ? { owned: "✓ Đã có" } : {});
   }
 
-  private renderStore(save: LivestockSave, steps: readonly LivestockStep[], host: boolean, now: number) {
+  private renderStore(save: LivestockSave, steps: readonly LivestockStep[], host: boolean, wallet: number, now: number) {
     for (const [id, { cell, count }] of this.products) {
       const n = save.products[id]?.count ?? 0;
       setText(count, n.toLocaleString("vi-VN"));
@@ -836,15 +885,17 @@ export class LivestockPanel {
     setDisabled(this.sellAll, !value || this.sent.has("sell_products"));
     setText(this.sellAll, value ? `Bán hết · +${money(value)}` : "Chưa có gì để bán");
 
-    const { mill } = save;
-    const left = mill?.endsAt ? Math.max(0, mill.endsAt - now) : 0;
-    setText(
-      this.millState,
-      !mill ? "Chưa có, mua ở Cửa hàng"
-      : mill.endsAt ? `${mill.count} ${getFarmCrop(mill.crop)?.name.toLocaleLowerCase("vi") ?? "nông sản"} ra ${mill.count * LIVESTOCK_PORTIONS_PER_CROP} phần cám, còn ${duration(left)}`
-      : `Đang nghỉ. ${LIVESTOCK_MILL_BATCH} nông sản ra ${LIVESTOCK_MILL_BATCH * LIVESTOCK_PORTIONS_PER_CROP} phần cám`,
-    );
-    setBar(this.millBar, mill?.endsAt ? 1 - left / (LIVESTOCK_MILL_SECONDS * 1000) : 0);
+    const { code, text, todo, left } = millStatus(save, this.readVegetables(), now);
+    const noMill = code === "none";
+    setText(this.millState, noMill && !host ? alertText([{ code: "no_mill", text: "" }], host) : text);
+    // The button says it already, and a guest can't do any of it.
+    setText(this.millTodo, noMill || !host ? "" : todo);
+    setHidden(this.millTodo, !this.millTodo.textContent);
+    setHidden(this.millTrack, left === undefined);
+    setBar(this.millBar, left === undefined ? 0 : 1 - left / (LIVESTOCK_MILL_SECONDS * 1000));
+    const buy = this.buys.get("mill-store")!;
+    setHidden(buy.btn.parentElement!, !noMill || !host);
+    this.renderBuy("mill-store", host, `${money(LIVESTOCK_MILL_PRICE)} · có ngay ở trại`, shortOf(LIVESTOCK_MILL_PRICE, wallet));
 
     const short = new Set(outOfFeed(steps).map((s) => s.crop));
     for (const { crop, name } of LIVESTOCK_ANIMALS) {

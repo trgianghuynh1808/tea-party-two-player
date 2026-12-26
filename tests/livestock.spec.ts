@@ -1,9 +1,9 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { LIVESTOCK, LIVESTOCK_ENTER_ZONE, LIVESTOCK_ENTRY_SPAWN, LIVESTOCK_EXIT_ZONE, LIVESTOCK_GATE, LIVESTOCK_YARD_SPAWN, emptyLivestockSave, encodeLivestockSave } from "@boba/shared";
+import { LIVESTOCK, LIVESTOCK_ENTER_ZONE, LIVESTOCK_ENTRY_SPAWN, LIVESTOCK_EXIT_ZONE, LIVESTOCK_GATE, LIVESTOCK_MILL_PRICE, LIVESTOCK_YARD_SPAWN, emptyFarmSave, emptyLivestockSave, encodeLivestockSave } from "@boba/shared";
 import type { LivestockRenderInfo } from "../client/src/scenes/LivestockView";
 import noelAtlas from "../client/src/noel/atlas.json" with { type: "json" };
 import { NOEL_LAYOUT } from "../client/src/noel/noelLayout";
-import { PEN_PLANS } from "../client/src/scenes/livestockMotion";
+import { MILL, PEN_PLANS } from "../client/src/scenes/livestockMotion";
 import { createCharacter, joinAsGuest, joinAsHost, writeShopSave } from "./helpers";
 import { fullLivestock, makeAnimal } from "./livestockSave";
 
@@ -22,6 +22,9 @@ import { fullLivestock, makeAnimal } from "./livestockSave";
  * - T10: the signs in the street around the gate are clear of each other and of the Noel pieces, on phones too.
  * - T11: a sold animal never shows up in its pen again, however late the change of the state arrives.
  * - T12: a player from before the wardrobe creates a character and then opens a farm; workers and player are dressed.
+ * - T13: the mill's sign: how to buy it for the host, that it is missing for a guest, then its name and whether it runs;
+ *   a tap on the mill or its sign opens the panel at the mill. On phones the sign is clear of the barns' signs, the
+ *   coop and the door of the workers' house.
  */
 
 type Hook = {
@@ -469,6 +472,92 @@ for (const viewport of [{ width: 640, height: 360 }, { width: 1280, height: 800 
     });
     const clashes = signs.flatMap((s, i) => [...signs.slice(i + 1), ...pieces].filter((o) => over(s, o)).map((o) => `${s.text} x ${o.text}`));
     expect(clashes).toEqual([]);
+    await close(page);
+  });
+}
+
+const PRICE = `$${LIVESTOCK_MILL_PRICE.toLocaleString("vi-VN")}`;
+const OFFER = `Máy xay cám\n${PRICE}\nchạm để mua`;
+
+test("T13: the mill says what it is, and a tap leads to it", async ({ browser }) => {
+  const now = Date.now();
+  const save = emptyLivestockSave(now);
+  save.barns = ["coop"];
+  save.workers = [{ look: "braids", freeAt: now }];
+  save.animals = [makeAnimal(1, "chicken", now, { eatUntil: 0, trough: 0 })];
+  save.nextId = 2;
+  const garden = emptyFarmSave(now);
+  garden.storage.vegetables = { corn: 10 };
+  const name = user("lsh");
+  await writeShopSave(name, { version: 1, money: 100_000, decorations: [], tiles: {}, farm: garden, livestock: encodeLivestockSave(save) });
+  const a = await (await browser.newContext()).newPage();
+  await joinAsHost(a, name, "Linh");
+  await ready(a);
+  const b = await guest(browser, a);
+  const label = async (page: Page) => (await farm(page)).millLabel;
+  for (const page of [a, b]) {
+    await enter(page);
+    await listen(page);
+  }
+  await expect.poll(() => label(a)).toBe(OFFER);
+  await expect.poll(() => label(b)).toBe("Máy xay cám:\nchưa có");
+  await tap(a, MILL.x, MILL.y - 20);
+  await expect.poll(() => opened(a)).toEqual([{ section: "mill" }]);
+  await expect(a.locator('[data-section="mill"]')).toBeInViewport();
+  await tap(a, MILL.x, MILL.y - 90); // the sign
+  await expect.poll(() => opened(a)).toEqual([{ section: "mill" }, { section: "mill" }]);
+  await tap(b, MILL.x, MILL.y - 20);
+  await expect.poll(() => opened(b)).toEqual([{ section: "mill" }]);
+  await a.screenshot({ path: ".agents/screenshots/t44-host-no-mill.png" });
+  await b.screenshot({ path: ".agents/screenshots/t44-guest-no-mill.png" });
+  // The house and a barn still open the panel as it is.
+  await tap(a, 40, 120);
+  await tap(a, 262, 150);
+  await expect.poll(() => opened(a)).toEqual([{ section: "mill" }, { section: "mill" }, {}, {}]);
+
+  // Bought: the worker brings the corn, it runs for 20 s, then only its name is left.
+  await send(a, "livestock_action", { action: "buy_mill" });
+  for (const page of [a, b]) await expect.poll(() => label(page), { intervals: [100] }).toBe("Máy xay cám");
+  for (const page of [a, b]) await expect.poll(() => label(page), { timeout: 20_000 }).toBe("Máy xay cám\nđang xay");
+  await a.screenshot({ path: ".agents/screenshots/t44-running.png" });
+  for (const page of [a, b]) await expect.poll(() => label(page), { timeout: 40_000 }).toBe("Máy xay cám");
+  await tap(b, MILL.x, MILL.y - 40);
+  await expect.poll(() => opened(b)).toEqual([{ section: "mill" }, { section: "mill" }]);
+  await expect(b.locator('[data-section="millwork"]')).toBeInViewport();
+  await close(a, b);
+});
+
+for (const viewport of [{ width: 640, height: 360 }, { width: 360, height: 800 }]) {
+  const size = `${viewport.width}x${viewport.height}`;
+  test(`T13: the mill's sign at ${size}`, async ({ browser }) => {
+    const page = await (await browser.newContext({ viewport, isMobile: true, hasTouch: true })).newPage();
+    const save = emptyLivestockSave(Date.now());
+    save.workers = [{ look: "braids", freeAt: 0 }];
+    const name = user("lsm");
+    await writeShopSave(name, { version: 1, money: 100_000, decorations: [], tiles: {}, livestock: encodeLivestockSave(save) });
+    await joinAsHost(page, name, "Linh");
+    await ready(page);
+    await enter(page);
+    await send(page, "debug_weather", { slot: 0 });
+    /** The sign stands clear of the other signs, the coop's picture and the door of the workers' house. */
+    const clear = async (text: string) => {
+      await expect.poll(async () => (await farm(page)).millLabel).toBe(text);
+      const signs = await page.evaluate(() => (window as Win).__GAME__!.canvasUi()!.signs);
+      const inFarm = signs.filter((s) => s.left >= LIVESTOCK.x && s.right <= LIVESTOCK.x + LIVESTOCK.width);
+      const own = inFarm.find((s) => s.text === text)!;
+      expect(own, "inside the farm").toBeTruthy();
+      expect(inFarm.length).toBeGreaterThanOrEqual(6); // four barns, the way out
+      const over = (o: { left: number; right: number; top: number; bottom: number }) => o.left < own.right && own.left < o.right && o.top < own.bottom && own.top < o.bottom;
+      expect(inFarm.filter((s) => s !== own && over(s)).map((s) => s.text)).toEqual([]);
+      const coop = { left: LIVESTOCK.x + 211, right: LIVESTOCK.x + 313, top: 82, bottom: 177 };
+      const house = { left: LIVESTOCK.x + 12, right: LIVESTOCK.x + 140, top: 8, bottom: 138 };
+      expect({ coop: over(coop), house: over(house) }, JSON.stringify(own)).toEqual({ coop: false, house: false });
+    };
+    await clear(OFFER);
+    await page.waitForTimeout(3000); // full daylight
+    await page.screenshot({ path: `.claude/screenshots/t45-${size}-sign.png` });
+    await send(page, "livestock_action", { action: "buy_mill" });
+    await clear("Máy xay cám");
     await close(page);
   });
 }
