@@ -361,7 +361,10 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   four steps: **Chuồng → Nhân viên → Con giống → Máy xay và nông sản**. A step that lacks something says what, and a tap
   on it goes to the place that solves it. Young animals can't be bought before their barn and a worker.
 - Barns: gà vịt $1000 (10 animals), dê cừu $2500 (6), heo $3000 (4), bò $4000 (4). Workers cost $1500 once, at most 3,
-  and each looks after 8 animals. The feed mill costs $1500.
+  and each looks after 8 animals. The feed mill (**Máy xay cám**) costs $1500.
+- The mill has its fixed place in the farm: buy it by tapping its faint picture there, the box that says it is missing, or
+  its entry in **Cửa hàng** or **Kho**. It is there at once and the workers run it. Its sign in the farm says when it is
+  grinding; **Kho** says what it grinds and for how long, or why it rests and what to do about it.
 - Feed is never bought. The mill turns 10 crops from the garden's warehouse into 60 portions in 20 s, one crop per
   species: corn (gà), wheat (vịt), carrot (dê), lettuce (cừu), potato (heo), sugarcane (bò). In **Kho** the host sets
   how much of each crop the mill must leave, and a row whose feed and crop are both out says what to plant. The garden's **Bán hết** still sells those too, and asks twice.
@@ -604,8 +607,8 @@ current gift.
   in the shift picker.
 - In the garden: watch the plots and staff in the **🌱 Vườn** tab; buy lands and seeds, hire and buy birds in the
   **🛒 Cửa hàng** tab, and sell the harvest and pests with the single **Bán hết** button in **🏚️ Nhà kho**. The action key does nothing there.
-- In the livestock farm: Space (or a tap on a near animal) pets it. A tap on a far animal opens its card; a tap on a worker, a
-  barn or the mill opens the panel. Everything else is in the panel: **Con vật**, **Cửa hàng**, **Kho**.
+- In the livestock farm: Space (or a tap on a near animal) pets it. A tap on a far animal opens its card; a tap on a worker or a
+  barn opens the panel, a tap on the mill opens it where the mill is bought, or on what the mill is doing. Everything else is in the panel: **Con vật**, **Cửa hàng**, **Kho**.
 - **🔨 Xây** (yard, garden, tea shop, restaurant, house): **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
   side artworks can turn), **Delete** sells the selected piece, **Esc** (or a click on an empty cell) deselects.
 - Actions below: on phones the buttons are in the **💃 Cảm xúc** grid of the side panel instead of the bottom-left bar, and a red button above the action button stops the running one. An action that is running always keeps its stop button, also at the pond during a fishing session; actions you can't start while holding, hugging or kissing the other player are hidden. You can't cast while holding someone, being held or sleeping, and starting a shift ends every action.

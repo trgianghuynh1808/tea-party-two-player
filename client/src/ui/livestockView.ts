@@ -1,7 +1,10 @@
 // What the livestock panel says about the farm (pure: no DOM, no clock), on top of the rules in shared/src/livestock.ts.
 import {
   LIVESTOCK_ANIMALS,
+  LIVESTOCK_MILL_BATCH,
+  LIVESTOCK_MILL_PRICE,
   LIVESTOCK_PIG,
+  LIVESTOCK_PORTIONS_PER_CROP,
   LIVESTOCK_PRODUCTS,
   LIVESTOCK_STAGE_LABELS,
   LIVESTOCK_STAGE_LEVELS,
@@ -12,6 +15,7 @@ import {
   getLivestockBarn,
   livestockBarnCount,
   livestockCareLimit,
+  livestockNextPortions,
   livestockStage,
   type LivestockAnimal,
   type LivestockSave,
@@ -85,27 +89,96 @@ export const outOfFeed = (steps: readonly LivestockStep[]): LivestockSpeciesDef[
   return LIVESTOCK_ANIMALS.filter((def) => crops.has(def.crop));
 };
 
-/** What a step lacks; several crops at once are told together instead of one sentence each. */
-export function alertText(alerts: LivestockStep["alerts"]): string {
+export const MILL_NAME = "Máy xay cám";
+/** The host's way to the mill, on everything that leads to buying it. */
+export const millOffer = (): string => `Mua máy xay cám ${money(LIVESTOCK_MILL_PRICE)}`;
+const NO_MILL = "Chưa có máy xay cám";
+const HOST_BUYS = "chủ trại mua được";
+
+/** What a step lacks; several crops at once are told together instead of one sentence each. `host` = the reader can buy. */
+export function alertText(alerts: LivestockStep["alerts"], host: boolean): string {
   const eaters = (list: LivestockStep["alerts"]) => LIVESTOCK_ANIMALS.filter((def) => list.some((a) => a.crop === def.crop)).map((def) => lower(def.name)).join(", ");
   const gone = alerts.filter((a) => a.code === "no_crop");
   const kept = alerts.filter((a) => a.code === "crop_kept");
   return [
-    ...alerts.filter((a) => !a.crop).map((a) => a.text),
+    ...alerts.filter((a) => !a.crop).map((a) => (a.code !== "no_mill" ? a.text : host ? `${NO_MILL}, nông sản chưa thành cám được` : `${NO_MILL}, chỉ ${HOST_BUYS}`)),
     ...(gone.length > 1 ? [`Hết nông sản làm cám cho ${eaters(gone)}`] : gone.map((a) => a.text)),
     ...(kept.length > 1 ? [`Nông sản cho ${eaters(kept)} đang bị giữ lại hết, hạ mức giữ`] : kept.map((a) => a.text)),
   ].join(". ");
 }
 
 /** The same for the one line of a phone: a few words, the place it leads to tells the rest. */
-export function shortAlert(alerts: LivestockStep["alerts"]): string {
+export function shortAlert(alerts: LivestockStep["alerts"], host: boolean): string {
   const has = (code: string) => alerts.some((a) => a.code === code);
-  if (has("no_mill")) return "Chưa có máy xay";
+  if (has("no_mill")) return host ? millOffer() : `${NO_MILL}, ${HOST_BUYS}`;
   if (has("too_few_workers")) return "Thiếu nhân viên";
   const eaters = (code: string) => LIVESTOCK_ANIMALS.filter((def) => alerts.some((a) => a.code === code && a.crop === def.crop)).map((def) => lower(def.name)).join(", ");
   if (has("no_crop")) return `Hết cám: ${eaters("no_crop")}`;
   if (has("crop_kept")) return `Giữ nhiều quá: ${eaters("crop_kept")}`;
-  return alertText(alerts);
+  return alertText(alerts, host);
+}
+
+export type MillCode = "none" | "grinding" | "coming" | "no_worker" | "no_animal" | "no_crop" | "crop_kept" | "enough" | "busy";
+export interface MillStatus {
+  code: MillCode;
+  /** What the mill does, or why it rests. */
+  text: string;
+  /** What the host can do about it, "" = nothing. */
+  todo: string;
+  /** Milliseconds until the batch is ready (only while grinding). */
+  left?: number;
+}
+
+/**
+ * What the feed mill is doing. The reasons to rest follow the mill part of `nextTrip` in shared/src/livestock.ts:
+ * only animals that are looked after count, feed for two rounds of meals is enough, and a part batch is only ground
+ * when the feed does not cover the next round.
+ */
+export function millStatus(save: LivestockSave, vegetables: Record<string, number>, now: number): MillStatus {
+  const { mill, workers, animals: herd } = save;
+  const cropName = (crop: string) => lower(getFarmCrop(crop)?.name ?? "nông sản");
+  if (!mill) return { code: "none", text: NO_MILL, todo: millOffer() };
+  if (mill.endsAt) {
+    const left = Math.max(0, mill.endsAt - now);
+    const text = `Đang xay ${mill.count} ${cropName(mill.crop)} thành ${mill.count * LIVESTOCK_PORTIONS_PER_CROP} phần cám, ${left ? `còn ${duration(left)}` : "sắp xong"}`;
+    return { code: "grinding", text, todo: "", left };
+  }
+  const carrier = workers.find((w) => w.trip && !w.trip.done && w.trip.task === "mill");
+  if (carrier) return { code: "coming", text: `Nhân viên đang mang ${cropName(carrier.trip!.crop ?? "")} tới máy`, todo: "" };
+  if (!workers.length) return { code: "no_worker", text: "Đang nghỉ: chưa có nhân viên để xay", todo: "Thuê nhân viên ở Cửa hàng" };
+  if (!herd.length) return { code: "no_animal", text: "Đang nghỉ: chưa có con vật nào cần cám", todo: "Mua con giống ở Cửa hàng" };
+
+  const cared = herd.slice(0, livestockCareLimit(save));
+  const low = LIVESTOCK_ANIMALS.flatMap((def) => {
+    // The portions of a hungry animal are those of its size now, which is what the rule counts.
+    const need = cared.filter((a) => a.species === def.id).reduce((sum, a) => sum + livestockNextPortions({ ...a, eatUntil: 0 }), 0);
+    const rounds = need ? (save.feed[def.crop] ?? 0) / need : Infinity;
+    if (rounds >= 2) return [];
+    const stock = vegetables[def.crop] ?? 0;
+    return [{ def, rounds, stock, ready: stock - (save.keep[def.crop] ?? 0) >= (rounds < 1 ? 1 : LIVESTOCK_MILL_BATCH) }];
+  });
+  const next = low.filter((l) => l.ready).sort((a, b) => a.rounds - b.rounds)[0];
+  if (next) return { code: "busy", text: `Đang nghỉ: nhân viên bận việc khác, xong sẽ tới xay ${cropName(next.def.crop)}`, todo: "" };
+
+  const short = low.filter((l) => l.rounds < 1);
+  const names = (list: typeof low) => list.map(({ def }) => cropName(def.crop)).join(", ");
+  const eaters = (list: typeof low) => list.map(({ def }) => `${cropName(def.crop)} cho ${lower(def.name)}`).join(", ");
+  const gone = short.filter((l) => !l.stock);
+  const kept = short.filter((l) => l.stock);
+  if (short.length) {
+    return {
+      code: gone.length ? "no_crop" : "crop_kept",
+      text: `Đang nghỉ: ${[...(gone.length ? [`thiếu ${eaters(gone)}`] : []), ...(kept.length ? [`đang giữ lại hết ${eaters(kept)}`] : [])].join("; ")}`,
+      todo: [...(gone.length ? [`Trồng ${names(gone)} ở vườn rồi thu hoạch`] : []), ...(kept.length ? [`Hạ mức giữ lại của ${names(kept)}`] : [])].join(". "),
+    };
+  }
+  return {
+    code: "enough",
+    text: low.length
+      ? `Đang nghỉ: đã đủ cám cho bữa tới. Xay thêm khi kho dư từ ${LIVESTOCK_MILL_BATCH} ${low.map(({ def }) => cropName(def.crop)).join(" hoặc ")}`
+      : "Đang nghỉ: đã đủ cám, vơi bớt sẽ tự xay tiếp",
+    todo: "",
+  };
 }
 
 /** Crops in the garden's warehouse that the farm's animals eat. */

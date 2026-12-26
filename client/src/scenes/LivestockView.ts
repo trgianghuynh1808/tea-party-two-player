@@ -8,6 +8,7 @@ import {
   LIVESTOCK_EXIT_ZONE,
   LIVESTOCK_GATE,
   LIVESTOCK_GATE_DOOR_X,
+  LIVESTOCK_MILL_PRICE,
   LIVESTOCK_RESULT,
   LIVESTOCK_SCENE,
   PET_ATLAS,
@@ -30,6 +31,7 @@ import type { BobaShopState } from "@boba/shared/schema";
 import { Ticker, gfx } from "../graphics";
 import { isTouchDevice } from "../input/TouchControls";
 import { noelFarmArt } from "../noel/farmSnow";
+import { MILL_NAME, money } from "../ui/livestockView";
 import { SERVER_NOW_KEY, WORKER_HOUSE_KEY } from "./FarmView";
 import type { LightSource } from "./LightView";
 import { LivestockPeople, SpritePool, type AnimalAtWork } from "./LivestockPeople";
@@ -56,11 +58,13 @@ import { PET_ATLAS_KEY, ensurePetAtlas } from "./petArt";
 
 /**
  * Window event: somebody wants the farm's panel. Sent by a tap on an animal that is far away or petted already (with its
- * `id`), on a worker, the mill, a barn or the workers' house (without one).
+ * `id`), on the mill or its sign (with `section`), on a worker, a barn or the workers' house (with nothing).
  */
 export const LIVESTOCK_OPEN = "livestock-open";
 export interface LivestockOpenDetail {
   id?: number;
+  /** The mill: where to buy it, or its card once it is there. */
+  section?: "mill";
 }
 
 /** How near a player must stand to pet an animal (px between the feet). */
@@ -88,8 +92,16 @@ const GONE_MS = 1200;
 const BARN_LABELS: Record<LivestockBarnId, string> = { coop: "Gà, vịt", pen: "Dê, cừu", sty: "Heo", cowshed: "Bò" };
 /** On the rails above the lower pens: the action buttons cover the bottom of the view. */
 const LABEL_AT: Record<LivestockBarnId, Point> = { coop: { x: 200, y: 298 }, cowshed: { x: 560, y: 298 }, pen: { x: 200, y: 370 }, sty: { x: 560, y: 370 } };
+/**
+ * Above the mill (bottom right corner). On phones it is about 175 px wide: it ends before the coop (x 211) and stays
+ * under the door of the workers' house (y 138). Once the mill is there it hangs higher, clear of the heap of crops.
+ */
+const MILL_LABEL_AT = { x: 208, offerY: MILL.y - 66, y: MILL.y - 84 } as const;
+const MILL_LABEL_DEPTH = 201;
 /** Which pen a prop belongs to. */
 const barnAt = (x: number, y: number): LivestockBarnId => (x < 540 ? (y < 340 ? "coop" : "pen") : y < 340 ? "cowshed" : "sty");
+
+const LABEL_STYLE = { fontFamily: "sans-serif", fontSize: "12px", fontStyle: "bold", color: "#3d2c29", backgroundColor: "#fdf6ece6", padding: { x: 5, y: 2 } } as const;
 
 const LAMP: DecorLight = { color: 0xffd27a, radius: 74, strength: 0.75, headY: 0 };
 const HOME_LIGHT: DecorLight = { color: 0xffc56e, radius: 60, strength: 0.6, headY: 0 };
@@ -122,6 +134,7 @@ export interface LivestockRenderInfo {
   truck: { phase: string; cargo: number[]; waiting: number };
   barns: Record<string, { owned: boolean; label: string }>;
   mill: "none" | "rest" | "run";
+  millLabel: string;
   troughs: Record<string, "full" | "empty" | "none">;
   hearts: number[];
 }
@@ -148,6 +161,7 @@ export class LivestockView {
   private readonly penParts: { barn: LivestockBarnId; image: Phaser.GameObjects.Image; role: "home" | "extra" | "sign" }[] = [];
   private readonly troughs = new Map<LivestockBarnId, Phaser.GameObjects.Image>();
   private readonly labels = new Map<LivestockBarnId, Phaser.GameObjects.Text>();
+  private millLabel?: Phaser.GameObjects.Text;
   private house?: Phaser.GameObjects.Image;
   private readonly gate: Phaser.GameObjects.Image[] = [];
   private readonly hearts = new Map<number, { image: Phaser.GameObjects.Image; since: number }>();
@@ -491,7 +505,8 @@ export class LivestockView {
       return this.open({ id: animal.id });
     }
     const home = Object.values(LIVESTOCK_LAYOUT.homes).some(([, x, y]) => on(Number(x), Number(y), 48, 78));
-    if (worker || home || on(MILL.x, MILL.y, 38, 66) || on(76, 140, 60, 128)) this.open({});
+    if (!worker && (on(MILL.x, MILL.y, 38, 66) || this.millLabel?.getBounds().contains(LIVESTOCK.x + at.x, at.y))) return this.open({ section: "mill" });
+    if (worker || home || on(76, 140, 60, 128)) this.open({});
   }
 
   private open(detail: LivestockOpenDetail): void {
@@ -553,13 +568,19 @@ export class LivestockView {
       this.troughs.set(id, trough);
       this.penParts.push({ barn: id, image: trough, role: "extra" });
       const label = add
-        .text(X + LABEL_AT[id].x, LABEL_AT[id].y, "", { fontFamily: "sans-serif", fontSize: "12px", fontStyle: "bold", color: "#3d2c29", backgroundColor: "#fdf6ece6", padding: { x: 5, y: 2 } })
+        .text(X + LABEL_AT[id].x, LABEL_AT[id].y, "", LABEL_STYLE)
         .setOrigin(0, 0.5)
         .setDepth(LABEL_AT[id].y + 14); // hangs on the rails and over the gate in them: whoever walks past is in front of it
       this.sized(12, label);
       this.labels.set(id, label);
       this.fixed.push(label);
     }
+    this.millLabel = add
+      .text(X + MILL_LABEL_AT.x, MILL_LABEL_AT.offerY, "", { ...LABEL_STYLE, align: "right" })
+      .setOrigin(1, 1)
+      .setDepth(MILL_LABEL_DEPTH);
+    this.sized(12, this.millLabel);
+    this.fixed.push(this.millLabel);
     (["de", "bo", "heo"] as const).forEach((kind, i) => this.add(`sack_${kind}`, L.sacks[i][0], L.sacks[i][1]));
     this.add("scale", L.scale[0], L.scale[1]);
     const mat = LIVESTOCK_EXIT_ZONE;
@@ -589,12 +610,19 @@ export class LivestockView {
       this.mill = "none";
       this.pool.draw("mill_rest", MILL.x, MILL.y, MILL.y, false, GHOST_ALPHA);
       this.pool.draw("sign", MILL.x + 4, MILL.y + 4, MILL.y + 4);
+      const host = this.room.state.players.get(this.room.sessionId)?.host;
+      this.nameMill(host ? `${MILL_NAME}\n${money(LIVESTOCK_MILL_PRICE)}\nchạm để mua` : `${MILL_NAME}:\nchưa có`);
       return;
     }
     const running = (mill.endsAt > now || pouring) && !!mill.crop;
     this.mill = running ? "run" : "rest";
+    this.nameMill(running ? `${MILL_NAME}\nđang xay` : MILL_NAME);
     const kind: ArtKind | null = mill.crop ? (KIND_BY_CROP.get(mill.crop) ?? null) : null;
     millLayers(kind, running ? Math.floor(this.idleMs / 120) % 4 : null).forEach((l, i) => this.pool.draw(l.frame, MILL.x + l.x, MILL.y + l.y, MILL.y + i * 0.01, l.flip));
+  }
+
+  private nameMill(text: string): void {
+    if (this.millLabel && this.millLabel.text !== text) this.millLabel.setText(text).setY(this.farm.mill ? MILL_LABEL_AT.y : MILL_LABEL_AT.offerY);
   }
 
   private updateTroughs(now: number, views: ReturnType<typeof livestockWorkerViews>): void {
@@ -623,6 +651,7 @@ export class LivestockView {
       truck: this.truck.info(),
       barns: Object.fromEntries([...this.labels].map(([id, label]) => [id, { owned: this.farm.barns.includes(id), label: label.text }])),
       mill: this.mill,
+      millLabel: this.millLabel?.text ?? "",
       troughs: Object.fromEntries([...this.troughs].map(([id, image]) => [id, !image.visible ? "none" : image.frame.name === "trough_full" ? "full" : "empty"])),
       hearts: [...this.hearts.keys()],
     };
