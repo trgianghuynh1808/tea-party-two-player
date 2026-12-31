@@ -16,19 +16,21 @@ import { startOwnClient, startOwnServer } from "./ownServer";
  * - T9: one presses "Thoát": both stand outside the gate and can build again.
  * - T10: the start-shift board keeps out of the way at the gate and is back after walking away.
  * - T11: the Noel gift card waits outside the game (a server and a client of their own, the event is on there).
- * - T12: both at the flag: the finish card in both sessions, "Chơi lại" starts from zero, the gift card is back after leaving.
+ * - T12: both at the cup: the finish card in both sessions, "Chơi lại" starts from zero, the gift card is back after leaving.
  * - T13: touch at 844x390: the rope and jump buttons work and don't cover each other.
+ * - T14: on a very slow network one's own player still moves at once and smoothly, and the friend sees all of it later.
  */
 
 type Hook = {
   room: { roomId: string; sessionId: string };
-  state: { players: Map<string, { x: number; y: number }>; minigame: { rope: boolean } };
+  state: { players: Map<string, { x: number; y: number; teleportSeq: number }>; minigame: { rope: boolean } };
   send(type: string, payload?: unknown): void;
   mapFrameStats(): { area: string } | null;
   minigame(): MiniGameRenderInfo | null;
   canvasUi(): CanvasUiInfo | null;
 };
-type Win = { __GAME__?: Hook };
+/** `__LAG_MS__`: see slowNetwork; `__SEEN_X__`: see watchX. */
+type Win = { __GAME__?: Hook; __LAG_MS__?: number; __SEEN_X__?: number[] };
 
 const user = (tag: string) => `${tag}${Math.random().toString(36).slice(2, 9)}`;
 const area = (page: Page) => page.evaluate(() => (window as Win).__GAME__!.mapFrameStats()?.area);
@@ -49,8 +51,10 @@ const rope = (page: Page) =>
 const board = (page: Page) => page.locator("#shift-overlay .shift-card");
 const close = (...pages: Page[]) => Promise.all(pages.map((p) => p.context().close()));
 
-async function host(browser: Browser, options: BrowserContextOptions = {}): Promise<Page> {
+/** `prepare` runs before the page loads anything. */
+async function host(browser: Browser, options: BrowserContextOptions = {}, prepare?: (page: Page) => Promise<unknown>): Promise<Page> {
   const page = await (await browser.newContext(options)).newPage();
+  await prepare?.(page);
   await joinAsHost(page, user("mgh"), "Linh");
   await page.waitForFunction(() => !!(window as Win).__GAME__?.mapFrameStats());
   return page;
@@ -72,10 +76,42 @@ async function stepOntoMat(page: Page) {
   await page.keyboard.up("KeyW");
 }
 
+/** From now on every WebSocket message of a page waits `__LAG_MS__` in each direction (0 until it is set). Call before the page loads. */
+const slowNetwork = (page: Page) =>
+  page.addInitScript(() => {
+    const later = (run: () => void) => {
+      const ms = (window as Win).__LAG_MS__ ?? 0;
+      if (ms) setTimeout(run, ms);
+      else run();
+    };
+    window.WebSocket = class extends WebSocket {
+      override send(data: Parameters<WebSocket["send"]>[0]) {
+        const copy = data instanceof Uint8Array ? data.slice() : data; // the SDK uses its buffer again
+        later(() => this.readyState === WebSocket.OPEN && super.send(copy));
+      }
+      override set onmessage(listener: ((event: MessageEvent) => unknown) | null) {
+        super.onmessage = listener && ((event: MessageEvent) => later(() => listener(event)));
+      }
+    };
+  });
+
+/** Notes in `__SEEN_X__` where `page` draws a player, on every frame. */
+const watchX = (page: Page, sessionId: string) =>
+  page.evaluate((s) => {
+    const seen: number[] = ((window as Win).__SEEN_X__ = []);
+    const look = () => {
+      const x = (window as Win).__GAME__?.minigame()?.players[s]?.x;
+      if (x !== undefined) seen.push(x);
+      requestAnimationFrame(look);
+    };
+    look();
+  }, sessionId);
+
 /** Two players in the climb; `a` invited, so they are player 1. */
-async function startClimb(browser: Browser, options: BrowserContextOptions = {}): Promise<{ a: Page; b: Page; idA: string; idB: string }> {
-  const a = await host(browser, options);
+async function startClimb(browser: Browser, options: BrowserContextOptions = {}, prepare?: (page: Page) => Promise<unknown>): Promise<{ a: Page; b: Page; idA: string; idB: string }> {
+  const a = await host(browser, options, prepare);
   const b = await (await browser.newContext(options)).newPage();
+  await prepare?.(b);
   await joinAsGuest(b, await a.evaluate(() => (window as Win).__GAME__!.room.roomId), user("mgg"), "Khoa");
   await stepOntoMat(a);
   await a.locator("#minigame-panel .minigame-play").click();
@@ -239,7 +275,7 @@ test("T11: the Noel gift card waits until the game is left", async ({ browser })
   });
 });
 
-test("T12: at the flag both see the finish card, playing again starts from zero", async ({ browser }) => {
+test("T12: at the cup both see the finish card, playing again starts from zero", async ({ browser }) => {
   test.setTimeout(150_000);
   await withGiftEvent(async (url) => {
     const { a, b, idA, idB } = await startClimb(browser, { baseURL: url });
@@ -252,7 +288,7 @@ test("T12: at the flag both see the finish card, playing again starts from zero"
     await warpInCourse(b, { x: spikes.x + spikes.width / 2, y: spikes.y - 20 });
     for (const page of pages) await expect.poll(async () => (await game(page)).respawns).toBe(1);
 
-    // One alone at the flag is not enough.
+    // One alone at the cup is not enough.
     const { flag } = CLIMB_LEVEL;
     await warpInCourse(a, { x: flag.x - 15, y: flag.y });
     for (const page of pages) await expect.poll(async () => (await position(page, idA)).x).toBe(MINIGAME.x + flag.x - 15);
@@ -326,6 +362,63 @@ test("T13: a phone (844x390) ties the rope and jumps with the two round buttons"
   for (const page of [a, b]) {
     await expect.poll(async () => (await drawn(page, idA)).y).toBe(ground - MINIGAME.y);
     expect(await rope(page)).toBe(true);
+  }
+  await close(a, b);
+});
+
+test("T14: on a very slow network the own player moves at once, the friend sees it later", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const { a, b, idA } = await startClimb(browser, {}, slowNetwork);
+  const pages = [a, b];
+  const start = await drawn(a, idA);
+  const teleports = (page: Page) => page.evaluate((s) => (window as Win).__GAME__!.state.players.get(s)!.teleportSeq, idA);
+  const teleported = await teleports(a);
+  for (const page of pages) {
+    await page.evaluate(() => ((window as Win).__LAG_MS__ = 1000));
+    await watchX(page, idA);
+  }
+
+  const pressed = Date.now();
+  // Counted in frames, not in time: however slow the machine, an answer from the server would take 2 s, far more than these.
+  const frames = await a.evaluate(
+    (s) =>
+      new Promise<number>((done) => {
+        const x = () => (window as Win).__GAME__!.minigame()!.players[s].x;
+        const from = x();
+        let count = 0;
+        const look = () => {
+          count++;
+          if (x() > from || count >= 60) done(count);
+          else requestAnimationFrame(look);
+        };
+        window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyD" }));
+        requestAnimationFrame(look);
+      }),
+    idA,
+  );
+  expect(frames).toBeLessThanOrEqual(5);
+  // The network was slow indeed: a second to the server, another one to the friend.
+  await b.waitForFunction(([s, x]) => (window as Win).__GAME__!.minigame()!.players[s].x > x, [idA, start.x + 1] as const);
+  expect(Date.now() - pressed).toBeGreaterThan(1900);
+
+  // On to the box, in both sessions; smoothly: many places on the way and never back.
+  const box = CLIMB_LEVEL.solids.find((r) => r.y === 480 && r.x < 560)!;
+  const besideBox = box.x - CLIMB_BODY_HALF_WIDTH;
+  for (const page of pages) await expect.poll(async () => (await drawn(page, idA)).x).toBeCloseTo(besideBox, 0);
+  await a.evaluate(() => window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyD" })));
+  for (const page of pages) {
+    const seen = await page.evaluate(() => (window as Win).__SEEN_X__!);
+    expect(new Set(seen.filter((x) => x > start.x + 1 && x < besideBox - 1)).size).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...seen.slice(1).map((x, i) => x - seen[i]))).toBeGreaterThan(-1);
+  }
+
+  // A jump arrives as well, and the server had nothing to correct.
+  const jumps = pages.map((page) => page.waitForFunction(([s, y]) => (window as Win).__GAME__!.minigame()!.players[s].y < y, [idA, start.y - 40] as const));
+  await a.keyboard.press("Space", { delay: 250 });
+  await Promise.all(jumps);
+  for (const page of pages) {
+    await expect.poll(async () => (await drawn(page, idA)).y).toBe(start.y);
+    expect(await teleports(page)).toBe(teleported);
   }
   await close(a, b);
 });

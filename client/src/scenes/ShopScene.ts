@@ -24,6 +24,8 @@ import {
   WORLD_WIDTH,
   directionFromInput,
   areaOf,
+  hasMiniGames,
+  miniGameGateViewShift,
   isRaining,
   doorAt,
   inRect,
@@ -110,7 +112,7 @@ import { BuildController } from "./BuildController";
 import { HOUSE_VIEW_BOX, HouseView, ZoomedView, worldToScreen, type HouseRenderInfo } from "./HouseView";
 import { cullOffscreen } from "./offscreen";
 import { MiniGameView, type MiniGameRenderInfo } from "./MiniGameView";
-import { REMOTE_INTERP_DELAY_MS, positionAt, pushSample, pushSnapshot, type PositionSample } from "./remoteMotion";
+import { REMOTE_INTERP_DELAY_MS, positionAt, pushSample, type PositionSample } from "./remoteMotion";
 import { NoelView } from "../noel/NoelView";
 import { GiftBoxes } from "../noel/GiftBoxes";
 import { CHARACTER_BODY_PX, FEET_Y, WALK_GRACE_S } from "./characterArt";
@@ -785,7 +787,8 @@ export class ShopScene extends Phaser.Scene {
     }
     {
       const people: { x: number; y: number }[] = [];
-      this.room?.state.players.forEach((p) => {
+      // Empty until the first patch arrives: on a slow connection the scene is up before it.
+      this.room?.state.players?.forEach((p) => {
         if (p.online) people.push({ x: p.x, y: p.y });
       });
       this.decor?.update(Date.now(), people);
@@ -814,7 +817,7 @@ export class ShopScene extends Phaser.Scene {
     }
 
     this.livestockView?.update(dt, this.area === "livestock");
-    this.miniGame?.update();
+    this.miniGame?.update(dt);
 
     this.updateStationHighlight();
   }
@@ -846,11 +849,11 @@ export class ShopScene extends Phaser.Scene {
     } else if (local && local.carriedBy) {
       // Carried: the carrier decides where we go (put down with the "⬇ Xuống" button).
     } else if (local && this.area === "minigame") {
-      // The server moves us (see playMiniGame); below, the keys are sent to it.
+      // MiniGameView moves us; it gets the keys below.
     } else if (local) {
       const moving = dx !== 0 || dy !== 0;
       if (moving) {
-        const next = stepMovement(local.container, dx, dy, dt, this.tiles, this.room.state.house, this.livestockView?.enabled, !!this.room.state.minigame?.enabled);
+        const next = stepMovement(local.container, dx, dy, dt, this.tiles, this.room.state.house, this.livestockView?.enabled, hasMiniGames(this.room.state.minigame));
         local.container.setPosition(next.x, next.y);
         this.localDirection = directionFromInput(dx, dy, this.localDirection);
         local.direction = this.localDirection;
@@ -859,6 +862,9 @@ export class ShopScene extends Phaser.Scene {
       this.checkDoor(local);
     }
     this.checkMiniGameGate(local);
+    if (local && this.area === "yard") {
+      this.cameras.main.setFollowOffset(0, hasMiniGames(this.room.state.minigame) ? miniGameGateViewShift(local.container, WORLD_HEIGHT) : 0);
+    }
 
     // Always consume both so a stale tap doesn't fire later.
     const pressedSpace = k.justPressed("Space");
@@ -941,7 +947,7 @@ export class ShopScene extends Phaser.Scene {
   /** The mini game gate is no door: its doormat opens the list of games (MiniGamePanel). */
   private checkMiniGameGate(local?: PlayerView) {
     const at =
-      !!local && !!this.room?.state.minigame?.enabled && inRect(local.container, MINIGAME_ENTER_ZONE, this.atMiniGameGate ? MINIGAME_GATE_SLACK : 0);
+      !!local && hasMiniGames(this.room?.state.minigame) && inRect(local.container, MINIGAME_ENTER_ZONE, this.atMiniGameGate ? MINIGAME_GATE_SLACK : 0);
     if (at === this.atMiniGameGate) return;
     this.atMiniGameGate = at;
     this.game.events.emit(MINIGAME_GATE_EVENT, at);
@@ -958,10 +964,13 @@ export class ShopScene extends Phaser.Scene {
     this.decor?.setArea(area);
     this.yard?.setArea(area);
     this.houseView?.setArea(area);
-    this.weatherView?.setOutdoor(area !== "shop" && area !== "restaurant" && area !== "house" && area !== "minigame");
+    this.weatherView?.setOutdoor(area !== "shop" && area !== "restaurant" && area !== "house" && area !== "minigame", area !== "minigame");
     if (area !== "farm") this.farmView?.hideBird();
     this.miniGame?.setShown(area === "minigame");
-    if (area !== "minigame") this.touch?.setExtra(null);
+    if (area !== "minigame") {
+      this.touch?.setExtra(null);
+      this.touch?.setPictures(null);
+    }
     this.moneyText.setVisible(area !== "minigame"); // nothing to earn or spend there
     this.showStatus();
     const cam = this.cameras.main;
@@ -987,6 +996,9 @@ export class ShopScene extends Phaser.Scene {
     if (throughHouseDoor) cam.fadeIn(DOOR_FADE_MS, 61, 44, 41); // hides the jump to another zoom
     cam.setBounds(box.x, box.y, box.width, box.height);
     cam.centerOn(local.container.x, local.container.y);
+    // In a mini game MiniGameView moves the camera, by less than a pixel at a time.
+    if (area === "minigame") cam.stopFollow().setRoundPixels(false);
+    else cam.startFollow(local.container, true);
     this.lastActionKey = ""; // refresh the action hint
     if (this.shiftText && this.room) this.updateShiftText(this.room.state);
     this.game.events.emit(AREA_EVENT, area);
@@ -1703,13 +1715,7 @@ export class ShopScene extends Phaser.Scene {
     this.applySeat(view, player.seatId, player.seatSlot);
     const teleported = player.teleportSeq !== view.teleportSeq;
     view.teleportSeq = player.teleportSeq;
-    if (areaOf(player) === "minigame") {
-      // The server moves everybody there, us too.
-      const now = performance.now();
-      if (teleported) view.samples = [{ t: now, x: player.x, y: player.y }];
-      else pushSnapshot(view.samples, now, player.x, player.y);
-      return;
-    }
+    if (areaOf(player) === "minigame") return; // MiniGameView has everybody there
     if (view.isLocal) {
       // The server only touches our position when teleporting (shift start, rejected move).
       if (teleported) view.container.setPosition(player.x, player.y);
@@ -1976,6 +1982,7 @@ export class ShopScene extends Phaser.Scene {
       if (!state?.minigame?.game || !this.miniGame) return;
       const { label, near } = this.miniGame.ropeAction;
       this.touch?.setExtra(label, near);
+      this.touch?.setPictures(this.miniGame.touchPictures);
       const key = `minigame|${label}|${near}`;
       if (key === this.lastActionKey) return;
       this.lastActionKey = key;

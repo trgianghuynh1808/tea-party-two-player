@@ -21,6 +21,7 @@ import {
   MINIGAME,
   MINIGAME_ENTER_ZONE,
   MINIGAME_GATE,
+  miniGameGateViewShift,
   MINIGAME_YARD_SPAWNS,
   OUTDOOR,
   PLAYER_RADIUS,
@@ -96,6 +97,23 @@ test("T10: people coming out stand in two rows beside the way to the mat, with t
     // The camera has the player in the middle; the sign's board starts 34 px below the gate's top.
     assert.ok(p.y - WORLD_HEIGHT / 2 <= MINIGAME_GATE.top + 34);
   }
+});
+
+test("T18: the whole gate is in view on the mat and on the way up to it, elsewhere the view is as always", () => {
+  const door = (MINIGAME_GATE.left + MINIGAME_GATE.right) / 2;
+  for (const x of [door - 150, door, door + 150]) {
+    for (let y = MINIGAME_GATE.bottom; y <= MINIGAME_GATE.bottom + 160; y += 10) {
+      const top = y - miniGameGateViewShift({ x, y }, WORLD_HEIGHT) - WORLD_HEIGHT / 2;
+      assert.ok(top <= MINIGAME_GATE.top - 10 && top + WORLD_HEIGHT > y + 100, `${x},${y}`);
+    }
+  }
+  // Walking up, the view never turns back.
+  for (let y = MINIGAME_GATE.bottom + 500; y > MINIGAME_GATE.bottom; y -= 5) {
+    const top = (at: number) => at - miniGameGateViewShift({ x: door, y: at }, WORLD_HEIGHT);
+    assert.ok(top(y - 5) <= top(y) + 1e-6, `${y}`);
+  }
+  const elsewhere = [...ARRIVAL_SPAWN_POINTS, ...[...DOORS, LIVESTOCK_DOOR].map((d) => d.outsideSpawn), { x: YARD.x, y: MINIGAME_GATE.bottom }, { x: door, y: MINIGAME_GATE.bottom + 360 }];
+  for (const p of elsewhere) assert.equal(miniGameGateViewShift(p, WORLD_HEIGHT), 0);
 });
 
 test("T4: no gift box falls on the gate, its mat or the way out", () => {

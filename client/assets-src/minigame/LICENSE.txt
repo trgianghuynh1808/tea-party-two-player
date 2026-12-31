@@ -1,0 +1,24 @@
+Pictures of the mini game (cut out, combined and resized by client/assets-src/minigame/build_minigame.py)
+
+course.png
+  "Seasonal Tilesets" by GrafxKid - CC0 1.0
+    https://grafxkid.itch.io/seasonal-tilesets
+  "Pixel Adventure 1" by Pixel Frog - CC0 1.0
+    https://pixelfrog-assets.itch.io/pixel-adventure-1
+
+extras.png
+  "New Platformer Pack", "Particle Pack" and "Mobile Controls" by Kenney (www.kenney.nl) - CC0 1.0
+    https://kenney.nl/assets/new-platformer-pack
+    https://opengameart.org/content/particle-pack-80-sprites
+    https://opengameart.org/content/mobile-controls
+  "Rope coil" icon by Delapouite, game-icons.net - CC BY 3.0, resized
+    https://game-icons.net/1x1/delapouite/rope-coil.html
+    https://creativecommons.org/licenses/by/3.0/
+
+mat.png
+  The game's own furniture picture client/public/assets/decor/rug_jute.png, made smaller.
+
+gate.png
+  Picture supplied by the owner of this game; not part of the packs above.
+
+CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/

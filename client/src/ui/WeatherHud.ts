@@ -1,5 +1,5 @@
 import type { Room } from "@colyseus/sdk";
-import { MINIGAME_GATE, WEATHER_LOOKS, weatherKey, type Area } from "@boba/shared";
+import { MINIGAME_GATE, WEATHER_LOOKS, hasMiniGames, weatherKey, type Area } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
@@ -67,7 +67,7 @@ export class WeatherHud {
   private avoidGateSign() {
     const me = this.room.state.players?.get(this.room.sessionId);
     const { left, right, top, bottom } = MINIGAME_GATE;
-    const atGate = !!me && !!this.room.state.minigame?.enabled && me.x > left - 120 && me.x < right + 120 && me.y > top + 220 && me.y < bottom + 150;
+    const atGate = !!me && hasMiniGames(this.room.state.minigame) && me.x > left - 120 && me.x < right + 120 && me.y > top + 220 && me.y < bottom + 300;
     this.node.classList.toggle("beside-gate", atGate);
   }
 

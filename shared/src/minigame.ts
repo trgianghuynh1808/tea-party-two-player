@@ -1,5 +1,7 @@
 // The mini game gate: the list of games, and the rules and course of "Leo núi buộc dây", a side-view climb
-// for exactly 2 players. Pure: the server steps it at a fixed 1/60 s, the client only draws the result.
+// for exactly 2 players. Pure. Each client moves its own player with `stepClimber` at a fixed 1/60 s and tells about it
+// (ClimbReport); the server checks and passes that on, and referees with `judgeClimb`. A step sees the friend as they
+// were some 100-300 ms ago, so nothing here may need both players to agree on the same moment.
 //
 // Coordinates are local to the mini game area: x from its left edge, y down. A player's (x, y) is the middle of
 // the soles, the body reaches CLIMB_BODY_HALF_WIDTH to each side and CLIMB_BODY_HEIGHT up.
@@ -19,10 +21,22 @@ export const MINI_GAMES: readonly MiniGameDef[] = [
   {
     id: "rope_climb",
     name: "Leo núi buộc dây",
-    description: "Đứng lên đầu nhau, buộc dây kéo bạn lên vách và cùng chạm cờ đích.",
+    description: "Đứng lên đầu nhau, buộc dây kéo bạn lên vách và cùng chạm cúp đích.",
     players: 2,
   },
 ];
+
+/**
+ * How the two sides talk about a running game. Goes up when they could not play with the version before: client
+ * (JoinOptions.minigame) and server (`state.minigame.protocol`) are deployed apart, and without the same number on
+ * both sides there is no gate. 2 = every client moves its own player (1, `true` = the server moved both).
+ */
+export const MINIGAME_PROTOCOL = 2;
+
+/** Whether the server behind `state.minigame` (undefined on servers from before it) has mini games this client can play. */
+export function hasMiniGames(minigame: { protocol?: number } | undefined): boolean {
+  return minigame?.protocol === MINIGAME_PROTOCOL;
+}
 
 export function getMiniGame(id: unknown): MiniGameDef | undefined {
   return MINI_GAMES.find((g) => g.id === id);
@@ -32,7 +46,7 @@ export const CLIMB_WIDTH = 2400;
 export const CLIMB_HEIGHT = 600;
 
 export const CLIMB_TICK_RATE = 60;
-/** Seconds per `stepClimb`. */
+/** Seconds per `stepClimber`. */
 export const CLIMB_STEP = 1 / CLIMB_TICK_RATE;
 
 export const CLIMB_BODY_HALF_WIDTH = 12;
@@ -60,10 +74,23 @@ const JUMP_BUFFER_TICKS = 6;
 
 /** Between the two players' (x, y). */
 export const CLIMB_ROPE_LENGTH = 160;
+/**
+ * How much further whoever pulls may get from the other. They see the other late: held at the rope's length, they
+ * could never pull anybody. The pulled one goes back to CLIMB_ROPE_LENGTH.
+ */
+export const CLIMB_ROPE_STRETCH = 60;
 /** The rope can only be tied within this distance. */
 export const CLIMB_ROPE_TIE_RANGE = 150;
-/** The rope lifts or drags somebody at most this far per tick; whoever pulls harder is held back. */
+/** The rope lifts or drags somebody at most this far per tick; one tick's share of 200 px/s, a little more than running. */
 const ROPE_PULL_STEP = 200 / CLIMB_TICK_RATE;
+/**
+ * Share of what is too much that is taken back per tick. Both act on an old picture of each other: once both have let
+ * go of a rope they pulled at, and (slower, neither knows how far the other gives in) while both still pull.
+ */
+const ROPE_YIELD_EASE = 0.12;
+const ROPE_TUG_EASE = 0.015;
+/** Both together a little less than all of it: too long is made up for later, too short is not. */
+const ROPE_YIELD_SHARE = 0.35;
 /** Someone hanging with the soles at most this far below an edge climbs onto it by pressing towards it. */
 export const CLIMB_LEDGE_REACH = 24;
 const CLIMB_UP_STEP = 190 / CLIMB_TICK_RATE;
@@ -150,6 +177,17 @@ export interface ClimbPlayer {
   hanging: boolean;
   /** Climbing over an edge: where the soles will be. */
   ledge?: ClimbPoint;
+  /** The friend walked away with the rope tight: keeps coming until it is slack again, even once they stop. */
+  dragged: boolean;
+  /** This tick's key leads away from the friend. */
+  pulling: boolean;
+  /**
+   * Let go while the friend was seen pulling the other way, and they may have let go as well: where that was. Until it
+   * is known, gives in by ROPE_YIELD_SHARE of what the rope is too long.
+   */
+  yieldFrom?: ClimbPoint;
+  /** Both pulled: once both are seen to have stopped, player 2 takes up what is left. */
+  tug: boolean;
   /** Internal: jump key last tick, and ticks left to still jump. */
   jumpHeld: boolean;
   coyote: number;
@@ -158,18 +196,44 @@ export interface ClimbPlayer {
 
 export type ClimbPair<T> = [T, T];
 
+/** What a player's own step needs to know about the other one. */
+export interface ClimbFriend extends ClimbPoint {
+  grounded: boolean;
+  onHead: boolean;
+  /** Climbing over an edge. */
+  ledge: boolean;
+  /** Direction key held. */
+  dir: number;
+  /** What is seen of them is from before they saw us stop pulling. */
+  unaware?: boolean;
+}
+
+/** What a client tells about its own player, some 30 times a second (Messages.MiniGameReport); passed on to the friend as it is. */
+export interface ClimbReport extends Omit<ClimbFriend, "unaware"> {
+  /** Steps the sender has made: spaces the reports evenly, however unevenly they arrive. */
+  tick: number;
+  /** The sender's Player.teleportSeq. The server ignores reports from before their last teleport (respawn, restart). */
+  epoch: number;
+  vx: number;
+  vy: number;
+  facing: "left" | "right";
+  /** On the friend's head: how far right of its middle. */
+  headX: number;
+  /** The friend's step (their `tick`) the sender was shown: tells the friend what this answers to. */
+  seen?: number;
+}
+
+/** What the server keeps: where both are by their last reports, and how far they got. */
 export interface ClimbState {
-  players: ClimbPair<ClimbPlayer>;
+  players: ClimbPair<ClimbPoint>;
   /** Tied together. */
   rope: boolean;
   /** 0 = the start, n = `checkpoints[n - 1]`. */
   checkpoint: number;
   /** Furthest checkpoint each player touched, same numbering. */
   reached: ClimbPair<number>;
-  /** Times both were put back to the checkpoint (they jump there: do not interpolate when it changes). */
+  /** Times both were put back to the checkpoint. */
   respawns: number;
-  /** Steps played; stops at the finish. */
-  ticks: number;
   finished: boolean;
 }
 
@@ -178,7 +242,8 @@ export function climbRespawnPoint(checkpoint: number, index: 0 | 1, level: Climb
   return { x: at.x + (index === 0 ? -RESPAWN_OFFSET : RESPAWN_OFFSET), y: at.y };
 }
 
-function playerAt(at: ClimbPoint, jumpHeld = false): ClimbPlayer {
+/** Standing still at `at`. With `jumpHeld` the jump key has to be let go first. */
+export function climberAt(at: ClimbPoint, jumpHeld = false): ClimbPlayer {
   return {
     x: at.x,
     y: at.y,
@@ -189,6 +254,10 @@ function playerAt(at: ClimbPoint, jumpHeld = false): ClimbPlayer {
     onHead: false,
     hanging: false,
     ledge: undefined,
+    dragged: false,
+    pulling: false,
+    yieldFrom: undefined,
+    tug: false,
     jumpHeld,
     coyote: 0,
     jumpBuffer: 0,
@@ -197,27 +266,19 @@ function playerAt(at: ClimbPoint, jumpHeld = false): ClimbPlayer {
 
 export function newClimb(level: ClimbLevel = CLIMB_LEVEL): ClimbState {
   return {
-    players: [playerAt(climbRespawnPoint(0, 0, level)), playerAt(climbRespawnPoint(0, 1, level))],
+    players: [climbRespawnPoint(0, 0, level), climbRespawnPoint(0, 1, level)],
     rope: false,
     checkpoint: 0,
     reached: [0, 0],
     respawns: 0,
-    ticks: 0,
     finished: false,
   };
 }
 
-export function climbTimeMs(state: ClimbState): number {
-  return Math.round((state.ticks * 1000) / CLIMB_TICK_RATE);
-}
-
-function distance(state: ClimbState): number {
-  const [a, b] = state.players;
-  return Math.hypot(a.x - b.x, a.y - b.y);
-}
+const distance = (a: ClimbPoint, b: ClimbPoint) => Math.hypot(a.x - b.x, a.y - b.y);
 
 export function canTieRope(state: ClimbState): boolean {
-  return !state.finished && !state.rope && distance(state) <= CLIMB_ROPE_TIE_RANGE;
+  return !state.finished && !state.rope && distance(...state.players) <= CLIMB_ROPE_TIE_RANGE;
 }
 
 /** Either player ties or unties. Returns whether anything changed. */
@@ -228,40 +289,70 @@ export function toggleClimbRope(state: ClimbState): boolean {
   return true;
 }
 
-/** Advances the game by CLIMB_STEP, changing `state` in place. Does nothing once finished. */
-export function stepClimb(state: ClimbState, inputs: Readonly<ClimbPair<Readonly<ClimbInput>>>, level: ClimbLevel = CLIMB_LEVEL): void {
-  if (state.finished) return;
-  state.ticks++;
-  const before: ClimbPair<ClimbPoint> = [pointOf(state.players[0]), pointOf(state.players[1])];
-
-  // Whoever is stood on moves first and takes the other along.
-  const first = state.players[0].onHead ? 1 : 0;
-  for (const i of [first, 1 - first] as const) {
-    const p = state.players[i];
-    const other = state.players[1 - i];
-    if (p.onHead) {
-      const from = before[1 - i];
-      moveX(p, other.x - from.x, level);
-      moveY(p, other.y - from.y, level);
-    }
-    movePlayer(p, inputs[i], other, before[1 - i].y, level);
+/**
+ * Moves one player (number `index` + 1) by CLIMB_STEP, changing `p` in place. `friend` is where the other one is seen
+ * now, `friendBefore` where they were seen a step ago: somebody on their head is taken along by the difference.
+ */
+export function stepClimber(
+  p: ClimbPlayer,
+  input: Readonly<ClimbInput>,
+  friend: Readonly<ClimbFriend>,
+  friendBefore: Readonly<ClimbPoint>,
+  index: 0 | 1,
+  tied: boolean,
+  level: ClimbLevel = CLIMB_LEVEL,
+): void {
+  const before = pointOf(p);
+  if (p.onHead && friend.onHead && index === 1) {
+    // Each landed on the other before hearing of it: player 1 stays up.
+    p.onHead = false;
+    p.grounded = false;
   }
-
-  for (const p of state.players) p.hanging = false;
-  if (state.rope) {
-    applyRope(state, inputs, before, level);
-    const tight = distance(state) >= CLIMB_ROPE_LENGTH - 2;
-    state.players.forEach((p, i) => {
-      p.hanging = tight && !p.grounded && !p.ledge;
-      if (p.hanging) grabLedge(p, inputs[i], state.players[1 - i], level);
-    });
+  if (p.onHead) {
+    moveX(p, friend.x - friendBefore.x, level);
+    moveY(p, friend.y - friendBefore.y, level);
   }
+  movePlayer(p, input, friend, friendBefore.y, level);
 
-  if (state.players.some((p) => p.y - CLIMB_BODY_HEIGHT > CLIMB_HEIGHT || level.spikes.some((s) => touchesSpikes(p, s)))) {
-    respawn(state, level);
+  p.hanging = false;
+  p.pulling = climbDirection(input) * (p.x - friend.x) > 0;
+  if (!tied) {
+    p.dragged = false;
+    p.yieldFrom = undefined;
+    p.tug = false;
     return;
   }
+  applyRope(p, friend, friendBefore, index, before, level);
+  p.hanging = !p.grounded && !p.ledge && distance(p, friend) >= CLIMB_ROPE_LENGTH - 2;
+  if (p.hanging) grabLedge(p, input, friend, level);
+}
 
+/** On spikes or below the course: both have to go back. */
+export function isClimberLost(p: ClimbPoint, level: ClimbLevel = CLIMB_LEVEL): boolean {
+  return p.y - CLIMB_BODY_HEIGHT > CLIMB_HEIGHT || level.spikes.some((s) => touchesSpikes(p, s));
+}
+
+/** Somewhere a player can be: in the area and not inside the ground. */
+export function isClimberPlace(p: ClimbPoint, level: ClimbLevel = CLIMB_LEVEL): boolean {
+  if (p.x < CLIMB_BODY_HALF_WIDTH - 1 || p.x > CLIMB_WIDTH - CLIMB_BODY_HALF_WIDTH + 1) return false;
+  if (p.y < -CLIMB_HEIGHT || p.y > CLIMB_HEIGHT + 2 * CLIMB_BODY_HEIGHT) return false;
+  return !level.solids.some((s) => overlaps(p, s, 0.01));
+}
+
+/** The furthest a player gets in a tick: falling at full speed on the head of somebody who does the same, and some. */
+export const CLIMB_MAX_STEP = (2.5 * CLIMB_FALL_SPEED) / CLIMB_TICK_RATE;
+
+/**
+ * After a player moved: sends both back when one is lost (true: `players` are their new places, the rope stays as it
+ * is), counts checkpoints and sees them reach the flag.
+ */
+export function judgeClimb(state: ClimbState, level: ClimbLevel = CLIMB_LEVEL): boolean {
+  if (state.finished) return false;
+  if (state.players.some((p) => isClimberLost(p, level))) {
+    state.players = [climbRespawnPoint(state.checkpoint, 0, level), climbRespawnPoint(state.checkpoint, 1, level)];
+    state.respawns++;
+    return true;
+  }
   state.players.forEach((p, i) => {
     level.checkpoints.forEach((c, n) => {
       if (touchesPost(p, c)) state.reached[i] = Math.max(state.reached[i], n + 1);
@@ -269,11 +360,31 @@ export function stepClimb(state: ClimbState, inputs: Readonly<ClimbPair<Readonly
   });
   state.checkpoint = Math.min(...state.reached);
   state.finished = state.players.every((p) => touchesPost(p, level.flag));
+  return false;
+}
+
+/** A client's report, checked for its form only; undefined = not one. */
+export function parseClimbReport(raw: unknown): ClimbReport | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const r = raw as Record<keyof ClimbReport, unknown>;
+  const { tick, epoch, x, y, vx, vy, dir, headX } = r;
+  const numbers = { tick, epoch, x, y, vx, vy, dir, headX } as Record<"tick" | "epoch" | "x" | "y" | "vx" | "vy" | "dir" | "headX", number>;
+  if (!Object.values(numbers).every(Number.isFinite) || !Number.isInteger(tick) || numbers.tick < 0) return undefined;
+  return {
+    ...numbers,
+    dir: Math.sign(numbers.dir),
+    headX: Math.min(2 * CLIMB_BODY_HALF_WIDTH, Math.max(-2 * CLIMB_BODY_HALF_WIDTH, numbers.headX)),
+    facing: r.facing === "left" ? "left" : "right",
+    grounded: r.grounded === true,
+    onHead: r.onHead === true,
+    ledge: r.ledge === true,
+    ...(Number.isFinite(r.seen) ? { seen: r.seen as number } : {}),
+  };
 }
 
 const pointOf = (p: ClimbPoint): ClimbPoint => ({ x: p.x, y: p.y });
 
-function directionOf(input: Readonly<ClimbInput>): number {
+export function climbDirection(input: Readonly<ClimbInput>): number {
   return (input.right ? 1 : 0) - (input.left ? 1 : 0);
 }
 
@@ -281,8 +392,8 @@ function approach(value: number, target: number, by: number): number {
   return value < target ? Math.min(target, value + by) : Math.max(target, value - by);
 }
 
-function movePlayer(p: ClimbPlayer, input: Readonly<ClimbInput>, other: ClimbPlayer, otherYBefore: number, level: ClimbLevel) {
-  const dir = directionOf(input);
+function movePlayer(p: ClimbPlayer, input: Readonly<ClimbInput>, other: Readonly<ClimbFriend>, otherYBefore: number, level: ClimbLevel) {
+  const dir = climbDirection(input);
   if (dir) p.facing = dir > 0 ? "right" : "left";
   p.jumpBuffer = input.jump && !p.jumpHeld ? JUMP_BUFFER_TICKS : Math.max(0, p.jumpBuffer - 1);
   p.jumpHeld = input.jump;
@@ -371,8 +482,8 @@ function climbLedge(p: ClimbPlayer, ledge: ClimbPoint) {
   p.grounded = true;
 }
 
-function grabLedge(p: ClimbPlayer, input: Readonly<ClimbInput>, other: ClimbPlayer, level: ClimbLevel) {
-  const dir = directionOf(input);
+function grabLedge(p: ClimbPlayer, input: Readonly<ClimbInput>, other: ClimbPoint, level: ClimbLevel) {
+  const dir = climbDirection(input);
   if (!dir || other.y > p.y) return;
   for (const s of level.solids) {
     const below = p.y - s.y;
@@ -389,39 +500,55 @@ function grabLedge(p: ClimbPlayer, input: Readonly<ClimbInput>, other: ClimbPlay
   }
 }
 
-/** Keeps the two within CLIMB_ROPE_LENGTH: whoever stands holds, whoever hangs follows. */
-function applyRope(state: ClimbState, inputs: Readonly<ClimbPair<Readonly<ClimbInput>>>, before: ClimbPair<ClimbPoint>, level: ClimbLevel) {
-  const excess = distance(state) - CLIMB_ROPE_LENGTH;
-  if (excess <= EPS) return;
-  const { players } = state;
-
-  /** The player the rope moves, or undefined for both alike. */
-  let moved: 0 | 1 | undefined;
-  const holds = players.map((p) => p.grounded || !!p.ledge);
-  if (holds[0] !== holds[1]) {
-    moved = holds[0] ? 1 : 0;
-  } else if (holds[0]) {
-    // Both stand: the one walking away drags the other, unless that one walks away as well.
-    const away = players.map((p, i) => !p.ledge && directionOf(inputs[i]) * (p.x - players[1 - i].x) > 0);
-    if (away[0] !== away[1]) moved = away[0] ? 1 : 0;
-    if (players[0].ledge && !players[1].ledge) moved = 1;
-    if (players[1].ledge && !players[0].ledge) moved = 0;
+/**
+ * The rope's hold on `p`; the friend's client does the same for them. Whoever hangs or is dragged comes within
+ * CLIMB_ROPE_LENGTH, whoever stands or pulls may get CLIMB_ROPE_STRETCH further: it takes a while until they see the
+ * friend follow. With both in the air each takes half.
+ *
+ * After both pulled and let go, each still sees the other pull. Following all the way would bring them far too close,
+ * so each first gives in by a part (`yieldFrom`). Once the friend is seen to know: still pulling = follow; else player
+ * 2 takes up what is left, alone.
+ */
+function applyRope(p: ClimbPlayer, friend: Readonly<ClimbFriend>, friendBefore: Readonly<ClimbPoint>, index: 0 | 1, before: ClimbPoint, level: ClimbLevel) {
+  const excess = distance(p, friend) - CLIMB_ROPE_LENGTH;
+  const friendPulls = !friend.ledge && friend.grounded && friend.dir * (friend.x - p.x) > 0;
+  if (!p.grounded || !friend.grounded) {
+    p.tug = false;
+    p.yieldFrom = undefined;
+  } else if (p.pulling) {
+    p.yieldFrom = undefined;
+    if (friendPulls && excess > 0) p.tug = true;
+  } else if (friend.unaware) {
+    if (friendPulls && !p.dragged && !p.yieldFrom) {
+      p.yieldFrom = before;
+      p.tug = true;
+    }
+  } else if (friendPulls) {
+    p.yieldFrom = undefined;
+  } else if (p.tug && friend.dir === 0 && friend.x === friendBefore.x) {
+    p.tug = false;
+    p.yieldFrom = undefined;
+    if (index === 1) p.dragged = true;
   }
+  if (excess <= 0.01 || p.pulling) p.dragged = false;
+  else if (friendPulls && !p.yieldFrom) p.dragged = true;
+  if (excess <= EPS || p.ledge) return;
 
-  if (moved === undefined) {
-    pull(players[0], before[0], players[1], CLIMB_ROPE_LENGTH + excess / 2, level);
-    pull(players[1], before[1], players[0], CLIMB_ROPE_LENGTH, level);
-    pull(players[0], before[0], players[1], CLIMB_ROPE_LENGTH, level);
-    return;
-  }
-  const holder = moved === 0 ? 1 : 0;
-  pull(players[moved], before[moved], players[holder], CLIMB_ROPE_LENGTH, level);
-  // What the other could not follow, the holder has to give back.
-  if (!players[holder].ledge) pull(players[holder], before[holder], players[moved], CLIMB_ROPE_LENGTH, level);
+  const friendHolds = friend.grounded || friend.ledge;
+  let length = CLIMB_ROPE_LENGTH;
+  if (p.yieldFrom) {
+    length += Math.max(0, distance(p.yieldFrom, friend) - CLIMB_ROPE_LENGTH) * (1 - ROPE_YIELD_SHARE);
+    length += Math.max(0, distance(p, friend) - length) * (1 - ROPE_YIELD_EASE);
+  } else if (p.grounded && p.pulling && friendPulls) {
+    length += CLIMB_ROPE_STRETCH;
+    length += Math.max(0, distance(before, friend) - length) * (1 - ROPE_TUG_EASE);
+  } else if (p.grounded && !(p.dragged && friendHolds)) length += CLIMB_ROPE_STRETCH;
+  else if (!p.grounded && !friendHolds) length += excess / 2;
+  pull(p, before, friend, length, level);
 }
 
 /** Brings `p` within `length` of `to`: along the ground when standing, else straight towards it; up a wall that is in the way. */
-function pull(p: ClimbPlayer, before: ClimbPoint, to: ClimbPlayer, length: number, level: ClimbLevel) {
+function pull(p: ClimbPlayer, before: ClimbPoint, to: ClimbPoint, length: number, level: ClimbLevel) {
   const dx = p.x - to.x;
   const dy = p.y - to.y;
   const dist = Math.hypot(dx, dy);
@@ -479,12 +606,4 @@ function touchesSpikes(p: ClimbPoint, spikes: ClimbRect): boolean {
 
 function touchesPost(p: ClimbPoint, post: ClimbPoint): boolean {
   return Math.abs(p.x - post.x) <= TOUCH_HALF_WIDTH && p.y <= post.y + EPS && p.y >= post.y - TOUCH_HEIGHT;
-}
-
-/** Both go back to the checkpoint; the rope stays as it is. */
-function respawn(state: ClimbState, level: ClimbLevel) {
-  state.players.forEach((p, i) => {
-    Object.assign(p, playerAt(climbRespawnPoint(state.checkpoint, i as 0 | 1, level), p.jumpHeld));
-  });
-  state.respawns++;
 }

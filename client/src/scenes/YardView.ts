@@ -28,6 +28,7 @@ import {
   SHOP_ENTER_ZONE,
   YARD,
   areaOf,
+  hasMiniGames,
   SHOP_LOT,
   VIEW_ORDER,
   WALL_THICKNESS,
@@ -52,6 +53,7 @@ import { decorTextureKey, ensureDecorTextures, type DrawnPiece, type PetRenderIn
 import { PetActor, drawPetHome, ensurePetAtlas, isPetHome, makeLifePet, makePetSprite, type LifePet, type PetSpot } from "./petArt";
 import { houseWalls, petSeedOf, petTileId } from "@boba/shared";
 import type { LightSource } from "./LightView";
+import { ensureCourseArt, ensureGateArt } from "./miniGameArt";
 import { addSceneArt } from "./sceneArt";
 
 const GROUND_DEPTH = -1000;
@@ -136,6 +138,9 @@ interface RotationGetter {
 
 /** Door hints wrap past this width (world px): one line at their design size, two on phones, clear of the signposts. */
 const DOOR_HINT_WIDTH = 220;
+/** The mini game's pictures are fetched this near its gate: the gate itself well before it comes into view. */
+const GATE_LOAD_DISTANCE = 1600;
+const COURSE_LOAD_DISTANCE = 700;
 /** Middle of a signpost under its gate's foot: below the second line of the hint next to it. */
 const SIGNPOST_BELOW = 114;
 
@@ -160,6 +165,7 @@ export class YardView {
   private destroyed = false;
   private livestockGate = false;
   private miniGameGate = false;
+  private miniGamePicture?: Phaser.GameObjects.Image;
   private readonly tiles: TileGetter;
   private readonly rotations: RotationGetter;
 
@@ -251,10 +257,11 @@ export class YardView {
       this.livestockGate = true;
       this.drawLivestockFront();
     }
-    if (!this.miniGameGate && this.room.state.minigame?.enabled) {
+    if (!this.miniGameGate && hasMiniGames(this.room.state.minigame)) {
       this.miniGameGate = true;
       this.drawMiniGameFront();
     }
+    if (this.miniGameGate) this.updateMiniGameFront();
     for (const p of this.pets.values()) {
       const pose = p.actor.update({
         nowMs,
@@ -713,72 +720,46 @@ export class YardView {
   }
 
   /**
-   * The mini game gate, below the livestock farm's: the wooden gate with a painted mountain in it. Only where the server
-   * has mini games. The hint hangs in the gate under the sign: on the ground, people walking up to the mat would cover it.
+   * The mini game gate, below the livestock farm's. Only where the server has mini games. The pictures (miniGameArt.ts)
+   * come when the player is near (updateMiniGameFront). The hint hangs in the opening: on the ground, people walking up
+   * to the mat would cover it.
    */
   private drawMiniGameFront() {
     const b = MINIGAME_GATE;
     const door = MINIGAME_GATE_DOOR_X;
-    const mat = MINIGAME_ENTER_ZONE;
-    this.drawMountainPicture(b.left + 40, b.top + 60).setDepth(b.bottom - 0.5);
-    addSceneArt(this.scene, b.left, b.top, "front-farm", 0x966141).setOrigin(0).setDepth(b.bottom);
-    this.addDoormat("rest", mat, 0x457b9d);
     this.sized(
-      18,
+      17,
       this.scene.add
-        .text(door, b.top + 54, "🎮 Mini game", { fontFamily: "sans-serif", fontSize: "18px", fontStyle: "bold", color: "#fdf6ec" })
+        .text(door, b.top + 40, "Mini game", { fontFamily: "sans-serif", fontSize: "17px", fontStyle: "bold", color: "#8a4b2f" })
         .setOrigin(0.5)
         .setDepth(b.bottom + 1),
     );
     this.sized(
-      12,
+      11,
       this.scene.add
-        .text(door, b.top + 84, "Bước lên thảm để chọn trò chơi", {
-          fontFamily: "sans-serif",
-          fontSize: "12px",
-          color: "#3d2c29",
-          backgroundColor: "#fdf6ecd9",
-          padding: { x: 4, y: 1 },
-        })
+        .text(door, b.top + 160, "Bước lên thảm để chơi", { fontFamily: "sans-serif", fontSize: "11px", fontStyle: "bold", color: "#8a4b2f" })
         .setOrigin(0.5, 0)
         .setAlign("center")
-        .setWordWrapWidth(170) // between the posts
+        .setWordWrapWidth(80) // between the posts
         .setDepth(b.bottom + 1),
     );
   }
 
-  /** 180 x 214 px in steps of 4: sky, two peaks, a cliff with a flag, and two climbers on a rope. */
-  private drawMountainPicture(left: number, top: number): Phaser.GameObjects.Graphics {
-    const g = this.scene.add.graphics({ x: left, y: top });
-    const box = (color: number, x: number, y: number, w: number, h: number) => g.fillStyle(color).fillRect(x, y, w, h);
-    box(0x9fd6e8, 0, 0, 180, 214);
-    box(0xc6e9f0, 0, 96, 180, 118);
-    for (const [x, y, w] of [[16, 60, 40], [24, 52, 20], [116, 80, 44], [124, 72, 24]]) box(0xf7fbff, x, y, w, 8);
-    const peak = (color: number, snow: number, x: number, y: number, to: number) => {
-      for (let row = 0; y + row * 4 < to; row++) box(row < 4 ? snow : color, x - 4 - row * 4, y + row * 4, 8 + row * 8, 4);
-    };
-    peak(0x8aa0b8, 0xf7fbff, 60, 92, 176);
-    peak(0x6f87a3, 0xe6eef6, 116, 112, 176);
-    // The ground, and the cliff to get onto.
-    box(0x7a5338, 0, 176, 180, 38);
-    box(0x6fae4e, 0, 172, 180, 8);
-    box(0x7a5338, 104, 132, 76, 48);
-    box(0x8f6547, 104, 140, 4, 40);
-    box(0x6fae4e, 104, 128, 76, 8);
-    box(0x3d2c29, 160, 92, 4, 36);
-    box(0xe63946, 140, 92, 20, 8);
-    box(0xe63946, 148, 100, 12, 4);
-    const climber = (shirt: number, x: number, feet: number) => {
-      box(0x3d2c29, x - 6, feet - 32, 12, 4);
-      box(0xf2c9a0, x - 6, feet - 28, 12, 8);
-      box(shirt, x - 8, feet - 20, 16, 12);
-      box(0x3d4a6b, x - 6, feet - 8, 4, 8);
-      box(0x3d4a6b, x + 2, feet - 8, 4, 8);
-    };
-    for (const [x, y] of [[92, 148], [96, 140], [96, 132], [100, 124], [104, 116], [112, 116]]) box(0xf4e3b2, x, y, 8, 4);
-    climber(0xe76f51, 124, 128);
-    climber(0x2a9d8f, 88, 168);
-    return g;
+  /** Fetches the gate's pictures, then the course's, when the player comes near; puts up the gate and its doormat. */
+  private updateMiniGameFront() {
+    const me = this.room.state.players.get(this.room.sessionId);
+    if (!me) return;
+    const distance = Math.hypot(me.x - MINIGAME_GATE_DOOR_X, me.y - MINIGAME_GATE.bottom);
+    if (distance < GATE_LOAD_DISTANCE && !this.miniGamePicture) {
+      const art = ensureGateArt(this.scene);
+      if (art) {
+        // The posts stand on the front edge of the footprint, the opening above the mat.
+        this.miniGamePicture = this.scene.add.image(MINIGAME_GATE_DOOR_X, MINIGAME_GATE.bottom, ...art.gate).setOrigin(0.5, 1).setDepth(MINIGAME_GATE.bottom);
+        const mat = MINIGAME_ENTER_ZONE;
+        this.scene.add.image(MINIGAME_GATE_DOOR_X, (mat.top + mat.bottom) / 2 + 1, ...art.mat).setDepth(FLOOR_DEPTH + 2);
+      }
+    }
+    if (distance < COURSE_LOAD_DISTANCE) ensureCourseArt(this.scene);
   }
 
   /** A name with an arrow beside the street, starting at `x`. */

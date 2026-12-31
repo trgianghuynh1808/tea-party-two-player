@@ -124,10 +124,10 @@ export const Messages = {
   FarmAction: "farm_action",
   /** Buy, move, swap or sell the house (host only): HouseAction, always answered with ServerEvents.HouseResult. */
   HouseAction: "house_action",
-  /** Invite to, answer, leave or restart a mini game, or tie the rope: MiniGameMessage. Only once `state.minigame.enabled`. */
+  /** Invite to, answer, leave or restart a mini game, or tie the rope: MiniGameMessage. Only when `hasMiniGames(state.minigame)`. */
   MiniGame: "minigame",
-  /** The keys held in a mini game, sent when they change: ClimbInput. */
-  MiniGameInput: "minigame_input",
+  /** Where the sender's own player is in a mini game and what they do, some 30 times a second: ClimbReport. */
+  MiniGameReport: "minigame_report",
   /** Invite an online player into this room (host only): { target } = invitee's name. */
   InvitePlayer: "invite_player",
   /** Presence room: a lobby player asks the host of that room to let them in: RequestJoinMessage. */
@@ -246,6 +246,8 @@ export const ServerEvents = {
   Notice: "notice",
   /** Something about a mini game to tell the receiver, payload MiniGameNews. */
   MiniGameNews: "minigame_news",
+  /** In a mini game: the other player's ClimbReport, passed on at once. */
+  MiniGameFriend: "minigame_friend",
   OrderExpired: "order_expired",
   MachineOverflow: "machine_overflow",
   /** Presence room: the online list changed (or was requested), payload OnlinePlayer[]. */
@@ -498,7 +500,7 @@ export const ALL_STATIONS: StationDef[] = [...STATIONS, ...RESTAURANT_STATIONS];
 export function resolveCollisions(pos: Vec2, tiles?: TileGetter, house?: HouseLike, livestock = false, minigame = true): Vec2 {
   const area = areaOf(pos);
   if (area === "yard") return resolveYardCollisions(pos, tiles, house, livestock, minigame);
-  // The game's own physics decide there (stepClimb).
+  // The game's own physics decide there (stepClimber).
   if (area === "minigame") return { x: pos.x, y: pos.y };
   if (area === "livestock") return resolveLivestockCollisions(pos);
   // At the pond, players stay on the wooden dock (no stations, no back wall).
