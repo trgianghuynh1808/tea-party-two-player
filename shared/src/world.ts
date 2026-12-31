@@ -1,5 +1,6 @@
 import { scaled } from "./pricing";
 import { farmCellIndex, farmLandOf } from "./farm";
+import { CLIMB_HEIGHT, CLIMB_WIDTH } from "./minigame";
 import { DECORATION_CATALOG, getDecorationDef, rotationCount, type DecorationCategory, type DecorationDef } from "./decor";
 
 // The world outside the tea shop: a big yard with the shop building in its top-left corner.
@@ -258,11 +259,41 @@ export const LIVESTOCK_BLOCKS: readonly Rect[] = [
   { left: 396, top: 218, right: 480, bottom: 252 }, // duck pond
 ];
 
-/** Where a position is: in the tea shop, the restaurant, at the pond, in the garden, the player's house, the livestock farm, or outdoors. */
-export type Area = "shop" | "restaurant" | "yard" | "pond" | "farm" | "house" | "livestock";
+// ---------------------------------------------------------------- Mini games (right of the livestock farm)
+//
+// The gate stands on the open grass below the livestock farm's, off the build grid. It is not a door: its mat opens the
+// list of games, and both players are taken inside when a game starts (server/src/minigame). Clients from before it see
+// no gate and walk through where it stands (see JoinOptions.minigame, resolveCollisions).
+
+/** The gate seen from outside (blocks movement), as big as the livestock farm's. */
+export const MINIGAME_GATE: Rect = { left: -1200, top: YARD.y + 560, right: -940, bottom: YARD.y + 840 };
+export const MINIGAME_GATE_DOOR_X = (MINIGAME_GATE.left + MINIGAME_GATE.right) / 2;
+/** Stepping on the doormat in front of the gate opens the list of games. */
+export const MINIGAME_ENTER_ZONE: Rect = {
+  left: MINIGAME_GATE_DOOR_X - 26,
+  top: MINIGAME_GATE.bottom,
+  right: MINIGAME_GATE_DOOR_X + 26,
+  bottom: MINIGAME_GATE.bottom + 28,
+};
+/**
+ * Where the two players appear after a game (by player number, on both sides of the doormat): in different rows, so long
+ * names don't cover each other, and near enough to the gate to see its sign. The first is the lower one (giftBoxes.ts
+ * keeps boxes away down to there).
+ */
+export const MINIGAME_YARD_SPAWNS = [
+  { x: MINIGAME_GATE_DOOR_X - 75, y: MINIGAME_GATE.bottom + 54 },
+  { x: MINIGAME_GATE_DOOR_X + 75, y: MINIGAME_GATE.bottom + 26 },
+] as const;
+
+/** The course (world px), wider than the screen. Positions in shared/src/minigame.ts count from its top-left corner. */
+export const MINIGAME = { x: 7440, y: 0, width: CLIMB_WIDTH, height: CLIMB_HEIGHT } as const;
+
+/** Where a position is: in the tea shop, the restaurant, at the pond, in the garden, the player's house, the livestock farm, a mini game, or outdoors. */
+export type Area = "shop" | "restaurant" | "yard" | "pond" | "farm" | "house" | "livestock" | "minigame";
 export function areaOf(p: { x: number; y: number }): Area {
   if (isInYard(p)) return "yard";
   // Boxes further right are classified first (each threshold also covers everything beyond it).
+  if (p.x >= MINIGAME.x - 200) return "minigame";
   if (p.x >= LIVESTOCK.x - 200) return "livestock";
   if (p.x >= HOUSE.x - 200) return "house";
   if (p.x >= FARM.x - 200) return "farm";
@@ -272,7 +303,7 @@ export function areaOf(p: { x: number; y: number }): Area {
 
 /** A door between outdoors and a building: the doormats on both sides and where you appear. */
 export interface DoorDef {
-  inside: Exclude<Area, "yard">;
+  inside: Exclude<Area, "yard" | "minigame">;
   enter: Rect;
   exit: Rect;
   insideSpawn: { x: number; y: number };

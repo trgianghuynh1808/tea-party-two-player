@@ -306,6 +306,33 @@ export class LivestockState extends Schema {
   @type({ map: "number" }) productValues = new MapSchema<number>();
 }
 
+/** The mini game: the invite, then the running game. Where the players are is in Player.x / y as everywhere. */
+export class MiniGameState extends Schema {
+  /** True on servers that know mini games: clients show no gate and send no messages about them until they see it. */
+  @type("boolean") enabled: boolean = false;
+  /** An invite waiting for the other player's answer: the game (MiniGameId) and the inviter's session id; "" = none. */
+  @type("string") inviteGame: string = "";
+  @type("string") inviter: string = "";
+  /** The game being played (MiniGameId); "" = none. */
+  @type("string") game: string = "";
+  /** Session ids of player 1 and 2. */
+  @type("string") first: string = "";
+  @type("string") second: string = "";
+  /** Tied together. */
+  @type("boolean") rope: boolean = false;
+  /** Bit 1 / 2 = player 1 / 2 is off the ground. */
+  @type("uint8") airborne: number = 0;
+  /** 0 = the start, n = the nth checkpoint. */
+  @type("uint8") checkpoint: number = 0;
+  /** Times both went back to the checkpoint in this run (teleportSeq of both goes up as well, also on a restart). */
+  @type("number") respawns: number = 0;
+  @type("boolean") finished: boolean = false;
+  /** Time played: whole seconds while playing, exact once finished. */
+  @type("number") timeMs: number = 0;
+  /** Stands still until a player who lost their connection is back. */
+  @type("boolean") paused: boolean = false;
+}
+
 /** A Noel gift box lying in the yard (world position of its foot); see shared/src/noelExtras.ts. */
 export class GiftBox extends Schema {
   @type("number") x: number = 0;
@@ -369,6 +396,9 @@ export class BobaShopState extends Schema {
   /** The host's house. */
   @type(HouseState) house = new HouseState();
 
-  /** The host's livestock farm (keep last: clients and servers of different versions match fields by position). */
+  /** The host's livestock farm. */
   @type(LivestockState) livestock = new LivestockState();
+
+  /** The mini game (keep last: clients and servers of different versions match fields by position). */
+  @type(MiniGameState) minigame = new MiniGameState();
 }

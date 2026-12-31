@@ -1,5 +1,5 @@
 import type { Room } from "@colyseus/sdk";
-import { WEATHER_LOOKS, weatherKey, type Area } from "@boba/shared";
+import { MINIGAME_GATE, WEATHER_LOOKS, weatherKey, type Area } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
@@ -52,9 +52,10 @@ export class WeatherHud {
     this.interval = setInterval(() => this.refresh(), UPDATE_MS);
   }
 
-  /** In the restaurant it stands under the wall sign instead of over it (style.css). */
+  /** In the restaurant it stands under the wall sign instead of over it (style.css). In a mini game there is no weather. */
   setArea(area: Area) {
     this.node.classList.toggle("under-sign", area === "restaurant");
+    this.node.hidden = area === "minigame";
   }
 
   destroy() {
@@ -62,8 +63,17 @@ export class WeatherHud {
     this.node.remove();
   }
 
+  /** In front of the mini game gate its sign is at the top centre of the view: stand aside (miniGamePanel.css; phones have room as it is). */
+  private avoidGateSign() {
+    const me = this.room.state.players?.get(this.room.sessionId);
+    const { left, right, top, bottom } = MINIGAME_GATE;
+    const atGate = !!me && !!this.room.state.minigame?.enabled && me.x > left - 120 && me.x < right + 120 && me.y > top + 220 && me.y < bottom + 150;
+    this.node.classList.toggle("beside-gate", atGate);
+  }
+
   private refresh() {
     const state = this.room.state;
+    this.avoidGateSign();
     const slot = state.weatherSlot;
     // The constructor runs before the first state patch arrives: wait for a real slot (else the look is undefined).
     if (typeof slot !== "number" || !Number.isFinite(slot)) return;

@@ -88,6 +88,7 @@ import {
   PROCESSES,
   RESTAURANT_SPAWN_POINTS,
   ARRIVAL_SPAWN_POINTS,
+  Messages,
   ServerEvents,
   StationType,
   type LegacyCharacter,
@@ -189,6 +190,7 @@ import {
   type LivestockResultEvent,
   type LivestockSceneEvent,
 } from "@boba/shared";
+import { MiniGames } from "../minigame/MiniGames.js";
 import { LivestockLimits } from "../livestock/limits.js";
 import { mirrorLivestock, syncCounts } from "../livestock/mirror.js";
 import { handleFashionMessage } from "../fashion/actions.js";
@@ -296,6 +298,8 @@ interface JoinAuth {
   eventGifts: boolean;
   /** The client knows the livestock farm (JoinOptions.livestock). */
   livestock: boolean;
+  /** The client knows the mini games (JoinOptions.minigame). */
+  minigame: boolean;
   /** The invite spent to get here: handed back if the last seat goes to someone else before onJoin. */
   invite?: Invite;
 }
@@ -384,6 +388,12 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   /** Sessions whose client knows the livestock farm: only they see its gate, go in and get its messages. */
   private livestockSessions = new Set<string>();
   private livestockLimits = new LivestockLimits();
+  /** The mini game: its invite, the running game and its physics. */
+  private miniGames = new MiniGames({
+    state: this.state,
+    tell: (sessionId, news) => this.clients.getById(sessionId)?.send(ServerEvents.MiniGameNews, news),
+    place: (sessionId, player, at) => this.placeForMiniGame(sessionId, player, at),
+  });
   /** The tea shop's staff NPC (mirrored into state.staff by syncStaff). */
   private staff = new StaffBot();
   /** The restaurant's chef NPC (mirrored into state.chef by syncChef). */
@@ -442,51 +452,67 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       if (key) client.send(FASHION_RESULT, handleFashionMessage(shopOf(key), payload));
     },
     interact: (client: Client) => {
+      if (this.isInMiniGame(client)) return;
       this.handleInteract(client);
     },
     buy_decoration: (client: Client, payload: { kind: string; x: number; y: number; rotation?: number }) => {
+      if (this.isInMiniGame(client)) return;
       this.handleBuyDecoration(client, payload);
     },
     move_decoration: (client: Client, payload: { id: string; x: number; y: number; rotation?: number }) => {
+      if (this.isInMiniGame(client)) return;
       this.handleMoveDecoration(client, payload);
     },
     sell_decoration: (client: Client, payload: { id: string }) => {
+      if (this.isInMiniGame(client)) return;
       this.handleSellDecoration(client, payload);
     },
     use_door: (client: Client) => {
+      if (this.isInMiniGame(client)) return;
       this.handleUseDoor(client);
     },
     dance: (client: Client) => {
+      if (this.isInMiniGame(client)) return;
       this.handleDance(client);
     },
     tantrum: (client: Client) => {
+      if (this.isInMiniGame(client)) return;
       this.handleTantrum(client);
     },
     sleep: (client: Client) => {
+      if (this.isInMiniGame(client)) return;
       this.handleSleep(client);
     },
     carry: (client: Client) => {
+      if (this.isInMiniGame(client)) return;
       this.handleCarry(client);
     },
     cradle: (client: Client) => {
+      if (this.isInMiniGame(client)) return;
       this.handleCradle(client);
     },
     hug: (client: Client) => {
+      if (this.isInMiniGame(client)) return;
       this.handleHug(client);
     },
     kiss: (client: Client) => {
+      if (this.isInMiniGame(client)) return;
       this.handleKiss(client);
     },
     pat_pet: (client: Client, payload: PatPetMessage) => {
+      if (this.isInMiniGame(client)) return;
       this.handlePatPet(client, payload);
     },
     build_tiles: (client: Client, payload: BuildTilesMessage) => {
+      if (this.isInMiniGame(client)) return;
       this.handleBuildTiles(client, payload);
     },
     move_tile: (client: Client, payload: MoveTileMessage) => {
+      if (this.isInMiniGame(client)) return;
       this.handleMoveTile(client, payload);
     },
     sell_tile: (client: Client, payload: SellTileMessage) => {
+      if (this.isInMiniGame(client)) return;
       this.handleSellTile(client, payload);
     },
     [EVENT_GIFT_SEEN]: (client: Client, payload?: Partial<EventGiftSeenMessage>) => {
@@ -510,6 +536,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       if (this.state.phase !== GamePhase.Playing) this.startShift(isVenue(payload?.venue) ? payload.venue : "shop");
     },
     start_fishing: (client: Client) => {
+      if (this.isInMiniGame(client)) return;
       this.handleStartFishing(client);
     },
     cast: (client: Client) => {
@@ -525,6 +552,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       this.handleUpgradeRod(client);
     },
     house_action: (client: Client, payload: unknown) => {
+      if (this.isInMiniGame(client)) return;
       this.handleHouseAction(client, payload);
     },
     farm_action: (client: Client, payload: unknown) => {
@@ -532,6 +560,12 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     },
     [LIVESTOCK_ACTION]: (client: Client, payload: unknown) => {
       this.handleLivestock(client, payload);
+    },
+    [Messages.MiniGame]: (client: Client, payload: unknown) => {
+      this.miniGames.handle(client.sessionId, payload);
+    },
+    [Messages.MiniGameInput]: (client: Client, payload: unknown) => {
+      this.miniGames.input(client.sessionId, payload);
     },
     invite_player: (client: Client, payload: InvitePlayerMessage) => {
       this.handleInvitePlayer(client, payload);
@@ -653,7 +687,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       // The player's own wallet: their share of each shift goes there.
       const character = await this.requireCharacter(key);
       await this.openShop(name, key);
-      return { name, key, deviceId, character, invite, eventGifts: options.eventGifts === true, livestock: options.livestock === true };
+      return { name, key, deviceId, character, invite, eventGifts: options.eventGifts === true, livestock: options.livestock === true, minigame: options.minigame === true };
     } catch (err) {
       this.returnInvite(key, invite);
       throw err;
@@ -666,7 +700,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   onJoin(client: Client) {
-    const { name, key, deviceId, character, invite, eventGifts, livestock } = client.auth as JoinAuth;
+    const { name, key, deviceId, character, invite, eventGifts, livestock, minigame } = client.auth as JoinAuth;
     // onAuth awaited storage since its check: another guest may have taken the last seat meanwhile. Nothing
     // below awaits, so this check and taking the seat can't be interleaved with another join.
     if (this.isFullFor(key)) {
@@ -677,12 +711,14 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     let player: Player;
     if (seat?.room === this) {
       // Coming back under the same name: keep the same character, position and held cup.
+      this.miniGames.rejoin(seat.sessionId, client.sessionId, minigame);
       player = this.takeOver(seat.sessionId, client.sessionId);
     } else {
       // A name can only sit in one room: leaving the old one (if any) for this one.
       seat?.room.releaseName(key);
       player = this.createPlayer();
     }
+    if (minigame) this.miniGames.add(client.sessionId);
     if (livestock) this.livestockSessions.add(client.sessionId);
     else if (areaOf(player) === "livestock") {
       // Came back with a client that can't show the farm they were in: wait in front of its gate.
@@ -723,6 +759,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const player = this.state.players.get(client.sessionId);
     if (!player) return;
     player.online = false;
+    this.miniGames.drop(client.sessionId);
     this.setSeatOnline(client.sessionId, false);
     this.reconnections.set(client.sessionId, this.allowReconnection(client, RECONNECT_GRACE_SECONDS));
     this.updateListing();
@@ -746,6 +783,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.lastPats.delete(sessionId);
     this.livestockSessions.delete(sessionId);
     this.livestockLimits.forget(sessionId);
+    this.miniGames.leave(sessionId);
     if (this.replaced.delete(sessionId)) return; // the player lives on under another session (or room)
 
     const key = this.sessionNames.get(sessionId);
@@ -782,6 +820,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   releaseName(key: string) {
     for (const [sessionId, k] of this.sessionNames) {
       if (k !== key) continue;
+      this.miniGames.leave(sessionId);
       const player = this.state.players.get(sessionId);
       if (player) this.clearHook(sessionId, player);
       this.releaseCarry(sessionId);
@@ -1286,6 +1325,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.updateChef(dt);
     this.syncStaffMask();
     this.updateFishing(dt);
+    this.miniGames.update(dt);
     this.updateWeather();
     this.updateNoel(dt);
     this.giftBoxes?.tick(dt);
@@ -1395,6 +1435,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
   /** Reset the kitchen and start a new timed shift. Players' wallets are kept. */
   private startShift(venue: Venue) {
+    this.miniGames.stop("Ca bán hàng bắt đầu, trò chơi kết thúc");
     this.state.venue = venue;
     this.state.orders.clear();
     this.seatCooldowns.clear();
@@ -2239,6 +2280,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const x = Number(payload?.x);
     const y = Number(payload?.y);
     if (!player || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (this.miniGames.warp(client.sessionId, x, y)) return;
     this.releaseEmbrace(client.sessionId);
     player.x = x;
     player.y = y;
@@ -2328,9 +2370,31 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
   // ---------------------------------------------------------------- Movement
 
-  /** resolveCollisions for this player: the livestock gate only stands in the way of clients that show it. */
+  /** resolveCollisions for this player: the livestock and mini game gates only stand in the way of clients that show them. */
   private resolveFor(sessionId: string, pos: { x: number; y: number }): { x: number; y: number } {
-    return resolveCollisions(pos, this.state.tiles, this.state.house, this.livestockSessions.has(sessionId));
+    return resolveCollisions(pos, this.state.tiles, this.state.house, this.livestockSessions.has(sessionId), this.miniGames.knows(sessionId));
+  }
+
+  /** Nothing but the game itself can be done there. */
+  private isInMiniGame(client: Client): boolean {
+    const player = this.state.players.get(client.sessionId);
+    return !!player && areaOf(player) === "minigame";
+  }
+
+  /** Into, within or out of a mini game: lets go of everything and everyone first. */
+  private placeForMiniGame(sessionId: string, player: Player, at: { x: number; y: number; direction: string }) {
+    this.releaseCarry(sessionId);
+    this.releaseEmbrace(sessionId);
+    this.stopEmotes(player);
+    this.clearHook(sessionId, player);
+    player.bedId = "";
+    player.seatId = "";
+    player.seatSlot = 0;
+    player.x = at.x;
+    player.y = at.y;
+    player.direction = at.direction;
+    player.teleportSeq++;
+    this.resetMoveBudget(sessionId);
   }
 
   private resetMoveBudget(sessionId: string) {
@@ -2342,6 +2406,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const player = this.state.players.get(client.sessionId);
     const move = this.moveBudgets.get(client.sessionId);
     if (!player || !move) return;
+    // In a mini game the server moves the players (MiniGames).
+    if (this.isInMiniGame(client)) return;
     // Sent before the client saw our last teleport: ignore instead of undoing the teleport.
     if (Number(payload?.teleportSeq) !== player.teleportSeq) return;
     const x = Number(payload?.x);

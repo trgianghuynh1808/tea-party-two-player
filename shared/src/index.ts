@@ -47,6 +47,8 @@ export * from "./farm";
 /** The livestock farm: animals, feed mill, workers and their simulation. */
 export * from "./livestock";
 export * from "./livestockNet";
+/** The mini game gate: list of games, rules and course of the rope climb. */
+export * from "./minigame";
 /** Player progression: EXP, level and lifetime stats (T81). */
 export * from "./progression";
 /** Clothes, hair and character creation: rules, catalog, messages. */
@@ -54,6 +56,7 @@ export * from "./fashion";
 export * from "./fashionNet";
 import { RESTAURANT_STATIONS } from "./restaurant";
 import type { Venue } from "./venues";
+import type { MiniGameId } from "./minigame";
 
 // Message payloads (client -> server)
 /**
@@ -121,6 +124,10 @@ export const Messages = {
   FarmAction: "farm_action",
   /** Buy, move, swap or sell the house (host only): HouseAction, always answered with ServerEvents.HouseResult. */
   HouseAction: "house_action",
+  /** Invite to, answer, leave or restart a mini game, or tie the rope: MiniGameMessage. Only once `state.minigame.enabled`. */
+  MiniGame: "minigame",
+  /** The keys held in a mini game, sent when they change: ClimbInput. */
+  MiniGameInput: "minigame_input",
   /** Invite an online player into this room (host only): { target } = invitee's name. */
   InvitePlayer: "invite_player",
   /** Presence room: a lobby player asks the host of that room to let them in: RequestJoinMessage. */
@@ -237,6 +244,8 @@ export const ServerEvents = {
   InteractFailed: "interact_failed",
   /** Good news about the receiver's own action (a harvest, a sale), payload NoticeEvent: never shown as an error. */
   Notice: "notice",
+  /** Something about a mini game to tell the receiver, payload MiniGameNews. */
+  MiniGameNews: "minigame_news",
   OrderExpired: "order_expired",
   MachineOverflow: "machine_overflow",
   /** Presence room: the online list changed (or was requested), payload OnlinePlayer[]. */
@@ -267,6 +276,27 @@ export interface PetPattedEvent {
 }
 
 export interface NoticeEvent {
+  text: string;
+}
+
+/** Messages.MiniGame (client -> server). What comes of it shows in `state.minigame`; ServerEvents.MiniGameNews tells the rest. */
+export type MiniGameMessage =
+  /** Ask the other player; only in front of the gate. Inviting back to the same game accepts. */
+  | { action: "invite"; game: MiniGameId }
+  /** The inviter takes it back. */
+  | { action: "cancel" }
+  | { action: "accept" }
+  | { action: "decline" }
+  /** Ends the game for both. */
+  | { action: "leave" }
+  /** From the start again, once finished. */
+  | { action: "restart" }
+  /** Tie or untie. */
+  | { action: "rope" };
+
+export interface MiniGameNews {
+  /** "refused": the receiver's own message did nothing. The others: the invite or the game is over. */
+  type: "refused" | "declined" | "cancelled" | "ended";
   text: string;
 }
 
@@ -380,6 +410,7 @@ import {
   LIVESTOCK_BLOCKS,
   LIVESTOCK_GATE,
   LIVESTOCK_WALK,
+  MINIGAME_GATE,
   HOUSE,
   HOUSE_WALL_BOTTOM,
   OUTDOOR,
@@ -413,9 +444,9 @@ export interface Vec2 {
 /**
  * Advance a position by input direction over dt seconds, resolving collisions with stations / walls and world bounds.
  * `tiles` = the yard's synced tiles (walls and fences block), `house` = the synced state.house (its footprint blocks),
- * `livestock` = see resolveCollisions.
+ * `livestock`, `minigame` = see resolveCollisions.
  */
-export function stepMovement(pos: Vec2, dx: number, dy: number, dtSeconds: number, tiles?: TileGetter, house?: HouseLike, livestock = false): Vec2 {
+export function stepMovement(pos: Vec2, dx: number, dy: number, dtSeconds: number, tiles?: TileGetter, house?: HouseLike, livestock = false, minigame = true): Vec2 {
   let nx = dx;
   let ny = dy;
   const len = Math.hypot(nx, ny);
@@ -423,7 +454,7 @@ export function stepMovement(pos: Vec2, dx: number, dy: number, dtSeconds: numbe
     nx /= len;
     ny /= len;
   }
-  return resolveCollisions({ x: pos.x + nx * PLAYER_SPEED * dtSeconds, y: pos.y + ny * PLAYER_SPEED * dtSeconds }, tiles, house, livestock);
+  return resolveCollisions({ x: pos.x + nx * PLAYER_SPEED * dtSeconds, y: pos.y + ny * PLAYER_SPEED * dtSeconds }, tiles, house, livestock, minigame);
 }
 
 /** Push a player circle at (x, y) out of a rectangle. */
@@ -462,10 +493,13 @@ export const ALL_STATIONS: StationDef[] = [...STATIONS, ...RESTAURANT_STATIONS];
 /**
  * Push a player circle out of stations (inside) or the buildings and built walls (outdoors), and clamp it inside its area.
  * `livestock` = this player's client and the server both know the livestock farm, so its gate stands in the street.
+ * `minigame` = the same for the mini game gate; pass false only when one of them does not know it.
  */
-export function resolveCollisions(pos: Vec2, tiles?: TileGetter, house?: HouseLike, livestock = false): Vec2 {
+export function resolveCollisions(pos: Vec2, tiles?: TileGetter, house?: HouseLike, livestock = false, minigame = true): Vec2 {
   const area = areaOf(pos);
-  if (area === "yard") return resolveYardCollisions(pos, tiles, house, livestock);
+  if (area === "yard") return resolveYardCollisions(pos, tiles, house, livestock, minigame);
+  // The game's own physics decide there (stepClimb).
+  if (area === "minigame") return { x: pos.x, y: pos.y };
   if (area === "livestock") return resolveLivestockCollisions(pos);
   // At the pond, players stay on the wooden dock (no stations, no back wall).
   if (area === "pond") return resolveDockCollisions(pos);
@@ -494,10 +528,10 @@ function resolveLivestockCollisions(pos: Vec2): Vec2 {
   return { x: LIVESTOCK.x + x, y: LIVESTOCK.y + y };
 }
 
-function resolveYardCollisions(pos: Vec2, tiles?: TileGetter, house?: HouseLike, livestock = false): Vec2 {
+function resolveYardCollisions(pos: Vec2, tiles?: TileGetter, house?: HouseLike, livestock = false, minigame = true): Vec2 {
   let { x, y } = pos;
   const own = houseRect(house);
-  for (const b of [SHOP_BUILDING, RESTAURANT_BUILDING, POND_BUILDING, FARM_GATE, ...(livestock ? [LIVESTOCK_GATE] : []), ...(own ? [own] : [])]) ({ x, y } = pushOutOfRect(x, y, b.left, b.top, b.right, b.bottom));
+  for (const b of [SHOP_BUILDING, RESTAURANT_BUILDING, POND_BUILDING, FARM_GATE, ...(livestock ? [LIVESTOCK_GATE] : []), ...(minigame ? [MINIGAME_GATE] : []), ...(own ? [own] : [])]) ({ x, y } = pushOutOfRect(x, y, b.left, b.top, b.right, b.bottom));
   if (tiles) {
     // Only the cells the player circle can touch.
     const c0 = Math.floor((x - PLAYER_RADIUS - YARD.x) / BUILD_TILE);

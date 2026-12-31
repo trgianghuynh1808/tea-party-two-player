@@ -9,6 +9,11 @@ const BUTTON_FONT = 18;
 /** Smallest action button and label on screen, in CSS px, however small the canvas is shown. */
 const BUTTON_MIN_CSS = 57;
 const BUTTON_FONT_MIN_CSS = 14;
+/** The extra button: smaller, still a full touch target. */
+const EXTRA_RADIUS = 40;
+const EXTRA_MIN_CSS = 48;
+const EXTRA_FONT = 16;
+const EXTRA_GAP = 16;
 const UI_DEPTH = 20000;
 
 /** `?touch=1` forces touch controls on (handy for testing on a laptop with a mouse). */
@@ -61,7 +66,8 @@ function shorterLabels(label: string): string[] {
  * On-screen controls for touch devices:
  * - Floating joystick: touch anywhere on the left half to spawn it under your thumb.
  *   Output is snapped to 8 directions (-1/0/1 per axis) to match the movement protocol.
- * - Action button (bottom right) = Space. Its label previews what the action will do.
+ * - Action button (bottom right) = Space. Its label previews what the action will do; `held` while a finger is on it.
+ * - Extra button left of it, only where setExtra gives it a label (mini game: the rope).
  */
 export class TouchControls {
   /** Current joystick direction, each axis in {-1, 0, 1}. */
@@ -78,6 +84,12 @@ export class TouchControls {
   private action: string | null = null;
   private actionQueued = false;
   private enabled = true;
+  /** Pointer pressing the action button. */
+  private holdPointerId: number | null = null;
+  private readonly extra: Phaser.GameObjects.Arc;
+  private readonly extraLabel: Phaser.GameObjects.Text;
+  private extraText = "";
+  private extraQueued = false;
 
   constructor(private readonly scene: Phaser.Scene) {
     // Joystick + button can be held at the same time: allow 2 extra touch pointers.
@@ -105,11 +117,28 @@ export class TouchControls {
       })
       .setOrigin(0.5);
 
-    // Screen-space UI: stays put while the camera scrolls around the yard.
-    for (const o of [this.base, this.knob, this.button, this.buttonLabel]) o.setDepth(UI_DEPTH).setScrollFactor(0);
+    this.extra = scene.add
+      .circle(0, 0, EXTRA_RADIUS, 0x457b9d, 0.92)
+      .setStrokeStyle(4, 0xffffff, 0.9)
+      .setInteractive({ useHandCursor: true })
+      .setData(SCREEN_UI, true)
+      .setVisible(false);
+    this.extraLabel = scene.add
+      .text(0, 0, "", { fontFamily: "sans-serif", fontSize: `${EXTRA_FONT}px`, fontStyle: "bold", color: "#ffffff", align: "center" })
+      .setOrigin(0.5)
+      .setVisible(false);
+    this.extra.on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, () => {
+      this.extraQueued = true;
+      if ("vibrate" in navigator) navigator.vibrate?.(10);
+    });
+    this.placeExtra(EXTRA_RADIUS);
 
-    this.button.on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, () => {
+    // Screen-space UI: stays put while the camera scrolls around the yard.
+    for (const o of [this.base, this.knob, this.button, this.buttonLabel, this.extra, this.extraLabel]) o.setDepth(UI_DEPTH).setScrollFactor(0);
+
+    this.button.on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, (pointer: Phaser.Input.Pointer) => {
       this.actionQueued = true;
+      this.holdPointerId = pointer.id;
       this.button.setScale(0.92);
       if ("vibrate" in navigator) navigator.vibrate?.(10);
     });
@@ -131,6 +160,49 @@ export class TouchControls {
     return hit;
   }
 
+  /** A finger is on the action button (it may slide off, only lifting it lets go). */
+  get held(): boolean {
+    return this.holdPointerId !== null;
+  }
+
+  /** Show the extra button, dimmed when it can do nothing now; null hides it. */
+  setExtra(label: string | null, active = true) {
+    const text = label ?? "";
+    if (text !== this.extraText) {
+      this.extraText = text;
+      this.extraLabel.setText(text.replace(" ", "\n"));
+      this.extraQueued = false;
+      this.showExtra();
+    }
+    const alpha = active ? 1 : 0.5;
+    if (this.extra.alpha !== alpha) {
+      this.extra.setAlpha(alpha);
+      this.extraLabel.setAlpha(alpha);
+    }
+  }
+
+  /** True once per tap on the extra button (consumed on read). */
+  consumeExtra(): boolean {
+    const hit = this.extraQueued;
+    this.extraQueued = false;
+    return hit;
+  }
+
+  private showExtra() {
+    const visible = this.enabled && this.extraText !== "";
+    this.extra.setVisible(visible);
+    this.extraLabel.setVisible(visible);
+  }
+
+  /** Beside the action button, clear of it whatever their sizes. */
+  private placeExtra(radius: number) {
+    this.extra.setRadius(radius);
+    (this.extra.input!.hitArea as Phaser.Geom.Rectangle).setSize(radius * 2, radius * 2);
+    const x = this.button.x - this.buttonRadius - radius - EXTRA_GAP;
+    this.extra.setPosition(x, this.button.y);
+    this.extraLabel.setPosition(x, this.button.y);
+  }
+
   /** Keep the action button and its label big enough on screen; `scale` = CSS px per world px of the canvas. */
   setDisplayScale(scale: number) {
     const radius = Math.max(BUTTON_RADIUS, Math.ceil(BUTTON_MIN_CSS / 2 / scale));
@@ -139,7 +211,15 @@ export class TouchControls {
     (this.button.input!.hitArea as Phaser.Geom.Rectangle).setSize(radius * 2, radius * 2);
     this.buttonLabel.setFontSize(Math.max(BUTTON_FONT, Math.ceil(BUTTON_FONT_MIN_CSS / scale)));
     this.buttonLabel.setWordWrapWidth(radius * 1.8);
+    this.placeExtra(Math.max(EXTRA_RADIUS, Math.ceil(EXTRA_MIN_CSS / 2 / scale)));
+    this.extraLabel.setFontSize(Math.max(EXTRA_FONT, Math.ceil(BUTTON_FONT_MIN_CSS / scale)));
     this.setAction(this.action);
+  }
+
+  /** The extra button as drawn, in world px of the 960x600 screen; null while hidden (e2e). */
+  extraInfo() {
+    const { x, y, radius, visible } = this.extra;
+    return visible ? { x, y, radius, text: this.extraText, width: this.extraLabel.width } : null;
   }
 
   /** The action button as drawn, in world px of the 960x600 screen (e2e). */
@@ -168,6 +248,7 @@ export class TouchControls {
     this.enabled = enabled;
     this.button.setVisible(enabled);
     this.buttonLabel.setVisible(enabled);
+    this.showExtra();
     if (!enabled) this.reset();
   }
 
@@ -212,15 +293,21 @@ export class TouchControls {
   }
 
   private onPointerUp(pointer: Phaser.Input.Pointer) {
-    if (pointer.id === this.joystickPointerId) this.reset();
+    if (pointer.id === this.holdPointerId) this.holdPointerId = null;
+    if (pointer.id === this.joystickPointerId) this.releaseStick();
   }
 
   private reset() {
+    this.holdPointerId = null;
+    this.releaseStick();
+    this.button.setScale(1);
+  }
+
+  private releaseStick() {
     this.joystickPointerId = null;
     this.dx = 0;
     this.dy = 0;
     this.setStickVisible(false);
-    this.button.setScale(1);
   }
 
   private setStickVisible(visible: boolean) {
