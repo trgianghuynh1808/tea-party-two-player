@@ -22,9 +22,12 @@ import {
   type LivestockSpeciesDef,
   type LivestockStep,
   type LivestockWork,
+  formatMoney,
+  formatMoneyFull,
 } from "@boba/shared";
 
-export const money = (n: number): string => `$${n.toLocaleString("vi-VN")}`;
+/** Prices and sale offers: every digit. */
+export const money = formatMoneyFull;
 const lower = (text: string): string => text.toLocaleLowerCase("vi");
 
 /** "3 giây", "4 phút", "1 giờ 20 phút". */
@@ -206,7 +209,7 @@ const any = (counts: Record<string, number>): boolean => Object.keys(counts).len
 /** The workers' news, one line per kind; `host` = the reader is the one who got the EXP. */
 export function workLines(work: LivestockWork, host: boolean): string[] {
   return [
-    ...(any(work.collected) ? [`🧺 Thu ${products(work.collected)}, đáng ${money(work.value)}`] : []),
+    ...(any(work.collected) ? [`🧺 Thu ${products(work.collected)}, đáng ${formatMoney(work.value)}`] : []),
     ...(work.exp ? [`✨ +${work.exp.toLocaleString("vi-VN")} EXP${host ? "" : " cho chủ trại"}`] : []),
     ...(any(work.milled) ? [`⚙️ Xay cám từ ${crops(work.milled)}`] : []),
     ...(any(work.grownUp) ? [`🌱 Đã lớn: ${animals(work.grownUp)}`] : []),

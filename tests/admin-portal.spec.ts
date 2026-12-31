@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { BUILD_TILES, HOUSE, emptyFarmSave, YARD_COLS, YARD_ROWS, canBuildCell, getBuildTile, getDecorationDef, housesForSale, minExpForLevel, tileKey, DEFAULT_EVENTS, MAX_GIFT_AMOUNT, type EventConfig } from "@boba/shared";
+import { formatMoney, BUILD_TILES, HOUSE, emptyFarmSave, YARD_COLS, YARD_ROWS, canBuildCell, getBuildTile, getDecorationDef, housesForSale, minExpForLevel, tileKey, DEFAULT_EVENTS, MAX_GIFT_AMOUNT, type EventConfig } from "@boba/shared";
 import { joinAsHost, shopFile, shopIdOf, submitPlayerName, writeShopSave } from "./helpers";
 import { startOwnServer } from "./ownServer";
 import { TEST_SERVER_URL } from "./ports";
@@ -21,6 +21,7 @@ import { TEST_SERVER_URL } from "./ports";
  *   change reaching a player in a room. T15/T16 run their own server: the shared one would hand out gifts and snow
  *   to the players of spec files running at the same time.
  * - T18 covers the house: its kind, the furniture inside as its own group, and PUT / GET keeping it.
+ * - T19 covers how money is written and typed: short amounts, commas while typing, whole numbers sent.
  * playwright.config.ts starts the server with ADMIN_TOKEN set, so these tests need a server
  * started by Playwright: a dev server without the token would answer 404 instead of 401.
  */
@@ -156,12 +157,12 @@ test("T2: portal page — a wrong token shows the error, the user row lists thei
 
   // Detail view: deleting the user's restaurant pieces refunds the full price into the wallet.
   await row.click();
-  await expect(page.locator("#detailMoney")).toHaveText(`$${1000 - PLANT_PRICE}`);
+  await expect(page.locator("#detailMoney")).toHaveText(formatMoney(1000 - PLANT_PRICE));
   await expect(page.locator("#restaurantCount")).toHaveText("(1 món)");
 
   await page.click("#removeRestaurantBtn");
   await expect(page.locator("#restaurantCount")).toHaveText("(0 món)");
-  await expect(page.locator("#detailMoney")).toHaveText("$1000");
+  await expect(page.locator("#detailMoney")).toHaveText("$1,000");
 });
 
 test("T4: delete user API — no token is 401, missing confirm is 400, with confirm the user is gone, /admin/storage is 404, a user in a room is 409", async ({ page, request }) => {
@@ -322,7 +323,7 @@ test("T7: portal tiles — the users list shows the tile count, the detail card 
   page.once("dialog", (dialog) => void dialog.accept());
   await page.click("#removeTilesBtn");
   await expect(page.locator("#tilesBody")).toContainText("Chưa có ô xây nào");
-  await expect(page.locator("#detailMoney")).toHaveText(`$${100 + 2 * FLOOR_TILE.price + PROP_TILE.price}`);
+  await expect(page.locator("#detailMoney")).toHaveText(formatMoney(100 + 2 * FLOOR_TILE.price + PROP_TILE.price));
 });
 
 test("T8: portal favicon — the icon link points at a loadable svg", async ({ page }) => {
@@ -798,6 +799,13 @@ test("T16: portal events on a phone — switches apply at once, gift and dates a
       await page.click("#evSaveGiftBtn");
       await expect(msg).toContainText("Số tiền quà phải là số nguyên");
     }
+    await page.fill("#evGiftAmount", "");
+    await page.locator("#evGiftAmount").pressSequentially("12500");
+    await expect(page.locator("#evGiftAmount")).toHaveValue("12,500");
+    await page.click("#evSaveGiftBtn");
+    await expect(msg).toHaveText("Đã lưu quà: $12,500 mỗi người.");
+    await expect(page.locator("#evGiftAmount")).toHaveValue("12,500");
+    expect((await noel()).gift.amount).toBe(12_500);
     await page.fill("#evGiftAmount", "500");
     await page.fill("#evGiftMessage", "Chúc vui");
     await page.click("#evSaveGiftBtn");
@@ -927,4 +935,100 @@ test("T18: house — the API and the portal show its kind and count the furnitur
   const after = await listed();
   expect(after?.house).toBeNull();
   expect((await decorationsOf(request, user)).money).toBe(200 + 2 * PLANT_PRICE);
+});
+
+test("T19: portal money — short amounts with every digit on hover, commas while typing, whole numbers sent", async ({ browser, request }) => {
+  const user = uniqueUser();
+  const put = await request.put(`${SERVER}/admin/users/${encodeURIComponent(user)}/shop`, { headers: AUTH, data: { money: 12_599, decorations: [] } });
+  expect(put.status()).toBe(200);
+
+  const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
+  try {
+    const page = await context.newPage();
+    const sent: unknown[] = [];
+    page.on("request", (req) => { if (req.method() === "PATCH") sent.push(req.postDataJSON()); });
+    await page.goto(`${SERVER}/portal`);
+    await page.fill("#tokenInput", ADMIN_TOKEN);
+    await page.click("#loginBtn");
+    const row = page.locator("#usersBody tr", { hasText: user });
+    await expect(row.locator("td").nth(1)).toHaveText("$12.5K");
+    await expect(row.locator("td").nth(1)).toHaveAttribute("title", "$12,599");
+    await row.click();
+
+    const money = page.locator("#detailMoney");
+    const set = page.locator("#setMoneyInput");
+    const delta = page.locator("#deltaMoneyInput");
+    const caret = (at?: number) => set.evaluate((el: HTMLInputElement, to) => {
+      if (to !== undefined) el.setSelectionRange(to, to);
+      return el.selectionStart;
+    }, at);
+    await expect(money).toHaveText("$12.5K");
+    await money.click();
+    await expect(money).toHaveText("$12,599");
+
+    await set.pressSequentially("1250000");
+    await expect(set).toHaveValue("1,250,000");
+    // In the middle: the caret stays with its digit, and both delete keys get past a comma.
+    await caret(3);
+    await page.keyboard.type("9");
+    await expect(set).toHaveValue("12,950,000");
+    expect(await caret()).toBe(4);
+    await page.keyboard.press("Backspace");
+    await expect(set).toHaveValue("1,250,000");
+    expect(await caret()).toBe(3);
+    await caret(2);
+    await page.keyboard.press("Backspace");
+    await expect(set).toHaveValue("250,000");
+    expect(await caret()).toBe(0);
+    await page.keyboard.type("1");
+    await expect(set).toHaveValue("1,250,000");
+    await caret(5);
+    await page.keyboard.press("Delete");
+    await expect(set).toHaveValue("125,000");
+    expect(await caret()).toBe(5);
+    await page.keyboard.type("0");
+    await expect(set).toHaveValue("1,250,000");
+    await page.screenshot({ path: "test-results/portal-money-phone.png" });
+    await page.click("#setMoneyBtn");
+    await expect(page.locator("#msg")).toContainText(`${user}: $1,250,000 (`);
+    await expect(money).toHaveText("$1.25M");
+    await expect(money).toHaveAttribute("title", "$1,250,000");
+    await expect(set).toHaveValue("");
+    expect((await decorationsOf(request, user)).money).toBe(1_250_000);
+
+    await delta.pressSequentially("-12500");
+    await expect(delta).toHaveValue("-12,500");
+    await page.click("#deltaMoneyBtn");
+    await expect(page.locator("#msg")).toContainText(`Đã cộng/trừ -$12,500 cho ${user}: còn $1,237,500`);
+    await delta.pressSequentially("2500");
+    await page.click("#deltaMoneyBtn");
+    await expect(page.locator("#msg")).toContainText("còn $1,240,000");
+    expect((await decorationsOf(request, user)).money).toBe(1_240_000);
+    expect(sent).toEqual([{ set: 1_250_000 }, { delta: -12_500 }, { delta: 2500 }]);
+
+    // Pasted amounts lose their separators; what is no whole number stays as it is and is not sent.
+    const paste = (text: string) => set.evaluate((el: HTMLInputElement, t) => {
+      el.focus();
+      el.select();
+      document.execCommand("insertText", false, t);
+    }, text);
+    for (const [text, shown] of [["$1,250,000", "1,250,000"], ["1.250.000", "1,250,000"], [" 1250000 ", "1,250,000"]]) {
+      await paste(text);
+      await expect(set).toHaveValue(shown);
+    }
+    for (const bad of ["1.5", "12a", "-5", "99999999999999999999"]) {
+      await paste(bad);
+      await page.click("#setMoneyBtn");
+      await expect(page.locator("#msg")).toContainText("Số tiền đặt lại phải là");
+      await page.click("#backBtn");
+      await row.click();
+    }
+    await page.click("#deltaMoneyBtn");
+    await expect(page.locator("#msg")).toContainText("Cộng/trừ phải là số nguyên");
+    expect(sent).toHaveLength(3);
+    expect((await decorationsOf(request, user)).money).toBe(1_240_000);
+  } finally {
+    await context.close();
+    await request.delete(`${SERVER}/admin/users/${encodeURIComponent(user)}`, { headers: AUTH, data: { confirm: true } });
+  }
 });

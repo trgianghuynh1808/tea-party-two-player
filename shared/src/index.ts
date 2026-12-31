@@ -28,6 +28,8 @@ export * from "./characters";
 export * from "./actions";
 /** Price scale for purchases (T1). */
 export * from "./pricing";
+/** How amounts of money are written. */
+export * from "./money";
 /** Global weather clock: seasons, day/night, looks (T139). */
 export * from "./weather";
 

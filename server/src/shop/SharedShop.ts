@@ -66,6 +66,7 @@ import {
   type ProgressSave,
   type ShopSave,
   type Wardrobe,
+  formatMoneyFull,
 } from "@boba/shared";
 import { GIFT_BOX_DAILY_LIMIT, sanitizeGiftBoxDay, vietnamDay, type GiftBoxDay } from "@boba/shared";
 import { loadShop, mergeShopSave, saveShop, upsertUser } from "../persistence/ShopStore.js";
@@ -290,7 +291,7 @@ export class SharedShop {
   upgradeRod(): string | undefined {
     const next = getRod(this.rodLevel + 1);
     if (!next) return "Bạn đã có cần câu cao cấp nhất rồi";
-    if (this.money < next.price) return `Không đủ tiền (cần $${next.price})`;
+    if (this.money < next.price) return `Không đủ tiền (cần ${formatMoneyFull(next.price)})`;
     this.money -= next.price;
     this.rodLevel = next.level;
     this.emit({ type: "money", money: this.money });
@@ -491,7 +492,7 @@ export class SharedShop {
     const py = snapToGrid(Number(y));
     const rot = normalizeRotation(def, rotation);
     if (this.noHouseAt(px, py)) return NO_HOUSE;
-    if (payer.money < def.price) return `Không đủ tiền (cần $${def.price})`;
+    if (payer.money < def.price) return `Không đủ tiền (cần ${formatMoneyFull(def.price)})`;
     if (!canPlaceDecoration(def.kind, px, py, this.pieces, undefined, rot)) return "Không đặt được ở đây";
 
     const guest = payer !== this;
@@ -686,7 +687,7 @@ export class SharedShop {
       cost += (def?.price ?? 0) - (oldDef ? buildRefund(oldDef) : 0);
     }
     if (!changes.length) return def ? (guest ? "Chỉ xây được trên ô trống" : "Không xây được ở đây") : undefined;
-    if (cost > payer.money) return `Không đủ tiền (cần $${cost})`;
+    if (cost > payer.money) return `Không đủ tiền (cần ${formatMoneyFull(cost)})`;
 
     const rotationChanges: [string, number | null][] = [];
     for (const [key, k] of changes) {

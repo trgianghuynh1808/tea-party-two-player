@@ -29,6 +29,7 @@ import {
   farmPestSellPrice,
   farmStorageSellValue,
   type FarmToolAction,
+  formatMoneyFull,
 } from "@boba/shared";
 import { joinAsHost, shopFile, submitPlayerName, writeShopSave } from "./helpers";
 
@@ -455,7 +456,7 @@ test("T2: Bán hết sells vegetables and pests together (host only), the grid e
       await expect(invCell(page, "pests", coffee.id).locator(".farm-inv-count")).toHaveText("1");
       await expect(invCell(page, "seeds", corn.id).locator(".farm-inv-count")).toHaveText("4");
     }
-    await expect(host.locator("#farm-sell-all")).toContainText(`+$${total}`);
+    await expect(host.locator("#farm-sell-all")).toContainText(`+${formatMoneyFull(total)}`);
     await expect(guest.locator("#farm-sell-all")).toBeDisabled();
     await send(guest, "farm_action", { action: "sell_all" });
     await expect(guest.locator("#farm-msg")).toContainText("chủ vườn");
@@ -517,7 +518,7 @@ test("T95 T1: the host's buy button takes the next land in order, while guest an
 
     // No plot picking: the button buys plot 0 ($40) by itself, then the next click targets plot 1 ($60).
     await host.locator('.farm-tab[data-tab="shop"]').click();
-    await expect(host.locator("#farm-buy-plot")).toContainText(`Mua Ô 1 · $${FARM_LAND_PRICES[0]}`);
+    await expect(host.locator("#farm-buy-plot")).toContainText(`Mua Ô 1 · ${formatMoneyFull(FARM_LAND_PRICES[0])}`);
     await host.locator("#farm-buy-plot").click();
     for (const page of [host, guest]) {
       await expect.poll(async () => (await snap(page)).farm.plots[0].owned).toBe(true);
@@ -525,7 +526,7 @@ test("T95 T1: the host's buy button takes the next land in order, while guest an
     }
     await expect.poll(async () => (await snap(host)).me.money).toBe(60 - FARM_LAND_PRICES[0]);
     await expect.poll(async () => (await snap(guest)).me.money).toBe(200);
-    await expect(host.locator("#farm-buy-plot")).toContainText(`Mua Ô 2 · $${FARM_LAND_PRICES[1]}`);
+    await expect(host.locator("#farm-buy-plot")).toContainText(`Mua Ô 2 · ${formatMoneyFull(FARM_LAND_PRICES[1])}`);
 
     await host.locator("#farm-buy-plot").click();
     await expect(host.locator("#farm-msg")).toContainText("Không đủ tiền");
@@ -558,7 +559,7 @@ test("T70 T1: one hire button with a look pick, and one worker takes two species
   const hireBtn = page.locator("#farm-hire-worker");
   await expect(page.locator(".farm-hire")).toHaveCount(0);
   await expect(page.locator(".farm-worker-pick")).toHaveCount(2);
-  await expect(page.locator("#farm-worker-title")).toHaveText(`Nhân viên 0/${FARM_WORKER_MAX} · $${FARM_WORKER_HIRE_PRICE}/người`);
+  await expect(page.locator("#farm-worker-title")).toHaveText(`Nhân viên 0/${FARM_WORKER_MAX} · ${formatMoneyFull(FARM_WORKER_HIRE_PRICE)}/người`);
 
   // Hire one worker with the sunflower look: the wallet pays one hire price, the worker keeps the look
   // and no task (it is free until it leaves for a plot). With $50 left the button is disabled.
@@ -1003,7 +1004,7 @@ test("T101 T1: thuê tối đa 8 nhân viên, chọn nhân vật trước khi th
 
   // Two looks to pick from, one hire button, the count in the title.
   const hireBtn = page.locator("#farm-hire-worker");
-  await expect(page.locator("#farm-worker-title")).toHaveText(`Nhân viên 0/${FARM_WORKER_MAX} · $${FARM_WORKER_HIRE_PRICE}/người`);
+  await expect(page.locator("#farm-worker-title")).toHaveText(`Nhân viên 0/${FARM_WORKER_MAX} · ${formatMoneyFull(FARM_WORKER_HIRE_PRICE)}/người`);
   await expect(page.locator(".farm-worker-pick")).toHaveCount(2);
 
   // Pick the mushroom look and hire: one hire price, the look is kept, the worker is free (no task).
@@ -1014,7 +1015,7 @@ test("T101 T1: thuê tối đa 8 nhân viên, chọn nhân vật trước khi th
   let state = await snap(page);
   expect(state.farm.workers[0]).toMatchObject({ appearance: "mushroom", task: "", plotId: -1 });
   expect(state.me.money).toBe(2000 - FARM_WORKER_HIRE_PRICE);
-  await expect(page.locator("#farm-worker-title")).toHaveText(`Nhân viên 1/${FARM_WORKER_MAX} · $${FARM_WORKER_HIRE_PRICE}/người`);
+  await expect(page.locator("#farm-worker-title")).toHaveText(`Nhân viên 1/${FARM_WORKER_MAX} · ${formatMoneyFull(FARM_WORKER_HIRE_PRICE)}/người`);
 
   // Pick the sunflower look and hire the second one.
   await page.locator('.farm-worker-pick[data-look="sunflower"]').click();
@@ -2476,7 +2477,7 @@ test("T108 T2: thời gian lớn khác nhau theo loài — nha đam lớn nhanh 
   // The shop lists the price, the total grow time and the EXP of the cactus seed.
   await page.locator('.farm-tab[data-tab="shop"]').click();
   const label = page.locator(`.farm-buy-seeds[data-species="${coffee.id}"] .farm-buy-label`);
-  await expect(label).toContainText(`$${coffee.seedPrice}`);
+  await expect(label).toContainText(formatMoneyFull(coffee.seedPrice));
   await expect(label).toContainText(`+${coffee.exp} EXP`);
 
   await page.locator('.farm-tab[data-tab="garden"]').click();

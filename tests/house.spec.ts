@@ -25,6 +25,7 @@ import {
   type HouseAction,
   type HouseResultEvent,
   type PlacedHouse,
+  formatMoneyFull,
 } from "@boba/shared";
 import { joinAsGuest, joinAsHost, shopFile, userFile } from "./helpers";
 import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
@@ -354,7 +355,7 @@ test("T1: the host buys and places a house through the Build panel, both players
 
     // Cancel: nothing is bought.
     await cardButton(host, SMALL.id, "buy").click();
-    await expect(host.locator("#house-bar")).toContainText(`$${SMALL.price}`);
+    await expect(host.locator("#house-bar")).toContainText(formatMoneyFull(SMALL.price));
     await barButton(host, "cancel").click();
     await expect(host.locator("#house-bar")).toBeHidden();
     expect(await placingOf(host)).toBeNull();
@@ -472,7 +473,7 @@ test("T3: selling asks first, refunds exactly once, puts people inside in the ya
     // Asks first, with the refund; "Huỷ" keeps the house.
     await openBuild(host);
     await cardButton(host, SMALL.id, "sell").click();
-    await expect(host.locator("#house-bar")).toContainText(`$${houseRefund(SMALL)}`);
+    await expect(host.locator("#house-bar")).toContainText(formatMoneyFull(houseRefund(SMALL)));
     await barButton(host, "cancel").click();
     await expect(host.locator("#house-bar")).toBeHidden();
     expect(await houseOf(host)).toEqual(house);
@@ -566,7 +567,7 @@ for (const size of [
       const sell = cardButton(page, SMALL.id, "sell");
       await sell.scrollIntoViewIfNeeded();
       await sell.tap();
-      await expect(page.locator("#house-bar")).toContainText(`$${houseRefund(SMALL)}`);
+      await expect(page.locator("#house-bar")).toContainText(formatMoneyFull(houseRefund(SMALL)));
       expect(await inside("#house-bar, #house-bar button")).toBe(true);
       await barButton(page, "ok").tap();
       await expect.poll(() => houseOf(page)).toBeNull();

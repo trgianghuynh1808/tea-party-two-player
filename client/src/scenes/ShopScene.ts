@@ -70,6 +70,8 @@ import {
   type Direction,
   type Rect,
   type StationDef,
+  formatMoney,
+  formatMoneyFull,
 } from "@boba/shared";
 import { isTestMode, type CanvasUiInfo, type FrameStats, type MapFrameStats, type PlayerRenderInfo } from "../testHook";
 import { isPageRotated, layoutRect } from "../forceLandscape";
@@ -77,6 +79,7 @@ import { KeyboardState } from "../input/KeyboardState";
 import { SCREEN_UI, TouchControls, isTouchDevice } from "../input/TouchControls";
 import { DECOR_ROTATE, PALETTE_DRAG_START, type PaletteDragStart } from "../ui/DecorPanel";
 import { BUILD_ROTATE } from "../ui/BuildPanel";
+import { MONEY_FULL_MS } from "../ui/money";
 import { CupView, foodTextureKey, preloadCupTextures } from "./CupView";
 import {
   DecorController,
@@ -414,6 +417,12 @@ export class ShopScene extends Phaser.Scene {
   private localDirection: Direction = "down";
 
   private moneyText!: Phaser.GameObjects.Text;
+  private money = 0;
+  /** The mouse is on the money / it was just tapped: every digit is shown. */
+  private moneyHover = false;
+  private moneyTap?: Phaser.Time.TimerEvent;
+  /** Where the shortened money lies: written in full it may move, and the mouse must not lose it by that. */
+  private readonly moneyZone = new Phaser.Geom.Rectangle();
   /** Left edge of the restaurant's view (see updateRestaurantView). */
   private restaurantViewX = Number.NaN;
   private shiftText!: Phaser.GameObjects.Text;
@@ -638,8 +647,8 @@ export class ShopScene extends Phaser.Scene {
       }
       // HUD: my own wallet (shift earnings are split between players when the shift ends).
       if (view.isLocal) $.listen(player, "money", (money) => {
-        this.moneyText.setText(`💰 $${money}`);
-        this.placeMoney();
+        this.money = money;
+        this.showMoney();
       });
     });
 
@@ -697,10 +706,10 @@ export class ShopScene extends Phaser.Scene {
         return;
       }
       const notes = msg.notes.length ? ` (${msg.notes.join(", ")})` : "";
-      this.toast(`${who} giao ${msg.drinkName}! +$${msg.amount}${notes}`, "#2a9d8f");
+      this.toast(`${who} giao ${msg.drinkName}! +${formatMoney(msg.amount)}${notes}`, "#2a9d8f");
     });
     room.onMessage(ServerEvents.OrderExpired, (msg: OrderExpiredEvent) => {
-      this.toast(`Khách bỏ về (${msg.label}) −$${msg.penalty} · mất combo`, "#e76f51");
+      this.toast(`Khách bỏ về (${msg.label}) −${formatMoney(msg.penalty)} · mất combo`, "#e76f51");
     });
     room.onMessage(ServerEvents.MachineOverflow, (msg: MachineOverflowEvent) => {
       this.toast(msg.burnt ? `${msg.machine}: đồ ăn bị cháy! Bỏ vào thùng rác` : `Máy ${msg.machine} bị tràn, mất ly!`, "#e63946");
@@ -1507,6 +1516,8 @@ export class ShopScene extends Phaser.Scene {
     this.sized(22 / FONT_SCALE, this.moneyText);
     this.sized(22 / FONT_SCALE, this.shiftText);
 
+    this.watchMoneyPointer();
+
     // The profile chip lies over the canvas' corner on some screens, and changes width with the name and level.
     const chips = new ResizeObserver(() => this.placeMoney());
     for (const el of document.querySelectorAll("#game-wrap, .profile-button, .weather-hud")) chips.observe(el);
@@ -1525,13 +1536,53 @@ export class ShopScene extends Phaser.Scene {
 
   /**
    * The money sits in the corner, right of the profile chip where that would cover it, or under the chip when a long
-   * amount would reach the weather (or the restaurant's sign) from there. (Phones leave room for it in the HUD row.)
+   * amount would reach the weather (or the restaurant's sign) from there. (Phones leave room for a short one in the HUD row; one written out in full goes under the chip.)
    */
   private placeMoney() {
+    this.layMoney();
+    if (!this.moneyHover && !this.moneyTap) this.moneyText.getBounds(this.moneyZone);
+  }
+
+  /** The wallet, shortened when long; in full while the mouse is on it and for a moment after a tap. */
+  private showMoney() {
+    this.moneyText.setText(`💰 ${(this.moneyHover || this.moneyTap ? formatMoneyFull : formatMoney)(this.money)}`);
+    this.placeMoney();
+  }
+
+  /** Only listens to where the pointer is: an interactive text would keep presses from what lies under it. */
+  private watchMoneyPointer() {
+    const { Events } = Phaser.Input;
+    const onMoney = ({ x, y }: Phaser.Input.Pointer) =>
+      this.moneyText.visible && (this.moneyZone.contains(x, y) || this.moneyText.getBounds().contains(x, y));
+    const hover = (on: boolean) => {
+      if (on === this.moneyHover) return;
+      this.moneyHover = on;
+      this.showMoney();
+    };
+    const move = (pointer: Phaser.Input.Pointer) => hover(!pointer.wasTouch && !pointer.isDown && onMoney(pointer));
+    const out = () => hover(false);
+    const down = (pointer: Phaser.Input.Pointer) => {
+      if (!onMoney(pointer)) return;
+      this.moneyTap?.remove();
+      this.moneyTap = this.time.delayedCall(MONEY_FULL_MS, () => {
+        this.moneyTap = undefined;
+        this.showMoney();
+      });
+      this.showMoney();
+    };
+    this.input.on(Events.POINTER_MOVE, move).on(Events.POINTER_DOWN, down).on(Events.GAME_OUT, out);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.input.off(Events.POINTER_MOVE, move).off(Events.POINTER_DOWN, down).off(Events.GAME_OUT, out);
+    });
+  }
+
+  private layMoney() {
     const { width, height } = this.moneyText;
     const inRow = (box: { top: number; bottom: number }) => box.bottom > MONEY_Y && box.top < MONEY_Y + height;
-    const chip = COMPACT.matches ? undefined : this.domBox(".profile-button");
-    if (!chip || !inRow(chip) || chip.right <= MONEY_X) return void this.moneyText.setPosition(MONEY_X, MONEY_Y);
+    const chip = this.domBox(".profile-button");
+    // Phones: the chip stands right of the money, so only an amount too long for the gap has to give way.
+    if (!chip || !inRow(chip) || chip.right <= MONEY_X || (COMPACT.matches && MONEY_X + width <= chip.left)) return void this.moneyText.setPosition(MONEY_X, MONEY_Y);
+    if (COMPACT.matches) return void this.moneyText.setPosition(MONEY_X, Math.ceil(chip.bottom) + 4);
     const x = Math.ceil(chip.right) + 8;
     const weather = this.domBox(".weather-hud");
     const end = Math.min(weather && inRow(weather) ? weather.left : WORLD_WIDTH, this.area === "restaurant" ? RESTAURANT_SIGN_LEFT : WORLD_WIDTH);

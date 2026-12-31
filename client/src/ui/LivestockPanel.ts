@@ -37,6 +37,7 @@ import {
   type LivestockWork,
   type LivestockWorkEvent,
   type LivestockWorkerLook,
+  formatMoney,
 } from "@boba/shared";
 import { layoutRect } from "../forceLandscape";
 import { ART_AGE, ART_KIND, LIVESTOCK_SHEETS, animalRect, animalSet, propRect, type PropFrame } from "../scenes/livestockArt";
@@ -431,7 +432,8 @@ export class LivestockPanel {
       if (key.startsWith("keep:") && this.drafts.get(crop)?.sentAt) this.drafts.delete(crop);
       this.say(result.reason ?? "Chưa làm được, thử lại nhé", false);
     } else if (result.message) {
-      const text = result.message.replace(/\+(\d+)/, (_, n: string) => `+${money(Number(n))}`);
+      // A server from before formatMoney sends the bare number.
+      const text = result.message.replace(/\+(\d+)/, (_, n: string) => `+${formatMoney(Number(n))}`);
       this.say(text + (result.exp ? ` · +${result.exp} EXP` : ""), true);
     }
     this.render();

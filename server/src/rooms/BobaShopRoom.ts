@@ -190,6 +190,7 @@ import {
   parseLivestockAction,
   type LivestockResultEvent,
   type LivestockSceneEvent,
+  formatMoney,
 } from "@boba/shared";
 import { MiniGames } from "../minigame/MiniGames.js";
 import { LivestockLimits } from "../livestock/limits.js";
@@ -3113,7 +3114,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       case CustomerKind.Picky:
         if (fast) {
           amount += PICKY_FAST_BONUS;
-          notes.push(`khách khó tính hài lòng +$${PICKY_FAST_BONUS}`);
+          notes.push(`khách khó tính hài lòng +${formatMoney(PICKY_FAST_BONUS)}`);
         } else {
           amount = Math.ceil(base / 2);
           notes.push("giao chậm, khách khó tính trả nửa giá");
@@ -3123,7 +3124,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (fast && order.kind !== CustomerKind.Picky) {
       const tip = FAST_SERVICE_TIP * drinks.length;
       amount += tip;
-      notes.push(`tip nhanh +$${tip}`);
+      notes.push(`tip nhanh +${formatMoney(tip)}`);
     }
 
     this.state.combo++;
@@ -3131,7 +3132,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const comboBonus = Math.round(amount * comboBonusRate(this.state.combo));
     if (comboBonus > 0) {
       amount += comboBonus;
-      notes.push(`combo x${this.state.combo} +$${comboBonus}`);
+      notes.push(`combo x${this.state.combo} +${formatMoney(comboBonus)}`);
     }
 
     // Paid out to the players when the shift ends (see splitEarnings).

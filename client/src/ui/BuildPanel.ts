@@ -18,7 +18,9 @@ import {
   type HouseAction,
   type HouseDef,
   type HouseResultEvent,
+  formatMoneyFull,
 } from "@boba/shared";
+import { setMoney } from "./money";
 import { propThumbnail } from "../scenes/YardView";
 import { isTouchDevice } from "../input/TouchControls";
 import { makeCatalogBar, makeCatalogTitle, type CatalogGroup } from "./DecorPanel";
@@ -242,7 +244,9 @@ class HouseShop {
       picture.style.setProperty("--roof", hex(def.roof));
     }
     const text = el("div", "house-text");
-    text.append(el("span", "name", def.label), el("strong", "", `$${def.price}`), el("span", "house-size", `${def.w}×${def.h} ô`));
+    const price = el("strong", "", "");
+    setMoney(price, def.price);
+    text.append(el("span", "name", def.label), price, el("span", "house-size", `${def.w}×${def.h} ô`));
     if (def === own) text.append(el("span", "house-owned", "✔ Nhà đang có"));
     card.append(picture, text);
     if (!this.host) return card;
@@ -262,7 +266,7 @@ class HouseShop {
       this.walletUpdates.push(() => {
         const missing = cost - this.money;
         btn.disabled = missing > 0;
-        setText(note, `Thiếu $${missing}`);
+        setText(note, `Thiếu ${formatMoneyFull(missing)}`);
         if (missing <= 0) note.remove();
         else if (!note.parentNode) text.append(note);
       });
@@ -272,7 +276,7 @@ class HouseShop {
       button("sell", "Bán", () => this.askSale(def));
     } else if (own) {
       const amount = houseSwapAmount(own, def, housePaid(this.room.state.house));
-      text.append(el("span", "house-swap", amount < 0 ? `Đổi: trả $${-amount}` : `Đổi: nhận $${amount}`));
+      text.append(el("span", "house-swap", amount < 0 ? `Đổi: trả ${formatMoneyFull(-amount)}` : `Đổi: nhận ${formatMoneyFull(amount)}`));
       button("swap", "Đổi", () => this.pickSpot("swap", def), -amount);
     } else {
       button("buy", "Mua", () => this.pickSpot("buy", def), def.price);
@@ -312,14 +316,14 @@ class HouseShop {
     let detail = "";
     let blocked = false;
     if (!placing) {
-      title = `Bán ${def.label}, nhận lại $${houseRefund(def, housePaid(this.room.state.house))}?`;
+      title = `Bán ${def.label}, nhận lại ${formatMoneyFull(houseRefund(def, housePaid(this.room.state.house)))}?`;
       detail = "Nội thất trong nhà vẫn được giữ, mua nhà khác sẽ thấy lại.";
       ok = "Bán nhà";
     } else {
       const amount = placing.action === "buy" ? -def.price : placing.action === "swap" && own ? houseSwapAmount(own, def, housePaid(this.room.state.house)) : 0;
-      if (placing.action === "buy") [title, ok] = [`Mua ${def.label}, trả $${def.price}?`, "Mua và đặt"];
+      if (placing.action === "buy") [title, ok] = [`Mua ${def.label}, trả ${formatMoneyFull(def.price)}?`, "Mua và đặt"];
       else if (placing.action === "move") [title, ok] = [`Dời ${def.label} tới đây? (miễn phí)`, "Dời tới đây"];
-      else [title, ok] = [`Đổi sang ${def.label}, ${amount < 0 ? `trả thêm $${-amount}` : `nhận lại $${amount}`}?`, "Đổi nhà"];
+      else [title, ok] = [`Đổi sang ${def.label}, ${amount < 0 ? `trả thêm ${formatMoneyFull(-amount)}` : `nhận lại ${formatMoneyFull(amount)}`}?`, "Đổi nhà"];
       const poor = this.money + amount < 0;
       blocked = !!placing.reason || poor;
       detail = placing.reason ?? (poor ? "Không đủ tiền" : "Chạm hoặc kéo trên sân để chọn chỗ khác.");
@@ -382,7 +386,7 @@ class HouseShop {
       return this.renderBar();
     }
     this.close();
-    const money = result.amount < 0 ? `, −$${-result.amount}` : result.amount > 0 ? `, +$${result.amount}` : "";
+    const money = result.amount < 0 ? `, −${formatMoneyFull(-result.amount)}` : result.amount > 0 ? `, +${formatMoneyFull(result.amount)}` : "";
     const done = { buy: "Đã mua nhà", move: "Đã dời nhà", swap: "Đã đổi nhà", sell: "Đã bán nhà" }[result.action];
     this.bar.replaceChildren(el("strong", "house-bar-done", `🏠 ${done}${money}`));
     this.bar.hidden = false;
@@ -441,7 +445,7 @@ export class BuildPanel {
       const items: HTMLElement[] = [];
       eventGroups.push({ target: heading, items });
       for (const def of defs) {
-        const price = def.shape === "prop" ? `$${def.price}` : `$${def.price}/ô`;
+        const price = formatMoneyFull(def.price) + (def.shape === "prop" ? "" : "/ô");
         const btn = this.makeButton(def.kind, def.label, price, hex(def.color), hex(def.accent), propThumbnail(def), !def.decor);
         if (!def.decor) btn.title = "Đặt lên một ô trống";
         addRotateBadge(btn, buildRotationCount(def) > 1);
@@ -476,7 +480,7 @@ export class BuildPanel {
       $.onAdd("players", (player, sessionId) => {
         if (sessionId !== room.sessionId) return;
         this.unsubscribers.push($.listen(player, "money", (money) => {
-          this.moneyLabel.textContent = `💰 Ví của bạn có $${money}`;
+          setMoney(this.moneyLabel, money, "💰 Ví của bạn có ");
           this.houses.setMoney(money);
         }));
         this.unsubscribers.push(

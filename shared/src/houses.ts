@@ -4,6 +4,7 @@
 // standing in the HOUSE box, so it stays in the save when the house is moved, swapped or sold.
 
 import type { PetRect } from "./pets";
+import { formatMoneyFull } from "./money";
 import { scaled } from "./pricing";
 import {
   BUILD_REFUND_RATE,
@@ -624,7 +625,7 @@ export function planHouseAction(act: HouseAction, site: HouseSite & { money: num
   if (!target || (target.retired && act.action !== "move")) return refuse("Không có kiểu nhà này");
   if (act.action === "swap" && target === current) return refuse("Bạn đang có nhà này rồi");
   const amount = act.action === "move" ? 0 : act.action === "buy" ? -target.price : houseSwapAmount(current!, target, housePaid(site.house));
-  if (site.money + amount < 0) return refuse(`Không đủ tiền (cần $${-amount})`);
+  if (site.money + amount < 0) return refuse(`Không đủ tiền (cần ${formatMoneyFull(-amount)})`);
   // Moving keeps what was paid (also "unknown"); a bought or swapped-in house cost its full price (the old one was sold).
   const paid = act.action === "move" ? site.house?.paid : target.price;
   const house: PlacedHouse = { kind: target.id, cx: act.cx, cy: act.cy, ...(paid === undefined ? {} : { paid }) };

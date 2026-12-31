@@ -13,6 +13,7 @@ import {
   NOEL_SPECIAL_MENU,
   SHOP_ENTRY_SPAWN,
   housesForSale,
+  formatMoneyFull,
 } from "@boba/shared";
 import { submitPlayerName } from "./helpers";
 import { OWN_ADMIN_TOKEN, startOwnClient, startOwnServer, type OwnServer } from "./ownServer";
@@ -105,7 +106,7 @@ test("T1: the gift is paid once through reload, lost connection, a second tab an
   test.setTimeout(150_000);
   const user = uniqueUser();
   await openRoom(page, user);
-  await expect(card(page)).toContainText(`+$${GIFT}`, { timeout: 20_000 });
+  await expect(card(page)).toContainText(`+${formatMoneyFull(GIFT)}`, { timeout: 20_000 });
   await expect(card(page)).toContainText("Giáng sinh an lành");
   expect(await moneyOf(request, user)).toBe(GIFT);
 

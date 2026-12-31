@@ -16,6 +16,7 @@ import {
   parseFood,
   type IngredientId,
   type MenuItem,
+  formatMoney,
 } from "@boba/shared";
 import type { BobaShopState, Order } from "@boba/shared/schema";
 
@@ -163,7 +164,7 @@ export class OrdersPanel {
         this.onHelp(drink.id);
       });
       const right = Object.assign(document.createElement("span"), { className: "title-right" });
-      right.append(Object.assign(document.createElement("span"), { className: "price", textContent: `$${price}` }), help);
+      right.append(Object.assign(document.createElement("span"), { className: "price", textContent: formatMoney(price) }), help);
       title.append(name, right);
       item.append(title, recipeSteps(drink));
       card.append(item);

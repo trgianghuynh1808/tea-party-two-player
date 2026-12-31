@@ -1,5 +1,6 @@
 import { Callbacks, type Room } from "@colyseus/sdk";
-import { decorationsForSale, DECORATION_CATEGORIES, DECORATION_REFUND_RATE, rotationCount, type Area, type DecorationDef } from "@boba/shared";
+import { decorationsForSale, DECORATION_CATEGORIES, DECORATION_REFUND_RATE, rotationCount, type Area, type DecorationDef, formatMoneyFull } from "@boba/shared";
+import { setMoney } from "./money";
 import type { BobaShopState } from "@boba/shared/schema";
 import { addRotateBadge, makeRotateButton } from "./rotateUi";
 import { decorImageUrl } from "../customCatalog";
@@ -251,7 +252,7 @@ export class DecorPanel {
     name.className = "name";
     name.textContent = def.label;
     const price = document.createElement("strong");
-    price.textContent = `$${def.price}`;
+    price.textContent = formatMoneyFull(def.price);
     el.append(swatch, name, price);
     addRotateBadge(el, rotationCount(def) > 1);
     markEventItem(el, def.event);
@@ -266,7 +267,7 @@ export class DecorPanel {
   }
 
   private updateMoney(money: number) {
-    this.moneyLabel.textContent = `💰 Ví của bạn có $${money}`;
+    setMoney(this.moneyLabel, money, "💰 Ví của bạn có ");
     for (const { el, price } of this.items) el.classList.toggle("disabled", money < price);
   }
 }

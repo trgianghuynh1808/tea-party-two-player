@@ -1,5 +1,6 @@
 import type { Room } from "@colyseus/sdk";
 import { EVENT_GIFT, EVENT_GIFT_SEEN, type EventGiftEvent, type EventGiftSeenMessage, type EventId } from "@boba/shared";
+import { setMoney } from "./money";
 import type { BobaShopState } from "@boba/shared/schema";
 import { layoutRect } from "../forceLandscape";
 
@@ -107,7 +108,11 @@ export class EventGift {
 
     const text = el("div", "event-gift-text");
     text.append(el("h2", "", TITLES[gift.event] ?? "🎁 Quà tặng"));
-    if (gift.amount > 0) text.append(el("strong", "event-gift-amount", `+$${gift.amount}`));
+    if (gift.amount > 0) {
+      const amount = el("strong", "event-gift-amount");
+      setMoney(amount, gift.amount, "+");
+      text.append(amount);
+    }
     if (gift.message) text.append(el("p", "event-gift-message", gift.message));
 
     const close = el("button", "btn primary", "Cảm ơn!");

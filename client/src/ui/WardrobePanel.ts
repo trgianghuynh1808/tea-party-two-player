@@ -18,12 +18,14 @@ import {
   type Slot,
   type Wardrobe,
 } from "../../../shared/src/fashion";
+import { formatMoney, formatMoneyFull } from "../../../shared/src/money";
 import { scaled } from "../../../shared/src/pricing";
 import { buyAndWear } from "../fashion/buyAndWear";
 import type { FashionComposer } from "../fashion/composer";
 import { LookPreview } from "../fashion/LookPreview";
 import { drawUntilComplete } from "../fashion/redraw";
 import "./fashion.css";
+import { setMoney } from "./money";
 
 export type FashionResult = { ok: true } | { ok: false; error: BuyError | "failed" };
 export interface WardrobeData {
@@ -67,9 +69,6 @@ export const button = (className: string, text: string, onClick: () => void) => 
   b.addEventListener("click", onClick);
   return b;
 };
-/** "$12.000": prices reach five digits, so they are grouped. */
-export const formatMoney = (n: number) => `$${Math.floor(n).toLocaleString("vi-VN")}`;
-
 /** Draws a card's picture when it scrolls into view, a few at a time (each item is its own download). */
 export class LazyPictures {
   private readonly jobs = new Map<Element, () => Promise<void>>();
@@ -357,7 +356,7 @@ export class WardrobePanel {
 
   private refresh() {
     const w = this.data.wardrobe;
-    this.money.textContent = formatMoney(this.data.money);
+    setMoney(this.money, this.data.money);
     const wornIds = new Set(this.tab === "mau_toc" ? [w.look.hairColor] : this.tab === "mau_mat" ? [w.look.eyeColor] : layersOf(w.look));
     const triedIds = new Set(this.tab === "mau_toc" ? [this.draft.hairColor] : this.tab === "mau_mat" ? [this.draft.eyeColor] : layersOf(this.draft));
     for (const [id, card] of this.cards) {
@@ -366,7 +365,9 @@ export class WardrobePanel {
       const pick: Pick = color ? { kind: kind as "hairColor", ...color } : { kind: "item", item: FASHION_ITEMS[id] };
       const owned = this.owned(pick);
       const price = card.querySelector(".fw-price")!;
-      price.textContent = wornIds.has(id) ? "Đang mặc" : owned ? "Đã có" : formatMoney(scaled(color?.price ?? FASHION_ITEMS[id].price));
+      const cost = scaled(color?.price ?? FASHION_ITEMS[id].price);
+      price.textContent = wornIds.has(id) ? "Đang mặc" : owned ? "Đã có" : formatMoney(cost);
+      card.title = owned ? "" : formatMoneyFull(cost); // the bar repeats it in full once picked
       card.classList.toggle("owned", owned);
       card.classList.toggle("worn", wornIds.has(id));
       card.classList.toggle("selected", triedIds.has(id));
@@ -380,7 +381,7 @@ export class WardrobePanel {
     if (changed) {
       const total = unpaid.reduce((a, b) => a + b, 0);
       this.trying.append(
-        el("span", "", unpaid.length ? `Thử ${unpaid.length} món: ${formatMoney(total)}` : "Đang thử đồ"),
+        el("span", "", unpaid.length ? `Thử ${unpaid.length} món: ${formatMoneyFull(total)}` : "Đang thử đồ"),
         button("fw-btn small", "Bỏ thử", () => {
           this.setDraft(this.data.wardrobe.look);
           this.pick = null;
@@ -429,9 +430,9 @@ export class WardrobePanel {
     } else {
       const check = checkPurchase(w, this.data.money, pick.kind, id, this.data.activeEvents);
       const cost = scaled(isItem ? pick.item.price : pick.price);
-      note.textContent = check.ok ? "Đang mặc thử" : `Còn thiếu ${formatMoney(cost - this.data.money)}`;
+      note.textContent = check.ok ? "Đang mặc thử" : `Còn thiếu ${formatMoneyFull(cost - this.data.money)}`;
       note.classList.toggle("short", !check.ok);
-      action.textContent = `Mua ${formatMoney(cost)}`;
+      action.textContent = `Mua ${formatMoneyFull(cost)}`;
       action.disabled ||= !check.ok;
       action.onclick = () => {
         let done = `Đã mua và mặc ${name}.`;

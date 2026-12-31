@@ -75,6 +75,8 @@ To play from another machine on the same LAN, open the **Network** URL printed b
 - The shop starts closed: walk around and practice, then press **Bắt đầu ca** to open a 4-minute shift.
 - At the end of the shift you get 1–3 stars based on shift earnings ($120 / $260 / $420), plus served/missed stats. The shift's earnings (minus penalties) are split equally between the players in the room
   and added to each player's wallet; leftover dollars go one each to the first players, and no wallet goes below $0.
+- Money from $10,000 on is shortened and rounded down (`$12.5K`, `$1.25M`, `$2.4B`); hover or tap your wallet to see every
+  digit. Buy, sell and refund buttons always show the full amount (`$12,500`).
   Leaving mid-shift forfeits your share. Wallets carry over between shifts and rooms.
 - When the shift ends, everyone's hands are emptied in both the tea shop and the restaurant; items already on counters, machines or shelves stay where they are.
 - **Thời tiết** (chung cho mọi phòng, chỉ để xem): cứ 10 phút đổi một lần, xen kẽ ban ngày và ban đêm; mỗi mùa gồm 1 buổi
@@ -205,13 +207,13 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   drifts back and forth and jerks to a new spot every few seconds; rarer fish get a narrower, faster zone with
   more jerks, while a better rod widens it a little. Stay outside too long and the fish escapes. A landed fish
   is sold straight into your own wallet; fishing money is never split.
-- **Nàng tiên cá** (VIP, sells for $2500) is a rare mermaid who swims into the pond for about 40 seconds every
+- **Nàng tiên cá** (VIP, sells for $2,500) is a rare mermaid who swims into the pond for about 40 seconds every
   50–100 seconds, then dives away. Her bite is never missed: a cast that touches her takes the hook. Instead of
   the green zone, she starts a beat-matching duet: 6 beats, 1.1 s apart; the glow ring shrinks onto the target
   ring, and you press Space (or the **🎵 NHỊP!** button) when it lines up. Four hits within the window land her;
   three misses make her swim away. She is listed in the fish guide under **VIP**, and a toast announces when she
   appears.
-- **Chàng tiên cá** (VIP, sells for $3000) is the second VIP and works exactly like her: each scheduled
+- **Chàng tiên cá** (VIP, sells for $3,000) is the second VIP and works exactly like her: each scheduled
   appearance is either the mermaid or the merman (random), only one VIP is in the pond at a time, same beat-matching
   duet, listed under **VIP** in the fish guide, and the toast uses the right name.
 - There are 15 random fish in 5 rarities (plus the 2 VIPs) and 5 rods. A better rod makes rare fish bite more often and reels faster, and
@@ -257,7 +259,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - Outside, the street's right end (opposite the fishing gate) has the **🌱 Vườn rau** gate; its doormat leads into
   a garden next to the pond.
 - The garden has four lands (ô đất), each with six plots (a 3×2 grid of plots): 24 plots in all. Lands are bought
-  one by one, in order, at $400, $600, $900 and $1300; buying a land opens its six plots. Everything is done in the
+  one by one, in order, at $400, $600, $900 and $1,300; buying a land opens its six plots. Everything is done in the
   **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** sidebar panel while you are in the garden. The **🌱 Vườn** tab shows the
   four land cards with their plots, the workers and the birds; the workers do the tending (sới đất, gieo hạt, tưới,
   thu hoạch, bắt sâu). In the **🛒 Cửa hàng** tab, **Mua Ô** buys the next land in order. You never pick a plot.
@@ -292,10 +294,10 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   (host-only, the `sell_all` action) that sells every vegetable and every pest at once; there are no per-crop sell
   buttons and seeds are not sold. Tending (till, sow, water,
   harvest, catch pests) is done by the hired workers and birds; the panel has no tending buttons.
-- The shop's **Nhân viên** section has one hire button, **Thuê nhân viên · $1500**, and two looks to pick from,
+- The shop's **Nhân viên** section has one hire button, **Thuê nhân viên · $1,500**, and two looks to pick from,
   **Hoa hướng dương** (sunflower) or **Nấm** (mushroom). The look you pick is the one the new worker gets. The garden
   holds up to **8 workers** (the title shows `Nhân viên n/8`); the button is disabled when the garden is full or the
-  host has less than $1500.
+  host has less than $1,500.
 - Every worker does all four tasks itself. A free worker takes the first job in the order **thu hoạch → tưới nước →
   gieo hạt → sới đất** that has a plot it can work on, and skips a plot another worker is already walking to, so two
   workers never head for the same plot. A worker first checks for work 6s after being hired and checks again every
@@ -319,7 +321,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   bình tưới (tưới nước), liềm (thu hoạch) — for about 0.8s, following the character as they move or turn; both
   players in the room see it. Catching pests stays bare-handed, and refused actions or panel trades show nothing.
 - Birds are bought one at a time from **Cửa hàng**: pick a look (small bird picture + name, like the worker looks),
-  then **Mua <tên> · $9000**. The two looks are **Chim lửa** and **Chim Băng**, with the same price and catch speed;
+  then **Mua <tên> · $9,000**. The two looks are **Chim lửa** and **Chim Băng**, with the same price and catch speed;
   The garden holds at most **3 birds** (the title shows `Chim n/3`); the button is
   disabled when the garden is full or the host has less than the price. The server refuses a fourth bird.
 - The bird flies its trips on its own schedule. A bird that is due checks the garden and takes the first plot
@@ -340,7 +342,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   4-land layout: old plot i becomes plot i × 6 (the first plot of land i), and the other five plots of that land are
   owned with it. An old save from the six-plot garden may still own plots 4 and 5: they are removed when the shop
   opens and refunded to the host's wallet ($180 / $250). A save that holds more workers
-  or birds than the limits is trimmed the same way ($1500 per worker, $9000 per bird). Crops on a removed plot are
+  or birds than the limits is trimmed the same way ($1,500 per worker, $9,000 per bird). Crops on a removed plot are
   lost.
   Gardens saved before the 28-crop catalog (no `cropsV2` flag in the save) are migrated when the shop opens:
   pots are removed, every plant growing and the whole warehouse (seeds, vegetables, pests) are cleared, and nothing
@@ -362,8 +364,8 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - Like in the garden, hired workers do all the work: there is no button to feed or collect. The sidebar panel leads through
   four steps: **Chuồng → Nhân viên → Con giống → Máy xay và nông sản**. A step that lacks something says what, and a tap
   on it goes to the place that solves it. Young animals can't be bought before their barn and a worker.
-- Barns: gà vịt $1000 (10 animals), dê cừu $2500 (6), heo $3000 (4), bò $4000 (4). Workers cost $1500 once, at most 3,
-  and each looks after 8 animals. The feed mill (**Máy xay cám**) costs $1500.
+- Barns: gà vịt $1,000 (10 animals), dê cừu $2,500 (6), heo $3,000 (4), bò $4,000 (4). Workers cost $1,500 once, at most 3,
+  and each looks after 8 animals. The feed mill (**Máy xay cám**) costs $1,500.
 - The mill has its fixed place in the farm: buy it by tapping its faint picture there, the box that says it is missing, or
   its entry in **Cửa hàng** or **Kho**. It is there at once and the workers run it. Its sign in the farm says when it is
   grinding; **Kho** says what it grinds and for how long, or why it rests and what to do about it.
@@ -421,7 +423,7 @@ wreaths, Santa hats on customers, staff and garden workers) and snow falls outdo
 decorations step aside for furniture placed over them, and the season and day/night clock carry on.
 
 Each player also gets a gift: a box opens at the top of the game with a message and the money, which is already in their own
-wallet ($2000 by default, not multiplied by `PRICE_SCALE`). While the "Sẵn sàng mở quán?" board is open the box waits, or
+wallet ($2,000 by default, not multiplied by `PRICE_SCALE`). While the "Sẵn sàng mở quán?" board is open the box waits, or
 sits below the board if there is room; in a mini game it waits until you are out. It is paid once per username and gift round, whatever the
 player does with the page; the box comes back on the next visit until it is closed with **Cảm ơn!**.
 
@@ -515,8 +517,8 @@ WebSocket from the same origin. Then either:
 - The **⟳** badge on a catalog card means the piece has artwork for all four sides and can be turned: press **R**
   (or the **⟳ Xoay** button) to rotate the piece you're placing or have selected. Pieces with a single image (rugs,
   most beds/chairs/cabinets, outdoor props, custom furniture from the portal) can't be turned and carry no badge.
-- **🐱 Thú cưng** (tab in the catalog, prices at the default price scale): **Chó Corgi** ($4000), **Thỏ trắng** ($3000),
-  **Gấu trúc đỏ** ($6000), **Capybara** ($5000), **Chim cánh cụt** ($4500), **Tuần lộc** ($5000) and **Vịt con** ($2500).
+- **🐱 Thú cưng** (tab in the catalog, prices at the default price scale): **Chó Corgi** ($4,000), **Thỏ trắng** ($3,000),
+  **Gấu trúc đỏ** ($6,000), **Capybara** ($5,000), **Chim cánh cụt** ($4,500), **Tuần lộc** ($5,000) and **Vịt con** ($2,500).
   Each one comes with its own little home, included in the price; the two are one piece to move or sell, and pets
   bought earlier have a home now too. They live in the tea shop, the restaurant, the yard or the garden: while anybody
   is in the same room or garden (in the yard: about as far as the screen shows), a pet strolls around its home (within
@@ -592,6 +594,12 @@ pieces and can delete them, unless a shop still owns one.
 In production the portal runs on the game server at `https://tea-party-two-player.onrender.com/portal`; `/portal` on the
 game domain redirects there (`redirects` in `vercel.json`).
 
+### Money in the portal
+
+Amounts are written like in the game (`$12.5K`, hover for every digit; tap the wallet in a user's detail). The fields for
+setting or adding money and for the event gift put commas in while you type (`1,250,000`); pasted amounts such as
+`1.250.000` work too, and anything that is not a whole number is refused. **Cộng/trừ** takes a negative amount (`-12,500`).
+
 ### Events via the portal
 
 **🎄 Event** in the admin portal (works on a phone) shows whether the Noel event is running and how many players took the
@@ -599,7 +607,7 @@ current gift.
 
 - Switches apply at once: the whole event, **Trang trí**, **Tuyết rơi**, **Menu Noel**, **Hộp quà ngoài sân** and the gift.
   Noel furniture is on sale while the event as a whole runs.
-- Gift: amount (up to $100000) and message. **Phát lại quà** starts a new round, so everyone can take the gift once more.
+- Gift: amount (up to $100,000) and message. **Phát lại quà** starts a new round, so everyone can take the gift once more.
 - Optional start and end dates; with no end the event runs until it is switched off.
 - API: `GET /events` (public) gives the config and the server time. With the admin token: `GET /admin/events`,
   `PUT /admin/events/noel` with any part of the config (`{"enabled": false}`, `{"gift": {"amount": 500}}`, `{"endAt": null}`)

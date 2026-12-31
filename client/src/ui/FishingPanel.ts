@@ -1,5 +1,6 @@
 import type { Room } from "@colyseus/sdk";
-import { DUET_BEATS, DUET_HITS_NEEDED, DUET_LEAD, FISHING_EXP, Messages, getFish, getRod, type Area } from "@boba/shared";
+import { DUET_BEATS, DUET_HITS_NEEDED, DUET_LEAD, FISHING_EXP, Messages, getFish, getRod, type Area, formatMoney, formatMoneyFull } from "@boba/shared";
+import { setMoney } from "./money";
 import type { BobaShopState, Player } from "@boba/shared/schema";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
@@ -344,7 +345,7 @@ export class FishingPanel {
 
     this.setText(this.clockEl, `⏱ ${formatClock(state.fishTimeLeft)}`);
     this.setText(this.fishEl, `🐟 ${me.fishCaught}`);
-    this.setText(this.moneyEl, `💰 $${me.fishEarned}`);
+    setMoney(this.moneyEl, me.fishEarned, "💰 ");
     this.setText(this.rodEl, `🎣 ${getRod(me.rodLevel)?.name ?? "Cần tre"}`);
 
     const next = getRod(me.rodLevel + 1);
@@ -353,9 +354,9 @@ export class FishingPanel {
       this.setText(this.upgradeBtn, "🏆 Cần tối đa");
       this.upgradeBtn.title = "Bạn đã có cần câu cao cấp nhất rồi";
     } else {
-      this.setText(this.upgradeBtn, `⬆ ${next.name} · $${next.price}`);
+      this.setText(this.upgradeBtn, `⬆ ${next.name} · ${formatMoneyFull(next.price)}`);
       this.upgradeBtn.disabled = me.money < next.price;
-      this.upgradeBtn.title = me.money < next.price ? `Không đủ tiền (cần $${next.price})` : `Nâng cấp lên ${next.name}`;
+      this.upgradeBtn.title = me.money < next.price ? `Không đủ tiền (cần ${formatMoneyFull(next.price)})` : `Nâng cấp lên ${next.name}`;
     }
 
     this.startBtn.hidden = state.fishPhase === "fishing";
@@ -386,7 +387,7 @@ export class FishingPanel {
     if (me.catchSeq !== this.lastCatchSeq) {
       this.lastCatchSeq = me.catchSeq;
       const def = getFish(me.lastCatch);
-      this.toast(`🎉 Bắt được: ${def?.name ?? "cá gì đó"} +$${def?.price ?? 0}${me.fishCaught === 1 ? ` · +${FISHING_EXP} EXP` : ""}`);
+      this.toast(`🎉 Bắt được: ${def?.name ?? "cá gì đó"} +${formatMoney(def?.price ?? 0)}${me.fishCaught === 1 ? ` · +${FISHING_EXP} EXP` : ""}`);
     }
     if (me.escapeSeq !== this.lastEscapeSeq) {
       this.lastEscapeSeq = me.escapeSeq;
@@ -466,9 +467,9 @@ export class FishingPanel {
     const rows: string[] = [];
     for (const [sessionId, player] of state.players.entries()) {
       const me = sessionId === this.room.sessionId;
-      rows.push(`${me ? "🫵 Bạn" : `👤 ${player.name}`}: ${player.fishCaught} con · $${player.fishEarned} · +${player.fishCaught > 0 ? FISHING_EXP : 0} EXP`);
+      rows.push(`${me ? "🫵 Bạn" : `👤 ${player.name}`}: ${player.fishCaught} con · ${formatMoney(player.fishEarned)} · +${player.fishCaught > 0 ? FISHING_EXP : 0} EXP`);
       const best = getFish(player.bestCatch);
-      rows.push(`🏆 Cá to nhất: ${best ? `${best.name} ($${best.price})` : "chưa bắt được con nào"}`);
+      rows.push(`🏆 Cá to nhất: ${best ? `${best.name} (${formatMoney(best.price)})` : "chưa bắt được con nào"}`);
     }
     const key = rows.join("|");
     if (key === this.summaryKey) return;

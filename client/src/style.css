@@ -1683,6 +1683,13 @@ h1 {
   color: #3d2c29;
 }
 
+/* A shortened amount (ui/money.ts): a tap writes it out. */
+.money-short {
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
 .fishing-hud button {
   pointer-events: auto;
   width: auto;

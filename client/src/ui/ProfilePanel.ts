@@ -5,6 +5,7 @@ import { LookPreview } from "../fashion/LookPreview";
 import { lookOf } from "../fashion/playerView";
 import { drawUntilComplete } from "../fashion/redraw";
 import { fashionComposer } from "../fashion/sceneFashion";
+import { setMoney } from "./money";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
   Object.assign(document.createElement(tag), { className, textContent: text });
@@ -99,8 +100,8 @@ export class ProfileCard {
     this.popRestaurants.textContent = String(player?.restaurantShifts ?? 0);
     this.popFishing.textContent = String(player?.fishingSessions ?? 0);
     this.popHarvests.textContent = String(player?.harvests ?? 0);
-    this.popMoney.textContent = `$${player?.money ?? 0}`;
-    this.popEarned.textContent = `$${player?.earnedMoney ?? 0}`;
+    setMoney(this.popMoney, player?.money ?? 0);
+    setMoney(this.popEarned, player?.earnedMoney ?? 0);
   }
 
   destroy() {

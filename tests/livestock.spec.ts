@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { LIVESTOCK, LIVESTOCK_ENTER_ZONE, LIVESTOCK_ENTRY_SPAWN, LIVESTOCK_EXIT_ZONE, LIVESTOCK_GATE, LIVESTOCK_MILL_PRICE, LIVESTOCK_YARD_SPAWN, emptyFarmSave, emptyLivestockSave, encodeLivestockSave } from "@boba/shared";
+import { LIVESTOCK, LIVESTOCK_ENTER_ZONE, LIVESTOCK_ENTRY_SPAWN, LIVESTOCK_EXIT_ZONE, LIVESTOCK_GATE, LIVESTOCK_MILL_PRICE, LIVESTOCK_YARD_SPAWN, emptyFarmSave, emptyLivestockSave, encodeLivestockSave, formatMoneyFull } from "@boba/shared";
 import type { LivestockRenderInfo } from "../client/src/scenes/LivestockView";
 import noelAtlas from "../client/src/noel/atlas.json" with { type: "json" };
 import { NOEL_LAYOUT } from "../client/src/noel/noelLayout";
@@ -476,7 +476,7 @@ for (const viewport of [{ width: 640, height: 360 }, { width: 1280, height: 800 
   });
 }
 
-const PRICE = `$${LIVESTOCK_MILL_PRICE.toLocaleString("vi-VN")}`;
+const PRICE = formatMoneyFull(LIVESTOCK_MILL_PRICE);
 const OFFER = `Máy xay cám\n${PRICE}\nchạm để mua`;
 
 test("T13: the mill says what it is, and a tap leads to it", async ({ browser }) => {

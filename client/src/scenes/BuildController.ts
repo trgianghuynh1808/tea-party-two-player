@@ -30,6 +30,7 @@ import {
   propAnchor,
   tileKey,
   type BuildTilesMessage,
+  formatMoneyFull,
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { propTexture } from "./YardView";
@@ -390,7 +391,7 @@ export class BuildController {
       this.ghost.setTexture(tex.key).setScale(tex.scale).setPosition(at.x, at.y + 2).setVisible(true);
     }
     const r = cellRect(to.cx, to.cy);
-    const text = cost >= 0 ? `${count} ô · $${cost}` : `${count} ô · hoàn $${-cost}`;
+    const text = cost >= 0 ? `${count} ô · ${formatMoneyFull(cost)}` : `${count} ô · hoàn ${formatMoneyFull(-cost)}`;
     this.costLabel
       .setText(text)
       .setBackgroundColor(cost > 0 && cost > this.money() ? "#e63946" : "#3d2c29")
@@ -424,7 +425,7 @@ export class BuildController {
     }
     this.sellZoneBg.setFillStyle(ERASE_COLOR, overSell ? 0.4 : 0.18);
     this.costLabel
-      .setText(`Bán hoàn $${buildRefund(def)}`)
+      .setText(`Bán hoàn ${formatMoneyFull(buildRefund(def))}`)
       .setBackgroundColor("#3d2c29")
       .setPosition(cellRect(selected.cx, selected.cy).right + 4, cellRect(selected.cx, selected.cy).top)
       .setVisible(overSell);

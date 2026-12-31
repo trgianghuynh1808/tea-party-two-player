@@ -39,6 +39,7 @@ import {
   shiftLivestock,
   type LivestockSave,
   type LivestockWork,
+  formatMoney,
 } from "@boba/shared";
 
 /** Who is acting: the host's wallet (transactions charge through it) and their rights. */
@@ -171,7 +172,7 @@ export function applyFarmAction(
       if (total <= 0) return fail("Kho không có gì để bán");
       save.storage.vegetables = {};
       save.storage.pests = {};
-      return ok(ctx.money + total, `Đã bán hết kho: +${total}`);
+      return ok(ctx.money + total, `Đã bán hết kho: +${formatMoney(total)}`);
     }
   }
 }

@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { Callbacks, type Room } from "@colyseus/sdk";
-import { GIFT_BOX_DAILY_LIMIT, GIFT_BOX_TAKEN, areaOf, type GiftBoxTakenEvent } from "@boba/shared";
+import { GIFT_BOX_DAILY_LIMIT, GIFT_BOX_TAKEN, areaOf, type GiftBoxTakenEvent, formatMoney } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { loadImages } from "../noelExtras/lazyImages";
 
@@ -111,11 +111,11 @@ export class GiftBoxes {
   /** Coins and the amount fly out of the box; everyone in the room sees who got it. */
   private burst({ by, name, amount, today, x, y }: GiftBoxTakenEvent) {
     const mine = by === this.room.sessionId;
-    if (mine) this.toast(`🎁 Bạn mở hộp quà: +$${amount} (${today}/${GIFT_BOX_DAILY_LIMIT} hộp hôm nay)`, "#2a9d8f");
-    else this.toast(`🎁 ${name} mở hộp quà: +$${amount}`, "#2a9d8f");
+    if (mine) this.toast(`🎁 Bạn mở hộp quà: +${formatMoney(amount)} (${today}/${GIFT_BOX_DAILY_LIMIT} hộp hôm nay)`, "#2a9d8f");
+    else this.toast(`🎁 ${name} mở hộp quà: +${formatMoney(amount)}`, "#2a9d8f");
 
     const text = this.scene.add
-      .text(x, y - 76, `+$${amount}`, { fontFamily: "sans-serif", fontSize: "34px", fontStyle: "bold", color: "#ffd166" })
+      .text(x, y - 76, `+${formatMoney(amount)}`, { fontFamily: "sans-serif", fontSize: "34px", fontStyle: "bold", color: "#ffd166" })
       .setStroke("#5a2a1a", 7)
       .setOrigin(0.5)
       .setDepth(OVER_DEPTH);

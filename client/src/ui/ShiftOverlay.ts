@@ -13,8 +13,11 @@ import {
   type StartShiftMessage,
   type Venue,
   type VenueDef,
+  formatMoney,
+  formatMoneyFull,
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
+import { setMoney } from "./money";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
   Object.assign(document.createElement(tag), { className, textContent: text });
@@ -138,7 +141,7 @@ export class ShiftOverlay {
       el(
         "p",
         "hint long",
-        `Khách bỏ về −$${MISSED_ORDER_PENALTY} và mất combo. Ly để quên bị tràn, đồ ăn để quên bị cháy. ` +
+        `Khách bỏ về −${formatMoney(MISSED_ORDER_PENALTY)} và mất combo. Ly để quên bị tràn, đồ ăn để quên bị cháy. ` +
           "Coi chừng khách 👑 VIP, 🧐 khó tính, 👨‍👩‍👧 nhóm!",
       ),
       el("p", "hint long", `Nội thất của ${state.hostName || "chủ phòng"} · doanh thu chia đều khi hết ca (rời giữa ca thì mất phần).`),
@@ -156,9 +159,9 @@ export class ShiftOverlay {
     const next = venue.stars.find((t) => state.shiftEarnings < t);
     const stats = el("ul", "stats");
     stats.append(
-      el("li", "", `💰 Doanh thu ca: $${state.shiftEarnings}`),
+      el("li", "", `💰 Doanh thu ca: ${formatMoney(state.shiftEarnings)}`),
       el("li", "", `${venue.icon} Đã giao: ${state.servedCount} ${venue.unit}`),
-      el("li", "", `😤 Khách bỏ về: ${state.missedCount}${state.missedCount ? ` (−$${state.missedCount * MISSED_ORDER_PENALTY})` : ""}`),
+      el("li", "", `😤 Khách bỏ về: ${state.missedCount}${state.missedCount ? ` (−${formatMoney(state.missedCount * MISSED_ORDER_PENALTY)})` : ""}`),
       el("li", "", `🔥 Combo cao nhất: ${state.bestCombo}`),
     );
 
@@ -166,8 +169,12 @@ export class ShiftOverlay {
     const shares = el("ul", "stats");
     state.players.forEach((player, sessionId) => {
       const me = sessionId === this.room.sessionId;
-      const amount = player.shiftShare >= 0 ? `+$${player.shiftShare}` : `−$${-player.shiftShare}`;
-      shares.append(el("li", "", `${me ? "🫵 Bạn" : `👤 ${player.name}`}: ${amount} → ví $${player.money}${this.rewarded.has(sessionId) ? ` · +${SHIFT_EXP} EXP` : ""}`));
+      const amount = player.shiftShare >= 0 ? `+${formatMoney(player.shiftShare)}` : `−${formatMoney(-player.shiftShare)}`;
+      const wallet = el("span");
+      setMoney(wallet, player.money);
+      const row = el("li", "", `${me ? "🫵 Bạn" : `👤 ${player.name}`}: ${amount} → ví `);
+      row.append(wallet, this.rewarded.has(sessionId) ? ` · +${SHIFT_EXP} EXP` : "");
+      shares.append(row);
     });
 
     // Compact screens put the two lists side by side and drop the venue details, so the buttons fit.
@@ -182,7 +189,7 @@ export class ShiftOverlay {
       starRow,
       ...(this.levelUp ? [el("p", "level-up", `🎉 Lên cấp ${this.levelUp}!`)] : []),
       lists,
-      el("p", "hint", next ? `Cần $${next - state.shiftEarnings} nữa để lên ${stars + 1} sao` : "Đạt tối đa 3 sao!"),
+      el("p", "hint", next ? `Cần ${formatMoneyFull(next - state.shiftEarnings)} nữa để lên ${stars + 1} sao` : "Đạt tối đa 3 sao!"),
       this.actions("Chơi ca mới"),
     );
   }
@@ -199,7 +206,7 @@ export class ShiftOverlay {
         el("span", "venue-icon", v.icon),
         el("span", "venue-name", v.name),
         el("span", "venue-meta", `⏱ ${v.shiftSeconds / 60} phút`),
-        el("span", "venue-meta", `⭐ $${v.stars.join(" · $")}`),
+        el("span", "venue-meta", `⭐ ${v.stars.map(formatMoney).join(" · ")}`),
         el("span", "venue-go", `▶ ${startLabel}`),
       );
       start.addEventListener("click", () => {
@@ -256,4 +263,4 @@ export class ShiftOverlay {
   }
 }
 
-const goals = (v: VenueDef) => `mục tiêu ⭐ $${v.stars[0]} · ⭐⭐ $${v.stars[1]} · ⭐⭐⭐ $${v.stars[2]}`;
+const goals = (v: VenueDef) => `mục tiêu ⭐ ${formatMoney(v.stars[0])} · ⭐⭐ ${formatMoney(v.stars[1])} · ⭐⭐⭐ ${formatMoney(v.stars[2])}`;
