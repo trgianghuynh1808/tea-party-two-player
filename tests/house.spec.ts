@@ -1,4 +1,5 @@
 import { readFile, rm } from "node:fs/promises";
+import { Client } from "@colyseus/sdk";
 import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import {
   BUILD_TILE,
@@ -7,7 +8,11 @@ import {
   HOUSE_ZOOM,
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  footprintOf,
+  houseRoom,
+  houseSlotAt,
   refundFor,
+  ROOM_NAME,
   PLAYER_RADIUS,
   YARD,
   YARD_COLS,
@@ -27,7 +32,7 @@ import {
   type PlacedHouse,
   formatMoneyFull,
 } from "@boba/shared";
-import { joinAsGuest, joinAsHost, shopFile, userFile } from "./helpers";
+import { joinAsGuest, joinAsHost, registerCharacter, shopFile, userFile } from "./helpers";
 import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
 
 /**
@@ -40,6 +45,11 @@ import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
  * - T6: a guest can't buy, move, swap or sell; too little money, a second house and a bad spot are refused.
  * - T7: a press on a buy / cancel button that lasts through re-checks of the spot and a money change still counts, once.
  * - T9: inside, where the camera is closer: a card dropped, moved, turned and sold lands exactly under the pointer.
+ * - T10: two houses bought through the panel, each with its own furniture; both players walk to the far corner of the
+ *   second one's large room and furnish it there.
+ * - T11: on phones (844x390, 360x800): "Đi lại" and a piece held at the edge reach the far corner of the biggest room.
+ * - T12: while somebody plays an older version only the first house opens, in the small room; the hint says why.
+ * - T13: moving, swapping and selling one of two houses leaves the other alone; furniture that no longer fits is sold.
  * - T8: Esc and "Xong" close the question about selling; the refund goes by the price paid, not by the catalog.
  */
 
@@ -55,9 +65,18 @@ type GameHook = {
   send(type: string, payload?: unknown): void;
   worldToScreen(x: number, y: number): { x: number; y: number } | null;
   playerRender(sessionId: string): { x: number; y: number } | null;
-  house(): { kind: string; visible: boolean; placing: (PlacedHouse & { reason?: string }) | null } | null;
+  house(): {
+    kind: string;
+    visible: boolean;
+    slots: { kind: string; visible: boolean; hint: string }[];
+    interior: string;
+    room: { slot: number; x: number; width: number; height: number } | null;
+    placing: (PlacedHouse & { slot: number; reason?: string }) | null;
+  } | null;
+  furniture(): { kind: string; x: number; y: number; visible: boolean }[];
   state: {
     house: PlacedHouse & { enabled: boolean };
+    houses: { rooms: boolean; list: Iterable<PlacedHouse> };
     players: Map<string, { x: number; y: number; money: number }>;
     decorations: Iterable<{ id: string; kind: string; x: number; y: number }>;
   };
@@ -139,6 +158,9 @@ async function sceneReady(page: Page): Promise<void> {
   });
 }
 
+/** A spot of the room behind the first house's door, counted from its corner. */
+const inRoom = (x: number, y: number, kind = SMALL.id, slot = 0) => ({ x: houseRoom(slot, kind).x + x, y: houseRoom(slot, kind).y + y });
+
 /** Walk over the doormat: from below it upwards to get in, from the entry point downwards to get out. */
 async function walkIn(page: Page, house: PlacedHouse): Promise<void> {
   await sceneReady(page);
@@ -155,18 +177,18 @@ async function walkIn(page: Page, house: PlacedHouse): Promise<void> {
  * Returns where the server put them: the first synced position in the yard. The client only walks on (the key is still
  * down) after that update, so a slow machine can't shift it.
  */
-async function walkOut(page: Page): Promise<{ x: number; y: number }> {
-  await send(page, "debug_warp", HOUSE_ENTRY_SPAWN);
-  await expect.poll(() => areaNow(page)).toBe("house");
-  await page.evaluate((yardTop) => {
+async function walkOut(page: Page, kind = SMALL.id, slot = 0): Promise<{ x: number; y: number }> {
+  await send(page, "debug_warp", houseRoom(slot, kind).entry);
+  await expect.poll(async () => (await meOf(page)).y).toBe(houseRoom(slot, kind).entry.y);
+  await page.evaluate(([yardTop, rooms]) => {
     const w = window as TestWindow;
     const g = w.__GAME__!;
     w.__CAME_OUT__ = undefined;
     g.room.onStateChange(() => {
       const p = g.state.players.get(g.room.sessionId)!;
-      if (p.y >= yardTop) w.__CAME_OUT__ ??= { x: p.x, y: p.y };
+      if (p.y >= yardTop && p.x < rooms) w.__CAME_OUT__ ??= { x: p.x, y: p.y };
     });
-  }, YARD.y);
+  }, [YARD.y, houseRoom(0).x] as const);
   await page.keyboard.down("ArrowDown");
   try {
     await expect.poll(() => page.evaluate(() => !!(window as TestWindow).__CAME_OUT__)).toBe(true);
@@ -210,8 +232,8 @@ test("T2: both walk in, both furnish it, one walks out, and house and furniture 
     await expect(host.locator("#build-panel")).toBeHidden();
     await host.locator("#build-btn").click();
 
-    const hostPlant = { kind: PLANT, x: HOUSE.x + 120, y: 240 };
-    const guestPlant = { kind: PLANT, x: HOUSE.x + 480, y: 240 };
+    const hostPlant = { kind: PLANT, ...inRoom(120, 240) };
+    const guestPlant = { kind: PLANT, ...inRoom(480, 240) };
     await send(host, "buy_decoration", hostPlant);
     await send(guest, "buy_decoration", guestPlant);
     for (const page of [host, guest]) {
@@ -310,7 +332,7 @@ test("T6: a guest can't trade the house, and too little money, a second house or
     expect(await houseAction(host, { action: "buy", kind: SMALL.id, cx: 0, cy: 0 })).toMatchObject({ ok: false });
     expect(await houseAction(host, { action: "buy", kind: "no_such_house", cx: house.cx, cy: house.cy })).toMatchObject({ ok: false });
     expect(await houseAction(host, buy)).toMatchObject({ ok: true, amount: -SMALL.price });
-    // One house per yard.
+    // A message without a slot is from an older game, where a yard has one house.
     expect(await houseAction(host, { action: "buy", ...other })).toMatchObject({ ok: false, amount: 0 });
     await expect.poll(() => moneyOf(host)).toBe(2 * SMALL.price);
 
@@ -442,7 +464,7 @@ test("T7: a long press on the house buttons counts exactly once, also when the s
     await longPress(barButton(host, "ok"), true);
     await expect.poll(() => houseOf(host)).toEqual({ kind, cx, cy });
     await expect.poll(() => moneyOf(host)).toBe(money - SMALL.price);
-    expect((await pressed()).sent).toEqual([{ action: "buy", kind, cx, cy }]);
+    expect((await pressed()).sent).toEqual([{ action: "buy", kind, cx, cy, slot: 0 }]);
 
     // The bar's buttons come back after it showed the outcome.
     money -= SMALL.price;
@@ -461,7 +483,7 @@ test("T3: selling asks first, refunds exactly once, puts people inside in the ya
     await send(guest, "debug_warp", HOUSE_ENTRY_SPAWN);
     await expect.poll(() => areaNow(guest)).toBe("house");
     await setMoney(request, hostName, 500);
-    const plant = { kind: PLANT, x: HOUSE.x + 120, y: 240 };
+    const plant = { kind: PLANT, ...inRoom(120, 240) };
     await send(host, "debug_warp", HOUSE_ENTRY_SPAWN);
     await send(host, "buy_decoration", plant);
     await expect.poll(async () => (await furnitureOf(host)).length).toBe(1);
@@ -634,7 +656,8 @@ for (const { touch, ...size } of [
       await setMoney(request, user, money);
       await expect.poll(() => moneyOf(page)).toBe(money);
       expect(await houseAction(page, { action: "buy", ...spots(SMALL.id, 1)[0] })).toMatchObject({ ok: true });
-      await send(page, "debug_warp", HOUSE_ENTRY_SPAWN);
+      // Near the corner of the room: the view ends at its walls there.
+      await send(page, "debug_warp", inRoom(300, 180));
       await expect.poll(() => areaNow(page)).toBe("house");
       await page.locator("#build-btn")[touch ? "tap" : "click"]();
       const panel = page.locator("#decor-panel");
@@ -646,8 +669,8 @@ for (const { touch, ...size } of [
         const r = document.querySelector("#game canvas, canvas")!.getBoundingClientRect();
         return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
       });
-      // The room fills the view: its corners are the canvas's (left and right swap with top and bottom on a turned page).
-      const corners = [await at({ x: HOUSE.x, y: 0 }), await at({ x: HOUSE.x + HOUSE.width, y: WORLD_HEIGHT / HOUSE_ZOOM })];
+      // The view starts at the room's corner: its corners are the canvas's (left and right swap with top and bottom on a turned page).
+      const corners = [await at(inRoom(0, 0)), await at(inRoom(HOUSE.width, WORLD_HEIGHT / HOUSE_ZOOM))];
       const [xs, ys] = [corners.map((c) => c.x).sort((a, b) => a - b), corners.map((c) => c.y).sort((a, b) => a - b)];
       for (const [got, want] of [[xs[0], canvas.left], [xs[1], canvas.right], [ys[0], canvas.top], [ys[1], canvas.bottom]]) expect(Math.abs(got - want)).toBeLessThan(2);
 
@@ -682,7 +705,7 @@ for (const { touch, ...size } of [
       // Off the panel sideways first (along the panel is scrolling); a turned page has its panel at the bottom.
       const turned = size.width < size.height;
       const off = turned ? { x: from.x, y: from.y - 70 } : { x: from.x - 70, y: from.y };
-      const [a, b, corner] = [{ x: HOUSE.x + 100, y: 170 }, { x: HOUSE.x + 480, y: 260 }, { x: HOUSE.x + 580, y: 110 }];
+      const [a, b, corner] = [inRoom(100, 170), inRoom(480, 260), inRoom(540, 110)];
       await drag([from, off, await at(a)]);
       await expect.poll(pieces).toEqual([{ kind: CHAIR, ...a }]);
       for (const [p, q] of [[a, b], [b, corner], [corner, a]]) {
@@ -695,7 +718,7 @@ for (const { touch, ...size } of [
       await expect.poll(facing).toEqual([1]);
       // The sell zone is fixed on the screen, 40 px over the bottom of the 960 x 600 view.
       const paid = await moneyOf(page);
-      await drag([await at(a), await at({ x: HOUSE.x + HOUSE.width / 2, y: (WORLD_HEIGHT - 40) / HOUSE_ZOOM })]);
+      await drag([await at(a), await at(inRoom(HOUSE.width / 2, (WORLD_HEIGHT - 40) / HOUSE_ZOOM))]);
       await expect.poll(pieces).toEqual([]);
       await expect.poll(() => moneyOf(page)).toBe(paid + refundFor(getDecorationDef(CHAIR)!));
       // Outside again the view is back to normal size.
@@ -710,3 +733,340 @@ for (const { touch, ...size } of [
       for (const f of [shopFile(user), userFile(user)]) await rm(f, { force: true });
     }
   });
+
+/** The houses by slot, null = none. */
+const housesNow = (page: Page) =>
+  page.evaluate(() => Array.from((window as TestWindow).__GAME__!.state.houses.list, (h) => (h.kind ? { kind: h.kind, cx: h.cx, cy: h.cy } : null)));
+const viewOf = (page: Page) => page.evaluate(() => (window as TestWindow).__GAME__!.house()!);
+/** The furniture on this player's screen (hidden pieces of other places left out). */
+const shownPieces = (page: Page) =>
+  page.evaluate(() => (window as TestWindow).__GAME__!.furniture().filter((f) => f.visible).map(({ kind, x, y }) => ({ kind, x, y })));
+const toPage = (page: Page, p: { x: number; y: number }) => page.evaluate(([x, y]) => (window as TestWindow).__GAME__!.worldToScreen(x, y)!, [p.x, p.y] as const);
+/** Is this world point on the canvas now? */
+const inView = async (page: Page, p: { x: number; y: number }) => {
+  const at = await toPage(page, p);
+  return page.evaluate(({ x, y }) => {
+    const r = document.querySelector("#game canvas")!.getBoundingClientRect();
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  }, at);
+};
+/** Buy a house with the panel's buttons, at the spot it offers. */
+async function buyInPanel(page: Page, kind: string): Promise<PlacedHouse> {
+  await cardButton(page, kind, "buy").click();
+  const spot = (await placingOf(page))!;
+  expect(spot.reason).toBeUndefined();
+  await barButton(page, "ok").click();
+  await expect(page.locator(`#build-panel .house-card.owned[data-house="${kind}"]`)).toBeVisible();
+  return { kind, cx: spot.cx, cy: spot.cy };
+}
+/** Where a chair stands right in the bottom right corner of a room (on the furniture grid). */
+const CHAIR_SIZE = footprintOf(getDecorationDef(CHAIR)!, 0);
+const cornerOf = (kind: string, slot: number) => {
+  const { x, y, width, height } = houseRoom(slot, kind);
+  return { x: x + width - Math.ceil(CHAIR_SIZE.width / 20) * 10, y: y + height - Math.ceil(CHAIR_SIZE.height / 20) * 10 };
+};
+
+test("T10: two houses, each with its own furniture, and the far corner of the large room can be walked to and furnished", async ({ browser, request }) => {
+  test.setTimeout(150_000);
+  await twoPlayers(browser, request, SMALL.price + MEDIUM.price + 1000, async ({ host, guest, guestName }) => {
+    await setMoney(request, guestName, 1000);
+    await openBuild(host);
+    const first = await buyInPanel(host, SMALL.id);
+    // The bar shows the outcome for a moment.
+    await expect(host.locator("#house-bar")).toBeHidden();
+    const second = await buyInPanel(host, MEDIUM.id);
+    for (const page of [host, guest]) {
+      await expect.poll(() => housesNow(page)).toEqual([first, second, null, null]);
+      await expect.poll(async () => (await viewOf(page)).slots.map((s) => s.kind + s.visible)).toEqual([`${SMALL.id}true`, `${MEDIUM.id}true`, "false", "false"]);
+    }
+    await host.locator("#build-btn").click();
+
+    // One in each house.
+    await walkIn(guest, first);
+    await walkIn(host, second);
+    expect(houseSlotAt(await meOf(guest))).toBe(0);
+    expect(houseSlotAt(await meOf(host))).toBe(1);
+    const [inFirst, inSecond] = [{ kind: PLANT, ...inRoom(300, 600) }, { kind: PLANT, ...inRoom(500, 700, MEDIUM.id, 1) }];
+    await send(guest, "buy_decoration", inFirst);
+    await send(host, "buy_decoration", inSecond);
+    await expect.poll(() => shownPieces(guest)).toEqual([inFirst]);
+    await expect.poll(() => shownPieces(host)).toEqual([inSecond]);
+    expect(await viewOf(host)).toMatchObject({ interior: MEDIUM.id, room: { slot: 1, ...MEDIUM.room } });
+    expect(await viewOf(guest)).toMatchObject({ interior: SMALL.id, room: { slot: 0, ...SMALL.room } });
+
+    // The guest comes over, and both see the same room.
+    expect(await walkOut(guest)).toEqual(houseDoor(first)!.outsideSpawn);
+    await walkIn(guest, second);
+    await expect.poll(() => shownPieces(guest)).toEqual([inSecond]);
+
+    // On foot from the door to the far corner, the camera coming along.
+    const room = houseRoom(1, MEDIUM.id);
+    const corner = cornerOf(MEDIUM.id, 1);
+    await expect.poll(() => inView(host, { x: room.x + 10, y: room.y + 10 })).toBe(false);
+    const topLeft = { x: room.x + PLAYER_RADIUS, y: room.y + HOUSE_WALL };
+    await walkTo(host, ["ArrowUp", "ArrowLeft"], topLeft);
+    await expect.poll(() => inView(host, { x: room.x + 10, y: room.y + 10 })).toBe(true);
+    expect(await inView(host, corner)).toBe(false);
+
+    // A piece from the panel, right where they stand.
+    await host.locator("#build-btn").click();
+    const panel = host.locator("#decor-panel");
+    await panel.locator("details.decor-section", { hasText: "🪑" }).evaluate((d: HTMLDetailsElement) => (d.open = true));
+    const card = panel.locator(".decor-item", { hasText: getDecorationDef(CHAIR)!.label }).first();
+    await card.scrollIntoViewIfNeeded();
+    const box = (await card.boundingBox())!;
+    const near = { x: room.x + 200, y: room.y + 200 };
+    const drop = await toPage(host, near);
+    await host.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await host.mouse.down();
+    await host.mouse.move(drop.x, drop.y, { steps: 6 });
+    await host.mouse.up();
+    await expect.poll(() => shownPieces(guest)).toEqual([inSecond, { kind: CHAIR, ...near }]);
+
+    // Held at the edge of the screen it goes all the way to the other corner.
+    const canvas = (await host.locator("#game canvas").boundingBox())!;
+    const from = await toPage(host, near);
+    await host.mouse.move(from.x, from.y);
+    await host.mouse.down();
+    await host.mouse.move(canvas.x + canvas.width - 12, canvas.y + canvas.height - 40, { steps: 8 });
+    await expect.poll(() => inView(host, corner), { timeout: 20_000 }).toBe(true);
+    await host.waitForTimeout(400); // to the end of the scrolling
+    const end = await toPage(host, corner);
+    await host.mouse.move(end.x, end.y, { steps: 8 });
+    await host.mouse.up();
+    await expect.poll(() => shownPieces(guest)).toEqual([inSecond, { kind: CHAIR, ...corner }]);
+    await host.screenshot({ path: test.info().outputPath("far-corner.png") });
+
+    // Walking brings the view back to the player.
+    await host.keyboard.down("ArrowRight");
+    await expect.poll(async () => inView(host, await meOf(host)), { timeout: 10_000 }).toBe(true);
+    await host.keyboard.up("ArrowRight");
+
+    // The guest walks over to it.
+    await walkTo(guest, ["ArrowDown", "ArrowRight"], { x: room.x + room.width - PLAYER_RADIUS, y: room.y + room.height - PLAYER_RADIUS });
+    expect(await inView(guest, corner)).toBe(true);
+  });
+});
+
+/** Top of the floor in every room: people stop there. */
+const HOUSE_WALL = 90;
+/** Hold the arrow keys until the walls stop them at `to`. */
+async function walkTo(page: Page, keys: string[], to: { x: number; y: number }): Promise<void> {
+  for (const key of keys) await page.keyboard.down(key);
+  try {
+    await expect.poll(async () => { const { x, y } = await meOf(page); return Math.max(Math.abs(x - to.x), Math.abs(y - to.y)) < 2; }, { timeout: 30_000 }).toBe(true);
+  } finally {
+    for (const key of keys) await page.keyboard.up(key);
+  }
+}
+
+const CASTLE = ON_SALE[ON_SALE.length - 1];
+for (const size of [
+  { width: 844, height: 390 },
+  { width: 360, height: 800 },
+])
+  test(`T11: the far corner of the biggest room is reached and furnished by touch at ${size.width}x${size.height}`, async ({ browser, request }) => {
+    test.setTimeout(150_000);
+    const context = await browser.newContext({ baseURL: TEST_CLIENT_URL, viewport: size, hasTouch: true, isMobile: true });
+    const user = uniqueUser();
+    try {
+      const page = await context.newPage();
+      await page.addInitScript(() => {
+        Element.prototype.requestFullscreen = () => Promise.reject(new Error("off in tests"));
+      });
+      await joinAsHost(page, user);
+      await sceneReady(page);
+      await setMoney(request, user, CASTLE.price + 1000);
+      await expect.poll(() => moneyOf(page)).toBe(CASTLE.price + 1000);
+      expect(await houseAction(page, { action: "buy", ...spots(CASTLE.id, 1)[0], slot: 0 })).toMatchObject({ ok: true });
+      const room = houseRoom(0, CASTLE.id);
+      await send(page, "debug_warp", { x: room.x + 300, y: room.y + 180 });
+      await expect.poll(() => areaNow(page)).toBe("house");
+      await page.locator("#build-btn").tap();
+      const panel = page.locator("#decor-panel");
+      await expect(panel).toBeVisible();
+      await page.waitForTimeout(500);
+
+      const cdp = await context.newCDPSession(page);
+      const touch = (type: "touchStart" | "touchMove" | "touchEnd", p?: { x: number; y: number }) =>
+        cdp.send("Input.dispatchTouchEvent", { type, touchPoints: p ? [{ ...p, id: 0 }] : [] });
+      const slide = async (a: { x: number; y: number }, b: { x: number; y: number }) => {
+        for (let i = 1; i <= 8; i++) {
+          await touch("touchMove", { x: a.x + ((b.x - a.x) * i) / 8, y: a.y + ((b.y - a.y) * i) / 8 });
+          await page.waitForTimeout(16);
+        }
+      };
+      /** Point of the 960 x 600 view, while the camera shows the room's top left corner. */
+      const corner0 = await toPage(page, { x: room.x, y: room.y });
+      const right = await toPage(page, { x: room.x + 100, y: room.y });
+      const down = await toPage(page, { x: room.x, y: room.y + 100 });
+      const view = (x: number, y: number) => {
+        const [u, v] = [x / HOUSE_ZOOM / 100, y / HOUSE_ZOOM / 100];
+        return { x: corner0.x + (right.x - corner0.x) * u + (down.x - corner0.x) * v, y: corner0.y + (right.y - corner0.y) * u + (down.y - corner0.y) * v };
+      };
+
+      // Nothing sticks out of the page, and the game is not covered.
+      const boxes = await page.evaluate(() =>
+        ["#game canvas", ".side-panel:has(#decor-panel)", "#build-btn"].map((s) => {
+          const { left, top, right, bottom } = document.querySelector(s)!.getBoundingClientRect();
+          return { left, top, right, bottom };
+        }),
+      );
+      for (const r of boxes) expect(r.left >= -1 && r.top >= -1 && r.right <= size.width + 1 && r.bottom <= size.height + 1 && r.right > r.left, JSON.stringify(r)).toBe(true);
+      const [game, side] = boxes;
+      expect(game.right <= side.left || game.bottom <= side.top, JSON.stringify(boxes)).toBe(true);
+      await page.screenshot({ path: test.info().outputPath("decorating.png") });
+
+      // "Đi lại": the joystick walks although decorating is on.
+      const before = await meOf(page);
+      const [stick, pushed] = [view(200, 400), view(280, 480)];
+      await touch("touchStart", stick);
+      await slide(stick, pushed);
+      await page.waitForTimeout(300);
+      await touch("touchEnd");
+      expect(await meOf(page)).toEqual(before);
+      const toggle = view(WORLD_WIDTH - 60, 80);
+      await touch("touchStart", toggle);
+      await touch("touchEnd");
+      await touch("touchStart", stick);
+      await slide(stick, pushed);
+      await expect.poll(async () => { const { x, y } = await meOf(page); return x > room.x + room.width - 60 && y > room.y + room.height - 60; }, { timeout: 40_000 }).toBe(true);
+      await touch("touchEnd");
+      await page.waitForTimeout(300);
+
+      // Taking a piece from the panel ends the walking, and it lands in the corner.
+      await panel.locator(".catalog-tab", { hasText: "🪑" }).tap();
+      const card = panel.locator(".decor-item", { hasText: getDecorationDef(CHAIR)!.label }).first();
+      await card.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+      const box = (await card.boundingBox())!;
+      const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const off = size.width < size.height ? { x: from.x, y: from.y - 70 } : { x: from.x - 70, y: from.y };
+      const corner = cornerOf(CASTLE.id, 0);
+      const end = await toPage(page, corner);
+      await touch("touchStart", from);
+      await slide(from, off);
+      await slide(off, end);
+      await touch("touchEnd");
+      await expect.poll(() => shownPieces(page)).toEqual([{ kind: CHAIR, ...corner }]);
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: test.info().outputPath("far-corner.png") });
+
+      // Dragged to the edge of the screen and held: the room scrolls under the finger.
+      const start = await toPage(page, corner);
+      const canvas = [await toPage(page, { x: corner.x - 500, y: corner.y - 60 }), await toPage(page, { x: corner.x - 540, y: corner.y - 60 })];
+      await touch("touchStart", start);
+      await slide(start, canvas[0]);
+      await slide(canvas[0], canvas[1]);
+      await expect.poll(async () => (await page.evaluate(() => (window as TestWindow).__GAME__!.furniture()[0].x)) < corner.x - 900, { timeout: 15_000 }).toBe(true);
+      await touch("touchEnd");
+      await expect.poll(async () => (await furnitureOf(page))[0].x).toBeLessThan(corner.x - 900);
+    } finally {
+      await context.close();
+      for (const f of [shopFile(user), userFile(user)]) await rm(f, { force: true });
+    }
+  });
+
+test("T12: with an older version in the room only the first house opens, in the small room, and the others say why", async ({ browser, request }) => {
+  const context = await browser.newContext();
+  const [user, old] = [uniqueUser(), uniqueUser()];
+  try {
+    const page = await context.newPage();
+    await joinAsHost(page, user);
+    await sceneReady(page);
+    await setMoney(request, user, SMALL.price + MEDIUM.price + 1000);
+    const [a, b] = spots([SMALL.id, MEDIUM.id], 2);
+    const second = { ...b, kind: MEDIUM.id };
+    expect(await houseAction(page, { action: "buy", ...a, slot: 0 })).toMatchObject({ ok: true });
+    expect(await houseAction(page, { action: "buy", ...second, slot: 1 })).toMatchObject({ ok: true });
+    await walkIn(page, second);
+    await expect.poll(async () => (await viewOf(page)).room?.slot).toBe(1);
+
+    // No JoinOptions.houses, like the game before.
+    await registerCharacter(request, old);
+    const guest = await new Client(TEST_SERVER_URL).joinById(await roomIdOf(page), { username: old, deviceId: old, livestock: true });
+    guest.onMessage("*", () => {});
+    expect(guest.name).toBe(ROOM_NAME);
+    await expect.poll(() => areaNow(page)).toBe("yard");
+    // Only the door we stand at has its hint.
+    const hints = async () => (await viewOf(page)).slots.map((s) => s.hint).slice(0, 2);
+    await send(page, "debug_warp", houseDoor(a)!.outsideSpawn);
+    await expect.poll(hints).toEqual(["Bước lên thảm để vào nhà", ""]);
+    // Its mat leads nowhere now; the first house opens on the small room.
+    await send(page, "debug_warp", houseDoor(second)!.outsideSpawn);
+    await expect.poll(hints).toEqual(["", expect.stringContaining("Cửa tạm đóng")]);
+    await page.keyboard.down("ArrowUp");
+    await page.waitForTimeout(1000);
+    await page.keyboard.up("ArrowUp");
+    expect(await areaNow(page)).toBe("yard");
+    await walkIn(page, a);
+    await expect.poll(async () => (await viewOf(page)).room).toMatchObject({ slot: 0, x: HOUSE.x, width: HOUSE.width, height: HOUSE.height });
+
+    // No partition walls meanwhile, and the panel says why.
+    await page.locator("#build-btn").click();
+    await expect(page.locator("#decor-panel .house-walls-off")).toContainText("cần tải lại trò chơi");
+    await expect(page.locator("#decor-panel [data-house-wall=house_wall_wood]")).toBeHidden();
+    await page.locator("#build-btn").click();
+
+    // They leave: the walls move out, with us inside.
+    await guest.leave();
+    await expect.poll(async () => (await viewOf(page)).room, { timeout: 15_000 }).toMatchObject({ slot: 0, x: houseRoom(0).x, ...SMALL.room });
+    expect(await areaNow(page)).toBe("house");
+    await expect.poll(async () => inView(page, await meOf(page))).toBe(true);
+  } finally {
+    await context.close();
+    for (const n of [user, old]) for (const f of [shopFile(n), userFile(n)]) await rm(f, { force: true });
+  }
+});
+
+test("T13: one of two houses is moved, swapped and sold, the other stays, and furniture without room is sold", async ({ browser, request }) => {
+  test.setTimeout(120_000);
+  await twoPlayers(browser, request, SMALL.price + MEDIUM.price + 5000, async ({ host }) => {
+    const [a, b] = spots([SMALL.id, MEDIUM.id], 2, 8);
+    const second = { ...b, kind: MEDIUM.id };
+    expect(await houseAction(host, { action: "buy", ...a, slot: 0 })).toMatchObject({ ok: true });
+    expect(await houseAction(host, { action: "buy", ...second, slot: 1 })).toMatchObject({ ok: true });
+    const far = { kind: CHAIR, ...cornerOf(MEDIUM.id, 1) };
+    const near = { kind: PLANT, ...inRoom(300, 300, MEDIUM.id, 1) };
+    for (const piece of [far, near]) await send(host, "buy_decoration", piece);
+    await expect.poll(async () => (await furnitureOf(host)).length).toBe(2);
+    await openBuild(host);
+    const own = (slot: number, action: string) => host.locator(`#build-panel .house-card.owned[data-slot="${slot}"] [data-house-action=${action}]`);
+    const bar = host.locator("#house-bar");
+    const doIt = async (text: string | RegExp) => {
+      await expect(bar).toContainText(text);
+      await barButton(host, "ok").click();
+      await expect(bar).toBeHidden({ timeout: 8000 });
+    };
+
+    // Move the second one: its own spot at first, wherever on the yard it is, and it comes into view.
+    await own(1, "move").click();
+    expect(await placingOf(host)).toMatchObject({ kind: MEDIUM.id, cx: b.cx, cy: b.cy });
+    const c = cellRect(b.cx, b.cy);
+    await expect.poll(() => inView(host, { x: c.left + 20, y: c.top + 20 })).toBe(true);
+    await barButton(host, "cancel").click();
+
+    // "Đổi" on the second: the catalog now offers swaps for it, and pressing again goes back to buying.
+    await expect(cardButton(host, ON_SALE[1].id, "buy")).toBeVisible();
+    await own(1, "swap").click();
+    await expect(cardButton(host, ON_SALE[1].id, "buy")).toHaveCount(0);
+    await host.screenshot({ path: test.info().outputPath("swapping.png") });
+    const amount = houseSwapAmount(MEDIUM, ON_SALE[1]) + refundFor(getDecorationDef(CHAIR)!);
+    const money = await moneyOf(host);
+    await cardButton(host, ON_SALE[1].id, "swap").click();
+    await expect(bar).toContainText("1 món nội thất");
+    expect((await placingOf(host))!.reason).toBeUndefined();
+    await doIt(`${amount < 0 ? "trả thêm" : "nhận lại"} ${formatMoneyFull(Math.abs(amount))}`);
+    await expect.poll(async () => (await housesNow(host)).map((h) => h?.kind)).toEqual([SMALL.id, ON_SALE[1].id, undefined, undefined]);
+    expect((await housesNow(host))[0]).toEqual(a);
+    await expect.poll(() => moneyOf(host)).toBe(money + amount);
+    expect(await furnitureOf(host)).toEqual([expect.objectContaining(near)]);
+
+    // Selling the first leaves the second, and the free place is offered again.
+    await own(0, "sell").click();
+    await doIt(formatMoneyFull(houseRefund(SMALL)));
+    await expect.poll(async () => (await housesNow(host)).map((h) => h?.kind)).toEqual([undefined, ON_SALE[1].id, undefined, undefined]);
+    await expect(cardButton(host, SMALL.id, "buy")).toBeVisible();
+    await expect.poll(async () => (await viewOf(host)).slots.map((s) => s.visible)).toEqual([false, true, false, false]);
+  });
+});

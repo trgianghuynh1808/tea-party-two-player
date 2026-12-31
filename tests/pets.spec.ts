@@ -4,7 +4,6 @@ import {
   BUILD_TILE,
   DECOR_ROOMS,
   DECORATION_REFUND_RATE,
-  HOUSE_ENTRY_SPAWN,
   PET_ATLAS,
   RESTAURANT_ENTRY_SPAWN,
   SHOP_ENTRY_SPAWN,
@@ -17,6 +16,8 @@ import {
   getDecorationDef,
   houseCells,
   houseRect,
+  houseRoom,
+  houseRoomBoxes,
   petLifePose,
   petSeedOf,
   petTileId,
@@ -101,8 +102,8 @@ const screenOf = (page: Page, x: number, y: number) =>
   page.evaluate(([px, py]) => (window as unknown as W).__GAME__.worldToScreen(px, py)!, [x, y] as const);
 
 /** `count` spots in a room's open floor, well apart, where a small piece fits. */
-function spots(roomIndex: number, count: number, step = 90): { x: number; y: number }[] {
-  const { floor } = DECOR_ROOMS[roomIndex];
+function spots(room: number | { minX: number; minY: number; maxX: number; maxY: number }, count: number, step = 90): { x: number; y: number }[] {
+  const floor = typeof room === "number" ? DECOR_ROOMS[room].floor : room;
   const out: { x: number; y: number }[] = [];
   for (let y = floor.maxY - 60; y > floor.minY + 60; y -= 70)
     for (let x = floor.minX + 100; x < floor.maxX - 160 && out.length < count; x += step)
@@ -637,9 +638,11 @@ test("T9: every pet lives in the player's house and can be patted there, and yar
   try {
     await writeShopSave(name, { version: 1, money: 20_000, decorations: [], tiles: Object.fromEntries(beside.map((c, i) => [tileKey(c.cx, c.cy, "structure"), i === 3 ? "decor_pet_house" : "decor_pet_corgi"])), tileRotations: {}, caught: {}, house });
     await joinWithSleep(page, name, 3600);
-    await send(page, "debug_warp", HOUSE_ENTRY_SPAWN);
+    const room = houseRoom(0, house.kind);
+    await send(page, "debug_warp", room.entry);
     await areaIs(page, "house");
-    const at = spots(2, KINDS.length);
+    // On the screen together with the player at the door.
+    const at = spots({ minX: room.entry.x - 300, maxX: room.entry.x + 300, minY: room.y + room.height - 270, maxY: room.y + room.height }, KINDS.length);
     for (const [i, kind] of KINDS.entries()) await send(page, "buy_decoration", { kind, x: at[i].x, y: at[i].y, rotation: 0 });
     const inside = async () => (await petsOf(page)).filter((p) => p.source === "decor");
     await expect.poll(async () => (await inside()).filter((p) => p.drawn).map((p) => p.kind)).toEqual(KINDS);
@@ -664,7 +667,7 @@ test("T9: every pet lives in the player's house and can be patted there, and yar
         return seen;
       });
     const seen = await live();
-    const { floor } = DECOR_ROOMS[2];
+    const { floor } = houseRoomBoxes(room);
     for (const kind of KINDS) {
       const poses = seen.filter((p) => p.kind === kind && p.source === "decor");
       expect([...new Set(poses.map((p) => p.mode))], kind).toEqual(expect.arrayContaining(["walk", "stand"]));

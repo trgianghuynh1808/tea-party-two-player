@@ -588,7 +588,10 @@ test("T6: nothing in view is left out: gift boxes and their pointer, pets and th
 
   // Every house from outside, also when only an edge of it is in view. Swapped on this screen only.
   for (const { id } of HOUSES) {
-    await page.evaluate((kind) => ((window as unknown as ProbedWindow).__GAME__!.state.house.kind = kind), id);
+    await page.evaluate((kind) => {
+      const { house, houses } = (window as unknown as { __GAME__: { state: { house: { kind: string }; houses: { list: { kind: string }[] } } } }).__GAME__.state;
+      house.kind = houses.list[0].kind = kind;
+    }, id);
     await expect.poll(() => page.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.house()?.kind)).toBe(id);
     const box = await page.evaluate(() => (window as unknown as ProbedWindow).__GAME__!.house()!.box!);
     const [cx, cy] = [(box.left + box.right) / 2, (box.top + box.bottom) / 2];

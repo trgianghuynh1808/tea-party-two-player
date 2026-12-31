@@ -559,7 +559,7 @@ function tryRejoinFromUrl() {
 }
 
 function joinOptions(roomName?: string): JoinOptions {
-  return { username: username!, deviceId, roomName, eventGifts: true, livestock: true, minigame: MINIGAME_PROTOCOL };
+  return { username: username!, deviceId, roomName, eventGifts: true, livestock: true, minigame: MINIGAME_PROTOCOL, houses: true, houseWalls: true };
 }
 
 function describeError(err: unknown): string {
@@ -795,7 +795,7 @@ function startGame(room: Room<BobaShopState>) {
             : `Trang trí giúp ${host} (ngoài giờ ca), tiền trừ ví của bạn, chỉ thêm đồ mới`
           : "Khu này không có gì để xây hay trang trí";
     if (buildBtn.disabled && buildOn) setBuildMode(false);
-    else syncBuildSub();
+    else syncBuildSub(true);
   };
   game.events.on(AREA_EVENT, (next: Area) => {
     currentArea = next;
@@ -1302,19 +1302,20 @@ async function syncPresence() {
 
 // ---------------------------------------------------------------- Decorate mode (between shifts only)
 
-function setDecorating(on: boolean) {
-  if (on && building) setBuilding(false);
+/** `areaChanged`: the player walked to another kind of area with the button on (see syncBuildSub). */
+function setDecorating(on: boolean, areaChanged = false) {
+  if (on && building) setBuilding(false, areaChanged);
   decorating = on;
   decorRoot.hidden = !on;
   ordersRoot.hidden = on;
   if (on) shiftOverlay?.collapse(); // the shift card would cover the shop
-  game?.events.emit(DECORATE_MODE_EVENT, on);
+  game?.events.emit(DECORATE_MODE_EVENT, on, areaChanged);
 }
 
 // ---------------------------------------------------------------- Build mode (in the yard; guests pay from their own wallet)
 
-function setBuilding(on: boolean) {
-  if (on && decorating) setDecorating(false);
+function setBuilding(on: boolean, areaChanged = false) {
+  if (on && decorating) setDecorating(false, areaChanged);
   building = on;
   buildRoot.hidden = !on;
   ordersRoot.hidden = on;
@@ -1322,7 +1323,7 @@ function setBuilding(on: boolean) {
     shiftOverlay?.collapse();
     game?.events.emit(BUILD_TOOL_EVENT, buildTool);
   }
-  game?.events.emit(BUILD_MODE_EVENT, on);
+  game?.events.emit(BUILD_MODE_EVENT, on, areaChanged);
 }
 
 /**
@@ -1337,13 +1338,13 @@ function setBuildMode(on: boolean) {
   syncBuildSub();
 }
 
-function syncBuildSub() {
+function syncBuildSub(areaChanged = false) {
   const wantBuild = buildOn && (currentArea === "yard" || currentArea === "farm");
   const wantDecor = buildOn && isDecorArea(currentArea);
-  if (building && !wantBuild) setBuilding(false);
-  if (decorating && !wantDecor) setDecorating(false);
-  if (wantBuild && !building) setBuilding(true);
-  if (wantDecor && !decorating) setDecorating(true);
+  if (building && !wantBuild) setBuilding(false, areaChanged);
+  if (decorating && !wantDecor) setDecorating(false, areaChanged);
+  if (wantBuild && !building) setBuilding(true, areaChanged);
+  if (wantDecor && !decorating) setDecorating(true, areaChanged);
   if (!buildOn) ordersRoot.hidden = hidesOrders(currentArea);
 }
 

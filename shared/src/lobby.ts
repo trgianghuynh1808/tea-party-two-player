@@ -78,6 +78,16 @@ export interface JoinOptions {
    * from the first version included, the gate is not there.
    */
   minigame?: number;
+  /**
+   * This client knows several houses with full-size rooms (state.houses). While somebody in the room doesn't,
+   * `state.houses.rooms` is false: only the first house can be entered, in the small room everybody knows.
+   */
+  houses?: boolean;
+  /**
+   * This client knows partition walls in the houses (state.houses.walls). While somebody in the room doesn't, the walls are
+   * taken out of the synced state (they stay in the host's save) and none can be built: `state.houses.wallsOn` is false.
+   */
+  houseWalls?: boolean;
 }
 
 /** Matchmaking errors (thrown by the room, shown in the lobby). */

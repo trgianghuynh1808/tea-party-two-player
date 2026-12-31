@@ -22,7 +22,17 @@ import {
   petPose,
   petSeedOf,
   areaOf,
+  BUILD_TILE,
+  houseCellAt,
+  houseRoomAt,
+  houseRoomBoxes,
+  houseWallRects,
+  houseWallsOf,
+  houseSlotAt,
+  housesOf,
   type Area,
+  type HouseRoom,
+  type PetRect,
 } from "@boba/shared";
 import type { BobaShopState, Decoration } from "@boba/shared/schema";
 import { screenToWorld } from "./HouseView";
@@ -45,6 +55,14 @@ const VEIL_ALPHA = 0.35;
 const GRID_LINE_ALPHA = 0.35;
 /** If the server rejects a move/turn, the synced state doesn't change: re-sync to it after this long. */
 const RESYNC_MS = 600;
+/** Pets notice walls built or taken down near them after this long. */
+const PET_WALLS_MS = 500;
+/** Holding a dragged piece this close to the edge of the screen (view px) scrolls a large room, like HousePlacer in the yard. */
+const EDGE = 70;
+const EDGE_SPEED = 420;
+const EDGE_HOLD_MS = 250;
+/** Walking on after that: the view comes back to our player this fast (world px per second). */
+const RETURN_SPEED = 1600;
 
 /**
  * Whether the pointer was let go on the game itself, not on something above or beside it such as the catalog panel.
@@ -301,6 +319,8 @@ interface DecorView {
   actor?: PetActor;
   /** Atlas pets: their own sprite in the world, outside the container (it sorts by its own feet). */
   life?: LifePet;
+  /** Pets: the partition walls near (x, y), as looked up at `at` (see DecorController.petWalls). */
+  petWalls?: { x: number; y: number; at: number; rects?: PetRect[] };
 }
 
 /** One piece of furniture as drawn right now (test hook `furniture()`). */
@@ -371,6 +391,17 @@ export class DecorController {
   private enabled = false;
   /** Where the local player is: only the furniture there is shown (undefined = not known yet, show everything). */
   private area?: Area;
+  /** The house they are in. */
+  private slot?: number;
+  /** Where the camera looks, relative to our player (moved by dragging to the edge of the screen). */
+  private look = { x: 0, y: 0 };
+  /** Since when the pointer is held at the edge (0 = it isn't). */
+  private edgeSince = 0;
+  /** The piece was away from the edges since the drag started: coming in from the panel must not scroll. */
+  private edgeArmed = false;
+  private lastSpot = { x: 0, y: 0 };
+  /** The view is on its way back to our player. */
+  private returning = false;
   private draggingId: string | null = null;
   private dragPointerId = -1;
   private dragStart = { x: 0, y: 0, rotation: 0 };
@@ -393,11 +424,6 @@ export class DecorController {
   ) {
     // Above the floor, wall art and rugs, below stations, furniture and players.
     this.grid = scene.add.graphics().setDepth(FLOOR_DEPTH + 1).setVisible(false);
-    // Tea shop and restaurant: the floor, and the strip of wall where art can hang.
-    for (const room of DECOR_ROOMS) {
-      this.drawGrid(room.floor.minX, room.floor.maxX, room.floor.minY, room.floor.maxY);
-      this.drawGrid(room.wall.minX, room.wall.maxX, room.wall.minY - (room.wall.minY % DECOR_GRID), Math.min(room.wall.maxY, room.floor.minY));
-    }
     this.footprint = scene.add.rectangle(0, 0, 1, 1, OK_COLOR, 0.3).setDepth(FLOOR_DEPTH + 2).setVisible(false);
 
     this.sellZoneBg = scene.add.rectangle(0, 0, 260, 56, 0xe63946, 0.18).setStrokeStyle(3, BAD_COLOR, 0.7);
@@ -416,6 +442,7 @@ export class DecorController {
     scene.input.on(Phaser.Input.Events.DRAG_END, this.onDragEnd, this);
     scene.input.on(Phaser.Input.Events.POINTER_DOWN, this.onPointerDown, this);
     window.addEventListener("keydown", this.onKeyDown);
+    scene.events.on(Phaser.Scenes.Events.UPDATE, this.moveView, this);
   }
 
   get isEnabled() {
@@ -464,9 +491,9 @@ export class DecorController {
   private updateLifePet(view: DecorView, life: LifePet, nowMs: number, players: readonly { x: number; y: number }[] = []) {
     const c = view.container;
     const home = { x: c.x, y: c.y + view.def.height / 2 };
-    const floor = decorRoomAt(c)?.floor ?? { minX: home.x, maxX: home.x, minY: home.y, maxY: home.y };
+    const floor = this.roomAt(c)?.floor ?? { minX: home.x, maxX: home.x, minY: home.y, maxY: home.y };
     const bounds = { minX: floor.minX - home.x, maxX: floor.maxX - home.x, minY: floor.minY - home.y, maxY: floor.maxY - home.y };
-    view.petInfo = life.update({ nowMs, home, players, bounds, shown: !this.enabled && c.visible });
+    view.petInfo = life.update({ nowMs, home, players, bounds: { ...bounds, walls: this.petWalls(view, home, nowMs) }, shown: !this.enabled && c.visible });
     // Decorating (what the player selects and drags), or while the atlas loads: the still picture of the pet at its home.
     const still = this.enabled || !ensurePetAtlas(this.scene);
     if (view.artKey) drawPetHome(view.visual[0] as Phaser.GameObjects.Image, view.def.pet!.life!.row, view.artKey, still);
@@ -500,7 +527,7 @@ export class DecorController {
     const pose = roaming ? petPose(petSeedOf(view.state.id), nowMs, pet) : { dx: 0, dy: 0, moving: false, facing: "right" as const };
     let dx = pose.dx;
     let dy = pose.dy;
-    const room = decorRoomAt({ x: c.x, y: c.y });
+    const room = this.roomAt(c);
     if (room) {
       // Keep the feet on the room floor.
       const feetY = c.y + view.def.height / 2;
@@ -533,18 +560,40 @@ export class DecorController {
     // The cage picture always shows (it is the piece); only the cat hides while decorating (it stays still in the cage).
     const roaming = !this.enabled;
     const c = view.container;
-    const room = decorRoomAt({ x: c.x, y: c.y });
+    const room = this.roomAt(c);
     const pose = view.actor.update({
       nowMs,
       home: { x: c.x, y: c.y },
       origin: { x: 0, y: 0 },
       players,
       active: roaming,
+      walls: this.petWalls(view, c, nowMs),
       clamp: room
         ? (x, y) => ({ x: Phaser.Math.Clamp(x, room.floor.minX, room.floor.maxX), y: Phaser.Math.Clamp(y, room.floor.minY, room.floor.maxY) })
         : undefined,
     });
     view.petInfo = { x: pose.x, y: pose.y, t: nowMs, moving: pose.moving, facing: pose.facing, mode: pose.mode };
+  }
+
+  /** Partition walls of the house near `home`, which the pet walks around (px from there); doors are open to pets. */
+  private petWalls(view: DecorView, home: { x: number; y: number }, nowMs: number): PetRect[] | undefined {
+    const known = view.petWalls;
+    if (known && known.x === home.x && known.y === home.y && Math.abs(nowMs - known.at) < PET_WALLS_MS) return known.rects;
+    const houses = housesOf(this.room.state);
+    const walls = houseWallsOf(houses);
+    const room = walls && houseRoomAt(home, houses);
+    let rects: PetRect[] | undefined;
+    if (room) {
+      const reach = (view.def.pet?.roamRadius ?? 0) + 2 * BUILD_TILE;
+      const [from, to] = [houseCellAt(room, home.x - reach, home.y - reach), houseCellAt(room, home.x + reach, home.y + reach)];
+      const near: PetRect[] = [];
+      for (let cy = from.cy; cy <= to.cy; cy++)
+        for (let cx = from.cx; cx <= to.cx; cx++)
+          for (const r of houseWallRects(walls, room, cx, cy)) near.push({ x: r.left - home.x, y: r.top - home.y, w: r.right - r.left, h: r.bottom - r.top });
+      if (near.length) rects = near;
+    }
+    view.petWalls = { x: home.x, y: home.y, at: nowMs, rects };
+    return rects;
   }
 
   /** Called when a decoration is added to the synced state. */
@@ -601,14 +650,26 @@ export class DecorController {
     }
   }
 
-  /** The local player walked into `area`: hide the furniture of the other places (nothing to draw off screen). */
-  setArea(area: Area) {
+  /** The local player walked into `area` (`room` = the house's): hide the furniture of the other places (nothing to draw off screen). */
+  setArea(area: Area, room?: HouseRoom) {
     this.area = area;
+    this.slot = room?.slot;
+    this.cancelDrag();
+    this.look = { x: 0, y: 0 };
+    this.scene.cameras.main.setFollowOffset(0, 0);
+    // The floor of the room, and the strip of wall where art can hang.
+    this.grid.clear();
+    const place = room ? houseRoomBoxes(room) : DECOR_ROOMS.find((r) => r.area === area);
+    if (place) {
+      const { floor, wall } = place;
+      this.drawGrid(floor.minX, floor.maxX, floor.minY, floor.maxY);
+      this.drawGrid(wall.minX, wall.maxX, wall.minY - (wall.minY % DECOR_GRID), Math.min(wall.maxY, floor.minY));
+    }
     for (const view of this.views.values()) this.applyArea(view);
   }
 
   private applyArea(view: DecorView) {
-    view.container.setVisible(!this.area || areaOf(view.state) === this.area);
+    view.container.setVisible(!this.area || (areaOf(view.state) === this.area && houseSlotAt(view.state) === this.slot));
   }
 
   /** Every placed piece as drawn: the texture of its artwork, undefined while it is a placeholder (test hook). */
@@ -647,11 +708,15 @@ export class DecorController {
     if (this.selectedId === id) this.selectedId = null;
   }
 
-  /** Turn decorate mode on/off: grid, draggable furniture. */
-  setEnabled(enabled: boolean) {
+  /**
+   * Turn decorate mode on/off: grid, draggable furniture. `on` alone = on, but presses do something else now (walking on
+   * phones, drawing walls); drawing walls has its own grid.
+   */
+  setEnabled(enabled: boolean, on = enabled, showGrid = on) {
+    this.grid.setVisible(showGrid);
+    if (!on) this.lookAtUs();
     if (this.enabled === enabled) return;
     this.enabled = enabled;
-    this.grid.setVisible(enabled);
     this.cancelDrag();
     for (const view of this.views.values()) this.setDraggable(view, enabled);
     if (!enabled) {
@@ -685,7 +750,7 @@ export class DecorController {
     if (!id || !view || rotationCount(view.def) === 1) return;
     const next = (view.rotation + 1) % rotationCount(view.def);
     const { x, y } = view.state;
-    if (!canPlaceDecoration(view.def.kind, x, y, this.placed(), id, next)) {
+    if (!this.fits(view.def.kind, x, y, id, next)) {
       // Doesn't fit turned this way (e.g. a rug would hit a counter): flash red, keep it as is.
       view.outline.setStrokeStyle(3, BAD_COLOR);
       this.scene.time.delayedCall(400, () => this.selectedId === id && view.outline.setStrokeStyle(3, SELECT_COLOR));
@@ -697,6 +762,7 @@ export class DecorController {
   }
 
   destroy() {
+    this.scene.events.off(Phaser.Scenes.Events.UPDATE, this.moveView, this);
     this.scene.input.off(Phaser.Input.Events.DRAG_START, this.onDragStart, this);
     this.scene.input.off(Phaser.Input.Events.DRAG, this.onDrag, this);
     this.scene.input.off(Phaser.Input.Events.DRAG_END, this.onDragEnd, this);
@@ -790,16 +856,76 @@ export class DecorController {
   private onDrag(pointer: Phaser.Input.Pointer, obj: Phaser.GameObjects.GameObject) {
     const hit = this.viewOf(obj);
     if (!hit || this.draggingId !== hit.id || pointer.id !== this.dragPointerId) return;
-    const at = screenToWorld(this.scene.cameras.main, pointer.x, pointer.y);
-    hit.view.container.setPosition(snapToGrid(at.x + this.dragOffset.x), snapToGrid(at.y + this.dragOffset.y));
-    this.lastDragPointer = { x: pointer.x, y: pointer.y };
-    this.previewDrag(hit.view, pointer.x, pointer.y);
+    this.dragTo(hit.view, pointer.x, pointer.y);
+  }
+
+  /** Bring the dragged piece under the pointer (view position). */
+  private dragTo(view: DecorView, x: number, y: number) {
+    const at = screenToWorld(this.scene.cameras.main, x, y);
+    view.container.setPosition(snapToGrid(at.x + this.dragOffset.x), snapToGrid(at.y + this.dragOffset.y));
+    this.lastDragPointer = { x, y };
+    this.previewDrag(view, x, y);
+  }
+
+  // ---------------------------------------------------------------- Looking around a large room
+
+  /** Every frame: a piece held at the edge of the screen scrolls the room; walking brings the view back to our player. */
+  private moveView(_time: number, deltaMs: number) {
+    const me = this.room.state.players?.get(this.room.sessionId);
+    if (!me || this.area !== "house") return;
+    const dt = Math.min(deltaMs, 50) / 1000;
+    const walked = me.x !== this.lastSpot.x || me.y !== this.lastSpot.y;
+    this.lastSpot = { x: me.x, y: me.y };
+    const dragged = this.draggingId ? this.views.get(this.draggingId) : undefined;
+    const at = dragged ? this.lastDragPointer : this.ghost ? this.viewPoint(this.ghost.lastClient.x, this.ghost.lastClient.y) : undefined;
+    if (!at) {
+      this.edgeSince = 0;
+      if (!this.ghost) this.edgeArmed = false;
+      const { x, y } = this.look;
+      const far = Math.hypot(x, y);
+      this.returning = far > 0 && (this.returning || walked);
+      if (!this.returning) return;
+      const left = Math.max(0, far - RETURN_SPEED * dt) / far;
+      return this.lookFrom(me, me.x + x * left, me.y + y * left);
+    }
+    const push = (p: number, size: number) => (p < EDGE ? -1 : p > size - EDGE ? 1 : 0);
+    const [px, py] = [push(at.x, WORLD_WIDTH), push(at.y, WORLD_HEIGHT)];
+    if (!px && !py) this.edgeArmed = true;
+    if (!this.edgeArmed || (!px && !py) || (dragged && this.isOverSellZone(at.x, at.y))) {
+      this.edgeSince = 0;
+      return;
+    }
+    const now = performance.now();
+    this.edgeSince ||= now;
+    if (now - this.edgeSince < EDGE_HOLD_MS) return;
+    this.returning = false;
+    const cam = this.scene.cameras.main;
+    const [x, y] = [cam.midPoint.x + px * EDGE_SPEED * dt, cam.midPoint.y + py * EDGE_SPEED * dt];
+    this.lookFrom(me, x, y);
+    if (dragged) this.dragTo(dragged, at.x, at.y);
+    else if (this.ghost) this.updateGhost(this.ghost.lastClient.x, this.ghost.lastClient.y);
+  }
+
+  /** Centre the camera on (x, y), as far as the walls allow, and keep it there relative to our player. */
+  private lookFrom(me: { x: number; y: number }, x: number, y: number) {
+    const cam = this.scene.cameras.main;
+    const { left, right, top, bottom } = cam.getBounds();
+    const [w, h] = [cam.displayWidth / 2, cam.displayHeight / 2];
+    this.look = { x: Phaser.Math.Clamp(x, left + w, Math.max(left + w, right - w)) - me.x, y: Phaser.Math.Clamp(y, top + h, Math.max(top + h, bottom - h)) - me.y };
+    if (Math.hypot(this.look.x, this.look.y) < 1) this.look = { x: 0, y: 0 };
+    cam.setFollowOffset(-this.look.x, -this.look.y);
+  }
+
+  private lookAtUs() {
+    if (!this.look.x && !this.look.y) return;
+    this.look = { x: 0, y: 0 };
+    this.scene.cameras.main.setFollowOffset(0, 0);
   }
 
   /** Outline + floor shading for the piece being dragged. `pointerX/Y` = screen position (for the sell zone). */
   private previewDrag(view: DecorView, pointerX: number, pointerY: number) {
     const overSell = this.isOverSellZone(pointerX, pointerY);
-    const ok = overSell || canPlaceDecoration(view.def.kind, view.container.x, view.container.y, this.placed(), view.state.id, view.rotation);
+    const ok = overSell || this.fits(view.def.kind, view.container.x, view.container.y, view.state.id, view.rotation);
     view.outline.setVisible(true).setStrokeStyle(3, ok ? OK_COLOR : BAD_COLOR);
     this.showFootprint(view.def, view.rotation, view.container.x, view.container.y, ok, !overSell);
     this.sellZoneBg.setFillStyle(BAD_COLOR, overSell ? 0.4 : 0.18);
@@ -827,7 +953,7 @@ export class DecorController {
     const changed = at.x !== this.dragStart.x || at.y !== this.dragStart.y || rotation !== this.dragStart.rotation;
     // Sent even when it doesn't fit: nothing moves then, and the server's answer tells the player why.
     if (changed) this.room.send(Messages.MoveDecoration, { id, x: at.x, y: at.y, rotation });
-    if (changed && canPlaceDecoration(view.def.kind, at.x, at.y, this.placed(), id, rotation)) {
+    if (changed && this.fits(view.def.kind, at.x, at.y, id, rotation)) {
       this.scene.time.delayedCall(RESYNC_MS, () => {
         this.syncPosition(id);
         this.syncRotation(id);
@@ -951,18 +1077,23 @@ export class DecorController {
     g.outline.setSize(size.width + 6, size.height + 6).setOrigin(0.5);
   }
 
-  private ghostTarget(clientX: number, clientY: number) {
-    if (!this.ghost) return undefined;
+  /** Point of the page -> point of the 960 x 600 view; undefined = not over the game. */
+  private viewPoint(clientX: number, clientY: number) {
     // Layout coordinates: phones held upright have the page turned (see forceLandscape.ts).
     const rect = layoutRect(this.scene.game.canvas);
     const p = toLayout(clientX, clientY);
     const inside = p.x >= rect.left && p.x <= rect.right && p.y >= rect.top && p.y <= rect.bottom;
-    if (!inside) return undefined;
+    return inside ? { x: ((p.x - rect.left) / rect.width) * WORLD_WIDTH, y: ((p.y - rect.top) / rect.height) * WORLD_HEIGHT } : undefined;
+  }
+
+  private ghostTarget(clientX: number, clientY: number) {
+    const point = this.ghost && this.viewPoint(clientX, clientY);
+    if (!this.ghost || !point) return undefined;
     // Screen -> world: the restaurant's camera may be scrolled, the house's is zoomed.
-    const at = screenToWorld(this.scene.cameras.main, ((p.x - rect.left) / rect.width) * WORLD_WIDTH, ((p.y - rect.top) / rect.height) * WORLD_HEIGHT);
+    const at = screenToWorld(this.scene.cameras.main, point.x, point.y);
     const x = snapToGrid(at.x);
     const y = snapToGrid(at.y);
-    return { x, y, ok: canPlaceDecoration(this.ghost.def.kind, x, y, this.placed(), undefined, this.ghost.rotation) };
+    return { x, y, ok: this.fits(this.ghost.def.kind, x, y, undefined, this.ghost.rotation) };
   }
 
   private updateGhost(clientX: number, clientY: number) {
@@ -994,6 +1125,14 @@ export class DecorController {
       .setSize(size.width, size.height)
       .setFillStyle(ok ? OK_COLOR : BAD_COLOR, 0.3);
     this.footprint.setOrigin(0.5); // keep it centred on (x, y) after resizing
+  }
+
+  private roomAt(p: { x: number; y: number }) {
+    return decorRoomAt({ x: p.x, y: p.y }, housesOf(this.room.state));
+  }
+
+  private fits(kind: string, x: number, y: number, ignoreId: string | undefined, rotation: number) {
+    return canPlaceDecoration(kind, x, y, this.placed(), ignoreId, rotation, false, housesOf(this.room.state));
   }
 
   /** Current furniture as the client sees it (used for placement preview). */

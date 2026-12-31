@@ -23,14 +23,17 @@ import {
   hasNoelPart,
   houseBox,
   houseCells,
-  houseDefOf,
   houseDoor,
+  houseList,
   houseRect,
+  housesOf,
   inRect,
   parseTileKey,
   resolveCollisions,
   structureAt,
   type HouseLike,
+  type HouseSet,
+  type HousesLike,
   type GiftBoxTakenEvent,
   type TileGetter,
 } from "@boba/shared";
@@ -60,8 +63,10 @@ export type YardTiles = TileGetter & { keys(): Iterable<string> };
 /** Half a box as drawn (px), with a little air. */
 const HALF_BOX = 36;
 
+const isAtHouse = (houses: HousesLike, p: Point) => houseList(houses).some((house) => isAtOne(house, p));
+
 /** Is `p` in the house, behind its picture (taller than its footprint) or right in front of its door? */
-function isAtHouse(house: HouseLike, p: Point): boolean {
+function isAtOne(house: HouseLike, p: Point): boolean {
   const [rect, picture, door] = [houseRect(house), houseBox(house), houseDoor(house)];
   if (!rect || !picture || !door) return false;
   return inRect(p, {
@@ -81,9 +86,9 @@ const AT_MINIGAME_GATE = {
   bottom: MINIGAME_YARD_SPAWNS[0].y + PLAYER_RADIUS + HALF_BOX,
 };
 
-/** Nothing built on the box's cell or around it, where walls and trees could hide it, and clear of the house. */
-export function isFreeForBox(tiles: TileGetter, p: Point, house?: HouseLike): boolean {
-  if (isAtHouse(house, p)) return false;
+/** Nothing built on the box's cell or around it, where walls and trees could hide it, and clear of the houses. */
+export function isFreeForBox(tiles: TileGetter, p: Point, houses?: HousesLike): boolean {
+  if (isAtHouse(houses, p)) return false;
   const { cx, cy } = cellAt(p.x, p.y);
   if (floorAt(tiles, cx, cy)) return false; // a floor is somebody's house or terrace
   for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (structureAt(tiles, cx + dx, cy + dy)) return false;
@@ -93,8 +98,8 @@ export function isFreeForBox(tiles: TileGetter, p: Point, house?: HouseLike): bo
 const COLS = Math.floor(OUTDOOR.width / STEP) + 1;
 const ROWS = Math.floor(OUTDOOR.height / STEP) + 1;
 const sampleAt = (i: number): Point => ({ x: OUTDOOR.x + (i % COLS) * STEP, y: OUTDOOR.y + Math.floor(i / COLS) * STEP });
-const stays = (p: Point, tiles?: TileGetter, house?: HouseLike) => {
-  const free = resolveCollisions(p, tiles, house);
+const stays = (p: Point, tiles?: TileGetter, houses?: HousesLike) => {
+  const free = resolveCollisions(p, tiles, houses);
   return free.x === p.x && free.y === p.y;
 };
 /**
@@ -105,13 +110,13 @@ const OPEN_GROUND = Uint8Array.from({ length: COLS * ROWS }, (_, i) => Number(st
 
 /**
  * Every spot a box may fall on: open ground a player can walk to from the street. Doors count as closed, so the
- * inside of a house built in the yard is never reached, nor is a place shut in by fences or the bought `house`.
+ * inside of a house built in the yard is never reached, nor is a place shut in by fences or the bought `houses`.
  */
-export function giftBoxSpots(tiles: YardTiles, house?: HouseLike): Point[] {
+export function giftBoxSpots(tiles: YardTiles, houses?: HousesLike): Point[] {
   // Only the samples in and around built cells need the tiles, which are slow to look up for the whole yard.
   const built = new Set<string>();
   const cells: ({ cx: number; cy: number } | undefined)[] = [...tiles.keys()].map((key) => parseTileKey(key));
-  if (house && houseDefOf(house)) cells.push(...houseCells(house));
+  for (const house of houseList(houses)) cells.push(...houseCells(house));
   for (const cell of cells) {
     if (!cell) continue;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) built.add(`${cell.cx + dx},${cell.cy + dy}`);
@@ -127,7 +132,7 @@ export function giftBoxSpots(tiles: YardTiles, house?: HouseLike): Point[] {
     const p = sampleAt(i);
     if (!isNearBuilt(p)) return true;
     const { cx, cy } = cellAt(p.x, p.y);
-    return structureAt(tiles, cx, cy)?.shape !== "door" && stays(p, tiles, house);
+    return structureAt(tiles, cx, cy)?.shape !== "door" && stays(p, tiles, houses);
   };
   const start = ARRIVAL_SPAWN_POINTS[0];
   const first = Math.round((start.y - OUTDOOR.y) / STEP) * COLS + Math.round((start.x - OUTDOOR.x) / STEP);
@@ -141,7 +146,7 @@ export function giftBoxSpots(tiles: YardTiles, house?: HouseLike): Point[] {
     const atEdge =
       p.x < OUTDOOR.x + EDGE || p.x > OUTDOOR.x + OUTDOOR.width - EDGE || p.y < YARD.y + EDGE || p.y > YARD.y + YARD.height - EDGE;
     const cellMiddle = Math.abs(p.x % BUILD_TILE) === STEP && Math.abs(p.y % BUILD_TILE) === STEP;
-    if (cellMiddle && !inFront && !atEdge && !inRect(p, AT_MINIGAME_GATE) && !isAtHouse(house, p) && (!isNearBuilt(p) || isFreeForBox(tiles, p))) spots.push(p);
+    if (cellMiddle && !inFront && !atEdge && !inRect(p, AT_MINIGAME_GATE) && !isAtHouse(houses, p) && (!isNearBuilt(p) || isFreeForBox(tiles, p))) spots.push(p);
     const col = i % COLS;
     // Standing at the outermost samples is impossible, but the start is checked too, so guard the row ends.
     for (const next of [col > 0 ? i - 1 : -1, col < COLS - 1 ? i + 1 : -1, i - COLS, i + COLS]) {
@@ -159,8 +164,9 @@ type PlayerView = Pick<Player, "name" | "x" | "y" | "online" | "carriedBy" | "be
 /** The part of the room state used here (a plain Map fits too: the schema classes cannot be loaded in unit tests). */
 export interface GiftBoxState extends Pick<BobaShopState, "noelParts"> {
   tiles: YardTiles;
-  /** The host's house. */
+  /** The host's houses (housesOf). */
   house?: HouseLike;
+  houses?: HouseSet & { enabled: boolean };
   players: { size: number; values(): Iterable<PlayerView>; entries(): Iterable<[string, PlayerView]> };
   giftBoxes: {
     size: number;
@@ -207,7 +213,7 @@ export class GiftBoxField {
     for (const [id, box] of [...boxes.entries()]) {
       const left = (this.lifetimes.get(id) ?? 0) - dt;
       this.lifetimes.set(id, left);
-      if (left <= 0 || !isFreeForBox(this.state.tiles, box, this.state.house)) this.remove(id);
+      if (left <= 0 || !isFreeForBox(this.state.tiles, box, housesOf(this.state))) this.remove(id);
       else this.giveToWhoeverStandsOn(id, box);
     }
     if (boxes.size >= GIFT_BOX_MAX || !this.state.players.size) return;
@@ -233,7 +239,7 @@ export class GiftBoxField {
     const boxes = [...this.state.giftBoxes.values()];
     const outdoors = [...this.state.players.values()].filter((p) => areaOf(p) === "yard");
     const near = outdoors.length ? outdoors[Math.floor(this.random() * outdoors.length)] : { x: 0, y: FRONT.bottom };
-    const spots = giftBoxSpots(this.state.tiles, this.state.house).filter(
+    const spots = giftBoxSpots(this.state.tiles, housesOf(this.state)).filter(
       (s) => outdoors.every((p) => distance(p, s) >= NEAR_MIN) && boxes.every((b) => distance(b, s) >= BETWEEN_BOXES),
     );
     const close = spots.filter((s) => distance(near, s) <= NEAR_MAX);

@@ -100,13 +100,15 @@ async function shopOfUser(name: string) {
   return { shop: await openShop(user.name, user.key, false) };
 }
 
-/** The house a user owns, with its catalog name and price; null = none. */
-function houseInfo(shop: SharedShop) {
-  const { house } = shop;
+/** One of a user's houses, with its catalog name and price; null = none. */
+function houseInfo(house: SharedShop["house"]) {
   if (!house) return null;
   const def = getHouse(house.kind);
   return { kind: house.kind, label: def?.label ?? house.kind, price: def?.price ?? 0, cx: house.cx, cy: house.cy };
 }
+
+/** Every house a user owns, with its slot. */
+const housesInfo = (shop: SharedShop) => shop.houses.flatMap((h, slot) => (h ? [{ slot, ...houseInfo(h)! }] : []));
 
 /** What stands in the livestock farm, for the user list and the user's page. */
 function livestockInfo({ livestock }: SharedShop) {
@@ -186,7 +188,8 @@ export function registerAdminRoutes(app: Application): void {
               house: pieces.filter((p) => p.venue === "house").length,
               tiles: shop.tiles.size,
             },
-            house: houseInfo(shop),
+            house: houseInfo(shop.house),
+            houses: housesInfo(shop),
             livestock: livestockInfo(shop),
           };
         }),
@@ -267,7 +270,7 @@ export function registerAdminRoutes(app: Application): void {
       const found = await shopOfUser(name);
       if ("error" in found) return void res.status(404).json({ error: "user not found" });
       const { money, progress } = found.shop;
-      res.json({ name, money, xp: progress.xp, ...levelFromExp(progress.xp), maxLevel: ADMIN_MAX_LEVEL, house: houseInfo(found.shop), livestock: livestockInfo(found.shop), pieces: found.shop.piecesByVenue() });
+      res.json({ name, money, xp: progress.xp, ...levelFromExp(progress.xp), maxLevel: ADMIN_MAX_LEVEL, house: houseInfo(found.shop.house), houses: housesInfo(found.shop), livestock: livestockInfo(found.shop), pieces: found.shop.piecesByVenue() });
     } catch (err) {
       console.error("[admin] read decorations failed", err);
       res.status(500).json({ error: String(err) });

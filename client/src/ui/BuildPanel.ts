@@ -4,13 +4,24 @@ import {
   DECORATION_CATEGORIES,
   ERASE_TOOL,
   Messages,
+  MAX_HOUSES,
   ServerEvents,
   buildRotationCount,
   buildTilesForSale,
+  freeHouseSlot,
+  furnitureOutside,
+  houseWallRefund,
+  houseWallsOf,
+  houseWallsOutside,
+  houseRoom,
   getHouse,
   houseDefOf,
+  houseList,
   housePaid,
   houseRefund,
+  housesOf,
+  refundFor,
+  houseSlotAt,
   houseSwapAmount,
   housesForSale,
   type Area,
@@ -21,11 +32,13 @@ import {
   formatMoneyFull,
 } from "@boba/shared";
 import { setMoney } from "./money";
+import { houseTradeText } from "./houseTradeText";
 import { propThumbnail } from "../scenes/YardView";
 import { isTouchDevice } from "../input/TouchControls";
 import { makeCatalogBar, makeCatalogTitle, type CatalogGroup } from "./DecorPanel";
 import { addRotateBadge, makeRotateButton } from "./rotateUi";
 import { decorImageUrl } from "../customCatalog";
+import { layoutRect } from "../forceLandscape";
 import { markEventItem, watchEventItems, type EventGroup } from "../noelExtras/eventItems";
 import type { BobaShopState } from "@boba/shared/schema";
 
@@ -52,6 +65,8 @@ export const BUILD_PANEL_PRESS = "build-panel-press";
 export const HOUSE_PLACE = "house-place";
 export interface HousePlaceRequest {
   action: "buy" | "move" | "swap";
+  /** Which house (0 = the first one). */
+  slot: number;
   /** HouseDef id of the house to put down. */
   kind: string;
 }
@@ -66,6 +81,9 @@ export interface HousePlacing extends HousePlaceRequest {
   /** Why it can't stand there (player-facing), undefined when it can. */
   reason?: string;
 }
+
+/** window event: Esc in the yard puts the picked material down (from BuildController, which draws with it). */
+export const BUILD_TOOL_DROP = "build-tool-drop";
 
 /** Whether the panel may react to this press (no other drag in progress). */
 const pressAllowed = (pointerId: number) =>
@@ -94,14 +112,39 @@ const setText = (node: HTMLElement, text: string) => {
   if (node.textContent !== text) node.textContent = text;
 };
 
-const HOUSE_GROUP = "🏠 Nhà (mỗi sân một nhà)";
+const HOUSE_GROUP = `🏠 Nhà (tối đa ${MAX_HOUSES} nhà mỗi sân)`;
+/** Servers from before several houses. */
+const ONE_HOUSE_GROUP = "🏠 Nhà (mỗi sân một nhà)";
+/** Call `changed` when a house of state.houses or the furniture changes. Servers with one house have no state.houses. */
+function onHouses(room: Room<BobaShopState>, changed: () => void): () => void {
+  const seen = () => {
+    const { houses, decorations } = room.state;
+    if (!houses?.enabled) return "";
+    // Also where the furniture stands: that decides what a smaller house has no room for.
+    const pieces = [...(decorations ?? [])].flatMap((d) => (houseSlotAt(d) === undefined ? [] : `${d.kind},${d.x},${d.y},${d.rotation}`));
+    return [...houses.list].map((h) => `${h.kind},${h.cx},${h.cy},${h.paid}`).join() + houses.rooms + pieces.join(";") + [...(houses.walls?.entries() ?? [])];
+  };
+  let last = seen();
+  const check = () => {
+    const now = seen();
+    if (now === last) return;
+    last = now;
+    changed();
+  };
+  room.onStateChange(check);
+  return () => room.onStateChange.remove(check);
+}
+
+/** What a smaller house has no room for, in words ("" = nothing). */
+const notFitting = (pieces: number, walls: number) => [pieces && `${pieces} món nội thất`, walls && `${walls} ô tường`].filter(Boolean).join(" và ");
+
 /** No answer to a house action after this long: let the player try again (the server refuses repeats). */
 const HOUSE_ANSWER_MS = 6000;
 const HOUSE_DONE_MS = 2600;
 
 /**
- * The houses in the build panel, and the bar over the game that every purchase, move, swap and sale goes through:
- * it shows the price or refund and only its OK button sends the action.
+ * The houses in the build panel (the host's own ones first, then the ones for sale), and the bar over the game that every
+ * purchase, move, swap and sale goes through: it shows the price or refund and only its OK button sends the action.
  */
 class HouseShop {
   readonly heading = el("h3", "build-group", HOUSE_GROUP);
@@ -126,8 +169,10 @@ class HouseShop {
   private host = false;
   private money = 0;
   private placing?: HousePlacing;
-  /** Kind the player is asked about before selling. */
-  private selling = "";
+  /** The house the player is asked about before selling. */
+  private selling?: { slot: number; kind: string };
+  /** "Đổi" was pressed on this house: the catalog shows what it can be swapped for. */
+  private swapping?: { slot: number; kind: string };
   private refusal = "";
   /** Action sent, waiting for its HouseResult. */
   private waiting?: { action: HouseAction; timer: ReturnType<typeof setTimeout> };
@@ -152,6 +197,8 @@ class HouseShop {
         if (house) this.unsubscribers.push($.onChange(house, () => this.onHouseChanged()));
         this.onHouseChanged();
       }),
+      // The rows of state.houses, and the furniture a smaller house has no room for (undefined on servers with one house).
+      onHouses(room, () => this.onHouseChanged()),
       room.onMessage(ServerEvents.HouseResult, (result: HouseResultEvent) => this.onResult(result)),
     );
     this.render();
@@ -168,7 +215,10 @@ class HouseShop {
 
   setArea(area: Area) {
     this.area = area;
-    if (area !== "yard") this.closeSale();
+    if (area !== "yard") {
+      this.closeSale();
+      this.swapping = undefined;
+    }
     this.render();
   }
 
@@ -186,7 +236,7 @@ class HouseShop {
   /** The player went on to something else: the question about selling is off. */
   closeSale() {
     if (!this.selling || this.waiting) return;
-    this.selling = "";
+    this.selling = undefined;
     this.refusal = "";
     this.renderBar();
   }
@@ -207,33 +257,68 @@ class HouseShop {
   };
 
   private onHouseChanged() {
-    if (this.selling && !this.waiting && this.room.state.house.kind !== this.selling) this.closeSale();
+    const gone = (at?: { slot: number; kind: string }) => !!at && this.houses()[at.slot]?.kind !== at.kind;
+    if (gone(this.swapping)) this.swapping = undefined;
+    if (gone(this.selling) && !this.waiting) this.closeSale();
     this.render();
+  }
+
+  /** The server knows several houses, so actions name their slot. */
+  private get several() {
+    return !!this.room.state.houses?.enabled;
+  }
+
+  private houses() {
+    return houseList(housesOf(this.room.state));
+  }
+
+  /** What putting `def` into `slot` does to the wallet, with the furniture and walls it has no room for (sold by the server). */
+  private quote(slot: number, def: HouseDef) {
+    const own = this.houses()[slot];
+    const from = houseDefOf(own);
+    const { decorations } = this.room.state;
+    const sold = this.several && decorations ? furnitureOutside(decorations, slot, def.id) : [];
+    const walls = houseWallsOf(housesOf(this.room.state));
+    const down = walls ? houseWallsOutside(walls.entries(), houseRoom(slot, def.id)) : [];
+    const refund = sold.reduce((sum, piece) => sum + refundFor(piece.def), 0) + down.reduce((sum, wall) => sum + houseWallRefund(wall.def), 0);
+    return { amount: (from ? houseSwapAmount(from, def, housePaid(own)) : -def.price) + refund, count: sold.length, walls: down.length, refund };
   }
 
   // -------------------------------------------------------------- Cards
 
   private render() {
-    const { house } = this.room.state;
+    const { house, hostName } = this.room.state;
     const hidden = !house?.enabled || this.area !== "yard";
     this.heading.hidden = this.list.hidden = hidden;
     if (this.tab) this.tab.hidden = hidden;
-    const own = houseDefOf(house);
-    const defs = hidden ? [] : housesForSale();
-    if (!hidden && own && !defs.includes(own)) defs.unshift(own);
-    const { hostName } = this.room.state;
-    const key = JSON.stringify([defs.map((def) => def.id), own?.id, housePaid(house), this.host, hostName]);
+    if (hidden) return;
+    setText(this.heading, this.several ? HOUSE_GROUP : ONE_HOUSE_GROUP);
+    const own = this.houses().flatMap((h, slot) => (h ? [{ slot, def: houseDefOf(h)! }] : []));
+    // With room for one house only, the others in the catalog are what it can be swapped for.
+    const swapping = this.several ? this.swapping : own[0] && { slot: 0, kind: own[0].def.id };
+    const free = this.several ? freeHouseSlot(housesOf(this.room.state)) : 0;
+    const defs = housesForSale().filter((def) => def.id !== swapping?.kind);
+    const amounts = swapping && defs.map((def) => this.quote(swapping.slot, def).amount);
+    const key = JSON.stringify([this.several, own.map(({ slot, def }) => [slot, def.id]), swapping, free, amounts, this.host, hostName]);
     if (key !== this.cardsKey) {
       this.cardsKey = key;
       this.walletUpdates = [];
-      this.list.replaceChildren(...defs.map((def) => this.card(def, own)));
-      if (!hidden && !this.host) this.list.append(el("p", "house-note", `Chỉ ${hostName || "chủ phòng"} mua, dời hoặc bán được nhà.`));
+      const cards = own.map(({ slot, def }) => this.ownCard(def, slot, swapping?.slot === slot));
+      const note = !this.host
+        ? `Chỉ ${hostName || "chủ phòng"} mua, dời hoặc bán được nhà.`
+        : this.several && swapping
+          ? `Chọn nhà mới để đổi ${getHouse(swapping.kind)!.label}:`
+          : free === undefined
+            ? `Đã đủ ${MAX_HOUSES} nhà. Muốn nhà khác thì đổi hoặc bán một nhà đang có.`
+            : "";
+      if (note) cards.push(el("p", "house-note", note));
+      this.list.replaceChildren(...cards, ...defs.map((def) => this.saleCard(def, swapping?.slot, free)));
     }
     this.walletUpdates.forEach((update) => update());
   }
 
-  private card(def: HouseDef, own: HouseDef | undefined): HTMLElement {
-    const card = el("div", def === own ? "house-card owned" : "house-card");
+  private card(def: HouseDef, className: string) {
+    const card = el("div", className);
     card.dataset.house = def.id;
     let picture: HTMLElement;
     if (def.thumb) {
@@ -244,14 +329,10 @@ class HouseShop {
       picture.style.setProperty("--roof", hex(def.roof));
     }
     const text = el("div", "house-text");
-    const price = el("strong", "", "");
-    setMoney(price, def.price);
-    text.append(el("span", "name", def.label), price, el("span", "house-size", `${def.w}×${def.h} ô`));
-    if (def === own) text.append(el("span", "house-owned", "✔ Nhà đang có"));
+    text.append(el("span", "name", def.label));
     card.append(picture, text);
-    if (!this.host) return card;
-
     const actions = el("div", "house-actions");
+    /** `cost` > 0: off while the wallet is short of it. */
     const button = (action: HouseAction["action"], label: string, run: () => void, cost = 0) => {
       const btn = Object.assign(el("button", `house-btn ${action}`, label), { type: "button" });
       btn.dataset.houseAction = action;
@@ -260,6 +341,7 @@ class HouseShop {
         if (!pressAllowed((e as PointerEvent).pointerId) || this.waiting) return;
         run();
       });
+      if (!actions.parentNode) card.append(actions);
       actions.append(btn);
       if (cost <= 0) return;
       const note = el("span", "house-missing");
@@ -271,29 +353,66 @@ class HouseShop {
         else if (!note.parentNode) text.append(note);
       });
     };
-    if (def === own) {
-      button("move", "Dời", () => this.pickSpot("move", def));
-      button("sell", "Bán", () => this.askSale(def));
-    } else if (own) {
-      const amount = houseSwapAmount(own, def, housePaid(this.room.state.house));
-      text.append(el("span", "house-swap", amount < 0 ? `Đổi: trả ${formatMoneyFull(-amount)}` : `Đổi: nhận ${formatMoneyFull(amount)}`));
-      button("swap", "Đổi", () => this.pickSpot("swap", def), -amount);
-    } else {
-      button("buy", "Mua", () => this.pickSpot("buy", def), def.price);
+    return { card, text, button };
+  }
+
+  /** A house standing in the yard. */
+  private ownCard(def: HouseDef, slot: number, swapping: boolean): HTMLElement {
+    const { card, text, button } = this.card(def, "house-card owned");
+    card.dataset.slot = String(slot);
+    text.append(el("span", "house-owned", this.several ? `✔ Nhà số ${slot + 1}` : "✔ Nhà đang có"));
+    if (!this.host) return card;
+    button("move", "Dời", () => this.pickSpot("move", def, slot));
+    if (this.several) {
+      button("swap", swapping ? "Thôi đổi" : "Đổi", () => {
+        this.close();
+        this.swapping = swapping ? undefined : { slot, kind: def.id };
+        this.render();
+        if (this.swapping) this.showCatalog();
+      });
     }
-    card.append(actions);
+    button("sell", "Bán", () => this.askSale(def, slot));
     return card;
   }
 
-  private pickSpot(action: HousePlaceRequest["action"], def: HouseDef) {
-    this.closeSale();
-    this.clearTool();
-    window.dispatchEvent(new CustomEvent<HousePlaceRequest>(HOUSE_PLACE, { detail: { action, kind: def.id } }));
+  /** Scroll to what the house can be swapped for: with several houses it is below the screen on phones. */
+  private showCatalog() {
+    const panel = this.list.closest<HTMLElement>(".side-panel");
+    const note = this.list.querySelector(".house-note");
+    const bar = panel?.querySelector(".catalog-bar");
+    const header = panel?.querySelector(".panel-header");
+    if (!panel || !note || !bar || !header) return;
+    // The panel's header and the tabs stick to its top.
+    const covered = layoutRect(header).bottom + layoutRect(bar).height + 8;
+    panel.scrollTop += Math.max(0, layoutRect(note).top - covered);
   }
 
-  private askSale(def: HouseDef) {
+  /** A house of the catalog: to buy into the slot `free`, or to swap the house in the slot `swap` for. */
+  private saleCard(def: HouseDef, swap: number | undefined, free: number | undefined): HTMLElement {
+    const { card, text, button } = this.card(def, "house-card");
+    const price = el("strong", "", "");
+    setMoney(price, def.price);
+    text.append(price, el("span", "house-size", `${def.w}×${def.h} ô`));
+    if (!this.host) return card;
+    if (swap !== undefined) {
+      const { amount } = this.quote(swap, def);
+      text.append(el("span", "house-swap", `Đổi: ${houseTradeText(amount)}`));
+      button("swap", "Đổi", () => this.pickSpot("swap", def, swap), -amount);
+    } else if (free !== undefined) {
+      button("buy", "Mua", () => this.pickSpot("buy", def, free), -this.quote(free, def).amount);
+    }
+    return card;
+  }
+
+  private pickSpot(action: HousePlaceRequest["action"], def: HouseDef, slot: number) {
+    this.closeSale();
+    this.clearTool();
+    window.dispatchEvent(new CustomEvent<HousePlaceRequest>(HOUSE_PLACE, { detail: { action, slot, kind: def.id } }));
+  }
+
+  private askSale(def: HouseDef, slot: number) {
     this.clearTool(); // also ends picking a spot
-    this.selling = def.id;
+    this.selling = { slot, kind: def.id };
     this.refusal = "";
     this.renderBar();
   }
@@ -307,8 +426,7 @@ class HouseShop {
     }
     if (this.doneTimer) return; // showing the outcome
     const { placing } = this;
-    const own = houseDefOf(this.room.state.house);
-    const def = getHouse(placing?.kind ?? this.selling);
+    const def = getHouse(placing?.kind ?? this.selling?.kind);
     this.bar.hidden = !def;
     if (!def) return;
     let title: string;
@@ -316,14 +434,18 @@ class HouseShop {
     let detail = "";
     let blocked = false;
     if (!placing) {
-      title = `Bán ${def.label}, nhận lại ${formatMoneyFull(houseRefund(def, housePaid(this.room.state.house)))}?`;
+      title = `Bán ${def.label}, nhận lại ${formatMoneyFull(houseRefund(def, housePaid(this.houses()[this.selling!.slot])))}?`;
       detail = "Nội thất trong nhà vẫn được giữ, mua nhà khác sẽ thấy lại.";
       ok = "Bán nhà";
     } else {
-      const amount = placing.action === "buy" ? -def.price : placing.action === "swap" && own ? houseSwapAmount(own, def, housePaid(this.room.state.house)) : 0;
-      if (placing.action === "buy") [title, ok] = [`Mua ${def.label}, trả ${formatMoneyFull(def.price)}?`, "Mua và đặt"];
+      const { amount, count, walls, refund } = placing.action === "move" ? { amount: 0, count: 0, walls: 0, refund: 0 } : this.quote(placing.slot, def);
+      if (placing.action === "buy") [title, ok] = [`Mua ${def.label}, ${houseTradeText(amount)}?`, "Mua và đặt"];
       else if (placing.action === "move") [title, ok] = [`Dời ${def.label} tới đây? (miễn phí)`, "Dời tới đây"];
-      else [title, ok] = [`Đổi sang ${def.label}, ${amount < 0 ? `trả thêm ${formatMoneyFull(-amount)}` : `nhận lại ${formatMoneyFull(amount)}`}?`, "Đổi nhà"];
+      else [title, ok] = [`Đổi sang ${def.label}, ${houseTradeText(amount, "trả thêm")}?`, "Đổi nhà"];
+      // While somebody plays an older version only the furniture of the small room is known here (HouseSet.rooms).
+      const sold = notFitting(count, walls);
+      if (sold) title += ` Nhà này nhỏ hơn: bán luôn ${sold} không vừa (đã tính ${formatMoneyFull(refund)}).`;
+      else if (placing.action === "swap" && this.several && !this.room.state.houses.rooms) title += " Nội thất không vừa nhà mới sẽ được bán.";
       const poor = this.money + amount < 0;
       blocked = !!placing.reason || poor;
       detail = placing.reason ?? (poor ? "Không đủ tiền" : "Chạm hoặc kéo trên sân để chọn chỗ khác.");
@@ -350,7 +472,7 @@ class HouseShop {
   }
 
   private close() {
-    this.selling = "";
+    this.selling = undefined;
     this.refusal = "";
     window.dispatchEvent(new CustomEvent(HOUSE_PLACE));
     this.renderBar();
@@ -362,10 +484,13 @@ class HouseShop {
     const p = this.placing;
     if (p?.reason) return;
     let action: HouseAction;
-    if (!p) action = { action: "sell", from: this.selling };
-    else if (p.action === "move") action = { action: "move", cx: p.cx, cy: p.cy };
-    else if (p.action === "buy") action = { action: "buy", kind: p.kind, cx: p.cx, cy: p.cy };
-    else action = { action: "swap", from: p.from, kind: p.kind, cx: p.cx, cy: p.cy };
+    const at = (slot: number) => (this.several ? { slot } : {});
+    if (!p) {
+      if (!this.selling) return;
+      action = { action: "sell", from: this.selling.kind, ...at(this.selling.slot) };
+    } else if (p.action === "move") action = { action: "move", cx: p.cx, cy: p.cy, ...at(p.slot) };
+    else if (p.action === "buy") action = { action: "buy", kind: p.kind, cx: p.cx, cy: p.cy, ...at(p.slot) };
+    else action = { action: "swap", from: p.from, kind: p.kind, cx: p.cx, cy: p.cy, ...at(p.slot) };
     const timer = setTimeout(() => {
       this.waiting = undefined;
       this.refusal = "Chưa thấy máy chủ trả lời, hãy thử lại";
@@ -387,8 +512,9 @@ class HouseShop {
     }
     this.close();
     const money = result.amount < 0 ? `, −${formatMoneyFull(-result.amount)}` : result.amount > 0 ? `, +${formatMoneyFull(result.amount)}` : "";
+    const sold = notFitting(result.furniture?.count ?? 0, result.walls?.count ?? 0);
     const done = { buy: "Đã mua nhà", move: "Đã dời nhà", swap: "Đã đổi nhà", sell: "Đã bán nhà" }[result.action];
-    this.bar.replaceChildren(el("strong", "house-bar-done", `🏠 ${done}${money}`));
+    this.bar.replaceChildren(el("strong", "house-bar-done", `🏠 ${done}${money}${sold ? `, đã bán ${sold} không vừa` : ""}`));
     this.bar.hidden = false;
     this.doneTimer = setTimeout(() => {
       this.doneTimer = undefined;
@@ -420,7 +546,7 @@ export class BuildPanel {
     const help = Object.assign(document.createElement("p"), {
       className: "hint",
       textContent:
-        "Chọn vật liệu rồi kéo trên đất trống; nội thất thì kéo thẳng từ bảng vào một ô trống. Không chọn vật liệu nào thì bấm vật đã đặt để chọn, kéo để di chuyển, R/⟳ để xoay, kéo vào 🗑 hoặc Delete để bán. " +
+        "Chọn vật liệu rồi kéo trên đất trống; nội thất thì kéo thẳng từ bảng vào một ô trống. Esc hoặc bấm lại để bỏ chọn vật liệu. Không chọn vật liệu nào thì bấm vật đã đặt để chọn, kéo để di chuyển, R/⟳ để xoay, kéo vào 🗑 hoặc Delete để bán. " +
         "Tường đứng trên sàn: lát sàn phủ cả các ô tường để sàn liền tới chân tường. " +
         "Tường chặn đường đi, nhớ đặt một ô Cửa để vào nhà. " +
         `Xây đè hoặc dùng Tẩy được hoàn ${BUILD_REFUND_RATE * 100}% tiền ô cũ. ` +
@@ -432,6 +558,9 @@ export class BuildPanel {
     const list = Object.assign(document.createElement("div"), { className: "decor-list" });
     const groups: CatalogGroup[] = [];
     this.houses = new HouseShop(room, () => this.select(""));
+    const drop = () => this.select("");
+    window.addEventListener(BUILD_TOOL_DROP, drop);
+    this.unsubscribers.push(() => window.removeEventListener(BUILD_TOOL_DROP, drop));
     list.append(this.houses.heading, this.houses.list);
     groups.push({ title: HOUSE_GROUP, target: this.houses.heading });
     const eventGroups: Omit<EventGroup, "tab">[] = [];

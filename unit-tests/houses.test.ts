@@ -269,10 +269,10 @@ test("the room holds everything: any wall piece hangs somewhere, and old positio
   }
   // More chairs than the room holds: every one is either there or paid back.
   const chair = live.getDecorationDef(CHAIR)!;
-  const many = Array.from({ length: 400 }, (_, i) => ({ kind: CHAIR, x: HOUSE.x + 20 + (i % 24) * 40, y: 140 + Math.floor(i / 24) * 26, rotation: 0 }));
+  const many = Array.from({ length: 1500 }, (_, i) => ({ kind: CHAIR, x: HOUSE.x + 20 + (i % 32) * 40, y: 140 + Math.floor(i / 32) * 26, rotation: 0 }));
   await shop.replace({ ...shop.snapshot(), money: 0, decorations: many });
-  assert.ok(shop.pieces.length > 50 && shop.pieces.length < 400);
-  assert.equal(shop.money, (400 - shop.pieces.length) * chair.price);
+  assert.ok(shop.pieces.length > 200 && shop.pieces.length < 1500);
+  assert.equal(shop.money, (1500 - shop.pieces.length) * chair.price);
   // Wall art of the restaurant stays on its wall.
   await shop.replace({ ...shop.snapshot(), decorations: [{ kind: "art_cats", x: live.RESTAURANT.x + 300, y: 60, rotation: 0 }] });
   assert.deepEqual(shop.pieces.map(({ kind, y }) => [kind, y]), [["art_cats", 60]]);

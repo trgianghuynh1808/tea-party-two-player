@@ -1,6 +1,6 @@
 // Decorations (furniture): catalog + placement rules shared by server (validation) and client (drag preview).
 
-import type { PlacedHouse } from "./houses";
+import type { PlacedHouse, SavedHouse } from "./houses";
 import type { FarmSave } from "./farm";
 import type { ProgressSave } from "./progression";
 import type { Wardrobe } from "./fashion";
@@ -543,6 +543,13 @@ export interface ShopSave {
   progress?: ProgressSave;
   /** The player's house in the yard (missing in old saves / null = none). Its furniture is in `decorations`. */
   house?: PlacedHouse | null;
+  /**
+   * The other houses, by slot (missing in old saves = none). Their furniture is in `decorations` at its place in the world,
+   * the first house's counted from the HOUSE box (toSavedSpot). Servers with one house drop this field when they save.
+   */
+  houses?: SavedHouse[];
+  /** Partition walls and doors in the houses: houseWallKey -> kind (missing in old saves = none). */
+  houseWalls?: Record<string, string>;
   /** Event gifts taken (missing in old saves = none, see sanitizeGiftClaims). */
   eventGifts?: EventGiftClaims;
   /** Noel gift boxes opened today (missing = none, see sanitizeGiftBoxDay). */

@@ -16,15 +16,18 @@ import {
   getHouse,
   houseDefOf,
   houseDoor,
+  houseList,
   housePictureBox,
   houseFitsGrid,
   houseFrontCells,
   housePlaceError,
   houseRect,
   houseSwapSpot,
+  housesOf,
   cellRect,
   type Area,
   type HouseDef,
+  type HouseRoom,
   type HouseSite,
   type PlacedHouse,
   type Rect,
@@ -32,7 +35,9 @@ import {
 import type { BobaShopState } from "@boba/shared/schema";
 import { loadImages } from "../noelExtras/lazyImages";
 import { FEET_Y } from "./characterArt";
+import { floorParts, wallParts } from "./houseRoomArt";
 import { addSceneArt } from "./sceneArt";
+import type { DrawnHouseWall } from "./HouseWallView";
 import { HOUSE_PLACING, type HousePlaceRequest, type HousePlacing } from "../ui/BuildPanel";
 
 const FLOOR_DEPTH = -1000;
@@ -146,20 +151,27 @@ function drawHouse(scene: Phaser.Scene, box: Phaser.GameObjects.Container, def: 
   piece(def.doorX - 20, 0, "house-frame-door", 0x6d4c41);
 }
 
-// ---------------------------------------------------------------- The house in the yard and its room
+// ---------------------------------------------------------------- The houses in the yard and the room inside
 
-/** Strip under the room (world px): the view is 600 / HOUSE_ZOOM high, the room HOUSE.height. */
+/** Strip under a room (world px): the view is 600 / HOUSE_ZOOM high, the smallest room HOUSE.height. */
 const FRONT_EDGE = WORLD_HEIGHT / HOUSE_ZOOM - HOUSE.height;
 const FRONT_COLOR = 0x774a31;
 /** A person in a tall hat, from the feet. */
 const TALLEST_PERSON_PX = 84;
 /** Bottom of the hint above the door, from the front wall: over the name (large on phones) of somebody standing at the wall. */
 const HINT_RISE = PLAYER_RADIUS + FEET_Y - TALLEST_PERSON_PX - 8 - 18;
-/** What the camera shows inside: exactly one view. */
-export const HOUSE_VIEW_BOX = { x: HOUSE.x, y: HOUSE.y, width: HOUSE.width, height: HOUSE.height + FRONT_EDGE };
+/** Only the door our player is this near to (world px from its doormat) shows its hint: it covers the front of the house. */
+const HINT_REACH = 110;
+const HINT_OPEN = "Bước lên thảm để vào nhà";
+/** Houses beyond the first while somebody in the room plays an older version of the game (HouseSet.rooms false). */
+const HINT_SHUT = "Cửa tạm đóng: người chơi cùng cần tải lại trò chơi";
 
-/** The house as drawn right now (test hook `house()`). */
-export interface HouseRenderInfo {
+/** What the camera may show inside `room`: the smallest one is exactly one view. */
+export const houseViewBox = ({ x, y, width, height }: HouseRoom) => ({ x, y, width, height: height + FRONT_EDGE });
+export const sameHouseRoom = (a: HouseRoom | undefined, b: HouseRoom | undefined) => a?.x === b?.x && a?.width === b?.width && a?.height === b?.height;
+
+/** One house as drawn in the yard right now. */
+interface OutsideInfo {
   /** "" = none. */
   kind: string;
   /** Whether the outside is shown, and how see-through it is. */
@@ -168,39 +180,40 @@ export interface HouseRenderInfo {
   depth: number;
   /** What the picture covers (world px). */
   box: Rect | null;
-  /** House whose floor and walls the room shows. */
-  interior: string;
-  /** The spot being picked (buy / move / swap), null = none. */
-  placing: HousePlacing | null;
 }
 
-/**
- * The host's house: its outside in the yard (sorted by depth like the other buildings, see-through while somebody
- * is behind it) and the floor and walls of the room inside. Reads state.house every frame, so a purchase, move,
- * swap or sale by the host shows for everyone at once.
- */
-export class HouseView {
-  private readonly outside: Phaser.GameObjects.Container;
+/** The houses as drawn right now (test hook `house()`); the fields of OutsideInfo are the first house's. */
+export interface HouseRenderInfo extends OutsideInfo {
+  /** Every house, index = slot. */
+  slots: (OutsideInfo & { hint: string })[];
+  /** House whose floor and walls the room shows ("" = we were in none yet), and that room. */
+  interior: string;
+  room: HouseRoom | null;
+  /** The spot being picked (buy / move / swap), null = none. */
+  placing: HousePlacing | null;
+  /** Partition walls and doors drawn in that room, and what is picked in the panel to draw more ("" = nothing). */
+  walls: DrawnHouseWall[];
+  wallTool: string;
+  /** What the preview of the wall being drawn says ("" = none). */
+  wallPreview: string;
+}
+
+/** One house's outside in the yard, sorted by depth like the other buildings, with its doormat and the hint above it. */
+class HouseOutside {
+  readonly picture: Phaser.GameObjects.Container;
   private readonly mat: Phaser.GameObjects.Image;
   private readonly hint: Phaser.GameObjects.Text;
-  private roomArt: Phaser.GameObjects.GameObject[] = [];
-  private area?: Area;
   private drawn = "";
-  private interior = "";
-  private box?: Rect;
-  private moving = false;
-  /** Copies of the names the house would hide, drawn over it (by player container). */
-  private readonly names = new Map<Phaser.GameObjects.Container, Phaser.GameObjects.Text>();
+  box?: Rect;
 
   constructor(
     private readonly scene: Phaser.Scene,
-    private readonly room: Room<BobaShopState>,
     sized: (px: number, text: Phaser.GameObjects.Text) => void,
   ) {
-    this.outside = scene.add.container(0, 0).setVisible(false);
+    this.picture = scene.add.container(0, 0).setVisible(false);
     this.mat = addSceneArt(scene, 0, 0, "mat-shop", 0xcc5847).setDepth(MAT_DEPTH).setVisible(false);
     this.hint = scene.add
-      .text(0, 0, "Bước lên thảm để vào nhà", {
+      .text(0, 0, HINT_OPEN, {
         fontFamily: "sans-serif",
         fontSize: "12px",
         color: "#3d2c29",
@@ -212,67 +225,140 @@ export class HouseView {
       .setWordWrapWidth(220)
       .setVisible(false);
     sized(12, this.hint);
+  }
+
+  /** True when the house is another one or stands somewhere else than before. */
+  sync(house: PlacedHouse | undefined, open: boolean): boolean {
+    const hint = open ? HINT_OPEN : HINT_SHUT;
+    if (this.hint.text !== hint) this.hint.setText(hint);
+    const def = houseDefOf(house);
+    const key = def ? `${def.id},${house!.cx},${house!.cy}` : "";
+    if (key === this.drawn) return false;
+    this.drawn = key;
+    const rect = houseRect(house);
+    const door = houseDoor(house);
+    this.box = def && rect ? housePictureBox(def, rect) : undefined;
+    if (def && rect && door) {
+      this.picture.setPosition(rect.left, rect.bottom).setDepth(rect.bottom);
+      if (this.picture.getData("kind") !== def.id) drawHouse(this.scene, this.picture, def);
+      const x = (door.enter.left + door.enter.right) / 2;
+      this.mat.setPosition(x, (door.enter.top + door.enter.bottom) / 2 + 2);
+      this.hint.setPosition(x, rect.bottom + HINT_RISE).setDepth(rect.bottom + 0.6);
+    }
+    return true;
+  }
+
+  show(outdoors: boolean) {
+    for (const o of [this.picture, this.mat]) o.setVisible(outdoors && !!this.box);
+    if (!outdoors || !this.box) this.hint.setVisible(false);
+  }
+
+  /** How far `at` is from the doormat. */
+  distance(at: { x: number; y: number }): number {
+    return this.mat.visible ? Math.hypot(at.x - this.mat.x, at.y - this.mat.y) : Infinity;
+  }
+
+  showHint(on: boolean) {
+    if (this.hint.visible !== on) this.hint.setVisible(on);
+  }
+
+  /** See-through while it is being moved or somebody is behind it. */
+  fade(dt: number, people: readonly Phaser.GameObjects.Container[], moving: boolean) {
+    const { box, picture } = this;
+    if (!box || !picture.visible) return;
+    let target = moving ? MOVING_ALPHA : 1;
+    // Drawn before the house (feet above its front wall) and under its picture: show them through it.
+    for (const p of people) {
+      if (p.y < picture.depth && p.y > box.top + 6 && p.x > box.left - 8 && p.x < box.right + 8) target = Math.min(target, COVERING_ALPHA);
+    }
+    const alpha = picture.alpha;
+    const step = dt * 5;
+    picture.setAlpha(Math.abs(target - alpha) <= step ? target : alpha + Math.sign(target - alpha) * step);
+  }
+
+  info(kind: string): OutsideInfo & { hint: string } {
+    const { visible, alpha, depth } = this.picture;
+    return { kind, visible, alpha, depth, box: this.box ?? null, hint: this.hint.visible ? this.hint.text : "" };
+  }
+}
+
+/**
+ * The host's houses: their outsides in the yard and the floor and walls of the room we are in. Reads housesOf(state)
+ * every frame, so a purchase, move, swap or sale by the host shows for everyone at once.
+ */
+export class HouseView {
+  private readonly outsides: HouseOutside[] = [];
+  private roomArt: Phaser.GameObjects.GameObject[] = [];
+  private area?: Area;
+  /** The room we are in, or were in last. */
+  private inside?: HouseRoom;
+  private interior = "";
+  private drawnRoom?: HouseRoom;
+  /** Slot of the house being moved or swapped. */
+  private moving?: number;
+  /** Copies of the names the houses would hide, drawn over them (by player container). */
+  private readonly names = new Map<Phaser.GameObjects.Container, Phaser.GameObjects.Text>();
+
+  constructor(
+    private readonly scene: Phaser.Scene,
+    private readonly room: Room<BobaShopState>,
+    private readonly sized: (px: number, text: Phaser.GameObjects.Text) => void,
+  ) {
     window.addEventListener(HOUSE_PLACING, this.onPlacing);
     this.sync();
   }
 
   private onPlacing = (e: Event) => {
     const placing = (e as CustomEvent<HousePlacing | undefined>).detail;
-    this.moving = !!placing && placing.action !== "buy";
+    this.moving = placing && placing.action !== "buy" ? placing.slot : undefined;
   };
 
-  setArea(area: Area) {
+  /** Our player walked into `area`; `room` = the house's room they are in. */
+  setArea(area: Area, room?: HouseRoom) {
     this.area = area;
+    if (room) this.inside = room;
+    this.sync();
     this.applyArea();
   }
 
   private applyArea() {
-    const outdoors = !!this.box && (!this.area || this.area === "yard");
-    for (const o of [this.outside, this.mat, this.hint]) o.setVisible(outdoors);
-    const inside = !this.area || this.area === "house";
-    for (const o of this.roomArt) (o as Phaser.GameObjects.Image).setVisible(inside);
+    for (const o of this.outsides) o.show(!this.area || this.area === "yard");
+    for (const o of this.roomArt) (o as Phaser.GameObjects.Image).setVisible(this.area === "house");
   }
 
-  /** `people` = the players' containers. */
-  update(dt: number, people: readonly Phaser.GameObjects.Container[]) {
+  /** `people` = the players' containers, `me` = our own. */
+  update(dt: number, people: readonly Phaser.GameObjects.Container[], me?: Phaser.GameObjects.Container) {
     this.sync();
+    const away = this.outsides.map((o) => (me ? o.distance(me) : Infinity));
+    const near = Math.min(HINT_REACH, ...away);
+    this.outsides.forEach((o, slot) => o.showHint(away[slot] === near));
     this.liftNames(people);
-    const box = this.box;
-    if (!box || !this.outside.visible) return;
-    let target = this.moving ? MOVING_ALPHA : 1;
-    // Drawn before the house (feet above its front wall) and under its picture: show them through it.
-    for (const p of people) {
-      if (p.y < this.outside.depth && p.y > box.top + 6 && p.x > box.left - 8 && p.x < box.right + 8) target = Math.min(target, COVERING_ALPHA);
-    }
-    const alpha = this.outside.alpha;
-    const step = dt * 5;
-    this.outside.setAlpha(Math.abs(target - alpha) <= step ? target : alpha + Math.sign(target - alpha) * step);
+    this.outsides.forEach((o, slot) => o.fade(dt, people, this.moving === slot));
   }
 
-  /** Names of players behind the house stay readable: a copy with a light outline stands right in front of it. */
+  /** Names of players behind a house stay readable: a copy with a light outline stands right in front of it. */
   private liftNames(people: readonly Phaser.GameObjects.Container[]) {
     for (const [person, copy] of this.names) {
       if (people.includes(person)) continue;
       copy.destroy();
       this.names.delete(person);
     }
-    const box = this.outside.visible ? this.box : undefined;
     for (const person of people) {
       // The name is the first text of a player's container (ShopScene.createPlayerView).
       const name = person.list.find((o): o is Phaser.GameObjects.Text => o instanceof Phaser.GameObjects.Text);
       let copy = this.names.get(person);
       const x = person.x + (name?.x ?? 0);
       const y = person.y + (name?.y ?? 0);
-      const hidden =
-        !!box &&
-        !!name?.visible &&
-        person.visible &&
-        person.depth < this.outside.depth &&
-        x + name.width / 2 > box.left &&
-        x - name.width / 2 < box.right &&
-        y + name.height / 2 > box.top &&
-        y - name.height / 2 < box.bottom;
-      if (!hidden) {
+      /** Depth of the front-most house that covers the name. */
+      let cover = -Infinity;
+      if (name?.visible && person.visible) {
+        for (const { box, picture } of this.outsides) {
+          if (!box || !picture.visible || person.depth >= picture.depth) continue;
+          const over = x + name.width / 2 > box.left && x - name.width / 2 < box.right && y + name.height / 2 > box.top && y - name.height / 2 < box.bottom;
+          if (over) cover = Math.max(cover, picture.depth);
+        }
+      }
+      if (!name || cover === -Infinity) {
         copy?.setVisible(false);
         continue;
       }
@@ -285,69 +371,77 @@ export class HouseView {
       if (copy.style.fontSize !== fontSize) copy.setFontSize(fontSize);
       if (copy.style.color !== color) copy.setColor(color as string);
       if (copy.style.resolution !== resolution) copy.setResolution(resolution);
-      copy.setText(name.text).setPosition(x, y).setAlpha(person.alpha).setDepth(this.outside.depth + 0.5).setVisible(true);
+      copy.setText(name.text).setPosition(x, y).setAlpha(person.alpha).setDepth(cover + 0.5).setVisible(true);
     }
   }
 
   private sync() {
-    const house = this.room.state.house;
-    const def = houseDefOf(house);
-    const key = def ? `${def.id},${house.cx},${house.cy}` : "";
-    if (key === this.drawn) return;
-    this.drawn = key;
-    const rect = houseRect(house);
-    const door = houseDoor(house);
-    this.box = def && rect ? housePictureBox(def, rect) : undefined;
-    if (def && rect && door) {
-      this.outside.setPosition(rect.left, rect.bottom).setDepth(rect.bottom);
-      if (this.outside.getData("kind") !== def.id) drawHouse(this.scene, this.outside, def);
-      const x = (door.enter.left + door.enter.right) / 2;
-      this.mat.setPosition(x, (door.enter.top + door.enter.bottom) / 2 + 2);
-      this.hint.setPosition(x, rect.bottom + HINT_RISE).setDepth(rect.bottom + 0.6);
-      // Sold: the room keeps its last look for the moment people need to get out.
-      if (this.interior !== def.id) this.drawRoom(def);
-    }
-    this.applyArea();
+    const houses = housesOf(this.room.state);
+    const rooms = !!this.room.state.houses?.rooms;
+    const list = houseList(houses);
+    let changed = false;
+    list.forEach((house, slot) => {
+      const outside = (this.outsides[slot] ??= new HouseOutside(this.scene, this.sized));
+      if (!outside.sync(house, slot === 0 || rooms)) return;
+      changed = true;
+      // The room's pictures, so that it is all there when somebody walks in.
+      const look = houseDefOf(house)?.interior;
+      for (const url of [look?.floorImage, look?.wallImage]) if (url) ensureImage(this.scene, url, () => {});
+    });
+    // Sold: the room keeps its last look for the moment people need to get out.
+    const def = this.area === "house" && this.inside ? houseDefOf(list[this.inside.slot]) : undefined;
+    if (def) this.drawRoom(def, this.inside!);
+    if (changed) this.applyArea();
   }
 
   /** Floor and back wall inside (the doormat is drawn by ShopScene like the tea shop's). */
-  private drawRoom(def: HouseDef) {
+  private drawRoom(def: HouseDef, room: HouseRoom, again = false) {
+    if (!again && this.interior === def.id && sameHouseRoom(this.drawnRoom, room)) return;
     this.interior = def.id;
+    this.drawnRoom = room;
     for (const o of this.roomArt) o.destroy();
     this.roomArt = [];
     const { scene } = this;
     const look = def.interior;
-    const { x, y, width, height } = HOUSE;
+    const { x, y, width, height } = room;
+    /** The pictures are made for the smallest room; bigger ones are put together from their parts. */
+    const large = width > HOUSE.width;
     const redraw = () => {
-      if (this.outside.scene && this.interior === def.id) {
-        this.drawRoom(def);
-        this.applyArea();
-      }
-    };
-    const picture = (url: string | undefined, top: number, h: number, depth: number) => {
-      const key = url && ensureImage(scene, url, redraw);
-      if (!key) return false;
-      this.roomArt.push(scene.add.image(x, top, key).setOrigin(0).setDisplaySize(width, h).setDepth(depth));
-      return true;
+      if (scene.sys.isActive() && this.interior === def.id && sameHouseRoom(this.drawnRoom, room)) this.drawRoom(def, room, true);
     };
     const floorTop = y + HOUSE_WALL_BOTTOM;
-    if (!picture(look.floorImage, floorTop, height - HOUSE_WALL_BOTTOM, FLOOR_DEPTH)) {
-      this.roomArt.push(scene.add.rectangle(x, floorTop, width, height - HOUSE_WALL_BOTTOM, look.floor).setOrigin(0).setDepth(FLOOR_DEPTH));
-    }
-    if (!picture(look.wallImage, y, HOUSE_WALL_BOTTOM, WALL_DEPTH)) {
-      this.roomArt.push(scene.add.rectangle(x, y, width, HOUSE_WALL_BOTTOM, look.wall).setOrigin(0).setDepth(WALL_DEPTH));
-    }
+    const floor = look.floorImage && ensureImage(scene, look.floorImage, redraw);
+    const floorArt = !floor
+      ? [scene.add.rectangle(x, floorTop, width, height - HOUSE_WALL_BOTTOM, look.floor).setOrigin(0)]
+      : large
+        ? floorParts(scene, floor, room)
+        : [scene.add.image(x, floorTop, floor).setOrigin(0).setDisplaySize(width, height - HOUSE_WALL_BOTTOM)];
+    const wall = look.wallImage && ensureImage(scene, look.wallImage, redraw);
+    const wallArt = !wall
+      ? [scene.add.rectangle(x, y, width, HOUSE_WALL_BOTTOM, look.wall).setOrigin(0)]
+      : large
+        ? wallParts(scene, wall, room, /wall-(wood|plaster)/.test(look.wallImage!))
+        : [scene.add.image(x, y, wall).setOrigin(0).setDisplaySize(width, HOUSE_WALL_BOTTOM)];
+    for (const o of floorArt) o.setDepth(FLOOR_DEPTH);
+    for (const o of wallArt) o.setDepth(WALL_DEPTH);
     // Soft shadow where the wall meets the floor.
     const shadow = scene.add.graphics().setDepth(WALL_DEPTH + 1);
     shadow.fillGradientStyle(0x3d2c29, 0x3d2c29, 0x3d2c29, 0x3d2c29, 0.28, 0.28, 0, 0).fillRect(x, floorTop, width, 8);
-    this.roomArt.push(shadow);
-    // The view is a little taller than the room: the front wall's top edge fills the rest.
-    this.roomArt.push(addSceneArt(scene, x, y + height, "house-front", FRONT_COLOR).setOrigin(0).setDepth(WALL_DEPTH + 1));
+    this.roomArt.push(...floorArt, ...wallArt, shadow);
+    // The view reaches a little below the room: the front wall's top edge fills the rest.
+    for (let at = 0; at < width; at += HOUSE.width) {
+      const rest = Math.min(HOUSE.width, width - at);
+      const crop: [number, number, number, number] | undefined = rest < HOUSE.width ? [0, 0, rest, FRONT_EDGE] : undefined;
+      this.roomArt.push(addSceneArt(scene, x + at, y + height, "house-front", FRONT_COLOR, crop).setOrigin(0).setDepth(WALL_DEPTH + 1));
+    }
+    this.applyArea();
   }
 
-  info(): Omit<HouseRenderInfo, "placing"> {
-    const { visible, alpha, depth } = this.outside;
-    return { kind: houseDefOf(this.room.state.house)?.id ?? "", visible, alpha, depth, box: this.box ?? null, interior: this.interior };
+  info(): Omit<HouseRenderInfo, "placing" | "walls" | "wallTool" | "wallPreview"> {
+    const list = houseList(housesOf(this.room.state));
+    const slots = this.outsides.map((o, slot) => o.info(houseDefOf(list[slot])?.id ?? ""));
+    const first = slots[0] ?? { kind: "", visible: false, alpha: 1, depth: 0, box: null };
+    return { ...first, slots, interior: this.interior, room: this.drawnRoom ?? null };
   }
 
   destroy() {
@@ -405,13 +499,13 @@ export class HousePlacer {
 
   start(request: HousePlaceRequest) {
     this.cancel();
-    const { house } = this.room.state;
-    const from = houseDefOf(house);
+    const { action, slot } = request;
+    const house = this.standing(slot);
+    const from = houseDefOf(house)?.id ?? "";
     const def = getHouse(request.kind);
-    if (!def || !this.isCurrent(request.action, from?.id ?? "")) return;
-    const at =
-      request.action === "buy" ? this.freeSpot(def) : request.action === "swap" ? houseSwapSpot(house, def.id) : { cx: house.cx, cy: house.cy };
-    this.placing = { action: request.action, from: from?.id ?? "", kind: def.id, cx: at.cx, cy: at.cy };
+    if (!def || !this.isCurrent(action, slot, from)) return;
+    const at = !house || action === "buy" ? this.freeSpot(def, slot) : action === "swap" ? houseSwapSpot(house, def.id) : house;
+    this.placing = { action, slot, from, kind: def.id, cx: at.cx, cy: at.cy };
     this.art = this.scene.add.container(0, 0).setDepth(GHOST_DEPTH).setAlpha(0.75);
     drawHouse(this.scene, this.art, def);
     this.refresh();
@@ -477,9 +571,13 @@ export class HousePlacer {
     this.refresh();
   }
 
+  private standing(slot: number) {
+    return houseList(housesOf(this.room.state))[slot];
+  }
+
   /** The house we started from is still the one standing there. */
-  private isCurrent(action: HousePlacing["action"], from: string) {
-    const now = houseDefOf(this.room.state.house)?.id ?? "";
+  private isCurrent(action: HousePlacing["action"], slot: number, from: string) {
+    const now = houseDefOf(this.standing(slot))?.id ?? "";
     return action === "buy" ? !now : !!now && now === from;
   }
 
@@ -487,7 +585,7 @@ export class HousePlacer {
     const { placing, drag } = this;
     if (!placing) return;
     const me = this.me();
-    if (!me || areaOf(me) !== "yard" || !this.isCurrent(placing.action, placing.from)) return this.cancel();
+    if (!me || areaOf(me) !== "yard" || !this.isCurrent(placing.action, placing.slot, placing.from)) return this.cancel();
     const now = performance.now();
     if (drag && now - drag.since > EDGE_HOLD_MS) {
       const pointer = this.scene.input.manager.pointers.find((p) => p?.id === drag.pointerId);
@@ -543,15 +641,15 @@ export class HousePlacer {
     this.look(me, (left + right) / 2, Math.max(middle, rect.bottom + CLEAR_BOTTOM - WORLD_HEIGHT / 2));
   }
 
-  private site(): HouseSite {
-    const { tiles, players, house } = this.room.state;
+  private site(slot: number): HouseSite {
+    const { tiles, players } = this.room.state;
     const people: { x: number; y: number }[] = [];
     players.forEach((p) => people.push({ x: p.x, y: p.y }));
-    return { tiles, people, radius: PLAYER_RADIUS, house };
+    return { tiles, people, radius: PLAYER_RADIUS, house: housesOf(this.room.state), slot };
   }
 
   /** The free spot nearest to the middle of the screen; when none is found quickly, the nearest one in the yard. */
-  private freeSpot(def: HouseDef): PlacedHouse {
+  private freeSpot(def: HouseDef, slot: number): PlacedHouse {
     const mid = this.scene.cameras.main.midPoint;
     const all: { spot: PlacedHouse; d: number }[] = [];
     for (let cy = 0; cy <= YARD_ROWS - def.h; cy++) {
@@ -563,7 +661,7 @@ export class HousePlacer {
       }
     }
     all.sort((a, b) => a.d - b.d);
-    const site = this.site();
+    const site = this.site(slot);
     const until = performance.now() + 80;
     for (const { spot } of all) {
       if (!housePlaceError(spot, site)) return spot;
@@ -577,9 +675,9 @@ export class HousePlacer {
     const { placing } = this;
     if (!placing) return;
     this.nextCheck = performance.now() + RECHECK_MS;
-    const { house } = this.room.state;
-    const same = placing.action === "move" && placing.cx === house.cx && placing.cy === house.cy;
-    placing.reason = same ? "Chạm hoặc kéo nhà tới chỗ mới" : housePlaceError(placing, this.site());
+    const house = this.standing(placing.slot);
+    const same = placing.action === "move" && placing.cx === house?.cx && placing.cy === house.cy;
+    placing.reason = same ? "Chạm hoặc kéo nhà tới chỗ mới" : housePlaceError(placing, this.site(placing.slot));
     const rect = houseRect(placing)!;
     this.art?.setPosition(rect.left, rect.bottom);
     const color = placing.reason && !same ? BAD_COLOR : OK_COLOR;

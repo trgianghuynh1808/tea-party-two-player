@@ -1,11 +1,13 @@
-// Where furniture can be placed: on the floor / back wall of the tea shop, the restaurant or the player's house.
+// Where furniture can be placed: on the floor / back wall of the tea shop, the restaurant or one of the player's houses.
 // Shared by server (validation) and client (drag preview). Kept apart from decor.ts so it can use the
 // restaurant and world modules without an import cycle.
 
 import { WALL_SKIRTING, footprintOf, getDecorationDef, type DecorationDef, type PlacedDecoration } from "./decor";
 import { STATIONS, WALL_BOTTOM, type StationDef } from "./menu";
 import { RESTAURANT_STATIONS } from "./restaurant";
-import { HOUSE, HOUSE_WALL_BOTTOM, RESTAURANT, areaOf } from "./world";
+import { SMALL_HOUSE_ROOM, houseList, houseRoom, houseRoomAt, houseRoomBoxes, houseWallsOf, type HouseRoom, type HousesLike } from "./houses";
+import { touchesHouseWall } from "./houseWalls";
+import { HOUSE, RESTAURANT, areaOf, samePlace } from "./world";
 
 export interface PlaceBox {
   minX: number;
@@ -22,6 +24,8 @@ export interface DecorRoom {
   /** Wall pieces hang between the ceiling edge and the skirting board. */
   wall: PlaceBox;
   stations: StationDef[];
+  /** Slot of the house. */
+  house?: number;
 }
 
 const room = (area: DecorRoom["area"], x: number, y: number, width: number, height: number, stations: StationDef[]): DecorRoom => ({
@@ -31,22 +35,28 @@ const room = (area: DecorRoom["area"], x: number, y: number, width: number, heig
   stations,
 });
 
+const inHouse = (r: HouseRoom): DecorRoom => ({ area: "house", ...houseRoomBoxes(r), stations: [], house: r.slot });
+
+/** The rooms that never change; the house here is the small room (see HouseSet.rooms). decorRooms has the real ones. */
 export const DECOR_ROOMS: DecorRoom[] = [
   room("shop", 0, 0, 960, 600, STATIONS),
   room("restaurant", RESTAURANT.x, RESTAURANT.y, RESTAURANT.width, RESTAURANT.height, RESTAURANT_STATIONS),
-  {
-    area: "house",
-    floor: { minX: HOUSE.x, minY: HOUSE.y + HOUSE_WALL_BOTTOM, maxX: HOUSE.x + HOUSE.width, maxY: HOUSE.y + HOUSE.height },
-    // Lower than the shop's wall: the whole height counts, and the tallest plants (96 px) hang a little over the skirting.
-    wall: { minX: HOUSE.x, minY: HOUSE.y, maxX: HOUSE.x + HOUSE.width, maxY: HOUSE.y + HOUSE_WALL_BOTTOM + 10 },
-    stations: [],
-  },
+  { area: "house", ...houseRoomBoxes(HOUSE), stations: [], house: 0 },
 ];
 
-/** The room a position is in (undefined outdoors). */
-export const decorRoomAt = (p: { x: number; y: number }) => {
+/** Every room that can be decorated now: the tea shop, the restaurant and each house (its small room without HouseSet.rooms). */
+export function decorRooms(houses: HousesLike): DecorRoom[] {
+  const [shop, restaurant, small] = DECOR_ROOMS;
+  const list = houseList(houses);
+  const large = !!houses && "rooms" in houses && houses.rooms;
+  return [shop, restaurant, ...(large ? list.flatMap((h, slot) => (h ? [inHouse(houseRoom(slot, h.kind))] : [])) : list[0] ? [small] : [])];
+}
+
+/** The room a position is in (undefined outdoors). `houses` = housesOf(state): how big the room of a house is. */
+export const decorRoomAt = (p: { x: number; y: number }, houses?: HousesLike): DecorRoom | undefined => {
   const area = areaOf(p);
-  return DECOR_ROOMS.find((r) => r.area === area);
+  const own = area === "house" ? houseRoomAt(p, houses) : undefined;
+  return own && own !== SMALL_HOUSE_ROOM ? inHouse(own) : DECOR_ROOMS.find((r) => r.area === area);
 };
 
 /** Minimum gap between furniture and stations so machines stay easy to see and reach. */
@@ -59,7 +69,7 @@ export const PET_SIGHT_DIST = 480;
 export function petHasCompany(home: { x: number; y: number }, players: Iterable<{ x: number; y: number }>): boolean {
   const area = areaOf(home);
   for (const p of players) {
-    if (areaOf(p) !== area) continue;
+    if (!samePlace(p, home)) continue;
     if (area !== "yard" || Math.hypot(p.x - home.x, p.y - home.y) <= PET_SIGHT_DIST) return true;
   }
   return false;
@@ -94,11 +104,13 @@ export function canPlaceDecoration(
   rotation = 0,
   /** Restoring a save: pieces that grew since count with the size they were placed with (`savedSize`). */
   restoring = false,
+  /** housesOf(state): needed in the houses' full-size rooms (without it they count as the biggest one). */
+  houses?: HousesLike,
 ): boolean {
   const sizeOf = (d: DecorationDef, turned: number) => (restoring && d.savedSize) || footprintOf(d, turned);
   const def = getDecorationDef(kind);
   if (!def || !Number.isFinite(x) || !Number.isFinite(y)) return false;
-  const place = decorRoomAt({ x, y });
+  const place = decorRoomAt({ x, y }, houses);
   if (!place) return false;
 
   const size = sizeOf(def, rotation);
@@ -115,6 +127,10 @@ export function canPlaceDecoration(
     for (const s of place.stations) {
       if (overlaps(r, rectOf(s.x, s.y, s.width, s.height, STATION_MARGIN))) return false;
     }
+    // Partition walls and doorways inside the houses.
+    const walls = houseWallsOf(houses);
+    const own = walls && place.house !== undefined ? houseRoomAt({ x, y }, houses) : undefined;
+    if (walls && own && own !== SMALL_HOUSE_ROOM && touchesHouseWall(walls, own, r)) return false;
   }
 
   for (const o of others) {

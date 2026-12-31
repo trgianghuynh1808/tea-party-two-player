@@ -5,7 +5,6 @@ import { expect, test, type APIRequestContext, type Browser, type Page } from "@
 import {
   ALL_STATIONS,
   FASHION_ITEMS,
-  HOUSE,
   HOUSE_ENTRY_SPAWN,
   HOUSE_ZOOM,
   RESTAURANT_ENTRY_SPAWN,
@@ -14,6 +13,7 @@ import {
   getHouse,
   houseBox,
   houseDoor,
+  houseRoom,
   housesForSale,
   scaled,
   usernameKey,
@@ -78,7 +78,9 @@ const LOOKS: Record<"host" | "guest", Look> = {
   guest: { base: "khoa", hairColor: "hat_de", eyeColor: "xanh_duong", items: { toc: "toc_ngan_roi", ao: "hoodie_xanh", quan: "kaki", giay: "sneaker_do", lung: "ba_lo" } },
 };
 const HOME = { kind: housesForSale()[0].id, cx: 25, cy: 14 };
-const inside = (x: number, y: number) => ({ x: HOUSE.x + x, y: HOUSE.y + y });
+/** The room behind its door. */
+const ROOM = houseRoom(0, HOME.kind);
+const inside = (x: number, y: number) => ({ x: ROOM.x + x, y: ROOM.y + y });
 const FURNITURE = [
   { kind: "chair", ...inside(120, 200), rotation: 0 },
   { kind: "bed_red_2", ...inside(480, 200), rotation: 0 },
@@ -204,9 +206,9 @@ test("T1: in the house: names, drink, chair, bed, wardrobe, profiles and pairs f
     await shot(host, "nha-cam-ly");
 
     // One world px is HOUSE_ZOOM times as big as outside, and the name stands right over the head.
-    const [p, q] = [await toScreen(host, HOUSE.x, 200), await toScreen(host, HOUSE.x + HOUSE.width, 200)];
+    const [p, q] = [await toScreen(host, ROOM.x, 200), await toScreen(host, ROOM.x + ROOM.width, 200)];
     const canvas = (await host.locator("#game canvas").boundingBox())!;
-    expect(q.x - p.x).toBeCloseTo((HOUSE.width * HOUSE_ZOOM * canvas.width) / 960, 0);
+    expect(q.x - p.x).toBeCloseTo((ROOM.width * HOUSE_ZOOM * canvas.width) / 960, 0);
     for (const id of Object.values(ids)) {
       const { nameY } = (await render(host, id))!;
       expect(nameY).toBeLessThan(-45);
@@ -251,10 +253,10 @@ test("T1: in the house: names, drink, chair, bed, wardrobe, profiles and pairs f
     await host.locator("#profile-button").click();
     await expect(host.locator("#modal .look-preview canvas")).toBeVisible();
     await host.locator("#modal-close").click();
-    const beside = await toScreen(host, HOUSE.x + 400 + 60, 220);
+    const beside = await toScreen(host, ROOM.x + 400 + 60, 220);
     await host.mouse.click(beside.x, beside.y);
     await expect(host.locator("#modal .look-preview")).toHaveCount(0);
-    const on = await toScreen(host, HOUSE.x + 400, 235);
+    const on = await toScreen(host, ROOM.x + 400, 235);
     await host.mouse.click(on.x, on.y);
     await expect(host.locator("#modal-title")).toContainText("Hồ sơ của");
     await shot(host, "nha-ho-so-ban", true);
@@ -302,7 +304,7 @@ test("T2: in the yard people stand before and behind the house", async ({ browse
     // Walking in keeps the clothes and changes the zoom only.
     const drawn = (await render(guest, ids.host))!.look;
     await send(host, "debug_warp", HOUSE_ENTRY_SPAWN);
-    await expect.poll(async () => (await render(host, ids.host))!.x).toBeGreaterThan(HOUSE.x);
+    await expect.poll(async () => (await render(host, ids.host))!.x).toBeGreaterThan(ROOM.x);
     expect((await render(guest, ids.host))!.look).toEqual(drawn);
   });
 });
@@ -393,7 +395,7 @@ test("T4: pets in the house: all of them walk about, are patted, and leave press
     // Bought with the player's own message, in the room; the first one right beside the chair.
     for (const [i, kind] of kinds.entries()) await send(host, "buy_decoration", { kind, ...(i ? inside(180 + (i % 4) * 70, 200 + Math.floor(i / 4) * 70) : inside(170, 200)), rotation: 0 });
     for (const page of pages) await expect.poll(async () => (await pets(page)).map((p) => p.kind).sort(), { timeout: 20_000 }).toEqual([...kinds].sort());
-    for (const p of await pets(host)) expect(p.x > HOUSE.x && p.x < HOUSE.x + HOUSE.width && p.y < HOUSE.y + HOUSE.height, p.kind).toBe(true);
+    for (const p of await pets(host)) expect(p.x > ROOM.x && p.x < ROOM.x + ROOM.width && p.y < ROOM.y + ROOM.height, p.kind).toBe(true);
     await shot(host, "nha-thu-cung");
 
     // A pat, exactly where the pet is drawn in the closer view; the other player sees the hearts too.

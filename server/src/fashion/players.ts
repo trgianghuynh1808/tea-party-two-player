@@ -35,7 +35,7 @@ const playedBefore = (user: UserRecord | undefined, shop: SharedShop): boolean =
   shop.progress.xp > 0 ||
   shop.pieces.length > 0 ||
   shop.tiles.size > 0 ||
-  !!shop.house ||
+  shop.houses.some(Boolean) ||
   shop.rodLevel > 1 ||
   Object.keys(shop.caught).length > 0 ||
   shop.farm.plots.some((plot) => plot.owned);

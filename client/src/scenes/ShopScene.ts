@@ -16,7 +16,7 @@ import {
   BURNT_ITEM,
   OUTDOOR,
   PROCESSES,
-  HOUSE_EXIT_ZONE,
+  HOUSE,
   HOUSE_ZOOM,
   RESTAURANT,
   ServerEvents,
@@ -25,6 +25,12 @@ import {
   directionFromInput,
   areaOf,
   hasMiniGames,
+  houseRoomAt,
+  houseList,
+  housesOf,
+  samePlace,
+  SMALL_HOUSE_ROOM,
+  type HouseRoom,
   miniGameGateViewShift,
   isRaining,
   doorAt,
@@ -79,6 +85,7 @@ import { KeyboardState } from "../input/KeyboardState";
 import { SCREEN_UI, TouchControls, isTouchDevice } from "../input/TouchControls";
 import { DECOR_ROTATE, PALETTE_DRAG_START, type PaletteDragStart } from "../ui/DecorPanel";
 import { BUILD_ROTATE } from "../ui/BuildPanel";
+import { HOUSE_WALL_TOOL, pickHouseWallTool } from "../ui/houseWallTool";
 import { MONEY_FULL_MS } from "../ui/money";
 import { CupView, foodTextureKey, preloadCupTextures } from "./CupView";
 import {
@@ -112,7 +119,9 @@ import { RestaurantView, addExitMat } from "./RestaurantView";
 import { addSceneArt, cutSceneArt, isSceneArt, preloadSceneArt } from "./sceneArt";
 import { STATION_ART_RISE, counterArt, tableArt, type StationBodyInfo } from "./stationArt";
 import { BuildController } from "./BuildController";
-import { HOUSE_VIEW_BOX, HouseView, ZoomedView, worldToScreen, type HouseRenderInfo } from "./HouseView";
+import { HouseView, ZoomedView, houseViewBox, sameHouseRoom, worldToScreen, type HouseRenderInfo } from "./HouseView";
+import { HouseWallBuilder } from "./HouseWallBuilder";
+import { HouseWallView } from "./HouseWallView";
 import { cullOffscreen } from "./offscreen";
 import { MiniGameView, type MiniGameRenderInfo } from "./MiniGameView";
 import { REMOTE_INTERP_DELAY_MS, positionAt, pushSample, type PositionSample } from "./remoteMotion";
@@ -359,6 +368,8 @@ export class ShopScene extends Phaser.Scene {
   private exitMats: { mat: Phaser.GameObjects.Image; width: number; label: Phaser.GameObjects.Text; bottom: number }[] = [];
   /** "Ra sân" in the house. */
   private houseExit?: Phaser.GameObjects.Text;
+  /** The house's room we are in, or were in last: its "Ra sân" lies there. */
+  private houseRoom = SMALL_HOUSE_ROOM;
   /** The house's room is seen closer than the other places. */
   private zoomed?: ZoomedView;
   /** Texts sized with `fs` (design size in `px`), resized with the canvas; `bottom` = lowest world y they may reach. */
@@ -367,6 +378,9 @@ export class ShopScene extends Phaser.Scene {
   private customers?: CustomerController;
   private yard?: YardView;
   private houseView?: HouseView;
+  /** Partition walls in the house we are in, and drawing them. */
+  private houseWalls?: HouseWallView;
+  private wallBuilder?: HouseWallBuilder;
   private petCare?: PetCare;
   /** True from create() until the background load of the rest of the decor catalog has finished (T146). */
   private decorLoadPending = false;
@@ -401,6 +415,8 @@ export class ShopScene extends Phaser.Scene {
   /** Build mode on (🔨 button). Phones also pick between building and walking (buildWalking) with buildToggle. */
   private building = false;
   private buildWalking = false;
+  /** Decorate mode on: the same button, in a house's large room. */
+  private decorating = false;
   private buildToggle?: Phaser.GameObjects.Text;
 
   private keys!: KeyboardState;
@@ -477,7 +493,8 @@ export class ShopScene extends Phaser.Scene {
     this.drawRoom();
     this.exitMats = [];
     this.drawExit(SHOP_EXIT_ZONE);
-    this.houseExit = this.drawExit(HOUSE_EXIT_ZONE);
+    this.houseRoom = SMALL_HOUSE_ROOM;
+    this.houseExit = this.drawExit(this.houseRoom.exit);
     // It creates its texts through this callback, in order: pair them up so they follow the canvas size too.
     const restaurantPx: number[] = [];
     const drawnBefore = this.children.length;
@@ -523,17 +540,30 @@ export class ShopScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => clearTimeout(this.statusTimer));
 
     // Decorate mode is toggled from the DOM (🪑 button); catalog drags start in the DOM panel.
-    const onDecorateMode = (enabled: boolean) => {
-      this.decor?.setEnabled(enabled);
-      this.touch?.setEnabled(!enabled); // joystick would fight with dragging furniture
+    // `areaChanged`: the button stays on and only the panel changes (into a house, out to the yard): whoever walked goes on.
+    const onDecorateMode = (enabled: boolean, areaChanged = false) => {
+      this.decorating = enabled;
+      if (!areaChanged) this.buildWalking = false;
+      if (!enabled && this.wallBuilder?.picked) pickHouseWallTool(""); // nothing is picked the next time
+      this.applyBuildInput();
     };
-    const onPaletteDrag = (e: PaletteDragStart) => this.decor?.startPaletteDrag(e);
+    const onPaletteDrag = (e: PaletteDragStart) => {
+      this.buildNow();
+      if (this.wallBuilder?.picked) pickHouseWallTool(""); // the piece takes over
+      this.decor?.startPaletteDrag(e);
+    };
+    /** A wall, the door or the eraser was picked (or dropped) for the inside of the house. */
+    const onHouseWallTool = (e: Event) => {
+      this.wallBuilder?.setTool((e as CustomEvent<string>).detail);
+      if (this.wallBuilder?.picked) this.buildWalking = false; // on a phone it means "build now"
+      this.applyBuildInput();
+    };
     const onRotate = () => this.decor?.rotate();
     const onBuildRotate = () => this.build?.rotate();
-    const onBuildMode = (enabled: boolean) => {
+    const onBuildMode = (enabled: boolean, areaChanged = false) => {
       this.building = enabled;
       this.yard?.setBuilding(enabled);
-      this.buildWalking = false;
+      if (!areaChanged) this.buildWalking = false;
       this.applyBuildInput();
     };
     const onBuildTool = (tool: string) => {
@@ -542,10 +572,7 @@ export class ShopScene extends Phaser.Scene {
       const decorKind = getBuildTile(tool)?.decor;
       if (decorKind) ensureDecorTextures(this, decorKind, () => this.yard?.refreshProps());
       // Picking a material on a phone means "build now".
-      if (this.building && this.buildWalking) {
-        this.buildWalking = false;
-        this.applyBuildInput();
-      }
+      if (this.building) this.buildNow();
     };
     this.game.events.on(DECORATE_MODE_EVENT, onDecorateMode);
     this.game.events.on(PALETTE_DRAG_START, onPaletteDrag);
@@ -553,6 +580,7 @@ export class ShopScene extends Phaser.Scene {
     this.game.events.on(BUILD_ROTATE, onBuildRotate);
     this.game.events.on(BUILD_MODE_EVENT, onBuildMode);
     this.game.events.on(BUILD_TOOL_EVENT, onBuildTool);
+    window.addEventListener(HOUSE_WALL_TOOL, onHouseWallTool);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.game.events.off(DECORATE_MODE_EVENT, onDecorateMode);
       this.game.events.off(PALETTE_DRAG_START, onPaletteDrag);
@@ -560,6 +588,9 @@ export class ShopScene extends Phaser.Scene {
       this.game.events.off(BUILD_ROTATE, onBuildRotate);
       this.game.events.off(BUILD_MODE_EVENT, onBuildMode);
       this.game.events.off(BUILD_TOOL_EVENT, onBuildTool);
+      window.removeEventListener(HOUSE_WALL_TOOL, onHouseWallTool);
+      this.wallBuilder?.destroy();
+      this.houseWalls?.destroy();
       this.decor?.destroy();
       this.lightView?.destroy();
       this.lightView = undefined;
@@ -586,6 +617,8 @@ export class ShopScene extends Phaser.Scene {
     // The yard outside the shop and building on it.
     this.yard = new YardView(this, room, (px, text) => this.sized(px / FONT_SCALE, text));
     this.houseView = new HouseView(this, room, (px, text) => this.sized(px / FONT_SCALE, text));
+    this.houseWalls = new HouseWallView(this, room);
+    this.wallBuilder = new HouseWallBuilder(this, room, (px, text) => this.sized(px / FONT_SCALE, text));
     this.build = new BuildController(this, room);
     // Noel gift boxes in the yard (self-contained, see client/src/noel/GiftBoxes.ts).
     new GiftBoxes(this, room, (text, color) => this.toast(text, color, 2500));
@@ -617,7 +650,7 @@ export class ShopScene extends Phaser.Scene {
     // Night glow of lamps (visual only): Decorate pieces (DecorController) plus Build lamp props (YardView).
     // Only the lamps of the area on screen: the others are hidden with their furniture.
     this.lightView = new LightView(this, () =>
-      [...(this.decor?.lightSources() ?? []), ...(this.yard?.lightSources() ?? []), ...(this.livestockView?.lightSources() ?? [])].filter((l) => !this.area || areaOf(l) === this.area),
+      [...(this.decor?.lightSources() ?? []), ...(this.yard?.lightSources() ?? []), ...(this.livestockView?.lightSources() ?? [])].filter((l) => this.isHere(l)),
     );
 
     // Noel decorations over every area while the event is on (self-contained, see client/src/noel).
@@ -677,7 +710,7 @@ export class ShopScene extends Phaser.Scene {
       this,
       room,
       () => [...(this.yard?.petSpots() ?? []), ...decor.petSpots()],
-      () => !this.building && !decor.isEnabled,
+      () => !this.building && !this.decorating,
     );
     $.onAdd("decorations", (deco) => {
       decor.add(deco);
@@ -742,15 +775,27 @@ export class ShopScene extends Phaser.Scene {
    * (joystick off) or the joystick walks (building off), switched with buildToggle.
    */
   private applyBuildInput() {
-    const walking = this.building && !!this.touch && this.buildWalking;
+    // Decorating needs no walking in rooms that fit the screen.
+    const canWalk = this.building || (this.decorating && this.area === "house" && this.houseRoom.width > HOUSE.width);
+    const walking = canWalk && !!this.touch && this.buildWalking;
     this.build?.setEnabled(this.building && !walking, this.building);
-    this.touch?.setEnabled(!this.building || walking);
+    const walls = this.decorating && this.area === "house" && !!this.wallBuilder?.picked;
+    this.decor?.setEnabled(this.decorating && !walking && !walls, this.decorating, this.decorating && !walls);
+    this.wallBuilder?.setEnabled(walls && !walking, walls);
+    this.touch?.setEnabled((!this.building && !this.decorating) || walking);
     if (this.buildToggle) {
       this.buildToggle
-        .setVisible(this.building)
-        .setText(walking ? "🔨 Xây tiếp" : "🚶 Đi lại")
+        .setVisible(canWalk)
+        .setText(!walking ? "🚶 Đi lại" : this.building ? "🔨 Xây tiếp" : "🪑 Xếp đồ tiếp")
         .setBackgroundColor(walking ? "#e76f51" : "#457b9d");
     }
+  }
+
+  /** Phones: something was picked in the panel, which means "build now". */
+  private buildNow() {
+    if (!this.buildWalking) return;
+    this.buildWalking = false;
+    this.applyBuildInput();
   }
 
   // ---------------------------------------------------------------- Game loop
@@ -804,7 +849,9 @@ export class ShopScene extends Phaser.Scene {
       this.yard?.update(Date.now(), people);
       this.petCare?.update();
     }
-    this.houseView?.update(dt, [...this.players.values()].map((v) => v.container));
+    const people = [...this.players.values()].map((v) => v.container);
+    this.houseView?.update(dt, people, this.room && this.players.get(this.room.sessionId)?.container);
+    this.houseWalls?.update(dt, people);
     this.customers?.update(dt);
     this.staffView?.update(dt);
     this.chefView?.update(dt);
@@ -862,7 +909,7 @@ export class ShopScene extends Phaser.Scene {
     } else if (local) {
       const moving = dx !== 0 || dy !== 0;
       if (moving) {
-        const next = stepMovement(local.container, dx, dy, dt, this.tiles, this.room.state.house, this.livestockView?.enabled, hasMiniGames(this.room.state.minigame));
+        const next = stepMovement(local.container, dx, dy, dt, this.tiles, housesOf(this.room.state), this.livestockView?.enabled, hasMiniGames(this.room.state.minigame));
         local.container.setPosition(next.x, next.y);
         this.localDirection = directionFromInput(dx, dy, this.localDirection);
         local.direction = this.localDirection;
@@ -871,7 +918,8 @@ export class ShopScene extends Phaser.Scene {
       this.checkDoor(local);
     }
     this.checkMiniGameGate(local);
-    if (local && this.area === "yard") {
+    // While a spot for a house is being picked, HousePlacer decides where the camera looks.
+    if (local && this.area === "yard" && !this.build?.housePlacing()) {
       this.cameras.main.setFollowOffset(0, hasMiniGames(this.room.state.minigame) ? miniGameGateViewShift(local.container, WORLD_HEIGHT) : 0);
     }
 
@@ -922,7 +970,7 @@ export class ShopScene extends Phaser.Scene {
   /** Standing on a doormat (outside) or at an exit (inside): ask the server to go through the door. */
   private checkDoor(local: PlayerView) {
     const now = performance.now();
-    if (!doorAt(local.container, 0, doorsWith(this.room!.state.house, this.livestockView?.enabled)) || now - this.lastDoorAt < DOOR_RESEND_MS) return;
+    if (!doorAt(local.container, 0, doorsWith(housesOf(this.room!.state), this.livestockView?.enabled)) || now - this.lastDoorAt < DOOR_RESEND_MS) return;
     this.lastDoorAt = now;
     this.room!.send(Messages.UseDoor);
   }
@@ -967,12 +1015,20 @@ export class ShopScene extends Phaser.Scene {
     const local = this.room ? this.players.get(this.room.sessionId) : undefined;
     if (!local) return false;
     const area = areaOf(local.container);
-    if (area === this.area) return false;
+    const houses = housesOf(this.room!.state);
+    let inside = area === "house" ? houseRoomAt(local.container, houses) : undefined;
+    // Sold: the room stays as it was for the moment until the server puts us in the yard.
+    if (inside?.slot === this.houseRoom.slot && !houseList(houses)[inside.slot] && this.area === "house") inside = this.houseRoom;
+    // Another house's room counts as another place: so does the same one when a swap or somebody's older game changes its size.
+    if (area === this.area && (!inside || sameHouseRoom(inside, this.houseRoom))) return false;
+    if (inside) this.moveHouseExit(inside);
     const throughHouseDoor = !!this.area && (area === "house" || this.area === "house");
     this.area = area;
-    this.decor?.setArea(area);
+    this.decor?.setArea(area, inside);
     this.yard?.setArea(area);
-    this.houseView?.setArea(area);
+    this.houseView?.setArea(area, inside);
+    this.houseWalls?.setRoom(inside);
+    this.wallBuilder?.setRoom(inside);
     this.weatherView?.setOutdoor(area !== "shop" && area !== "restaurant" && area !== "house" && area !== "minigame", area !== "minigame");
     if (area !== "farm") this.farmView?.hideBird();
     this.miniGame?.setShown(area === "minigame");
@@ -993,8 +1049,8 @@ export class ShopScene extends Phaser.Scene {
             ? POND
             : area === "farm"
               ? FARM
-              : area === "house"
-                ? HOUSE_VIEW_BOX
+              : inside
+                ? houseViewBox(inside)
                 : area === "livestock"
                 ? LIVESTOCK
                 : area === "minigame"
@@ -1010,6 +1066,7 @@ export class ShopScene extends Phaser.Scene {
     else cam.startFollow(local.container, true);
     this.lastActionKey = ""; // refresh the action hint
     if (this.shiftText && this.room) this.updateShiftText(this.room.state);
+    if (this.building || this.decorating) this.applyBuildInput(); // a large room has "Đi lại" on phones
     this.game.events.emit(AREA_EVENT, area);
     this.placeMoney(); // the profile chip has another place at the pond
     return true;
@@ -1041,6 +1098,28 @@ export class ShopScene extends Phaser.Scene {
     this.sized(11, label, z.bottom);
     this.exitMats.push({ mat, width: mat.displayWidth, label, bottom: z.bottom });
     return label;
+  }
+
+  /** Lay the house's "Ra sân" at the door of `room`. */
+  private moveHouseExit(room: HouseRoom) {
+    const label = this.houseExit;
+    const exit = this.exitMats.find((e) => e.label === label);
+    const text = label && this.sizedTexts.get(label);
+    const dx = room.entry.x - this.houseRoom.entry.x;
+    const dy = room.exit.bottom - this.houseRoom.exit.bottom;
+    this.houseRoom = room;
+    if (!label || !exit || !text) return;
+    exit.mat.setPosition(exit.mat.x + dx, exit.mat.y + dy);
+    label.setPosition(label.x + dx, label.y + dy);
+    exit.bottom += dy;
+    text.y += dy;
+    if (text.bottom !== undefined) text.bottom += dy;
+  }
+
+  /** In the place we are in now (for houses: the same house). */
+  private isHere(p: { x: number; y: number }) {
+    if (!this.area) return true;
+    return areaOf(p) === this.area && (this.area !== "house" || samePlace(p, this.houseRoom.entry));
   }
 
   /** Phones: the enlarged "Ra sân" is bigger than the doormat, so the mat grows around it. */
@@ -1402,7 +1481,7 @@ export class ShopScene extends Phaser.Scene {
 
   /** The player's house as drawn, and the spot being picked for it (e2e). */
   houseRenderInfo(): HouseRenderInfo | null {
-    return this.houseView ? { ...this.houseView.info(), placing: this.build?.housePlacing() ?? null } : null;
+    return this.houseView ? { ...this.houseView.info(), placing: this.build?.housePlacing() ?? null, walls: this.houseWalls?.drawn() ?? [], wallTool: this.wallBuilder?.picked ?? "", wallPreview: this.wallBuilder?.previewText ?? "" } : null;
   }
 
   /** What the last frame cost and the graphics level in use (test hook). */
@@ -1694,7 +1773,7 @@ export class ShopScene extends Phaser.Scene {
       );
       if (container.input) container.input.cursor = "pointer";
       container.on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, () => {
-        if (this.building || this.decor?.isEnabled || this.area === "minigame") return;
+        if (this.building || this.decorating || this.area === "minigame") return;
         this.game.events.emit(PLAYER_PROFILE_EVENT, sessionId);
       });
     }

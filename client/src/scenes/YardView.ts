@@ -51,7 +51,7 @@ import {
 import type { BobaShopState } from "@boba/shared/schema";
 import { decorTextureKey, ensureDecorTextures, type DrawnPiece, type PetRenderInfo } from "./DecorController";
 import { PetActor, drawPetHome, ensurePetAtlas, isPetHome, makeLifePet, makePetSprite, type LifePet, type PetSpot } from "./petArt";
-import { houseWalls, petSeedOf, petTileId } from "@boba/shared";
+import { houseWalls, housesOf, petSeedOf, petTileId } from "@boba/shared";
 import type { LightSource } from "./LightView";
 import { ensureCourseArt, ensureGateArt } from "./miniGameArt";
 import { addSceneArt } from "./sceneArt";
@@ -268,7 +268,7 @@ export class YardView {
         home: p.home,
         players,
         // A house in the garden keeps its cat inside the garden box, one in the yard inside the yard.
-        walls: houseWalls(this.room.state.house, p.home),
+        walls: houseWalls(housesOf(this.room.state), p.home),
         clamp: (x, y) => {
           const box = areaOf(p.home) === "farm" ? FARM : YARD;
           return {
@@ -296,7 +296,7 @@ export class YardView {
         maxX: box.x + box.width - 8 - home.x,
         minY: box.y + 8 - home.y,
         maxY: box.y + box.height - 2 - home.y,
-        walls: houseWalls(this.room.state.house, home),
+        walls: houseWalls(housesOf(this.room.state), home),
       };
       const shown = this.isShown(home);
       p.life.update({ nowMs, home, players, bounds, shown: shown && !this.building });

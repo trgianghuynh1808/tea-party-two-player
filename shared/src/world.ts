@@ -24,7 +24,7 @@ export const YARD_COLS = YARD.width / BUILD_TILE;
 export const YARD_ROWS = YARD.height / BUILD_TILE;
 /** Anything below this line is in the yard; above it, inside the shop. */
 const AREA_SPLIT_Y = (600 + YARD.y) / 2;
-export const isInYard = (p: { y: number }) => p.y >= AREA_SPLIT_Y;
+export const isInYard = (p: { x: number; y: number }) => p.y >= AREA_SPLIT_Y && p.x < HOUSE_ROOMS_LEFT;
 
 /** The shop seen from outside (blocks movement); its door is in the middle of the front wall. */
 export const SHOP_BUILDING: Rect = { left: 40, top: YARD.y + 40, right: 440, bottom: YARD.y + 300 };
@@ -173,13 +173,22 @@ export const farmWorkerStand = (plotId: number) => {
 /** Walking lane of a land's workers: top lands use the house's row, bottom lands the gap between the rows. */
 export const farmWorkerLaneY = (land: number) => (land < 2 ? FARM_WORKER_HOME.y : 372);
 
-// ---------------------------------------------------------------- The player's house (right of the garden)
+// ---------------------------------------------------------------- The player's houses
 //
-// Its outside stands wherever the host placed it in the yard (see houses.ts); inside is one fixed room, the same for
-// every kind of house (swapping keeps the furniture). It is smaller than the shop and seen closer (HOUSE_ZOOM), so
-// people (60 px) fill a sixth of its height.
+// Their outsides stand wherever the host placed them in the yard (see houses.ts). A yard has MAX_HOUSES slots; each slot
+// has its own room, as big as its house's kind says (HouseDef.room), in a box of its own right of everything else.
+// Versions with one house know only the small HOUSE box: it is used while one of them is around (HouseSet.rooms false).
 
-/** The house's interior (world px): 15 x 9 build cells. Its back wall is the strip of HOUSE_WALL_BOTTOM px at the top. */
+export const MAX_HOUSES = 4;
+/**
+ * Where the rooms are (world px): slot s has its top-left corner at x + s * stride. They reach below the yard's first row.
+ * Saves hold the furniture of slots 1 and up at these positions: changing x, y or stride needs a migration.
+ */
+export const HOUSE_ROOMS = { x: 12000, y: 0, stride: 3600, maxWidth: 2800, maxHeight: 1800 } as const;
+/** Everything from here on is a house room, whatever its y. */
+const HOUSE_ROOMS_LEFT = HOUSE_ROOMS.x - 400;
+
+/** The one room of versions with one house: 15 x 9 build cells. The back wall is HOUSE_WALL_BOTTOM px high in every room. */
 export const HOUSE = { x: 5400, y: 0, width: 600, height: 360 } as const;
 /** Height of the back wall: one and a half times a person. */
 export const HOUSE_WALL_BOTTOM = 90;
@@ -309,6 +318,7 @@ export const MINIGAME = { x: 7440, y: 0, width: CLIMB_WIDTH, height: CLIMB_HEIGH
 /** Where a position is: in the tea shop, the restaurant, at the pond, in the garden, the player's house, the livestock farm, a mini game, or outdoors. */
 export type Area = "shop" | "restaurant" | "yard" | "pond" | "farm" | "house" | "livestock" | "minigame";
 export function areaOf(p: { x: number; y: number }): Area {
+  if (p.x >= HOUSE_ROOMS_LEFT) return "house"; // before the yard: these rooms are taller than the gap above it
   if (isInYard(p)) return "yard";
   // Boxes further right are classified first (each threshold also covers everything beyond it).
   if (p.x >= MINIGAME.x - 200) return "minigame";
@@ -319,6 +329,16 @@ export function areaOf(p: { x: number; y: number }): Area {
   return p.x >= RESTAURANT.x - 200 ? "restaurant" : "shop";
 }
 
+/** Which house's room a position is in (its slot, 0 = the first house); undefined = not in a house. */
+export function houseSlotAt(p: { x: number; y: number }): number | undefined {
+  if (areaOf(p) !== "house") return undefined;
+  if (p.x < HOUSE_ROOMS_LEFT) return 0;
+  return Math.min(MAX_HOUSES - 1, Math.floor((p.x - HOUSE_ROOMS_LEFT) / HOUSE_ROOMS.stride));
+}
+
+/** Can people at `a` and `b` walk to each other: the same area and, in houses, the same one? */
+export const samePlace = (a: { x: number; y: number }, b: { x: number; y: number }) => areaOf(a) === areaOf(b) && houseSlotAt(a) === houseSlotAt(b);
+
 /** A door between outdoors and a building: the doormats on both sides and where you appear. */
 export interface DoorDef {
   inside: Exclude<Area, "yard" | "minigame">;
@@ -326,8 +346,10 @@ export interface DoorDef {
   exit: Rect;
   insideSpawn: { x: number; y: number };
   outsideSpawn: { x: number; y: number };
+  /** Slot of the house it leads into. */
+  house?: number;
 }
-/** The doors that never move; the house's depends on where it stands, the livestock farm's on the client (doorsWith in houses.ts). */
+/** The doors that never move; a house's depends on where it stands, the livestock farm's on the client (doorsWith in houses.ts). */
 export const DOORS: readonly DoorDef[] = [
   { inside: "shop", enter: SHOP_ENTER_ZONE, exit: SHOP_EXIT_ZONE, insideSpawn: SHOP_ENTRY_SPAWN, outsideSpawn: YARD_SPAWN },
   {
@@ -364,7 +386,7 @@ export const LIVESTOCK_DOOR: DoorDef = {
 
 /**
  * The door whose doormat (outside, or inside) is under `p` (with `margin` px of slack).
- * `doors` = doorsWith(state.house) to include the player's house.
+ * `doors` = doorsWith(housesOf(state)) to include the player's houses.
  */
 export function doorAt(p: { x: number; y: number }, margin = 0, doors: readonly DoorDef[] = DOORS): { door: DoorDef; outside: boolean } | undefined {
   const area = areaOf(p);
@@ -568,8 +590,9 @@ export function propAnchor(cx: number, cy: number) {
 export const isBlocking = (def: BuildTileDef) => isSolidShape(def.shape) || !!def.block;
 
 /** Floor box (world px) of the strip a structure of `thickness` occupies in a cell, given its connections. */
-export function stripRects(cx: number, cy: number, mask: number, thickness: number): Rect[] {
-  const c = cellRect(cx, cy);
+export const stripRects = (cx: number, cy: number, mask: number, thickness: number): Rect[] => stripRectsIn(cellRect(cx, cy), mask, thickness);
+/** The same for a cell of any grid (the rooms of the houses have their own). */
+export function stripRectsIn(c: Rect, mask: number, thickness: number): Rect[] {
   const a = (BUILD_TILE - thickness) / 2;
   const b = (BUILD_TILE + thickness) / 2;
   const rects: Rect[] = [{ left: c.left + a, top: c.top + a, right: c.left + b, bottom: c.top + b }];

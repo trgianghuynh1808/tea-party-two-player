@@ -1,6 +1,5 @@
 import {
   DECOR_GRID,
-  DECOR_ROOMS,
   ERASE_TOOL,
   PLAYER_RADIUS,
   buildRefund,
@@ -23,8 +22,19 @@ import {
   getRod,
   houseBlocksTile,
   housePaid,
-  isHouseDoorReachable,
+  houseDoorsReachable,
+  houseSlotAt,
+  fromSavedSpot,
+  fromSmallRoom,
+  toSavedSpot,
+  decorRoomAt,
+  MAX_HOUSES,
   planHouseAction,
+  planHouseWalls,
+  houseRoom,
+  getHouseWall,
+  houseWallsOutside,
+  houseWallsOnFurniture,
   restoreHouseSpot,
   normalizeRotation,
   parseProgressSave,
@@ -61,6 +71,8 @@ import {
   type LivestockWork,
   type LivestockWorkEvent,
   type HousePlan,
+  type HouseSet,
+  type SavedHouse,
   type PlacedDecoration,
   type PlacedHouse,
   type ProgressSave,
@@ -133,8 +145,10 @@ export type ShopEvent =
   | { type: "tiles"; changes: [string, string][] }
   /** Prop facings changed: [tileKey, rotation] pairs, null = no prop on the key anymore. */
   | { type: "tileRotations"; changes: [string, number | null][] }
-  /** The house was bought, moved, swapped or sold (undefined = none anymore). */
-  | { type: "house"; house: PlacedHouse | undefined }
+  /** A house was bought, moved, swapped or sold: all of them, by slot (undefined = none there). */
+  | { type: "houses"; houses: SharedShop["houses"] }
+  /** Partition walls changed: [houseWallKey, kind] pairs, kind "" = removed. */
+  | { type: "houseWalls"; changes: [string, string][] }
   /** The caught-species log changed (see encodeCaught / parseCaught). */
   | { type: "caught"; log: string }
   /**
@@ -192,8 +206,14 @@ export class SharedShop {
   readonly tiles = new Map<string, string>();
   /** Facings of yard props: structure tileKey -> rotation index (see buildRotationCount). */
   readonly tileRotations = new Map<string, number>();
-  /** The house in the yard, if any. Its furniture is in `pieces` (HOUSE box) and outlives it. Replaced, never mutated. */
-  house?: PlacedHouse;
+  /**
+   * The houses in the yard, by slot (undefined = none there). Their furniture is in `pieces`, always in the full-size
+   * rooms (houseRoom), and outlives them. Replaced, never mutated.
+   */
+  houses: readonly (PlacedHouse | undefined)[] = [];
+
+  /** Partition walls and doors in the houses: houseWallKey -> kind. Like the furniture, they outlive a sold house. */
+  readonly houseWalls = new Map<string, string>();
 
   private seq = 0;
   private loading?: Promise<void>;
@@ -213,6 +233,23 @@ export class SharedShop {
   private readonly listeners = new Set<(event: ShopEvent) => void>();
 
   constructor(readonly shopId: string) {}
+
+  /** The first house: the only one older clients and servers know. */
+  get house(): PlacedHouse | undefined {
+    return this.houses[0];
+  }
+  set house(house: PlacedHouse | undefined) {
+    this.houses = this.housesWith(0, house);
+  }
+
+  private housesWith(slot: number, house: PlacedHouse | undefined): (PlacedHouse | undefined)[] {
+    return Array.from({ length: MAX_HOUSES }, (_, i) => (i === slot ? house : this.houses[i]));
+  }
+
+  /** The houses as the shared rules take them. */
+  private get houseSet(): HouseSet {
+    return { list: this.houses, rooms: true, walls: this.houseWalls };
+  }
 
   /**
    * Load the save once (later calls reuse it). Rejects when the storage can't be read; the next call
@@ -443,41 +480,87 @@ export class SharedShop {
   }
 
   /**
-   * Buy, move, swap or sell the house, with this shop's own wallet. Everything is checked first (planHouseAction), then
-   * the house and the money change together, in one save: a refused or repeated action changes nothing. `people` = where
+   * Buy, move, swap or sell a house, with this shop's own wallet. Everything is checked first (planHouseAction), then the
+   * house, the furniture it has no room for and the money change together, in one save: a refused or repeated action
+   * changes nothing. `people` = where
    * players stand (see HouseSite). Returns the plan that was carried out, or why it wasn't.
    */
   runHouseAction(action: HouseAction, isHost: boolean, people: Iterable<{ x: number; y: number }>): HousePlan {
     if (!isHost) return { ok: false, reason: "Chỉ chủ phòng mới mua, dời, đổi hay bán nhà được" };
-    const plan = planHouseAction(action, { tiles: this.tiles, people, radius: PLAYER_RADIUS, house: this.house, money: this.money });
+    const plan = planHouseAction(action, { tiles: this.tiles, people, radius: PLAYER_RADIUS, house: this.houseSet, money: this.money, pieces: this.pieces });
     if (!plan.ok) return plan;
-    this.house = plan.house;
+    for (const id of plan.furniture.ids) {
+      this.pieces.splice(this.pieces.findIndex((p) => p.id === id), 1);
+      this.emit({ type: "removed", id });
+    }
+    for (const key of plan.walls.keys) this.houseWalls.delete(key);
+    if (plan.walls.keys.length) this.emit({ type: "houseWalls", changes: plan.walls.keys.map((key): [string, string] => [key, ""]) });
+    this.houses = this.housesWith(plan.slot, plan.house);
     this.money += plan.amount;
-    this.emit({ type: "house", house: this.house });
+    this.emit({ type: "houses", houses: this.houses });
     if (plan.amount) this.emit({ type: "money", money: this.money });
     this.scheduleSave();
     return plan;
   }
 
-  /** Would these tile changes shut the house's door off from the rest of the yard? (Already shut off = left alone.) */
+  /**
+   * Build (or erase) partition walls in the house in `slot` over a drag of cells (see planHouseWalls). `people` = where players
+   * stand or will get up, `payer` as in build(): a guest pays for new pieces on empty cells and erases nothing; what is taken
+   * down is refunded to whoever pays. Returns a message for the player (refused, or some cells left out), or undefined.
+   */
+  buildHouseWalls(slot: number, tool: unknown, x0: unknown, y0: unknown, x1: unknown, y1: unknown, people: Iterable<{ x: number; y: number }>, payer: SharedShop = this): string | undefined {
+    const house = this.houses[slot];
+    if (!house) return NO_HOUSE;
+    const guest = payer !== this;
+    const plan = planHouseWalls(String(tool), Number(x0), Number(y0), Number(x1), Number(y1), {
+      walls: this.houseWalls,
+      room: houseRoom(slot, house.kind),
+      furniture: this.pieces,
+      people,
+      radius: PLAYER_RADIUS,
+      onlyEmpty: guest,
+    });
+    if (!plan.changes.length) return plan.reason;
+    if (plan.cost > payer.money) return `Không đủ tiền (cần ${formatMoneyFull(plan.cost)})`;
+    for (const [key, kind] of plan.changes) {
+      if (kind) this.houseWalls.set(key, kind);
+      else this.houseWalls.delete(key);
+    }
+    payer.money -= plan.cost;
+    this.emit({ type: "houseWalls", changes: plan.changes });
+    payer.emit({ type: "money", money: payer.money });
+    this.scheduleSave();
+    if (guest) payer.scheduleSave();
+    return plan.reason;
+  }
+
+  /** Would these tile changes shut a house's door off from the rest of the yard? (Already shut off = left alone.) */
   private closesHouseDoor(changes: [string, string][]): boolean {
     const walls = changes.some(([key, kind]) => {
       const cell = parseTileKey(key);
       const def = getBuildTile(kind);
       return !!cell && !!def && isBlocking(def) && !isFarmCell(cell.cx, cell.cy);
     });
-    if (!this.house || !walls) return false;
+    if (!walls || !this.houses.some(Boolean)) return false;
     const after = new Map(this.tiles);
     for (const [key, kind] of changes) {
       if (kind) after.set(key, kind);
       else after.delete(key);
     }
-    return !isHouseDoorReachable(after, this.house, PLAYER_RADIUS) && isHouseDoorReachable(this.tiles, this.house, PLAYER_RADIUS);
+    const open = houseDoorsReachable(after, this.houseSet, PLAYER_RADIUS);
+    if (open.every(Boolean)) return false;
+    return houseDoorsReachable(this.tiles, this.houseSet, PLAYER_RADIUS).some((wasOpen, slot) => wasOpen && !open[slot]);
   }
 
-  /** The room inside the house can't be furnished while there is no house. */
+  /** A room can't be furnished while there is no house around it. */
   private noHouseAt(x: number, y: number): boolean {
-    return !this.house && areaOf({ x, y }) === "house";
+    const slot = houseSlotAt({ x, y });
+    return slot !== undefined && !this.houses[slot];
+  }
+
+  /** Where a client wants a piece: on the grid, and in the full-size room when they gave a spot in the small one. */
+  private spotFrom(x: unknown, y: unknown): { x: number; y: number } {
+    return fromSmallRoom({ x: snapToGrid(Number(x)), y: snapToGrid(Number(y)) });
   }
 
   /**
@@ -488,12 +571,11 @@ export class SharedShop {
     const def = getDecorationDef(String(kind));
     if (!def) return "Món này không có";
     if (def.retired) return NOT_SOLD;
-    const px = snapToGrid(Number(x));
-    const py = snapToGrid(Number(y));
+    const { x: px, y: py } = this.spotFrom(x, y);
     const rot = normalizeRotation(def, rotation);
     if (this.noHouseAt(px, py)) return NO_HOUSE;
     if (payer.money < def.price) return `Không đủ tiền (cần ${formatMoneyFull(def.price)})`;
-    if (!canPlaceDecoration(def.kind, px, py, this.pieces, undefined, rot)) return "Không đặt được ở đây";
+    if (!canPlaceDecoration(def.kind, px, py, this.pieces, undefined, rot, false, this.houseSet)) return "Không đặt được ở đây";
 
     const guest = payer !== this;
     payer.money -= def.price;
@@ -510,11 +592,10 @@ export class SharedShop {
     const piece = this.pieces.find((p) => p.id === id);
     const def = piece && getDecorationDef(piece.kind);
     if (!piece || !def) return "Món này đã bị bán";
-    const px = snapToGrid(Number(x));
-    const py = snapToGrid(Number(y));
+    const { x: px, y: py } = this.spotFrom(x, y);
     const rot = rotation === undefined ? piece.rotation : normalizeRotation(def, rotation);
     if (this.noHouseAt(piece.x, piece.y) || this.noHouseAt(px, py)) return NO_HOUSE;
-    if (!canPlaceDecoration(piece.kind, px, py, this.pieces, piece.id, rot)) return "Không đặt được ở đây";
+    if (!canPlaceDecoration(piece.kind, px, py, this.pieces, piece.id, rot, false, this.houseSet)) return "Không đặt được ở đây";
 
     piece.x = px;
     piece.y = py;
@@ -668,7 +749,7 @@ export class SharedShop {
       const change = planCellChange(this.tiles, kind, cx, cy, guest);
       if (!change && def?.decor && this.tiles.has(tileKey(cx, cy, "structure"))) occupied = true;
       if (!change || (solid && blocked(cx, cy))) continue;
-      if (def && houseBlocksTile(this.house, cx, cy, layerOf(def))) {
+      if (def && houseBlocksTile(this.houseSet, cx, cy, layerOf(def))) {
         onHouse = true;
         continue;
       }
@@ -768,7 +849,7 @@ export class SharedShop {
       this.scheduleSave();
       return undefined;
     }
-    if (houseBlocksTile(this.house, Number(toCx), Number(toCy), "structure")) return HOUSE_IN_THE_WAY;
+    if (houseBlocksTile(this.houseSet, Number(toCx), Number(toCy), "structure")) return HOUSE_IN_THE_WAY;
     if (isBlocking(def) && blocked(Number(toCx), Number(toCy))) return "Có người đứng trên ô đó";
     const moved: [string, string][] = [[from, ""], [plan.to, plan.kind]];
     if (this.keepFarmExit(moved).length < moved.length) return FARM_EXIT_BLOCKED;
@@ -825,7 +906,7 @@ export class SharedShop {
       money: this.money,
       rodLevel: this.rodLevel,
       wardrobe: this.wardrobe,
-      decorations: this.pieces.map(({ kind, x, y, rotation }) => ({ kind, x, y, rotation })),
+      decorations: this.pieces.map(({ kind, x, y, rotation }) => ({ kind, ...toSavedSpot({ x, y }), rotation })),
       tiles: Object.fromEntries(this.tiles),
       tileRotations: Object.fromEntries(this.tileRotations),
       giftBoxDay: this.giftBoxDay,
@@ -834,6 +915,8 @@ export class SharedShop {
       livestock: encodeLivestockSave(this.livestock),
       progress: { ...this.progress },
       house: this.house ? { ...this.house } : null,
+      houses: this.houses.flatMap((h, slot): SavedHouse[] => (h && slot > 0 ? [{ slot, ...h }] : [])),
+      houseWalls: Object.fromEntries(this.houseWalls),
       eventGifts: this.eventGifts,
     };
   }
@@ -851,11 +934,14 @@ export class SharedShop {
     this.tiles.clear();
     const removedRotations = [...this.tileRotations.keys()].map((key): [string, number | null] => [key, null]);
     this.tileRotations.clear();
+    const removedWalls = [...this.houseWalls.keys()].map((key): [string, string] => [key, ""]);
+    this.houseWalls.clear();
     const dropped = this.apply(save);
     for (const piece of this.pieces) this.emit({ type: "added", piece });
     this.emit({ type: "tiles", changes: [...removedTiles, ...this.tiles] });
     this.emit({ type: "tileRotations", changes: [...removedRotations, ...this.tileRotations] });
-    this.emit({ type: "house", house: this.house });
+    this.emit({ type: "houseWalls", changes: [...removedWalls, ...this.houseWalls] });
+    this.emit({ type: "houses", houses: this.houses });
     this.emit({ type: "money", money: this.money });
     this.emit({ type: "rodLevel", level: this.rodLevel });
     this.emit({ type: "wardrobe", wardrobe: this.wardrobe });
@@ -1015,7 +1101,22 @@ export class SharedShop {
     for (let y = snapToGrid(top); y <= room.floor.maxY; y += DECOR_GRID) {
       for (let x = snapToGrid(room.floor.minX); x <= room.floor.maxX; x += DECOR_GRID) spots.push({ x, y, d: Math.hypot(x - from.x, y - from.y) });
     }
-    return spots.sort((a, b) => a.d - b.d).find(({ x, y }) => canPlaceDecoration(kind, x, y, this.pieces, undefined, rotation));
+    return spots.sort((a, b) => a.d - b.d).find(({ x, y }) => canPlaceDecoration(kind, x, y, this.pieces, undefined, rotation, false, this.houseSet));
+  }
+
+  /** After the furniture, which goes first: walls that can't stand any more are given back at full price. */
+  private restoreHouseWalls(saved: Record<string, string>) {
+    for (const [key, kind] of Object.entries(saved)) this.houseWalls.set(key, kind);
+    const roomOf = (slot: number) => houseRoom(slot, this.houses[slot]?.kind);
+    const gone = new Set([
+      ...Array.from({ length: MAX_HOUSES }, (_, slot) => houseWallsOutside(this.houseWalls, roomOf(slot)).map(({ key }) => key)).flat(),
+      ...houseWallsOnFurniture(this.houseWalls, this.pieces, roomOf),
+    ]);
+    for (const key of gone) {
+      this.money += getHouseWall(this.houseWalls.get(key))?.price ?? 0;
+      this.houseWalls.delete(key);
+    }
+    if (gone.size) console.warn(`[SharedShop] ${this.shopId}: ${gone.size} partition wall(s) no longer fit and were refunded`);
   }
 
   /** Load a save's money + rod + furniture + garden into memory (pieces must be empty). Returns how many pieces were dropped. */
@@ -1042,44 +1143,51 @@ export class SharedShop {
     }
     // Old saves have no house. One that no longer fits (its footprint changed) moves to the nearest free spot;
     // with no room left what was paid for it is given back.
-    const saved = save.house ?? undefined;
-    this.house = saved && restoreHouseSpot(saved, this.tiles, PLAYER_RADIUS);
-    if (saved && !this.house) {
+    const houses: (PlacedHouse | undefined)[] = Array.from({ length: MAX_HOUSES }, () => undefined);
+    houses[0] = save.house ?? undefined;
+    for (const { slot, ...house } of save.houses ?? []) houses[slot] = house;
+    houses.forEach((saved, slot) => {
+      if (!saved) return;
+      const others = houses.map((h, i) => (i === slot ? undefined : h));
+      houses[slot] = restoreHouseSpot(saved, this.tiles, PLAYER_RADIUS, { list: others, rooms: true });
+      if (houses[slot]) return;
       this.money += housePaid(saved);
       console.warn(`[SharedShop] ${this.shopId}: house ${saved.kind} no longer fits the yard and was refunded`);
-    }
+    });
+    this.houses = houses;
     // Old saves have no caught log: starts empty. Unknown ids and counts that are not integers >= 1
     // are dropped (parseShopSave already filters saves from storage; this guards the rest).
     this.caught = parseCaught(encodeCaught(save.caught ?? {}));
     let dropped = 0;
+    /** Pieces no free spot was found for: the room only gets fuller, so their kind isn't tried there again. */
+    const full = new Set<string>();
     for (const d of save.decorations) {
       // Re-validate in case the layout or catalog changed since the save. Pieces that no longer fit
       // (e.g. under the back wall / machines added later) are nudged down a few grid steps instead of dropped.
       const def = getDecorationDef(d.kind);
       const rotation = def ? normalizeRotation(def, d.rotation) : 0;
-      let x = d.x;
-      let y = d.y;
+      let { x, y } = fromSavedSpot({ x: d.x, y: d.y });
       // A room may have shrunk since the save: pull old restaurant and house pieces back inside its floor (or wall) box
       // (clamped with their footprint) before nudging, so they move into the smaller room instead of being dropped.
-      // Nothing can be placed in the livestock farm: a piece saved that far right missed the house's room.
-      const at = areaOf({ x, y });
-      const area = at === "livestock" ? "house" : at;
-      const room = area === "restaurant" || area === "house" ? DECOR_ROOMS.find((r) => r.area === area) : undefined;
+      const area = areaOf({ x, y });
+      const room = area === "restaurant" || area === "house" ? decorRoomAt({ x, y }, this.houseSet) : undefined;
       if (def && room) {
         const box = def.layer === "wall" ? room.wall : room.floor;
         const size = def.savedSize ?? footprintOf(def, rotation);
         x = Math.min(Math.max(x, box.minX + size.width / 2), box.maxX - size.width / 2);
         y = Math.min(Math.max(y, box.minY + size.height / 2), box.maxY - size.height / 2);
       }
-      for (let step = 0; step < RESTORE_NUDGE_STEPS && !canPlaceDecoration(d.kind, x, y, this.pieces, undefined, rotation, true); step++) {
+      for (let step = 0; step < RESTORE_NUDGE_STEPS && !canPlaceDecoration(d.kind, x, y, this.pieces, undefined, rotation, true, this.houseSet); step++) {
         y += DECOR_GRID;
       }
-      if (canPlaceDecoration(d.kind, x, y, this.pieces, undefined, rotation, true)) {
+      if (canPlaceDecoration(d.kind, x, y, this.pieces, undefined, rotation, true, this.houseSet)) {
         this.place(d.kind, x, y, rotation);
         continue;
       }
       // Furniture in the house is never lost: any free spot in the room will do, else its price is given back.
-      const spot = def && room?.area === "house" ? this.freeSpotIn(room, def.kind, { x, y }, rotation) : undefined;
+      const search = `${room?.house} ${d.kind} ${rotation}`;
+      const spot = def && room?.area === "house" && !full.has(search) ? this.freeSpotIn(room, def.kind, { x, y }, rotation) : undefined;
+      if (!spot) full.add(search);
       if (spot) {
         this.place(d.kind, spot.x, spot.y, rotation);
         continue;
@@ -1087,6 +1195,7 @@ export class SharedShop {
       if (def && room?.area === "house") this.money += def.price;
       dropped++;
     }
+    this.restoreHouseWalls(save.houseWalls ?? {});
     if (dropped) console.warn(`[SharedShop] ${this.shopId}: ${dropped} decoration(s) no longer fit and were dropped`);
     return dropped;
   }

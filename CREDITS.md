@@ -125,7 +125,7 @@ The Santa hat that customers, staff and the chef wear comes from there too.
 
 ## Player houses
 
-The pictures in `client/public/assets/houses/` are **modified**: cut out, reassembled, scaled by whole numbers, old
+The pictures in `client/public/assets/houses/` (except `partitions.png`, see "Partition walls and doors") are **modified**: cut out, reassembled, scaled by whole numbers, old
 shadows removed and new ones added by `client/assets-src/tools/build_houses.py`; the four interior floors and the wooden
 and stone walls were also toned down. The authors do not endorse this game. Licences were checked on the packs' pages on
 2026-12-24. The checkered floor, the curtained windows, skirting and doormats of the interiors were drawn by that script.
@@ -223,6 +223,44 @@ and stone walls were also toned down. The authors do not endorse this game. Lice
 - Source: https://opengameart.org/content/zelda-like-tilesets-and-sprites
 - Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (attribution not required, given anyway)
 - Used for: castle (`castle.png`).
+
+## Partition walls and doors in the houses
+
+`client/public/assets/houses/partitions.png` and its parts in `client/assets-src/houses/walls/` are **modified** versions
+of the packs below: tiles cut out, quarters put together into the 16 ways a wall joins its neighbours, the backing around
+the tops made transparent, fronts and edge columns added from the same tiles, door leaves and frames combined, everything
+packed into one picture (`client/assets-src/tools/build_house_walls.py`). The authors do not endorse this game.
+
+**These modified pictures are released under the same licence,
+[CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/):** you may use and change them if you credit the authors
+below and share your version under the same licence. The rest of the game's art keeps its own licences.
+
+### 1. [LPC] Walls
+
+- Authors: bluecarrot16, Lanea Zimmerman (Sharm), Daniel Armstrong (HughSpectrum), William Thompson (William.Thompsonj),
+  Hyptosis, Zabin, Daniel Cook, Guido Bos, SpiderDave, Cougarmint, Stephen Challener (Redshrike), Matthew Nash, Wolthera
+  van Hövell tot Westerflier (TheraHedwig), Reemax, bleutailfly, NaRNeRZz, Sir Spummington, Casper Nilsson, KnoblePersona
+- Source: https://opengameart.org/content/lpc-walls
+- Licence: [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)
+- The works it is based on, with their authors and licences: `client/assets-src/houses/walls/CREDITS-walls.txt`.
+- Used for: the cream, wooden and blue walls.
+
+### 2. [LPC] Windows & Doors
+
+- Authors: bluecarrot16, Lanea Zimmerman (Sharm), Daniel Armstrong (HughSpectrum), Casper Nilsson, Anamaris, Krusmira,
+  Keith Karnage, Guido Bos, Talosaurus
+- Source: https://opengameart.org/content/lpc-windows-doors
+- Licence: [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) (chosen from CC BY-SA 3.0 and GPL 3.0)
+- The works it is based on: `client/assets-src/houses/walls/CREDITS-windows-doors.txt`.
+- Used for: the doors.
+
+### 3. [LPC Revised] Base Structure Kit, "Doorframe A"
+
+- Authors: Lanea Zimmerman (Sharm), Eliza Wyatt
+- Source: https://opengameart.org/content/lpc-revised-base-structure-kit
+- Licence: [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), DRM clause waived by Lanea Zimmerman
+- Per-file credits: `client/assets-src/houses/walls/CREDITS-structure-doors.txt`.
+- Used for: the frames of the doors.
 
 ## Christmas pictures
 

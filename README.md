@@ -426,18 +426,34 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - Art: GrafxKid, Pixel Frog and Kenney (CC0); rope icon by Delapouite, game-icons.net
   ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)). Details: [CREDITS.md](CREDITS.md).
 
-### Your house
+### Your houses
 
-- The host can buy one house for the yard: **🔨 Xây** in the yard → **🏠 Nhà**. The catalog (names, prices, sizes) is
+- The host can buy up to 4 houses for the yard: **🔨 Xây** in the yard → **🏠 Nhà**. The houses you own come first, each with
+  **Dời**, **Đổi** and **Bán**, then the ones for sale. The catalog (names, prices, sizes) is
   `HOUSES` in `shared/src/houses.ts`.
-- Pick a free spot on the build grid: the house can't cover the shop's lot, other built pieces or somebody standing
-  there, and its door must stay reachable. Pieces built later can't block the way to the door either.
-- Only the host buys, moves, swaps or sells the house, from their own wallet, also during a shift. Moving is free. Selling
+- Pick a free spot on the build grid: a house can't cover the shop's lot, another house, other built pieces or somebody standing
+  there, and every door must stay reachable. Pieces built later can't block the way to a door either.
+- Only the host buys, moves, swaps or sells houses, from their own wallet, also during a shift. Moving is free. Selling
   refunds 50% of the price. Swapping pays the new price minus that refund (or gives the difference back); with too
-  little money nothing changes.
+  little money nothing changes. Furniture that does not fit into a smaller house is sold with the swap (the bar says how
+  many pieces and for how much).
+- Every house has its own room and its own furniture. The rooms are larger than the screen, the more expensive the house
+  the larger, and the camera follows you around.
 - Step on the doormat to walk in; the other player can come in too. Inside, **🔨 Xây** opens the same furniture catalog as in the tea
   shop, with the same rules for both players (locked while a shift runs; chairs and beds stay usable).
-- Furniture inside is never lost with the house: it is back when you buy another one. Anybody inside when the house is
+- To furnish the far end of a room, walk there (phones: **🚶 Đi lại**, then **🪑 Xếp đồ tiếp**) or hold the piece you are
+  dragging at the edge of the screen: the room scrolls along.
+- **Partition walls**: inside a house the catalog starts with **🧱 Tường ngăn**: cream, wooden or blue papered walls, a door and
+  (host only) the eraser, at the prices of the yard's walls. Pick one, then drag over the floor: walls draw a line or the outline
+  of a room. Pick it again or press **Esc** to put it down. A door goes on one cell of a wall that runs across; in a wall that
+  runs down the screen, leave a cell empty instead. Walls block the way, doors open by themselves, and a wall that hides
+  somebody turns see-through. Building over a wall or erasing it gives back 50%.
+- Walls can't stand on furniture, on people or right at the way out, can't form a solid block, and never shut anybody in.
+  They are saved with the house; those that don't fit into a smaller house are sold with the swap.
+- Right after an update, while the other player still has the old version open, only your first house opens, in a small
+  room; a note above the other doors (when you stand near one) says so. Partition walls are hidden and can't be built, which
+  the **🧱 Tường ngăn** group says too. Once they reload the game everything is back.
+- Furniture inside is never lost with a sold house: it is back when you buy another one in its place. Anybody inside when the house is
   sold is put in the yard.
 
 ### Noel event
@@ -481,6 +497,7 @@ and is remembered on the device. Lighter levels only drop effects (rain, snow, l
 anything needed to play. When the game stays slow, one small line suggests the menu; it never changes the level itself.
 In build mode one finger either builds or steers: the **🚶 Đi lại / 🔨 Xây tiếp** button (top right of the game)
 switches between dragging to build and the joystick. Picking a material switches back to building.
+Inside your houses, whose rooms are larger than the screen, decorating has the same button (**🚶 Đi lại / 🪑 Xếp đồ tiếp**).
 At the pond, the action button casts / pulls the hook back (it does not reel). To reel a biting fish, press and
 hold the control bar with the green safe zone or the **🤜 GIỮ để kéo** button, and keep the pointer inside the zone.
 In the garden the sidebar panel is the only input: tap the **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** tabs and the
@@ -564,7 +581,7 @@ WebSocket from the same origin. Then either:
   outdoor props, furniture): with no material picked, click a placed piece to select it, drag it to move it
   (green cell = fits, red = can't; let go over the panel and it stays where it was), drop it on **🗑** or press **Delete** to sell it back for 50%, **R** /
   **⟳ Xoay** to turn it (only pieces with all four side artworks can turn), and **Esc** or a click on an empty cell
-  to deselect. Both players can select / move /
+  to deselect. With a material picked, **Esc** gives up the drag, or else puts the material down. Both players can select / move /
   turn / sell; guests can still only build new pieces on empty cells (no replacing, no eraser). The panel starts
   with no material picked. Furniture cards (every one-cell piece, including pets) are dragged straight from
   the panel onto an empty yard cell (**R** turns the ghost, **Esc** or dropping off the grid cancels; a cell that already holds something is refused with a
@@ -668,7 +685,8 @@ current gift.
   barn opens the panel, a tap on the mill opens it where the mill is bought, or on what the mill is doing. Everything else is in the panel: **Con vật**, **Cửa hàng**, **Kho**.
 - In **Leo núi buộc dây**: A / D or ← / → run, Space, W or ↑ jumps (hold it to jump higher), E ties or unties the rope.
 - **🔨 Xây** (yard, garden, tea shop, restaurant, house): **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
-  side artworks can turn), **Delete** sells the selected piece, **Esc** (or a click on an empty cell) deselects.
+  side artworks can turn), **Delete** sells the selected piece, **Esc** (or a click on an empty cell) deselects. In the yard and in a house
+  **Esc** also gives up what is being drawn, or else puts down the picked material, wall, door or eraser.
 - Actions below: on phones the buttons are in the **💃 Cảm xúc** grid of the side panel instead of the bottom-left bar, and a red button above the action button stops the running one. An action that is running always keeps its stop button, also at the pond during a fishing session; actions you can't start while holding, hugging or kissing the other player are hidden. You can't cast while holding someone, being held or sleeping, and starting a shift ends every action.
 - Buttons **💃 Múa**, **😭 Ăn vạ**, **😴 Ngủ**, **🫂 Cõng**, **🤲 Bế**, **🤗 Ôm**, **😘 Hôn** (bottom-left of the game box) start and stop an action. They are hidden while lying or sitting and while fishing at the pond; the last four also need the other player close by.
 - Chat: **Enter** opens it and sends, **Esc** closes it. While you type, no key reaches the game; click the game to walk on with the window open.

@@ -4,7 +4,7 @@ import {
   BUILD_TILE,
   DECORATION_CATALOG,
   FARM_ENTRY_SPAWN,
-  HOUSE,
+  houseRoom,
   HOUSE_ENTRY_SPAWN,
   NOEL_ACTIVE,
   SHOP_ENTRY_SPAWN,
@@ -408,10 +408,11 @@ test("T7: in the player's house: bought from the panel's catalog, artwork fetche
   test.setTimeout(180_000);
   const user = uniqueUser();
   const house = { kind: housesForSale()[0].id, cx: 25, cy: 14 };
+  const room = houseRoom(0, house.kind);
   const spots = [
-    { kind: "noel_tree_large", x: HOUSE.x + 120, y: HOUSE.y + 200 },
-    { kind: "noel_wreath", x: HOUSE.x + 300, y: HOUSE.y + 42 },
-    { kind: "noel_rug", x: HOUSE.x + 420, y: HOUSE.y + 230 },
+    { kind: "noel_tree_large", x: room.x + 120, y: room.y + 200 },
+    { kind: "noel_wreath", x: room.x + 300, y: room.y + 42 },
+    { kind: "noel_rug", x: room.x + 420, y: room.y + 230 },
   ];
   const goIn = () => send(page, "debug_warp", HOUSE_ENTRY_SPAWN);
   try {

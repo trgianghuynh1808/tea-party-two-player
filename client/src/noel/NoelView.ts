@@ -6,6 +6,8 @@ import {
   getBuildTile,
   getDecorationDef,
   houseBox,
+  houseList,
+  housesOf,
   parseTileKey,
   weatherOfSlot,
   type Area,
@@ -186,8 +188,7 @@ export class NoelView {
       });
     } else if (this.area === "yard") {
       // Nothing can be built on the lots, but a tall house beside or below the shop's lot reaches over it.
-      const house = houseBox(this.room.state.house);
-      if (house) boxes.push(house);
+      boxes.push(...houseList(housesOf(this.room.state)).flatMap((house) => houseBox(house) ?? []));
     } else if (this.area === "farm") {
       tiles?.forEach((kind, key) => {
         const cell = parseTileKey(key);

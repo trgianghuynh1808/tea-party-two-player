@@ -252,6 +252,20 @@ export class HouseState extends Schema {
   @type("number") paid: number = 0;
 }
 
+/** Every house of the host (a HouseSet, see housesOf). */
+export class HousesState extends Schema {
+  /** True on servers that know several houses: `slot` in a HouseAction counts. Else only state.house is there. */
+  @type("boolean") enabled: boolean = false;
+  /** Everybody in the room knows the full-size rooms, so they are in use; else see JoinOptions.houses. */
+  @type("boolean") rooms: boolean = false;
+  /** MAX_HOUSES rows, index = slot, kind "" = none; the first one is the same as state.house. */
+  @type([HouseState]) list = new ArraySchema<HouseState>();
+  /** Everybody in the room knows partition walls: they are in `walls` and can be built. False on older servers. */
+  @type("boolean") wallsOn: boolean = false;
+  /** Partition walls and doors in the full-size rooms: houseWallKey -> kind (see houseWalls.ts). New fields go below. */
+  @type({ map: "string" }) walls = new MapSchema<string>();
+}
+
 // ---------------------------------------------------------------- Livestock farm (see shared/src/livestock.ts)
 
 /** One animal (mirrors LivestockAnimal). Hidden counters (progress, unweighed) are not synced. */
@@ -395,12 +409,15 @@ export class BobaShopState extends Schema {
   /** This server takes `pat_pet`. Missing on older ones, which disconnect whoever sends a message they don't know. */
   @type("boolean") petPats: boolean = true;
 
-  /** The host's house. */
+  /** The host's first house, for clients that know only one. */
   @type(HouseState) house = new HouseState();
 
   /** The host's livestock farm. */
   @type(LivestockState) livestock = new LivestockState();
 
-  /** The mini game (keep last: clients and servers of different versions match fields by position). */
+  /** The mini game. */
   @type(MiniGameState) minigame = new MiniGameState();
+
+  /** All the host's houses (keep last: clients and servers of different versions match fields by position). */
+  @type(HousesState) houses = new HousesState();
 }

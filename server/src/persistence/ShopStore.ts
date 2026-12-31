@@ -3,7 +3,7 @@ import { encodeLivestockSave, getLegacyCharacter, parseLivestockSave, sanitizeGi
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canBuildCell, getHouse, parseHousePaid, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_CELLS_PER_LAND, FARM_PLOT_COUNT, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type PlacedHouse, type ShopSave, sanitizeGiftClaims, type EventGiftClaim, type EventGiftClaims, type EventId, type EventsConfig } from "@boba/shared";
+import { getHouseWall, parseHouseWallKey, canBuildCell, houseSlotAt, MAX_HOUSES, type SavedHouse, getHouse, parseHousePaid, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_CELLS_PER_LAND, FARM_PLOT_COUNT, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type PlacedHouse, type ShopSave, sanitizeGiftClaims, type EventGiftClaim, type EventGiftClaims, type EventId, type EventsConfig } from "@boba/shared";
 
 /**
  * The game's database: six collections.
@@ -361,6 +361,8 @@ export function parseShopSave(data: unknown): ShopSave {
     progress: parseProgressSave(save.progress),
     // Old saves have no house. Whether it still fits the yard is checked when the shop loads (SharedShop.apply).
     house: parseHouse(save.house) ?? null,
+    houses: parseMoreHouses(save.houses),
+    houseWalls: parseHouseWalls(save.houseWalls),
     eventGifts: sanitizeGiftClaims(save.eventGifts),
   };
 }
@@ -385,6 +387,20 @@ function parseHouse(data: unknown): PlacedHouse | undefined {
   return { kind, cx: known ? (cx as number) : 0, cy: known ? (cy as number) : 0, ...(paid === undefined ? {} : { paid }) };
 }
 
+/** The houses beyond the first. One without a readable slot of its own takes a free one, so it isn't lost. */
+function parseMoreHouses(data: unknown): SavedHouse[] {
+  const bySlot = new Map<number, SavedHouse>();
+  for (const entry of Array.isArray(data) ? data : []) {
+    const house = parseHouse(entry);
+    if (!house) continue;
+    const free = (slot: unknown): slot is number => Number.isInteger(slot) && (slot as number) > 0 && (slot as number) < MAX_HOUSES && !bySlot.has(slot as number);
+    const slot = [(entry as Record<string, unknown>).slot, ...Array.from({ length: MAX_HOUSES }, (_, i) => i)].find(free);
+    if (slot === undefined) console.warn(`[ShopStore] dropped house ${house.kind}: a save holds more than ${MAX_HOUSES}`);
+    else bySlot.set(slot, { slot, ...house });
+  }
+  return [...bySlot.values()].sort((a, b) => a.slot - b.slot);
+}
+
 /**
  * An uploaded save on top of the shop's current one (admin restore): parts that are missing or have the
  * wrong type keep their current value, so a body with only money never resets EXP, the rod or the garden.
@@ -396,8 +412,15 @@ export function mergeShopSave(data: unknown, current: ShopSave): ShopSave {
   for (const field of ["money", "rodLevel"]) if (Number.isFinite(given[field])) merged[field] = given[field];
   // A backup from before the character was created keeps the current one (and its gift stays taken).
   if (isRecord(given.wardrobe) && given.wardrobe.created === true) merged.wardrobe = given.wardrobe;
-  if (Array.isArray(given.decorations)) merged.decorations = given.decorations;
+  if (Array.isArray(given.houses)) merged.houses = given.houses;
+  if (Array.isArray(given.decorations)) {
+    // A backup from before several houses keeps the current other houses, so what stands in them stays too.
+    const inOthers = Array.isArray(given.houses) ? [] : current.decorations.filter((d) => (houseSlotAt(d) ?? 0) > 0);
+    merged.decorations = [...given.decorations, ...inOthers];
+  }
   if (isRecord(given.tiles)) merged.tileRotations = {};
+  // A backup from before partition walls keeps the current ones where the furniture leaves room for them.
+  if (isRecord(given.houseWalls)) merged.houseWalls = given.houseWalls;
   for (const field of ["tiles", "tileRotations", "caught", "farm"]) if (isRecord(given[field])) merged[field] = given[field];
   // A backup from before the livestock farm (or with an unreadable one) keeps the current farm.
   if (isRecord(given.livestock) && !Array.isArray(given.livestock)) merged.livestock = given.livestock;
@@ -604,6 +627,19 @@ function parseCaughtLog(data: unknown): Record<string, number> {
     caught[id] = count;
   }
   return caught;
+}
+
+/** Partition walls from a save: only known kinds on readable cells. Whether they still fit is checked in SharedShop.apply. */
+function parseHouseWalls(data: unknown): Record<string, string> {
+  const walls: Record<string, string> = {};
+  if (!data || typeof data !== "object") return walls;
+  let dropped = 0;
+  for (const [key, kind] of Object.entries(data)) {
+    if (parseHouseWallKey(key) && typeof kind === "string" && getHouseWall(kind)) walls[key] = kind;
+    else dropped++;
+  }
+  if (dropped) console.warn(`[ShopStore] dropped ${dropped} unreadable partition wall(s) from a save`);
+  return walls;
 }
 
 /** Prop facings from a save: only structure keys with an integer index are kept (missing in old saves). */
