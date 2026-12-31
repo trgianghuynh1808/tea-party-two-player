@@ -6,25 +6,31 @@ import { fileURLToPath } from "node:url";
 import { canBuildCell, getHouse, parseHousePaid, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_CELLS_PER_LAND, FARM_PLOT_COUNT, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type PlacedHouse, type ShopSave, sanitizeGiftClaims, type EventGiftClaim, type EventGiftClaims, type EventId, type EventsConfig } from "@boba/shared";
 
 /**
- * The game's database: four collections.
+ * The game's database: five collections.
  * - users: one record per username (display name, timestamps, and the id of the user's shop).
  * - shops: money + furniture, linked from the user record by shopId.
  * - decor: portal-added custom furniture (definition + cut-out PNG), one record per kind.
  * - events: one record, the seasonal-event config set in the admin portal.
+ * - social: friends and friend requests, one record per username (same id as in users); missing = none.
  *
  * Two backends:
  * - Upstash Redis (REST API) when UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN are set
- *   (keys boba:user:<id>, boba:shop:<shopId>, boba:decor:<kind> and boba:events:config). Use this on hosts with an
+ *   (keys boba:user:<id>, boba:shop:<shopId>, boba:decor:<kind>, boba:events:config and boba:social:<id>). Use this on hosts with an
  *   ephemeral disk (Render free wipes it on every restart/sleep/deploy).
  * - Otherwise JSON files: <DATA_DIR>/users/<id>.json, <DATA_DIR>/shops/<shopId>.json,
- *   <DATA_DIR>/decor/<kind>.json and <DATA_DIR>/events/config.json (DATA_DIR defaults to server/data).
+ *   <DATA_DIR>/decor/<kind>.json, <DATA_DIR>/events/config.json and <DATA_DIR>/social/<id>.json (DATA_DIR defaults to
+ *   server/data).
  */
-type Collection = "users" | "shops" | "decor" | "events";
+type Collection = "users" | "shops" | "decor" | "events" | "social";
 
 interface Backend {
   name: string;
   read(collection: Collection, id: string): Promise<string | undefined>;
   write(collection: Collection, id: string, json: string): Promise<void>;
+  /** Several records at once (one Redis command), in the order of `ids`. */
+  readMany(collection: Collection, ids: string[]): Promise<(string | undefined)[]>;
+  /** Several records together: on Redis one command that stores all of them or none. */
+  writeMany(collection: Collection, records: [id: string, json: string][]): Promise<void>;
   /** All record ids currently stored in a collection. */
   list(collection: Collection): Promise<string[]>;
   /** Remove one record; a record that isn't there is not an error. */
@@ -56,6 +62,12 @@ const fileBackend: Backend = {
     await writeFile(tmp, json, "utf8");
     await rename(tmp, file);
   },
+  readMany(collection, ids) {
+    return Promise.all(ids.map((id) => fileBackend.read(collection, id)));
+  },
+  async writeMany(collection, records) {
+    for (const [id, json] of records) await fileBackend.write(collection, id, json);
+  },
   async list(collection) {
     try {
       const files = await readdir(path.join(DATA_DIR, collection));
@@ -78,7 +90,7 @@ const fileBackend: Backend = {
 // ---------------------------------------------------------------- Upstash Redis backend (cloud)
 
 const REDIS_TIMEOUT_MS = 10_000;
-const REDIS_PREFIX: Record<Collection, string> = { users: "boba:user:", shops: "boba:shop:", decor: "boba:decor:", events: "boba:events:" };
+const REDIS_PREFIX: Record<Collection, string> = { users: "boba:user:", shops: "boba:shop:", decor: "boba:decor:", events: "boba:events:", social: "boba:social:" };
 
 function upstashBackend(url: string, token: string): Backend {
   /** Run one Redis command through the Upstash REST API: POST ["CMD", ...args]. */
@@ -102,12 +114,21 @@ function upstashBackend(url: string, token: string): Backend {
     async write(collection, id, json) {
       await command(["SET", REDIS_PREFIX[collection] + id, json]);
     },
+    async readMany(collection, ids) {
+      if (!ids.length) return [];
+      const result = await command(["MGET", ...ids.map((id) => REDIS_PREFIX[collection] + id)]);
+      if (!Array.isArray(result) || result.length !== ids.length) throw new Error("Upstash MGET gave an unexpected answer");
+      return result.map((json) => (typeof json === "string" ? json : undefined));
+    },
+    async writeMany(collection, records) {
+      if (records.length) await command(["MSET", ...records.flatMap(([id, json]) => [REDIS_PREFIX[collection] + id, json])]);
+    },
     async list(collection) {
       const prefix = REDIS_PREFIX[collection];
       const ids: string[] = [];
       let cursor = "0";
       do {
-        const result = await command(["SCAN", cursor, "MATCH", `${prefix}*`, "COUNT", "200"]);
+        const result = await command(["SCAN", cursor, "MATCH", `${prefix}*`, "COUNT", "1000"]);
         const [next, keys] = Array.isArray(result) ? (result as [unknown, unknown]) : ["0", []];
         cursor = String(next);
         for (const key of Array.isArray(keys) ? keys : []) ids.push(String(key).slice(prefix.length));
@@ -148,6 +169,18 @@ export interface UserRecord {
   lastSeenAt: string;
 }
 
+/** Told about every user and shop as it is in storage now (see server/src/social/PlayerIndex.ts). Must not throw. */
+export interface RecordWatcher {
+  user(user: UserRecord): void;
+  /** Saved, or just read. */
+  shop(shopId: string, save: ShopSave): void;
+  deleted(user: UserRecord): void;
+}
+let watcher: RecordWatcher | undefined;
+export function watchRecords(next: RecordWatcher): void {
+  watcher = next;
+}
+
 /** Record id of a username key: a hash, since names may contain any letter (ids must be filename-safe). */
 export const userIdOf = (usernameKey: string) => `u_${createHash("sha256").update(usernameKey).digest("hex").slice(0, 32)}`;
 
@@ -163,6 +196,7 @@ export async function loadUser(usernameKey: string): Promise<UserRecord | undefi
 
 export async function saveUser(user: UserRecord): Promise<void> {
   await backend.write("users", userIdOf(user.key), JSON.stringify(user, null, 2));
+  watcher?.user(user);
 }
 
 /**
@@ -174,6 +208,7 @@ export async function deleteUserRecords(user: UserRecord): Promise<void> {
   checkId(user.shopId);
   await backend.delete("shops", user.shopId);
   await backend.delete("users", userIdOf(user.key));
+  watcher?.deleted(user);
 }
 
 /** Cap a skipped-record reason so it stays readable on one log line. */
@@ -613,12 +648,17 @@ function parseTiles(data: unknown): Record<string, string> {
 export async function loadShop(shopId: string): Promise<ShopSave | undefined> {
   checkId(shopId);
   const raw = await backend.read("shops", shopId);
-  return raw === undefined ? undefined : parseShopSave(JSON.parse(raw));
+  if (raw === undefined) return undefined;
+  const save = parseShopSave(JSON.parse(raw));
+  watcher?.shop(shopId, save);
+  return save;
 }
 
 export async function saveShop(shopId: string, save: ShopSave): Promise<void> {
   checkId(shopId);
-  await backend.write("shops", shopId, JSON.stringify(save, null, 2));
+  const json = JSON.stringify(save, null, 2);
+  await backend.write("shops", shopId, json);
+  watcher?.shop(shopId, save);
 }
 
 /** The event gifts taken in every saved shop, by shop id. Unreadable saves are skipped. */
@@ -634,6 +674,60 @@ export async function loadAllGiftClaims(): Promise<[string, EventGiftClaims][]> 
       }
     }),
   );
+}
+
+// ---------------------------------------------------------------- All players in short, friends
+
+const SCAN_USERS = 100;
+/** Shop saves are some 5 to 50 KB each. */
+const SCAN_SHOPS = 25;
+
+const parseJson = (raw: string | undefined): unknown => {
+  try {
+    return raw === undefined ? undefined : JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Every user with their shop save as stored (not validated), in batches: few commands and little memory. Unreadable
+ * users are skipped, an unreadable shop is undefined; only storage errors reject.
+ */
+export async function* scanPlayers(): AsyncGenerator<{ user: UserRecord; shop: unknown }[]> {
+  const ids = [...new Set(await backend.list("users"))]; // SCAN may repeat a key
+  for (let i = 0; i < ids.length; i += SCAN_USERS) {
+    const batch = ids.slice(i, i + SCAN_USERS);
+    const raw = await backend.readMany("users", batch);
+    const users = raw.flatMap((json, n) => {
+      const user = parseJson(json) as Partial<UserRecord> | null | undefined;
+      const valid = typeof user?.name === "string" && typeof user.key === "string" && userIdOf(user.key) === batch[n] && isValidShopId(user.shopId);
+      return valid ? [user as UserRecord] : [];
+    });
+    for (let j = 0; j < users.length; j += SCAN_SHOPS) {
+      const owners = users.slice(j, j + SCAN_SHOPS);
+      const shops = await backend.readMany("shops", owners.map((user) => user.shopId));
+      yield owners.map((user, n) => ({ user, shop: parseJson(shops[n]) }));
+    }
+  }
+}
+
+/** The saved friends of these username keys, not validated (see parseSocial); undefined = none saved. */
+export async function readSocial(keys: string[]): Promise<unknown[]> {
+  const raw = await backend.readMany("social", keys.map(userIdOf));
+  return raw.map((json, i) => {
+    const data = parseJson(json);
+    if (json !== undefined && data === undefined) console.warn(`[ShopStore] ignored a corrupt friends record of ${keys[i]}`);
+    return data;
+  });
+}
+
+export async function writeSocial(records: { key: string }[]): Promise<void> {
+  await backend.writeMany("social", records.map((record) => [userIdOf(record.key), JSON.stringify(record)]));
+}
+
+export async function deleteSocial(key: string): Promise<void> {
+  await backend.delete("social", userIdOf(key));
 }
 
 // ---------------------------------------------------------------- Custom furniture (admin portal)

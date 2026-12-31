@@ -23,6 +23,7 @@ import { PresenceRoom } from "./rooms/PresenceRoom.js";
 import { registerAdminRoutes } from "./admin.js";
 import { setFashionEventSource } from "./fashion/events.js";
 import { registerFashionRoutes } from "./fashion/players.js";
+import { registerSocialRoutes } from "./social/routes.js";
 import { flushEventsWithin, isEventRunning, loadEvents, registerEventRoutes } from "./events/EventStore.js";
 import { flushAllShops } from "./shop/SharedShop.js";
 import { loadCustomCatalog, registerCustomDecorRoutes } from "./customDecor.js";
@@ -110,6 +111,7 @@ const server = defineServer({
       }
     });
     registerFashionRoutes(app);
+    registerSocialRoutes(app);
     registerAdminRoutes(app);
     registerEventRoutes(app);
     // Public custom-furniture catalog + artwork PNGs (fetched by the client on page load).

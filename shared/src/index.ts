@@ -56,6 +56,8 @@ export * from "./progression";
 /** Clothes, hair and character creation: rules, catalog, messages. */
 export * from "./fashion";
 export * from "./fashionNet";
+/** Leaderboard, player list and friends. */
+export * from "./social";
 import { RESTAURANT_STATIONS } from "./restaurant";
 import type { Venue } from "./venues";
 import type { MiniGameId } from "./minigame";

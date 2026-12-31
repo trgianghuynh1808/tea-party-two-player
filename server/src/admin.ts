@@ -29,6 +29,8 @@ import { deleteCustomDecor, deleteUserRecords, listUsers, loadUser, saveCustomDe
 import { forgetShop, openShop, type Piece, type RefundMode, type SharedShop } from "./shop/SharedShop.js";
 import { EVENT_PARTS, eventConfig, hasUnsavedEvents, isEventRunning, replayGift, updateEvent } from "./events/EventStore.js";
 import { countGiftClaims } from "./events/giftClaims.js";
+import { forgetFriendsOf, friendsBackup, restoreFriends } from "./social/service.js";
+import { pushFriendStates } from "./rooms/PresenceRoom.js";
 import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from "./customDecor.js";
 
 /**
@@ -37,7 +39,8 @@ import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from
  * - GET    /admin/users                     -> all users with money, level, xp, furniture counts per venue (tea shop,
  *   restaurant, house) and the house they own
  * - GET    /admin/users/:name               -> the user record + their shop (money + furniture), live from the server
- *   and everything else in the save, the garden and the livestock farm included: keep it as the backup
+ *   and everything else in the save, the garden and the livestock farm included: keep it as the backup. `shop.social`
+ *   holds their friends and friend requests; restoring it links both sides again, only while the user has none
  * - PUT    /admin/users/:name/shop          -> body = a shop save ({ money, decorations }): replaces that user's shop
  *   (creates the user if they never played); fields missing from the body keep their current value
  *   (`house: null` removes the house, without a refund). A backup from before the livestock farm keeps the current farm;
@@ -200,7 +203,8 @@ export function registerAdminRoutes(app: Application): void {
       const user = await loadUser(usernameKey(name));
       if (!user) return void res.status(404).json({ error: "user not found" });
       const shop = await openShop(user.name, user.key, false);
-      res.json({ user, shop: shop.snapshot() });
+      // Inside `shop`, the part of the backup that is sent back to restore it; a shop save itself has no `social`.
+      res.json({ user, shop: { ...shop.snapshot(), social: await friendsBackup(user.key) } });
     } catch (err) {
       console.error("[admin] read failed", err);
       res.status(500).json({ error: String(err) });
@@ -213,8 +217,10 @@ export function registerAdminRoutes(app: Application): void {
     try {
       const shop = await openShop(name, usernameKey(name), false);
       const dropped = await shop.replace(req.body);
+      const friends = await restoreFriends(usernameKey(name), req.body?.social);
+      if (friends.length) pushFriendStates([usernameKey(name), ...friends]);
       console.log(`[admin] restored shop of ${name}: $${shop.money}, ${shop.pieces.length} decorations (${dropped} dropped)`);
-      res.json({ ok: true, shopId: shop.shopId, money: shop.money, decorations: shop.pieces.length, dropped, livestock: livestockInfo(shop), saved: !shop.hasUnsavedChanges(), storage: storageName });
+      res.json({ ok: true, shopId: shop.shopId, money: shop.money, decorations: shop.pieces.length, dropped, friends: friends.length, livestock: livestockInfo(shop), saved: !shop.hasUnsavedChanges(), storage: storageName });
     } catch (err) {
       console.error("[admin] restore failed", err);
       res.status(500).json({ error: String(err) });
@@ -236,7 +242,12 @@ export function registerAdminRoutes(app: Application): void {
       const money = shop.money;
       const decorations = shop.pieces.length;
       await forgetShop(user.key);
+      // Before the records: if this fails, the user is still there and deleting can be repeated.
+      const friends = await forgetFriendsOf(user.key);
       await deleteUserRecords(user);
+      // Requests that slipped in meanwhile; normally there are none and storage isn't asked.
+      const late = await forgetFriendsOf(user.key).catch(() => []);
+      pushFriendStates([user.key, ...friends, ...late]);
       console.log(`[admin] deleted user ${name} ($${money}, ${decorations} decoration(s))`);
       res.json({ ok: true, name, money, decorations });
     } catch (err) {

@@ -50,6 +50,15 @@ Open http://localhost:5173:
    while playing elsewhere — and **Đồng ý** joins that room; **Từ chối** closes it. They only leave the room they
    were in (and its running shift) once they got into the new one; if it is full, **Thử lại** tries again.
 
+**🏆 Xếp hạng** and **👥 Bạn bè** open from the lobby and in a room (on phones from **☰ Menu**):
+
+- Leaderboard: one tab for the overall score and one each for level, money in hand, money earned, tea shop shifts,
+  restaurant shifts, fish and harvests. It shows the top 50 and your own place; the chosen player's character stands
+  beside the list. The overall score is the average of the other boards, each worth 0–100 by rank.
+- Friends: **Người chơi** lists everyone (search by name, who is online), **Bạn bè** your friends, **Lời mời** the
+  requests you got and sent. Someone online hears about a request at once (at most once per 10 minutes from the same
+  player); otherwise it waits for them, with a number on the button. Two players who ask each other become friends straight away. Friends are saved per username.
+
 Rooms & usernames (`shared/src/lobby.ts`, `server/src/rooms/BobaShopRoom.ts`, `server/src/rooms/PresenceRoom.ts`):
 
 - A room holds at most 2 players. Each username has its own shop save (wallet + furniture). A room shows the
@@ -441,7 +450,7 @@ Phones always play in landscape (`client/src/forceLandscape.ts`):
 
 The game area scales to fit the screen; the side panel shows the orders, and cooking guides (**?**) open as pop-ups.
 Small screens (height up to 560px or width up to 820px) get a compact layout:
-- The top of the side panel stays in view with four buttons: **☰ Menu** (invite, graphics, full screen, leave, room name),
+- The top of the side panel stays in view with four buttons: **☰ Menu** (invite, clothes, leaderboard, friends, graphics, full screen, leave, room name),
   **🔨 Xây**, **💃 Cảm xúc** (a pop-up grid with Múa, Ăn vạ, Ngủ, Cõng, Bế, Ôm, Hôn; the last four only show when the
   other player is close enough) and **☀️ Mở ca** (opens and closes the shift card). While one of those actions runs, a
   red stop button sits above the action button.
@@ -566,6 +575,8 @@ WebSocket from the same origin. Then either:
   grow time; while it is still behind, actions are refused with "Vườn đang cập nhật, thử lại sau giây lát".
 - Admin API for backups / restores, enabled when `ADMIN_TOKEN` is set (header `Authorization: Bearer <token>`):
   - `GET /admin/users/<name>`: user record + shop (money + furniture + house + progression).
+    `shop.social` holds their friends and friend requests: restoring it links both sides again, with players that still
+    exist and only while this player has no friends or requests. Backups without it leave friends alone.
   - `PUT /admin/users/<name>/shop` with a shop save as JSON body (`{"money": 100, "decorations": [...]}`): replaces
     those parts of that user's shop, live (open rooms update right away). Fields missing from the body keep their
     current value, so a body with only `money` leaves the furniture, EXP, rod, garden and livestock farm alone. The answer has

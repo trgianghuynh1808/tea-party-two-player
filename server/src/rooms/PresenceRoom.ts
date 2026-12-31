@@ -1,15 +1,22 @@
 import { Room, ServerError, type Client } from "colyseus";
 import {
   JoinError,
+  FRIEND_NOTICE,
+  FRIEND_RESULT,
+  FRIEND_STATE,
+  SOCIAL_PROTOCOL,
+  SOCIAL_READY,
   ServerEvents,
   normalizeUsername,
   usernameKey,
   type InvitePayload,
-  type JoinOptions,
   type JoinRequestResultEvent,
   type OnlinePlayer,
+  type PresenceJoinOptions,
   type RequestJoinMessage,
+  type SocialReadyEvent,
 } from "@boba/shared";
+import { friendState, handleFriendRequest } from "../social/service.js";
 
 /**
  * Lightweight room every named client joins (lobby or in-game) so the server knows who is online
@@ -21,6 +28,8 @@ import {
 interface PresenceAuth {
   name: string;
   key: string;
+  /** This client knows friends (PresenceJoinOptions.social): only then it gets their messages. */
+  social: boolean;
 }
 
 /** Username key -> newest connection of that player (a new tab replaces an older one of the same name). */
@@ -63,6 +72,34 @@ export function sendInvite(targetKey: string, payload: InvitePayload): boolean {
   return sendToPlayer(targetKey, ServerEvents.Invite, payload);
 }
 
+export const isOnline = (key: string): boolean => online.has(key);
+
+/** Send a friends message to a player's newest connection, unless they are offline or their client doesn't know it. */
+function sendSocial(key: string, event: string, payload: unknown): void {
+  const client = online.get(key);
+  if (client && (client.auth as PresenceAuth).social) client.send(event, payload);
+}
+
+/** Send these players (username keys) their friends as they are now. Those offline get them when they come back. */
+export function pushFriendStates(keys: string[]): void {
+  for (const key of new Set(keys)) void pushFriendState(key);
+}
+
+/** `asker` = the connection that asked, which may be an older tab than the one in `online`. */
+async function pushFriendState(key: string, asker?: Client): Promise<boolean> {
+  const newest = online.get(key);
+  const clients = new Set([asker, newest].filter((c): c is Client => !!c && (c.auth as PresenceAuth).social));
+  if (!clients.size) return true;
+  try {
+    const state = await friendState(key);
+    for (const client of clients) client.send(FRIEND_STATE, state);
+    return true;
+  } catch (err) {
+    console.error("[social] can't read the friends of a player", err);
+    return false;
+  }
+}
+
 /** Everyone online right now, with the game room they play in when known. */
 export function onlineNames(): OnlinePlayer[] {
   return [...online.entries()].map(([key, client]) => ({
@@ -77,16 +114,17 @@ export class PresenceRoom extends Room {
   maxClients = 1000;
 
   /** Only a valid username is needed — several tabs of the same player may connect at once. */
-  onAuth(_client: Client, options: Partial<JoinOptions> = {}): PresenceAuth {
+  onAuth(_client: Client, options: Partial<PresenceJoinOptions> = {}): PresenceAuth {
     const name = normalizeUsername(options.username);
     if (!name) throw new ServerError(JoinError.BAD_NAME, "Tên không hợp lệ");
-    return { name, key: usernameKey(name) };
+    return { name, key: usernameKey(name), social: typeof options.social === "number" && options.social >= 1 };
   }
 
   onJoin(client: Client) {
     const { key } = client.auth as PresenceAuth;
     online.set(key, client); // a newer tab of the same player replaces their older connection
     this.broadcastOnline();
+    this.announceSocial(client);
   }
 
   onLeave(client: Client) {
@@ -100,6 +138,19 @@ export class PresenceRoom extends Room {
     /** Ask for the current online list (it is also broadcast on every join / leave). */
     list_online: (client: Client) => {
       client.send(ServerEvents.Online, onlineNames());
+      // Again: what is sent while joining can arrive before the client's handlers are there.
+      this.announceSocial(client);
+    },
+    /** One action on the sender's friends (FRIEND_REQUEST), always for the name of this connection. */
+    friend_request: async (client: Client, payload: unknown) => {
+      const { key, social } = client.auth as PresenceAuth;
+      if (!social) return;
+      const { result, refresh, notice } = await handleFriendRequest(key, payload);
+      // The new lists come before the answer.
+      const sent = !refresh.includes(key) || (await pushFriendState(key, client));
+      client.send(FRIEND_RESULT, sent || result.outcome ? result : { ...result, ok: false, error: result.error ?? "unavailable" });
+      pushFriendStates(refresh.filter((other) => other !== key));
+      if (notice) sendSocial(notice.to, FRIEND_NOTICE, notice.notice);
     },
     /** Lobby: the sender asks the host of `roomId` to let them in (routed to the game room). */
     request_join: (client: Client, payload: RequestJoinMessage) => {
@@ -112,6 +163,12 @@ export class PresenceRoom extends Room {
       }
     },
   };
+
+  /** Tell a client that knows friends that this server does too. */
+  private announceSocial(client: Client) {
+    if (!(client.auth as PresenceAuth).social) return;
+    client.send(SOCIAL_READY, { protocol: SOCIAL_PROTOCOL } satisfies SocialReadyEvent);
+  }
 
   private broadcastOnline() {
     this.broadcast(ServerEvents.Online, onlineNames());

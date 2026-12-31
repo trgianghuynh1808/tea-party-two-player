@@ -15,6 +15,7 @@ import {
   ROOM_NAME,
   ROOM_TITLE_MAX,
   SERVER_PORT,
+  SOCIAL_PROTOCOL,
   ServerEvents,
   USERNAME_MAX,
   USERNAME_MIN,
@@ -28,6 +29,7 @@ import {
   type JoinRequestResultEvent,
   type JoinOptions,
   type OnlinePlayer,
+  type PresenceJoinOptions,
   type Area,
   type RoomInfo,
   type RoomsResponse,
@@ -68,6 +70,10 @@ import { InvitePanel } from "./ui/InvitePanel";
 import { InvitePopup } from "./ui/InvitePopup";
 import { JoinRequestPopup } from "./ui/JoinRequestPopup";
 import { OtherProfilePopup, ProfilePanel } from "./ui/ProfilePanel";
+import { FriendsLink } from "./ui/friendsLink";
+import { FriendsPanel, type FriendsTab } from "./ui/FriendsPanel";
+import { LeaderboardPanel } from "./ui/LeaderboardPanel";
+import { hideSocialToast, isSocialToastShown, showSocialToast } from "./ui/socialToast";
 import { WeatherHud } from "./ui/WeatherHud";
 import { BASES, defaultLook, type Look } from "@boba/shared";
 import { CharacterCreator } from "./ui/CharacterCreator";
@@ -132,6 +138,7 @@ const gameWrap = $<HTMLElement>("game-wrap");
 const gameLoading = $<HTMLElement>("game-loading");
 const gameLoadingBar = $<HTMLElement>("game-loading-bar");
 const modal = $<HTMLElement>("modal");
+const modalCard = modal.querySelector<HTMLElement>(".modal-card")!;
 const modalTitle = $<HTMLElement>("modal-title");
 const modalBody = $<HTMLElement>("modal-body");
 const modalClose = $<HTMLButtonElement>("modal-close");
@@ -182,6 +189,8 @@ let wardrobe: WardrobeLink | undefined;
 let eventGift: EventGift | undefined;
 /** Another player's profile popup while its modal is open (T129), with the sessionId it shows. */
 let otherProfile: { popup: OtherProfilePopup; sessionId: string } | undefined;
+/** The leaderboard or friends panel while its modal is open. */
+let socialPanel: LeaderboardPanel | FriendsPanel | undefined;
 
 // Presence room (who is online + invite push). Kept in step with the username: joined after picking
 // a name (lobby or in-game), rejoined when the name changes or the connection drops.
@@ -944,11 +953,64 @@ for (const id of ["graphics-btn", "lobby-graphics-btn"]) {
   });
 }
 
+// ---------------------------------------------------------------- Leaderboard and friends (lobby and game)
+
+/** Friends of the signed-in player; follows the presence connection (syncPresence). */
+const friends = new FriendsLink(
+  ({ type, from }) => {
+    if (socialPanel instanceof FriendsPanel) return; // the open lists show it
+    const asked = type === "request";
+    showSocialToast(asked ? `👋 ${from.name} muốn kết bạn với bạn` : `🎉 ${from.name} đã là bạn của bạn`, () => openFriends(asked ? "requests" : "friends"));
+  },
+  ({ incoming }) => {
+    if (!incoming.length || socialPanel instanceof FriendsPanel || isSocialToastShown()) return;
+    showSocialToast(`👋 Bạn có ${incoming.length} lời mời kết bạn`, () => openFriends("requests"));
+  },
+);
+friends.subscribe(() => {
+  const waiting = friends.incoming.length;
+  for (const id of ["friends-btn", "lobby-friends-btn", "menu-btn"]) {
+    if (waiting) $(id).dataset.badge = waiting > 99 ? "99+" : String(waiting);
+    else delete $(id).dataset.badge;
+  }
+});
+
+function openFriends(tab?: FriendsTab) {
+  if (!username) return;
+  closeModal();
+  hideSocialToast();
+  const panel = (socialPanel = new FriendsPanel(endpoint, username, friends, serverNow, tab));
+  openModal("👥 Bạn bè", panel.root);
+}
+
+function openLeaderboard() {
+  if (!username) return;
+  closeModal();
+  const panel = (socialPanel = new LeaderboardPanel(endpoint, username));
+  openModal("🏆 Bảng xếp hạng", panel.root);
+}
+
+for (const [ids, open] of [
+  [["leaderboard-btn", "lobby-leaderboard-btn"], openLeaderboard],
+  [["friends-btn", "lobby-friends-btn"], () => openFriends()],
+] as const) {
+  for (const id of ids) {
+    const btn = $<HTMLButtonElement>(id);
+    btn.addEventListener("click", () => {
+      open();
+      btn.blur(); // keep Space / WASD for the game
+    });
+  }
+}
+
 // ---------------------------------------------------------------- Modal (menu on phones, decoration shop)
 
 function openModal(title: string, content: HTMLElement) {
   modalTitle.textContent = title;
   modalBody.replaceChildren(content);
+  // Leaderboard and friends set the card's size (social.css).
+  if (content.dataset.panel) modalCard.dataset.panel = content.dataset.panel;
+  else delete modalCard.dataset.panel;
   modal.hidden = false;
 }
 
@@ -959,6 +1021,8 @@ function closeModal() {
   invitePanel = undefined;
   otherProfile?.popup.destroy();
   otherProfile = undefined;
+  socialPanel?.destroy();
+  socialPanel = undefined;
 }
 
 modalClose.addEventListener("click", closeModal);
@@ -1042,6 +1106,8 @@ async function syncPresence() {
   const nameKey = username ? usernameKey(username) : undefined;
   if (!nameKey) {
     invitePopup.hide();
+    friends.reset();
+    hideSocialToast();
     presenceKey = undefined;
     const old = presenceRoom;
     presenceRoom = undefined;
@@ -1053,7 +1119,11 @@ async function syncPresence() {
   presenceRoom = undefined;
   void stale?.leave().catch(() => {});
   try {
-    const room = await client.joinOrCreate(PRESENCE_ROOM_NAME, { username: username!, deviceId });
+    const room = await client.joinOrCreate(PRESENCE_ROOM_NAME, {
+      username: username!,
+      deviceId,
+      social: SOCIAL_PROTOCOL,
+    } satisfies PresenceJoinOptions);
     // Renamed (or signed out) while joining: this connection is nobody's now, drop it.
     if (!username || usernameKey(username) !== nameKey) return void room.leave().catch(() => {});
     presenceRoom = room;
@@ -1062,6 +1132,7 @@ async function syncPresence() {
     room.onMessage(ServerEvents.Online, (players: OnlinePlayer[]) => {
       onlinePlayers = players;
       invitePanel?.update(players);
+      if (room === presenceRoom) friends.setOnline(players);
     });
     room.onMessage(ServerEvents.Invite, (payload: InvitePayload) => {
       if (room !== presenceRoom) return;
@@ -1079,8 +1150,10 @@ async function syncPresence() {
       if (payload.roomId && payload.roomId !== pendingJoinRoomId) return;
       endPendingJoin(payload.reason || "Không xin được vào phòng, thử lại sau nhé.");
     });
+    friends.attach(room, username);
     room.onLeave(() => {
       if (presenceRoom !== room) return; // replaced by a newer connection of ours
+      friends.disconnect();
       presenceRoom = undefined;
       presenceKey = undefined;
       // Dropped (network, server restart): try again while we still have a name.
