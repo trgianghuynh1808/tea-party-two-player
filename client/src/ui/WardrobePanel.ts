@@ -19,8 +19,10 @@ import {
   type Wardrobe,
 } from "../../../shared/src/fashion";
 import { scaled } from "../../../shared/src/pricing";
+import { buyAndWear } from "../fashion/buyAndWear";
 import type { FashionComposer } from "../fashion/composer";
 import { LookPreview } from "../fashion/LookPreview";
+import { drawUntilComplete } from "../fashion/redraw";
 import "./fashion.css";
 
 export type FashionResult = { ok: true } | { ok: false; error: BuyError | "failed" };
@@ -300,7 +302,8 @@ export class WardrobePanel {
         const wear = button("fw-btn primary", "Mặc", () => void this.act(() => this.on.onWearOutfit(i), `Đã mặc bộ ${i + 1}.`, true));
         wear.disabled = sameLook(outfit, this.data.wardrobe.look) || !canWearLook(this.data.wardrobe, outfit);
         buttons.append(wear);
-        this.pictures.add(canvas, () => this.composer.snapshot(outfit, canvas, { x: 36, y: 84, scale: 1, stale: () => !canvas.isConnected }));
+        const stale = () => !canvas.isConnected;
+        this.pictures.add(canvas, () => drawUntilComplete(() => this.composer.snapshot(outfit, canvas, { x: 36, y: 84, scale: 1, stale }), stale));
       } else canvas.classList.add("empty");
       buttons.append(button("fw-btn", outfit ? "Lưu đè" : "Lưu đồ đang mặc", () => void this.act(() => this.on.onSaveOutfit(i), `Đã lưu vào bộ ${i + 1}.`)));
       card.append(canvas, el("strong", "", outfit ? `Bộ ${i + 1}` : `Bộ ${i + 1} (trống)`), buttons);
@@ -430,16 +433,22 @@ export class WardrobePanel {
       note.classList.toggle("short", !check.ok);
       action.textContent = `Mua ${formatMoney(cost)}`;
       action.disabled ||= !check.ok;
-      action.onclick = () =>
+      action.onclick = () => {
+        let done = `Đã mua và mặc ${name}.`;
         void this.act(async () => {
-          const bought = await this.on.onBuy(pick.kind, id);
-          return bought.ok ? this.on.onWear(wearOn(this.data.wardrobe.look)) : bought;
-        }, `Đã mua và mặc ${name}.`);
+          const result = await buyAndWear(
+            () => this.on.onBuy(pick.kind, id),
+            () => this.on.onWear(wearOn(this.data.wardrobe.look)),
+          );
+          if (result.ok && !result.worn) done = `Đã mua ${name} nhưng chưa mặc được. Bấm "Mặc" để mặc sau.`;
+          return result;
+        }, () => done);
+      };
     }
   }
 
   /** Run one request at a time: buttons are off meanwhile, so a double tap can't buy twice. */
-  private async act(request: () => Promise<FashionResult>, done: string, showWorn = false) {
+  private async act(request: () => Promise<FashionResult>, done: string | (() => string), showWorn = false) {
     if (this.busy) return;
     this.busy = true;
     for (const b of this.el.querySelectorAll<HTMLButtonElement>(".fw-btn")) b.disabled = true;
@@ -448,7 +457,7 @@ export class WardrobePanel {
     if (this.closed) return;
     // Wearing or taking off shows the real look again, without the other things being tried on.
     if (result.ok && showWorn) this.setDraft(this.data.wardrobe.look);
-    this.say(result.ok ? done : ERRORS[result.error], !result.ok);
+    this.say(result.ok ? (typeof done === "string" ? done : done()) : ERRORS[result.error], !result.ok);
     if (this.tab === "phoi") this.fillGrid();
     this.refresh();
   }

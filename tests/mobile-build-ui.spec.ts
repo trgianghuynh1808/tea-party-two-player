@@ -13,6 +13,7 @@ import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
  * - T3: drag a card onto the canvas to place it, then move, turn and sell the piece.
  * - T4: a swipe that starts on a card scrolls the panel and places nothing.
  * - T5: sticky group tabs jump to their group, cards sit in two columns.
+ * - T6: a placed piece let go over the panel stays where it was, and nothing is asked of the server.
  */
 
 const SERVER = TEST_SERVER_URL;
@@ -77,9 +78,9 @@ test("T1: the build panel does not overflow on a portrait phone", async ({ brows
 
     // Every card and the shared ⟳ Xoay button sit inside the panel frame (the page is turned,
     // so rects come back rotated too; containment survives the transform). Bring each into view
-    // before measuring, 1px slack for sub-pixel rounding.
+    // before measuring, 1px slack for sub-pixel rounding. Hidden cards have no box to measure.
     const contained = await panel.evaluate((el) => {
-      return Array.from(el.querySelectorAll<HTMLElement>(".build-item, .rotate-btn")).map((node) => {
+      return Array.from(el.querySelectorAll<HTMLElement>(".build-item, .rotate-btn")).filter((node) => !node.closest("[hidden]")).map((node) => {
         node.scrollIntoView({ block: "nearest", inline: "nearest" });
         const panelRect = el.getBoundingClientRect();
         const r = node.getBoundingClientRect();
@@ -168,14 +169,14 @@ test("T2: build and pick a tool on a phone: pick a card, build a pine, re-click 
 type Point = { x: number; y: number };
 type Piece = Point & { kind: string; rotation: number };
 type TouchHook = {
-  room: { sessionId: string };
+  room: { sessionId: string; send(type: string, payload?: unknown): void };
   state: { decorations: Iterable<Piece>; players: Map<string, { money: number }> };
   tiles(): Record<string, string>;
   tileRotations(): Record<string, number>;
   playerRender(id: string): Point | null;
   worldToScreen(x: number, y: number): Point | null;
 };
-type TouchWindow = { __GAME__?: TouchHook };
+type TouchWindow = { __GAME__?: TouchHook; __sent?: string[] };
 
 const SIZES = [
   { width: 740, height: 360 },
@@ -383,6 +384,53 @@ for (const size of SIZES)
           await page.waitForTimeout(500);
           expect(await placed(page, mode)).toHaveLength(0);
           expect(await moneyOf(page)).toBe(5000);
+        });
+      });
+
+      test("T6: a placed piece let go over the panel stays where it was", async ({ browser }) => {
+        await withCatalog(browser, size, mode, async (page, cdp) => {
+          const [spotA, spotB] = await freeSpots(page, mode);
+          const [a, b] = [(await onCanvas(page, spotA))!, (await onCanvas(page, spotB))!];
+          const card = await cardPoint(page, mode);
+          await swipe(page, cdp, [card, shifted(await isTurned(page), card, -70, 0), a]);
+          await expect.poll(async () => (await placed(page, mode)).length).toBe(1);
+          const before = await placed(page, mode);
+          const paid = await moneyOf(page);
+
+          await page.evaluate(() => {
+            const w = window as TouchWindow;
+            const { room } = w.__GAME__!;
+            const send = room.send.bind(room);
+            w.__sent = [];
+            room.send = (type, payload) => {
+              w.__sent!.push(type);
+              send(type, payload);
+            };
+          });
+          const sent = () => page.evaluate(() => (window as TouchWindow).__sent!.filter((t) => /decoration|tile/.test(t)));
+          const overPanel = await page.evaluate(
+            ([p, root]) => !!document.elementFromPoint(p.x, p.y)?.closest(root),
+            [card, panelOf(mode)] as const,
+          );
+          expect(overPanel).toBe(true);
+          await swipe(page, cdp, [a, b, card]);
+          await page.waitForTimeout(800);
+          expect({ sent: await sent(), placed: await placed(page, mode) }).toEqual({ sent: [], placed: before });
+          expect(await moneyOf(page)).toBe(paid);
+
+          // It is still there to be picked up: the same drag let go on the canvas moves it.
+          await swipe(page, cdp, [a, b]);
+          await expect.poll(async () => Math.hypot((await placed(page, mode))[0].x - spotB.x, (await placed(page, mode))[0].y - spotB.y)).toBeLessThan(30);
+
+          if (mode === "decorate") return;
+          // A stroke with a tool picked is dropped the same way.
+          await page.locator(`${panelOf(mode)} .build-item`, { hasText: "Thông nhỏ" }).tap();
+          await expect(page.locator(`${panelOf(mode)} .build-item.selected`)).toHaveCount(1);
+          const asked = (await sent()).length;
+          await swipe(page, cdp, [a, card]);
+          await page.waitForTimeout(500);
+          expect((await sent()).length).toBe(asked);
+          expect(await placed(page, mode)).toHaveLength(1);
         });
       });
 

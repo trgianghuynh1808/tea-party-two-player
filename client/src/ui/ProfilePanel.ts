@@ -3,6 +3,7 @@ import { levelFromExp, type Area } from "@boba/shared";
 import type { BobaShopState, Player } from "@boba/shared/schema";
 import { LookPreview } from "../fashion/LookPreview";
 import { lookOf } from "../fashion/playerView";
+import { drawUntilComplete } from "../fashion/redraw";
 import { fashionComposer } from "../fashion/sceneFashion";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
@@ -169,8 +170,9 @@ export class ProfilePanel {
 
   private readonly card: ProfileCard;
   private readonly timer: ReturnType<typeof setInterval>;
-  /** Look drawn on the button (drawn again only on change). */
+  /** Look drawn on the button (drawn again only on change, or while its art could not be loaded). */
   private shownLook = "";
+  private closed = false;
 
   constructor(private readonly room: Room<BobaShopState>) {
     // Corner button: avatar + name on top, "Lv N" + a thin EXP bar below.
@@ -209,6 +211,7 @@ export class ProfilePanel {
   }
 
   destroy() {
+    this.closed = true;
     clearInterval(this.timer);
     this.card.destroy();
     this.button.remove();
@@ -221,7 +224,9 @@ export class ProfilePanel {
     this.btnName.textContent = me?.name ?? "";
     if (me && lookKey(me) !== this.shownLook) {
       const key = (this.shownLook = lookKey(me));
-      void fashionComposer().snapshot(lookOf(me), this.btnAvatar, { x: 36, y: 78, scale: 1, stale: () => key !== this.shownLook });
+      const look = lookOf(me);
+      const stale = () => key !== this.shownLook || this.closed;
+      void drawUntilComplete(() => fashionComposer().snapshot(look, this.btnAvatar, { x: 36, y: 78, scale: 1, stale }), stale);
     }
 
     const info = levelFromExp(me?.xp ?? 0);
