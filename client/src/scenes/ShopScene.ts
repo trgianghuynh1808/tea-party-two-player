@@ -8,6 +8,8 @@ import {
   StationType,
   Messages,
   LIVESTOCK,
+  MINIGAME,
+  MINIGAME_ENTER_ZONE,
   POND,
   POSITION_SEND_INTERVAL_MS,
   ALL_STATIONS,
@@ -24,6 +26,7 @@ import {
   areaOf,
   isRaining,
   doorAt,
+  inRect,
   doorsWith,
   isProcess,
   getVenue,
@@ -56,6 +59,7 @@ import {
   type DeliveredEvent,
   type FarmToolAction,
   type FarmToolUsedEvent,
+  type MiniGameNews,
   type NoticeEvent,
   levelFromExp,
   type MachineOverflowEvent,
@@ -105,7 +109,8 @@ import { STATION_ART_RISE, counterArt, tableArt, type StationBodyInfo } from "./
 import { BuildController } from "./BuildController";
 import { HOUSE_VIEW_BOX, HouseView, ZoomedView, worldToScreen, type HouseRenderInfo } from "./HouseView";
 import { cullOffscreen } from "./offscreen";
-import { REMOTE_INTERP_DELAY_MS, positionAt, pushSample, type PositionSample } from "./remoteMotion";
+import { MiniGameView, type MiniGameRenderInfo } from "./MiniGameView";
+import { REMOTE_INTERP_DELAY_MS, positionAt, pushSample, pushSnapshot, type PositionSample } from "./remoteMotion";
 import { NoelView } from "../noel/NoelView";
 import { GiftBoxes } from "../noel/GiftBoxes";
 import { CHARACTER_BODY_PX, FEET_Y, WALK_GRACE_S } from "./characterArt";
@@ -195,6 +200,10 @@ export const BUILD_MODE_EVENT = "build-mode";
 export const BUILD_TOOL_EVENT = "build-tool";
 /** game.events event from the scene: payload = Area the local player is in ("shop" | "restaurant" | "yard"). */
 export const AREA_EVENT = "area-changed";
+/** game.events event from the scene: payload = true when the local player steps onto the mini game gate's doormat, false once they are away from it. */
+export const MINIGAME_GATE_EVENT = "minigame-gate";
+/** Shuffling about this close to the doormat (px) keeps the list of games open (the server takes invites from a little further). */
+const MINIGAME_GATE_SLACK = 50;
 /** game.events event from the scene's loader: payload = progress 0..1 (T146 loading overlay). */
 export const LOAD_PROGRESS_EVENT = "load-progress";
 /** game.events event from the scene: `create()` finished, the first frame is built (T146 hides the loading overlay). */
@@ -281,6 +290,8 @@ interface PlayerView {
   kissWith: string;
   /** This player is drawn by the partner's body (carried, or the other half of a hug or kiss). */
   drawnByOther: boolean;
+  /** In a mini game: moved and posed by MiniGameView. */
+  inMiniGame: boolean;
   /** Garden tool briefly held after a successful tending action (hidden until FarmToolUsed). */
   farmTool: Phaser.GameObjects.Image;
   /** Which tending action the shown tool belongs to; "" while nothing is shown. */
@@ -364,6 +375,10 @@ export class ShopScene extends Phaser.Scene {
   private build?: BuildController;
   /** Area the camera currently shows (undefined until the local player exists). */
   private area?: Area;
+  /** At the mini game gate since stepping onto its doormat (MINIGAME_GATE_EVENT). */
+  private atMiniGameGate = false;
+  /** Made when the first game starts. */
+  private miniGame?: MiniGameView;
   private pondUpdates = 0;
   private updateCount = 0;
   private slowFrameCount = 0;
@@ -691,6 +706,7 @@ export class ShopScene extends Phaser.Scene {
     room.onMessage(ServerEvents.InteractFailed, (msg: { reason: string }) => {
       this.toast(msg.reason, "#e63946");
     });
+    room.onMessage(ServerEvents.MiniGameNews, (msg: MiniGameNews) => this.toast(msg.text, msg.type === "refused" ? "#e63946" : "#457b9d", 2500));
     room.onMessage(ServerEvents.Notice, (msg: NoticeEvent) => this.toast(msg.text, "#2a9d8f"));
     // A successful tending action briefly shows the matching tool on the doer's hand, for
     // everyone in the room (the server broadcasts it, sender included). Refused actions,
@@ -737,6 +753,7 @@ export class ShopScene extends Phaser.Scene {
     const renderAt = performance.now() - REMOTE_INTERP_DELAY_MS;
     for (const view of this.players.values()) {
       const c = view.container;
+      if (this.playMiniGame(view, dt)) continue;
       if (view.carriedBy) continue; // hidden, follows its carrier below
       if (view.bedId && this.placeSleeper(view, dt)) continue;
       if (view.seatId && this.placeSitter(view, dt)) continue;
@@ -753,7 +770,7 @@ export class ShopScene extends Phaser.Scene {
       const hidden = !!other?.body.pairShown && (carrier ? other.carrying : other.hugWith || other.kissWith) === view.sessionId;
       view.drawnByOther = hidden;
       view.body.setDrawnByOther(hidden);
-      view.ring.setVisible(!hidden && !view.bedId && !view.seatId);
+      view.ring.setVisible(!hidden && !view.bedId && !view.seatId && !view.inMiniGame);
       view.container.setVisible(!(hidden && carrier));
       if (!carrier) continue;
       // While the picture of the two is being made, the carried one stands behind.
@@ -764,7 +781,7 @@ export class ShopScene extends Phaser.Scene {
     }
     for (const view of this.players.values()) {
       this.syncUmbrella(view);
-      this.placeOverhead(view);
+      if (!view.inMiniGame) this.placeOverhead(view);
     }
     {
       const people: { x: number; y: number }[] = [];
@@ -797,6 +814,7 @@ export class ShopScene extends Phaser.Scene {
     }
 
     this.livestockView?.update(dt, this.area === "livestock");
+    this.miniGame?.update();
 
     this.updateStationHighlight();
   }
@@ -827,10 +845,12 @@ export class ShopScene extends Phaser.Scene {
       }
     } else if (local && local.carriedBy) {
       // Carried: the carrier decides where we go (put down with the "⬇ Xuống" button).
+    } else if (local && this.area === "minigame") {
+      // The server moves us (see playMiniGame); below, the keys are sent to it.
     } else if (local) {
       const moving = dx !== 0 || dy !== 0;
       if (moving) {
-        const next = stepMovement(local.container, dx, dy, dt, this.tiles, this.room.state.house, this.livestockView?.enabled);
+        const next = stepMovement(local.container, dx, dy, dt, this.tiles, this.room.state.house, this.livestockView?.enabled, !!this.room.state.minigame?.enabled);
         local.container.setPosition(next.x, next.y);
         this.localDirection = directionFromInput(dx, dy, this.localDirection);
         local.direction = this.localDirection;
@@ -838,10 +858,13 @@ export class ShopScene extends Phaser.Scene {
       this.sendPosition(local, moving);
       this.checkDoor(local);
     }
+    this.checkMiniGameGate(local);
 
     // Always consume both so a stale tap doesn't fire later.
     const pressedSpace = k.justPressed("Space");
     const tappedAction = this.touch?.consumeAction() ?? false;
+    const pressedRope = k.justPressed("KeyE");
+    const tappedRope = this.touch?.consumeExtra() ?? false;
     if (this.area === "pond") {
       // At the pond the action key works the rod (touch reels with the fishing panel's hold button).
       this.handlePondAction(k.isDown("Space"), pressedSpace || tappedAction);
@@ -851,6 +874,9 @@ export class ShopScene extends Phaser.Scene {
       // Workers do the farm's work; the action key pets the nearest animal.
       const id = pressedSpace || tappedAction ? this.livestockView?.petTarget() : undefined;
       if (id !== undefined) this.livestockView!.pet(id);
+    } else if (this.area === "minigame") {
+      const jump = k.isDown("Space", "KeyW", "ArrowUp") || pressedSpace || tappedAction || !!this.touch?.held;
+      this.miniGame?.control({ left: dx < 0, right: dx > 0, jump }, pressedRope || tappedRope);
     } else if (pressedSpace || tappedAction) {
       this.room.send(Messages.Interact);
     }
@@ -886,6 +912,41 @@ export class ShopScene extends Phaser.Scene {
     this.room!.send(Messages.UseDoor);
   }
 
+  /** In a mini game: draw this player there (true). Out of it again, they look as before. */
+  private playMiniGame(view: PlayerView, dt: number): boolean {
+    const player = this.room?.state.players.get(view.sessionId);
+    const playing = !!player && areaOf(player) === "minigame";
+    if (playing && !this.miniGame) {
+      this.miniGame = new MiniGameView(
+        this,
+        this.room!,
+        (px, text) => this.sized(px / FONT_SCALE, text),
+        (text, color) => this.toast(text, color, 2000),
+      );
+      this.miniGame.setShown(this.area === "minigame"); // else updateArea does it
+    }
+    if (playing !== view.inMiniGame) {
+      view.inMiniGame = playing;
+      if (player) this.applyName(view, player);
+      if (!playing) {
+        view.body.sprite.setScale(1);
+        view.nameLabel.setX(0);
+        if (player) this.applyHeldItem(view, player.heldItem);
+      }
+    }
+    if (playing) this.miniGame!.movePerson(view, player, dt);
+    return playing;
+  }
+
+  /** The mini game gate is no door: its doormat opens the list of games (MiniGamePanel). */
+  private checkMiniGameGate(local?: PlayerView) {
+    const at =
+      !!local && !!this.room?.state.minigame?.enabled && inRect(local.container, MINIGAME_ENTER_ZONE, this.atMiniGameGate ? MINIGAME_GATE_SLACK : 0);
+    if (at === this.atMiniGameGate) return;
+    this.atMiniGameGate = at;
+    this.game.events.emit(MINIGAME_GATE_EVENT, at);
+  }
+
   /** Point the camera at the area the local player is in (shop and pond: fixed view; restaurant and yard: scroll with the player). */
   private updateArea(): boolean {
     const local = this.room ? this.players.get(this.room.sessionId) : undefined;
@@ -897,8 +958,11 @@ export class ShopScene extends Phaser.Scene {
     this.decor?.setArea(area);
     this.yard?.setArea(area);
     this.houseView?.setArea(area);
-    this.weatherView?.setOutdoor(area !== "shop" && area !== "restaurant" && area !== "house");
+    this.weatherView?.setOutdoor(area !== "shop" && area !== "restaurant" && area !== "house" && area !== "minigame");
     if (area !== "farm") this.farmView?.hideBird();
+    this.miniGame?.setShown(area === "minigame");
+    if (area !== "minigame") this.touch?.setExtra(null);
+    this.moneyText.setVisible(area !== "minigame"); // nothing to earn or spend there
     this.showStatus();
     const cam = this.cameras.main;
     this.restaurantViewX = Number.NaN;
@@ -915,6 +979,8 @@ export class ShopScene extends Phaser.Scene {
                 ? HOUSE_VIEW_BOX
                 : area === "livestock"
                 ? LIVESTOCK
+                : area === "minigame"
+                ? MINIGAME
                 : { x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT };
     this.zoomed?.setZoom(area === "house" ? HOUSE_ZOOM : 1);
     this.fitCloseTexts();
@@ -1065,6 +1131,7 @@ export class ShopScene extends Phaser.Scene {
         .map(sizedBox),
       fish: [...fishLabels].map(sizedBox),
       button: this.touch?.buttonInfo() ?? null,
+      extra: this.touch?.extraInfo() ?? null,
       labels: [...this.stationLabels].map(([id, t]) => ({ id, ...sizedBox(t), squeeze: t.scaleX })),
     };
   }
@@ -1308,6 +1375,11 @@ export class ShopScene extends Phaser.Scene {
     return graphicsStats(this);
   }
 
+  /** The mini game as drawn (test hook). */
+  miniGameRenderInfo(): MiniGameRenderInfo | null {
+    return this.miniGame?.renderInfo(this.players.values()) ?? null;
+  }
+
   /** Current area and map-view call counts for the e2e performance sampler. */
   mapFrameStats(): MapFrameStats | null {
     if (!this.area) return null;
@@ -1524,6 +1596,7 @@ export class ShopScene extends Phaser.Scene {
       hugWith: state.hugWith,
       kissWith: state.kissWith,
       drawnByOther: false,
+      inMiniGame: false,
       direction: "down",
       farmTool,
       farmToolAction: "",
@@ -1544,7 +1617,7 @@ export class ShopScene extends Phaser.Scene {
       );
       if (container.input) container.input.cursor = "pointer";
       container.on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, () => {
-        if (this.building || this.decor?.isEnabled) return;
+        if (this.building || this.decor?.isEnabled || this.area === "minigame") return;
         this.game.events.emit(PLAYER_PROFILE_EVENT, sessionId);
       });
     }
@@ -1598,7 +1671,9 @@ export class ShopScene extends Phaser.Scene {
   /** Username over the head; a player who lost connection is faded out until they come back. */
   private applyName(view: PlayerView, state: Player) {
     const name = state.name || (view.isLocal ? "Bạn" : "P2");
-    view.nameLabel.setText(state.online ? name : `💤 ${name}`);
+    // Climbers stand on each other: only their number, the side panel tells who is who.
+    const label = (view.inMiniGame && this.miniGame?.numberOf(view.sessionId)) || name;
+    view.nameLabel.setText(state.online ? `${label}` : `💤 ${label}`);
     view.container.setAlpha(state.online ? 1 : 0.45);
   }
 
@@ -1628,6 +1703,13 @@ export class ShopScene extends Phaser.Scene {
     this.applySeat(view, player.seatId, player.seatSlot);
     const teleported = player.teleportSeq !== view.teleportSeq;
     view.teleportSeq = player.teleportSeq;
+    if (areaOf(player) === "minigame") {
+      // The server moves everybody there, us too.
+      const now = performance.now();
+      if (teleported) view.samples = [{ t: now, x: player.x, y: player.y }];
+      else pushSnapshot(view.samples, now, player.x, player.y);
+      return;
+    }
     if (view.isLocal) {
       // The server only touches our position when teleporting (shift start, rejected move).
       if (teleported) view.container.setPosition(player.x, player.y);
@@ -1745,7 +1827,7 @@ export class ShopScene extends Phaser.Scene {
       (view.body.pairShown && !view.carryActive);
     const carrying = view.carrying !== "";
     const want =
-      raining && !busy && !view.carriedBy && (!carrying || view.carryActive) && areaOf(view.container) !== "shop" && areaOf(view.container) !== "restaurant" && areaOf(view.container) !== "house";
+      raining && !busy && !view.carriedBy && (!carrying || view.carryActive) && areaOf(view.container) !== "shop" && areaOf(view.container) !== "restaurant" && areaOf(view.container) !== "house" && areaOf(view.container) !== "minigame";
     const mode: UmbrellaMode | "" = !want ? "" : view.carryActive ? (view.carryArms ? "cradle" : "carry") : "stand";
     if (mode !== view.umbrellaMode) view.umbrella.setVisible(mode !== "");
     view.umbrellaMode = mode;
@@ -1790,7 +1872,7 @@ export class ShopScene extends Phaser.Scene {
 
   private updateShiftText(state: BobaShopState) {
     // At the pond and in the garden their own panels own the top-right HUD; in the house there are no shifts. Hide the shift status.
-    const visible = !((this.area === "pond" || this.area === "farm" || this.area === "house" || this.area === "livestock") && state.phase !== GamePhase.Playing);
+    const visible = !((this.area === "pond" || this.area === "farm" || this.area === "house" || this.area === "livestock" || this.area === "minigame") && state.phase !== GamePhase.Playing);
     if (this.shiftText.visible !== visible) this.shiftText.setVisible(visible);
     let text: string;
     let color: string;
@@ -1885,6 +1967,20 @@ export class ShopScene extends Phaser.Scene {
       this.lastActionKey = "farm";
       this.touch?.setAction("🥕");
       this.actionHint.setVisible(false);
+      return;
+    }
+
+    if (this.area === "minigame") {
+      this.setStationHighlight();
+      this.tableHighlight.setVisible(false);
+      if (!state?.minigame?.game || !this.miniGame) return;
+      const { label, near } = this.miniGame.ropeAction;
+      this.touch?.setExtra(label, near);
+      const key = `minigame|${label}|${near}`;
+      if (key === this.lastActionKey) return;
+      this.lastActionKey = key;
+      this.touch?.setAction("⤴ Nhảy");
+      this.actionHint.setText(`[Space] Nhảy · [E] ${label}${near ? "" : " (lại gần nhau)"}`).setColor("#2a9d8f").setVisible(!this.touch);
       return;
     }
 
@@ -2004,7 +2100,7 @@ export class ShopScene extends Phaser.Scene {
 
   /** The corner message shows only while it is fresh, never as an empty tag, and not over the garden. */
   private showStatus() {
-    this.statusText.setVisible(!!this.statusTimer && this.area !== "farm");
+    this.statusText.setVisible(!!this.statusTimer && this.area !== "farm" && this.area !== "minigame");
   }
 
   private toast(message: string, color: string, holdMs = 1200) {

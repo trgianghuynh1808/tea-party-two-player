@@ -95,8 +95,9 @@ test("only changes are sent: nothing while idle, a few bytes for one meal", { sk
   assert.ok(patch > 0 && patch < 20 && patch < full / 5, `${patch} of ${full}`);
 });
 
-test("the farm is the last field of the state, so older clients keep reading the rest", { skip: !inChild }, async () => {
+test("newer fields of the state come last, in the order they were added, so older clients keep reading the rest", { skip: !inChild }, async () => {
   const { BobaShopState, Metadata } = await load();
-  assert.equal(Object.keys(Metadata.getFields(BobaShopState)).at(-1), "livestock");
+  assert.deepEqual(Object.keys(Metadata.getFields(BobaShopState)).slice(-3), ["house", "livestock", "minigame"]);
   assert.equal(new BobaShopState().livestock.enabled, false);
+  assert.equal(new BobaShopState().minigame.enabled, false);
 });

@@ -202,9 +202,10 @@ export class ProfilePanel {
     this.timer = setInterval(() => this.render(), UPDATE_MS);
   }
 
-  /** The fishing HUD owns the top-left corner at the pond, so the button drops below it there. */
+  /** The fishing HUD owns the top-left corner at the pond, so the button drops below it there; a mini game needs the whole view. */
   setArea(area: Area) {
     this.button.classList.toggle("pond", area === "pond");
+    this.button.hidden = area === "minigame";
   }
 
   destroy() {

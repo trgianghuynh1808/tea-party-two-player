@@ -34,8 +34,9 @@ import {
 import type { BobaShopState } from "@boba/shared/schema";
 import { FORCE_TOUCH_PARAM, ignoreDomPresses, isTouchDevice } from "./input/TouchControls";
 import { loadCustomCatalog } from "./customCatalog";
-import { AREA_EVENT, BUILD_MODE_EVENT, BUILD_TOOL_EVENT, DECORATE_MODE_EVENT, LOAD_PROGRESS_EVENT, PLAYER_PROFILE_EVENT, SCENE_READY_EVENT, ShopScene, type ShopSceneData } from "./scenes/ShopScene";
+import { AREA_EVENT, BUILD_MODE_EVENT, BUILD_TOOL_EVENT, DECORATE_MODE_EVENT, LOAD_PROGRESS_EVENT, MINIGAME_GATE_EVENT, PLAYER_PROFILE_EVENT, SCENE_READY_EVENT, ShopScene, type ShopSceneData } from "./scenes/ShopScene";
 import { forgetDrawnScene } from "./scenes/drawnScene";
+import { MiniGamePanel } from "./ui/MiniGamePanel";
 import { BuildPanel, BUILD_ROTATE } from "./ui/BuildPanel";
 import { initForceLandscape, layoutRect, patchPhaserForRotation } from "./forceLandscape";
 import { DECOR_ROTATE, DecorPanel, PALETTE_DRAG_START } from "./ui/DecorPanel";
@@ -154,6 +155,8 @@ let actionMenu: ActionMenu | undefined;
 let fishGuide: FishGuide | undefined;
 let farmPanel: FarmPanel | undefined;
 let livestockPanel: LivestockPanel | undefined;
+/** The mini game gate: list of games and invites. */
+let miniGamePanel: MiniGamePanel | undefined;
 let decorPanel: DecorPanel | undefined;
 let decorating = false;
 /** The single "Xây" button is on: the panel and controller follow the area (yard: Build, shop/restaurant/house: Decorate). */
@@ -163,7 +166,7 @@ let currentArea: Area = "shop";
 /** Rooms with furniture: "Xây" decorates there. */
 const isDecorArea = (area: Area) => area === "shop" || area === "restaurant" || area === "house";
 /** Places without orders to look at: the side panel shows something else (or nothing) instead. */
-const hidesOrders = (area: Area) => area === "pond" || area === "farm" || area === "house" || area === "livestock";
+const hidesOrders = (area: Area) => area === "pond" || area === "farm" || area === "house" || area === "livestock" || area === "minigame";
 let buildPanel: BuildPanel | undefined;
 let building = false;
 /** Last build tool picked ("" = none; the panel is rebuilt for every room). */
@@ -536,7 +539,7 @@ function tryRejoinFromUrl() {
 }
 
 function joinOptions(roomName?: string): JoinOptions {
-  return { username: username!, deviceId, roomName, eventGifts: true, livestock: true };
+  return { username: username!, deviceId, roomName, eventGifts: true, livestock: true, minigame: true };
 }
 
 function describeError(err: unknown): string {
@@ -684,6 +687,10 @@ function startGame(room: Room<BobaShopState>) {
   // The garden's own panel: plots, shop and warehouse (shown while in the garden).
   farmPanel = new FarmPanel(farmPanelRoot, room, serverNow);
   livestockPanel = new LivestockPanel(farmPanelRoot, room, serverNow);
+  miniGamePanel = new MiniGamePanel(room, (busy) => {
+    shiftOverlay?.setCovered(busy);
+    eventGift?.setCovered(busy);
+  });
   // The local player's profile HUD: corner button (avatar, level, EXP bar) + popup in the modal.
   profilePanel = new ProfilePanel(room);
   hudRow.append(profilePanel.button);
@@ -775,6 +782,8 @@ function startGame(room: Room<BobaShopState>) {
     fishGuide?.setArea(next);
     farmPanel?.setArea(next);
     livestockPanel?.setArea(next);
+    miniGamePanel?.setArea(next);
+    buildBtn.hidden = next === "minigame";
     profilePanel?.setArea(next);
     weatherHud?.setArea(next);
     buildPanel?.setArea(next);
@@ -782,6 +791,7 @@ function startGame(room: Room<BobaShopState>) {
     // At the pond the fish & rod guide replaces the orders; in the garden the farm panel does.
     ordersRoot.hidden = hidesOrders(next) || buildOn;
   });
+  game.events.on(MINIGAME_GATE_EVENT, (atGate: boolean) => miniGamePanel?.setAtGate(atGate));
   // Clicking another player's character opens their profile; it closes if they leave the room.
   game.events.on(PLAYER_PROFILE_EVENT, (sessionId: string) => {
     const other = room.state.players.get(sessionId);
@@ -870,6 +880,9 @@ function stopGame() {
   farmPanel = undefined;
   livestockPanel?.destroy();
   livestockPanel = undefined;
+  miniGamePanel?.destroy();
+  miniGamePanel = undefined;
+  buildBtn.hidden = false;
   profilePanel?.destroy();
   profilePanel = undefined;
   // The lobby shows the clothes we left in.

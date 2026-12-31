@@ -73,6 +73,8 @@ export interface JoinOptions {
    * stays shut and does not block the way, so nobody ends up in a place their game can't show.
    */
   livestock?: boolean;
+  /** This client knows the mini games (their area, gate and messages). For everyone else the gate is not there. */
+  minigame?: boolean;
 }
 
 /** Matchmaking errors (thrown by the room, shown in the lobby). */

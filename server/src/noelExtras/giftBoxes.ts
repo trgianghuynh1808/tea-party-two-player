@@ -8,6 +8,9 @@ import {
   GIFT_BOX_MIN_SECONDS,
   GIFT_BOX_MONEY_STEP,
   GIFT_BOX_REACH,
+  MINIGAME_GATE,
+  MINIGAME_YARD_SPAWNS,
+  PLAYER_RADIUS,
   ARRIVAL_SPAWN_POINTS,
   BUILD_TILE,
   NOEL_GIFT_BOXES,
@@ -70,6 +73,14 @@ function isAtHouse(house: HouseLike, p: Point): boolean {
   });
 }
 
+/** The mini game gate, which stands on the open ground, with its doormat and where people come out. */
+const AT_MINIGAME_GATE = {
+  left: MINIGAME_GATE.left - HALF_BOX,
+  right: MINIGAME_GATE.right + HALF_BOX,
+  top: MINIGAME_GATE.top - HALF_BOX,
+  bottom: MINIGAME_YARD_SPAWNS[0].y + PLAYER_RADIUS + HALF_BOX,
+};
+
 /** Nothing built on the box's cell or around it, where walls and trees could hide it, and clear of the house. */
 export function isFreeForBox(tiles: TileGetter, p: Point, house?: HouseLike): boolean {
   if (isAtHouse(house, p)) return false;
@@ -130,7 +141,7 @@ export function giftBoxSpots(tiles: YardTiles, house?: HouseLike): Point[] {
     const atEdge =
       p.x < OUTDOOR.x + EDGE || p.x > OUTDOOR.x + OUTDOOR.width - EDGE || p.y < YARD.y + EDGE || p.y > YARD.y + YARD.height - EDGE;
     const cellMiddle = Math.abs(p.x % BUILD_TILE) === STEP && Math.abs(p.y % BUILD_TILE) === STEP;
-    if (cellMiddle && !inFront && !atEdge && !isAtHouse(house, p) && (!isNearBuilt(p) || isFreeForBox(tiles, p))) spots.push(p);
+    if (cellMiddle && !inFront && !atEdge && !inRect(p, AT_MINIGAME_GATE) && !isAtHouse(house, p) && (!isNearBuilt(p) || isFreeForBox(tiles, p))) spots.push(p);
     const col = i % COLS;
     // Standing at the outermost samples is impossible, but the start is checked too, so guard the row ends.
     for (const next of [col > 0 ? i - 1 : -1, col < COLS - 1 ? i + 1 : -1, i - COLS, i + COLS]) {

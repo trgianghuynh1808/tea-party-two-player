@@ -44,3 +44,31 @@ export function positionAt(samples: PositionSample[], renderAt: number): { x: nu
   const k = (renderAt - a.t) / (b.t - a.t);
   return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
 }
+
+// ---------------------------------------------------------------- Mini game
+//
+// There the server moves everybody at 60 steps a second and tells about it every ~33 ms, one's own player included. So
+// the delay is shorter, and nothing is known of a top speed: somebody jumping or falling is far faster than walking.
+
+export const MINIGAME_INTERP_DELAY_MS = 80;
+/** The server sends positions this far apart; they arrive less evenly. */
+const SNAPSHOT_MS = 1000 / 30;
+/** How much of the difference between that rhythm and the real arrival is made up for with each position. */
+const SNAPSHOT_CATCH_UP = 0.1;
+/** Further off than this, the rhythm starts again. */
+const SNAPSHOT_MAX_DRIFT_MS = 50;
+/** Without news for longer than this, the player stood still until just before the news. */
+const SNAPSHOT_GAP_MS = 90;
+
+/** pushSample for the mini game: a position the server computed came in at `now`. */
+export function pushSnapshot(samples: PositionSample[], now: number, x: number, y: number) {
+  const last = samples[samples.length - 1];
+  if (!last) return void samples.push({ t: now, x, y });
+  if (last.x === x && last.y === y) return;
+  if (now - last.t > SNAPSHOT_GAP_MS) samples.push({ t: now - SNAPSHOT_MS, x: last.x, y: last.y });
+  const from = samples[samples.length - 1].t;
+  const due = from + SNAPSHOT_MS;
+  const late = now - due;
+  const t = Math.abs(late) > SNAPSHOT_MAX_DRIFT_MS ? now : due + late * SNAPSHOT_CATCH_UP;
+  samples.push({ t: Math.max(from + 1, t), x, y });
+}

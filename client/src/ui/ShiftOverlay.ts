@@ -32,6 +32,8 @@ export class ShiftOverlay {
   private startButtons: HTMLButtonElement[] = [];
   /** Area of the local player: the pond has its own panel, the garden shows only a shift that ends while there. */
   private area = "";
+  /** The mini game gate's list or an invite to a game has the screen (see `setCovered`). */
+  private covered = false;
   /** The shift ended while we were in the room, so its results are news. */
   private sawShiftEnd = false;
   /** Who was in the room when that shift ended: each of them got SHIFT_EXP. */
@@ -89,11 +91,18 @@ export class ShiftOverlay {
     this.root.replaceChildren();
   }
 
-  /** The local player moved to another area: offer to open the place they're in first (hidden at the pond, in the garden and in the house). */
+  /** The local player moved to another area: offer to open the place they're in first (hidden at the pond, in the garden, in the house and in a mini game). */
   setArea(area: string) {
     this.area = area;
     const here: Venue = area === "restaurant" ? "restaurant" : area === "shop" ? "shop" : this.here;
     this.here = here;
+    this.render();
+  }
+
+  /** Out of the way while the local player is at the mini game gate or is asked to a game; back as it was afterwards. */
+  setCovered(covered: boolean) {
+    if (covered === this.covered) return;
+    this.covered = covered;
     this.render();
   }
 
@@ -107,8 +116,8 @@ export class ShiftOverlay {
   private render() {
     const state = this.room.state;
     const phase = state.phase as GamePhase;
-    const away = this.area === "pond" || this.area === "house" || this.area === "livestock" || (this.area === "farm" && !(this.sawShiftEnd && !this.collapsed));
-    this.root.hidden = away || phase === GamePhase.Playing;
+    const away = this.area === "pond" || this.area === "house" || this.area === "livestock" || this.area === "minigame" || (this.area === "farm" && !(this.sawShiftEnd && !this.collapsed));
+    this.root.hidden = away || this.covered || phase === GamePhase.Playing;
     this.toggleBtn.disabled = this.root.hidden;
     if (this.root.hidden) return;
 

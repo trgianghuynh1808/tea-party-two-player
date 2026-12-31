@@ -25,6 +25,7 @@ export class EventGift {
   /** Last closed gift: a repeat that was already on its way must not open it again. */
   private closed = "";
   private isReady = false;
+  private covered = false;
   private readonly stopListening: () => void;
   /** Places the card again whenever the board opens, closes or changes, or the game area is resized. */
   private readonly boardWatch = new MutationObserver(() => this.place());
@@ -47,6 +48,13 @@ export class EventGift {
     this.waiting = undefined;
   }
 
+  /** A mini game, its list or an invite to it has the screen: the card waits until that is over. */
+  setCovered(covered: boolean) {
+    if (covered === this.covered) return;
+    this.covered = covered;
+    this.place();
+  }
+
   destroy() {
     this.stopListening();
     this.boardWatch.disconnect();
@@ -59,11 +67,12 @@ export class EventGift {
     this.card = undefined;
   }
 
-  /** At the top of the game; while the board is open, below it if there is room, else out of sight until it is gone. */
+  /** At the top of the game; while the board is open, below it if there is room, else out of sight until it is gone. Never while covered. */
   private place() {
     const { card, root } = this;
     if (!card) return;
-    card.hidden = false;
+    card.hidden = this.covered;
+    if (this.covered) return;
     card.style.top = "";
     const board = root.querySelector(BOARD);
     if (!board) return;

@@ -13,6 +13,7 @@ import type { WeatherRenderInfo } from "./scenes/WeatherView";
 import type { StationBodyInfo } from "./scenes/stationArt";
 import type { HouseRenderInfo } from "./scenes/HouseView";
 import type { LivestockRenderInfo } from "./scenes/LivestockView";
+import type { MiniGameRenderInfo } from "./scenes/MiniGameView";
 
 /**
  * Per-map performance counters for the e2e sampler: `textRedraws` is the running count of Phaser Text canvas
@@ -47,6 +48,8 @@ export type CanvasUiInfo = {
   fish: (TextBox & { fontSize: number })[];
   /** Phones only. */
   button: { x: number; y: number; radius: number; text: string; fontSize: number; width: number; height: number } | null;
+  /** Phones only: the rope button of the mini game; null while hidden. */
+  extra: { x: number; y: number; radius: number; text: string; width: number } | null;
   /** Station labels; `squeeze` = horizontal scale, 1 = not condensed. */
   labels: (TextBox & { id: string; fontSize: number; squeeze: number })[];
 };
@@ -78,6 +81,7 @@ type StationLabelScene = {
   houseRenderInfo(): HouseRenderInfo | null;
   petHearts(): string[];
   livestockRenderInfo(): LivestockRenderInfo | null;
+  miniGameRenderInfo(): MiniGameRenderInfo | null;
   chefRenderInfo(): StaffRenderInfo | null;
   guestRenderInfo(): GuestRenderInfo[];
   farmBirdRenderInfo(): BirdRenderInfo | null;
@@ -149,6 +153,8 @@ export type GameTestHook = {
   petHearts(): string[];
   /** The livestock farm as drawn: animals, workers with their tools, the truck, pens, mill, hearts; null without a scene. */
   livestock(): LivestockRenderInfo | null;
+  /** The mini game as drawn: rope, checkpoint, finish, both players; null until the first game of this page. */
+  minigame(): MiniGameRenderInfo | null;
   /** The tea-shop staff NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
   staffRender(): StaffRenderInfo | null;
   /** The restaurant chef NPC as drawn (sprite position/frame and thought bubble), or null before the scene exists. */
@@ -215,6 +221,7 @@ export function installTestHook(room: Room<BobaShopState>, getShopScene: () => S
     house: () => getShopScene()?.houseRenderInfo() ?? null,
     petHearts: () => getShopScene()?.petHearts() ?? [],
     livestock: () => getShopScene()?.livestockRenderInfo() ?? null,
+    minigame: () => getShopScene()?.miniGameRenderInfo() ?? null,
     staffRender: () => getShopScene()?.staffRenderInfo() ?? null,
     chefRender: () => getShopScene()?.chefRenderInfo() ?? null,
     guests: () => getShopScene()?.guestRenderInfo() ?? [],
