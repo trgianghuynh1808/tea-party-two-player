@@ -79,7 +79,7 @@ To play from another machine on the same LAN, open the **Network** URL printed b
 - When the shift ends, everyone's hands are emptied in both the tea shop and the restaurant; items already on counters, machines or shelves stay where they are.
 - **Thời tiết** (chung cho mọi phòng, chỉ để xem): cứ 10 phút đổi một lần, xen kẽ ban ngày và ban đêm; mỗi mùa gồm 1 buổi
   sáng và 1 buổi tối, theo thứ tự Xuân, Hạ, Thu, Đông rồi lặp lại (chu kỳ 80 phút, tính theo giờ thật của server). Mỗi mùa có màu
-  phủ và hạt riêng (cánh hoa, mưa, đom đóm, lá rơi, tuyết) ngoài trời; trong nhà chỉ phủ màu nhẹ. Widget ở giữa phía trên (trước cổng Mini game thì ở góc phải) cho biết
+  phủ và hạt riêng (cánh hoa, mưa, đom đóm, lá rơi, tuyết) ngoài trời; trong nhà chỉ phủ màu nhẹ, trong mini game thì không phủ. Widget ở giữa phía trên (trước cổng Mini game thì ở góc phải) cho biết
   mùa, buổi và thời gian còn lại tới lần đổi kế tiếp. Thời tiết không ảnh hưởng gameplay.
   Khi trời mưa (Xuân · ban đêm), nhân vật đứng hoặc đi ngoài trời (sân, ao, vườn) cầm dù; trong nhà thì không. Người được cõng hoặc bế
   cầm dù thay người cõng: dù nằm trên đầu người được cõng.
@@ -390,12 +390,15 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   and the side panel says to step off the mat to start a shift.
 - **🧗 Leo núi buộc dây** needs exactly 2 players. One presses the button in the list, the other gets the invite wherever
   they are and accepts or declines it (unanswered, it goes away after 60 s).
-- It is a side-view climb to the flag on the right. A cliff is too high for one: stand on your friend's head to get up,
+- It is a side-view climb to the golden cup on the right. A cliff is too high for one: stand on your friend's head to get up,
   tie the rope (you have to be close to each other), walk away from the edge to pull them up, and they press towards the cliff to climb over it.
 - Spikes send both back to the last checkpoint, with the rope as it was. A checkpoint counts once both have touched it, and
-  the climb is finished when both stand at the flag. Then you see your time and choose **Chơi lại** or **Thoát**.
-- **🚪 Thoát** ends the game for both and puts them back in front of the gate. If a player loses the connection the game waits for
+  the climb is finished when both stand at the cup. Then you see your time and choose **Chơi lại** or **Thoát**.
+- **🚪 Thoát** ends the game for both and puts them back in front of the gate. Your own character answers at once even on a slow
+  connection; you see your friend a moment late. If a player loses the connection the game waits for
   them. Starting a shift ends it. It costs and earns nothing, and times are not saved.
+- Art: GrafxKid, Pixel Frog and Kenney (CC0); rope icon by Delapouite, game-icons.net
+  ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)). Details: [CREDITS.md](CREDITS.md).
 
 ### Your house
 

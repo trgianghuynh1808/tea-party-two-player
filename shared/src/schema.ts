@@ -306,9 +306,9 @@ export class LivestockState extends Schema {
   @type({ map: "number" }) productValues = new MapSchema<number>();
 }
 
-/** The mini game: the invite, then the running game. Where the players are is in Player.x / y as everywhere. */
+/** The mini game: the invite, then the running game. Player.x / y is where each player last said they are. */
 export class MiniGameState extends Schema {
-  /** True on servers that know mini games: clients show no gate and send no messages about them until they see it. */
+  /** Not used any more, always false: clients of the first version go by it and must not see the gate (see `protocol`). */
   @type("boolean") enabled: boolean = false;
   /** An invite waiting for the other player's answer: the game (MiniGameId) and the inviter's session id; "" = none. */
   @type("string") inviteGame: string = "";
@@ -331,6 +331,8 @@ export class MiniGameState extends Schema {
   @type("number") timeMs: number = 0;
   /** Stands still until a player who lost their connection is back. */
   @type("boolean") paused: boolean = false;
+  /** MINIGAME_PROTOCOL of the server: clients show no gate and send no messages about mini games unless it is theirs (`hasMiniGames`). */
+  @type("uint8") protocol: number = 0;
 }
 
 /** A Noel gift box lying in the yard (world position of its foot); see shared/src/noelExtras.ts. */

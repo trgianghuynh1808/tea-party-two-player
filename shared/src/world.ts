@@ -285,6 +285,24 @@ export const MINIGAME_YARD_SPAWNS = [
   { x: MINIGAME_GATE_DOOR_X + 75, y: MINIGAME_GATE.bottom + 26 },
 ] as const;
 
+/** Grass above the gate while the view keeps to it; how far below its foot it does, and where the view is back to normal. */
+const GATE_VIEW = { margin: 30, below: 160, belowEnd: 360, aside: 200, asideEnd: 420 };
+/**
+ * How many px higher than usual the view is for a player at `p` in the yard: in front of the mini game gate its sign is
+ * the highest thing and would be cut off. Close to the gate the view stands still, further away it eases back to 0.
+ */
+export function miniGameGateViewShift(p: { x: number; y: number }, viewHeight: number): number {
+  const fade = (at: number, from: number, to: number) => {
+    const t = Math.min(1, Math.max(0, (to - at) / (to - from)));
+    return t * t * (3 - 2 * t);
+  };
+  const v = GATE_VIEW;
+  const below = p.y - MINIGAME_GATE.bottom;
+  const height = MINIGAME_GATE.bottom - MINIGAME_GATE.top;
+  const shift = Math.max(0, Math.min(below, v.below) + height + v.margin - viewHeight / 2);
+  return shift * fade(below, v.below, v.belowEnd) * fade(Math.abs(p.x - MINIGAME_GATE_DOOR_X), v.aside, v.asideEnd);
+}
+
 /** The course (world px), wider than the screen. Positions in shared/src/minigame.ts count from its top-left corner. */
 export const MINIGAME = { x: 7440, y: 0, width: CLIMB_WIDTH, height: CLIMB_HEIGHT } as const;
 

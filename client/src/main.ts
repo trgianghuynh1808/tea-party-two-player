@@ -6,6 +6,7 @@ import {
   JOIN_REQUEST_EXPIRES_MS,
   JoinError,
   MAX_PLAYERS,
+  MINIGAME_PROTOCOL,
   Messages,
   PRESENCE_ROOM_NAME,
   REPLACED_CLOSE_CODE,
@@ -539,7 +540,7 @@ function tryRejoinFromUrl() {
 }
 
 function joinOptions(roomName?: string): JoinOptions {
-  return { username: username!, deviceId, roomName, eventGifts: true, livestock: true, minigame: true };
+  return { username: username!, deviceId, roomName, eventGifts: true, livestock: true, minigame: MINIGAME_PROTOCOL };
 }
 
 function describeError(err: unknown): string {

@@ -15,6 +15,17 @@ const EXTRA_MIN_CSS = 48;
 const EXTRA_FONT = 16;
 const EXTRA_GAP = 16;
 const UI_DEPTH = 20000;
+/** With pictures: size of the icon in its button, and from the button's edge to the middle of the label under it. */
+const ICON_SHARE = 1.15;
+const CAPTION_GAP = 3;
+const LABEL_STROKE = 5;
+
+/** Pictures for the two round buttons: the button itself and the icon on each. */
+export interface TouchPictures {
+  button: readonly [key: string, frame: string];
+  action: readonly [key: string, frame: string];
+  extra: readonly [key: string, frame: string];
+}
 
 /** `?touch=1` forces touch controls on (handy for testing on a laptop with a mouse). */
 export const FORCE_TOUCH_PARAM = "touch";
@@ -68,6 +79,7 @@ function shorterLabels(label: string): string[] {
  *   Output is snapped to 8 directions (-1/0/1 per axis) to match the movement protocol.
  * - Action button (bottom right) = Space. Its label previews what the action will do; `held` while a finger is on it.
  * - Extra button left of it, only where setExtra gives it a label (mini game: the rope).
+ * - setPictures (mini game): both buttons as pictures, their labels underneath.
  */
 export class TouchControls {
   /** Current joystick direction, each axis in {-1, 0, 1}. */
@@ -90,6 +102,9 @@ export class TouchControls {
   private readonly extraLabel: Phaser.GameObjects.Text;
   private extraText = "";
   private extraQueued = false;
+  private pictures: TouchPictures | null = null;
+  /** While `pictures`: button and icon of the action, then of the extra button. */
+  private images: Phaser.GameObjects.Image[] = [];
 
   constructor(private readonly scene: Phaser.Scene) {
     // Joystick + button can be held at the same time: allow 2 extra touch pointers.
@@ -140,9 +155,13 @@ export class TouchControls {
       this.actionQueued = true;
       this.holdPointerId = pointer.id;
       this.button.setScale(0.92);
+      this.placePictures();
       if ("vibrate" in navigator) navigator.vibrate?.(10);
     });
-    const release = () => this.button.setScale(1);
+    const release = () => {
+      this.button.setScale(1);
+      this.placePictures();
+    };
     this.button.on(Phaser.Input.Events.GAMEOBJECT_POINTER_UP, release);
     this.button.on(Phaser.Input.Events.GAMEOBJECT_POINTER_OUT, release);
 
@@ -170,7 +189,7 @@ export class TouchControls {
     const text = label ?? "";
     if (text !== this.extraText) {
       this.extraText = text;
-      this.extraLabel.setText(text.replace(" ", "\n"));
+      this.labelExtra();
       this.extraQueued = false;
       this.showExtra();
     }
@@ -178,7 +197,43 @@ export class TouchControls {
     if (this.extra.alpha !== alpha) {
       this.extra.setAlpha(alpha);
       this.extraLabel.setAlpha(alpha);
+      this.placePictures();
     }
+  }
+
+  /** Show the buttons as pictures with the labels under them; null = the plain round buttons. */
+  setPictures(pictures: TouchPictures | null) {
+    if (pictures === this.pictures) return;
+    this.pictures = pictures;
+    for (const image of this.images) image.destroy();
+    this.images = pictures
+      ? [pictures.button, pictures.action, pictures.button, pictures.extra].map((p) => this.scene.add.image(0, 0, ...p).setDepth(UI_DEPTH).setScrollFactor(0))
+      : [];
+    // The circles stay as what is touched.
+    if (pictures) this.extra.setFillStyle(0x457b9d, 0).setStrokeStyle();
+    else this.extra.setFillStyle(0x457b9d, 0.92).setStrokeStyle(4, 0xffffff, 0.9);
+    if (pictures) this.button.setStrokeStyle();
+    else this.button.setStrokeStyle(4, 0xffffff, 0.9);
+    for (const label of [this.buttonLabel, this.extraLabel]) label.setStroke("#3d2c29", pictures ? LABEL_STROKE : 0).setOrigin(0.5, pictures ? 0 : 0.5);
+    this.labelExtra();
+    this.setAction(this.action);
+    this.placeExtra(this.extra.radius);
+  }
+
+  private labelExtra() {
+    this.extraLabel.setText(this.pictures ? this.extraText : this.extraText.replace(" ", "\n"));
+  }
+
+  /** Buttons, icons and labels follow the circles. */
+  private placePictures() {
+    const under = (circle: Phaser.GameObjects.Arc) => (this.pictures ? circle.radius + CAPTION_GAP : 0);
+    this.buttonLabel.setPosition(this.button.x, this.button.y + under(this.button));
+    this.extraLabel.setPosition(this.extra.x, this.extra.y + under(this.extra));
+    this.images.forEach((image, i) => {
+      const circle = i < 2 ? this.button : this.extra;
+      const size = circle.radius * circle.scale * (i % 2 ? ICON_SHARE : 2);
+      image.setPosition(circle.x, circle.y).setDisplaySize(size, size).setAlpha(circle.alpha).setVisible(circle.visible);
+    });
   }
 
   /** True once per tap on the extra button (consumed on read). */
@@ -192,6 +247,7 @@ export class TouchControls {
     const visible = this.enabled && this.extraText !== "";
     this.extra.setVisible(visible);
     this.extraLabel.setVisible(visible);
+    this.placePictures();
   }
 
   /** Beside the action button, clear of it whatever their sizes. */
@@ -200,7 +256,7 @@ export class TouchControls {
     (this.extra.input!.hitArea as Phaser.Geom.Rectangle).setSize(radius * 2, radius * 2);
     const x = this.button.x - this.buttonRadius - radius - EXTRA_GAP;
     this.extra.setPosition(x, this.button.y);
-    this.extraLabel.setPosition(x, this.button.y);
+    this.placePictures();
   }
 
   /** Keep the action button and its label big enough on screen; `scale` = CSS px per world px of the canvas. */
@@ -233,14 +289,17 @@ export class TouchControls {
   setAction(label: string | null) {
     this.action = label;
     const limit = this.buttonRadius * 1.8;
-    for (const text of label ? shorterLabels(label) : ["•••"]) {
+    const labels = label ? shorterLabels(label) : ["•••"];
+    // An icon tells it better than the sign in front of the label.
+    for (const text of this.pictures ? labels.slice(-1) : labels) {
       this.buttonLabel.setText(text);
       if (this.buttonLabel.width <= limit && this.buttonLabel.height <= limit) break;
     }
     this.button.setAlpha(label ? 0.92 : 0.45);
     // Nothing to do: only a faint ring, so the station underneath stays visible.
-    this.button.setFillStyle(this.button.fillColor, label ? 0.92 : 0.2);
+    this.button.setFillStyle(this.button.fillColor, this.pictures ? 0 : label ? 0.92 : 0.2);
     this.buttonLabel.setAlpha(label ? 1 : 0.7);
+    this.placePictures();
   }
 
   /** Disable while the screen is used for something else (e.g. dragging furniture). */
@@ -301,6 +360,7 @@ export class TouchControls {
     this.holdPointerId = null;
     this.releaseStick();
     this.button.setScale(1);
+    this.placePictures();
   }
 
   private releaseStick() {

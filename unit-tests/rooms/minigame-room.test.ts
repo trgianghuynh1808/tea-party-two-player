@@ -10,9 +10,10 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { Client, type Room } from "@colyseus/sdk";
 import {
-  areaOf, CLIMB_LEVEL, climbRespawnPoint, Messages, MINIGAME, MINIGAME_ENTER_ZONE, MINIGAME_GATE, MINIGAME_YARD_SPAWNS, ROOM_NAME, ServerEvents, usernameKey,
-  type ClimbInput, type MiniGameMessage, type MiniGameNews,
+  areaOf, CLIMB_LEVEL, climbRespawnPoint, Messages, MINIGAME, MINIGAME_ENTER_ZONE, MINIGAME_GATE, MINIGAME_PROTOCOL, MINIGAME_YARD_SPAWNS, ROOM_NAME, ServerEvents, usernameKey,
+  type ClimbInput, type ClimbReport, type MiniGameMessage, type MiniGameNews,
 } from "../../shared/src/index.ts";
+import { ClimbSim } from "../../client/src/scenes/climbSim.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 let server: ChildProcess;
@@ -21,6 +22,7 @@ let port = 0;
 let base = "";
 let log = "";
 const rooms: Room[] = [];
+const loops: ReturnType<typeof setInterval>[] = [];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until<T>(what: string, get: () => T | Promise<T>, ms = 15_000): Promise<NonNullable<T>> {
   const end = Date.now() + ms;
@@ -58,6 +60,7 @@ before(async () => {
   await start();
 });
 after(async () => {
+  for (const loop of loops) clearInterval(loop);
   for (const room of rooms) await room.leave().catch(() => {});
   await stop();
   await rm(data, { recursive: true, force: true });
@@ -71,26 +74,34 @@ async function player(name: string, characterId: string) {
   await writeFile(path.join(data, "shops", `${idOf(name)}.json`), JSON.stringify({ version: 1, money: 0, decorations: [] }));
 }
 
-interface Seat { room: Room; me(): any; game(): any; news: MiniGameNews[]; failed: string[]; act(message: MiniGameMessage | object): void; keys(k: Partial<ClimbInput>): void }
-/** `minigame: false` = a client from before the mini games. */
-async function enter(username: string, { roomId, minigame = true }: { roomId?: string; minigame?: boolean } = {}): Promise<Seat> {
-  const options = { username, deviceId: username, livestock: true, ...(minigame ? { minigame: true } : {}) };
+interface Seat { room: Room; me(): any; game(): any; news: MiniGameNews[]; failed: string[]; heard: ClimbReport[]; act(message: MiniGameMessage | object): void; keys(k: Partial<ClimbInput>): void }
+/** `minigame`: what the client says it can play; `false` = from before the mini games, `true` = the first version of them. */
+async function enter(username: string, { roomId, minigame = MINIGAME_PROTOCOL }: { roomId?: string; minigame?: number | boolean } = {}): Promise<Seat> {
+  const options = { username, deviceId: username, livestock: true, ...(minigame ? { minigame } : {}) };
   const client = new Client(base);
   const room: Room = roomId ? await client.joinById(roomId, options) : await client.create(ROOM_NAME, options);
   rooms.push(room);
   const news: MiniGameNews[] = [];
   const failed: string[] = [];
+  const heard: ClimbReport[] = [];
+  // Plays like the game's client does, 60 frames a second.
+  const sim = new ClimbSim(room.sessionId, (report) => room.send(Messages.MiniGameReport, report));
   room.onMessage("*", (type, message) => {
     if (type === ServerEvents.MiniGameNews) news.push(message as MiniGameNews);
+    if (type === ServerEvents.MiniGameFriend) {
+      heard.push(message as ClimbReport);
+      sim.receive(message as ClimbReport, performance.now());
+    }
     if (type === ServerEvents.InteractFailed) failed.push((message as { reason: string }).reason);
   });
   const me = () => (room.state as any)?.players?.get(room.sessionId);
   await until(`${username} in the room`, me);
+  loops.push(setInterval(() => sim.update(performance.now(), room.state as any, room.connection.isOpen), 1000 / 60));
   return {
-    room, me, news, failed,
+    room, me, news, failed, heard,
     game: () => (room.state as any).minigame,
     act: (message) => room.send(Messages.MiniGame, message),
-    keys: (k) => room.send(Messages.MiniGameInput, { left: false, right: false, jump: false, ...k }),
+    keys: (k) => sim.hold({ left: false, right: false, jump: false, ...k }),
   };
 }
 const mat = { x: (MINIGAME_ENTER_ZONE.left + MINIGAME_ENTER_ZONE.right) / 2, y: MINIGAME_ENTER_ZONE.top + 14 };
@@ -109,7 +120,7 @@ const refused = async (seat: Seat, message: object, why: RegExp) => {
 const INVITE = { action: "invite", game: "rope_climb" };
 const inGame = (seat: Seat) => areaOf(seat.me()) === "minigame";
 let seq = 0;
-async function pair(guestOptions: { minigame?: boolean } = {}): Promise<[Seat, Seat]> {
+async function pair(guestOptions: { minigame?: number | boolean } = {}): Promise<[Seat, Seat]> {
   const n = ++seq;
   await player(`Chu ${n}`, "potion_boy");
   await player(`Khach ${n}`, "bat_girl");
@@ -128,17 +139,17 @@ const outside = (seat: Seat) => MINIGAME_YARD_SPAWNS.some((p) => p.x === seat.me
 async function clean(seat: Seat) {
   // Messages can arrive a moment before the state they tell about.
   await until("nothing going on", () => !seat.game().inviter && !seat.game().game);
-  const { enabled, inviteGame, inviter, game, first, second, rope, airborne, checkpoint, respawns, finished, timeMs, paused } = seat.game();
+  const { enabled, inviteGame, inviter, game, first, second, rope, airborne, checkpoint, respawns, finished, timeMs, paused, protocol } = seat.game();
   assert.deepEqual(
-    { enabled, inviteGame, inviter, game, first, second, rope, airborne, checkpoint, respawns, finished, timeMs, paused },
-    { enabled: true, inviteGame: "", inviter: "", game: "", first: "", second: "", rope: false, airborne: 0, checkpoint: 0, respawns: 0, finished: false, timeMs: 0, paused: false },
+    { enabled, inviteGame, inviter, game, first, second, rope, airborne, checkpoint, respawns, finished, timeMs, paused, protocol },
+    { enabled: false, inviteGame: "", inviter: "", game: "", first: "", second: "", rope: false, airborne: 0, checkpoint: 0, respawns: 0, finished: false, timeMs: 0, paused: false, protocol: MINIGAME_PROTOCOL },
   );
 }
 
 test("T5: invited, accepted, both play; walking messages and other actions do nothing there", async () => {
   const seats = await pair();
   const [a, b] = seats;
-  assert.equal(a.game().enabled, true);
+  assert.deepEqual([a.game().protocol, a.game().enabled], [MINIGAME_PROTOCOL, false]); // the first version goes by `enabled`
   await refused(a, INVITE, /cổng/);
   await refused(b, { action: "accept" }, /không còn/);
 
@@ -169,7 +180,7 @@ test("T5: invited, accepted, both play; walking messages and other actions do no
 
   a.room.send("position", { x: a.me().x + 5, y: a.me().y, direction: "right", teleportSeq: a.me().teleportSeq });
   for (const type of ["dance", "hug", "carry", "cradle", "kiss", "sleep", "tantrum", "interact", "use_door", "start_fishing"]) a.room.send(type);
-  for (const bad of [null, "RJ", { left: 1, right: "yes" }, []]) a.room.send(Messages.MiniGameInput, bad);
+  for (const bad of [null, "RJ", { left: 1, right: "yes" }, []]) a.room.send(Messages.MiniGameReport, bad);
   for (const bad of [null, 5, "leave", {}, { action: "toString" }]) a.room.send(Messages.MiniGame, bad);
   await sleep(400);
   assert.equal(a.me().x, MINIGAME.x + climbRespawnPoint(0, 0).x);
@@ -188,6 +199,18 @@ test("T5: invited, accepted, both play; walking messages and other actions do no
   a.keys({});
   await until("jumped", () => b.game().airborne & 1);
   await until("landed", () => !b.game().airborne);
+  // Passed on as it was sent, about 30 a second, without waiting for the patches.
+  const from = a.heard.length;
+  await sleep(1000);
+  const heard = a.heard.slice(from);
+  assert.ok(heard.length >= 20 && heard.length <= 40, `${heard.length} reports a second`);
+  assert.ok(heard.every((r, i) => r.epoch === b.me().teleportSeq && (!i || r.tick > heard[i - 1].tick)));
+  // Somewhere they can't have got to: back, for this player only.
+  const [mine, theirs] = [a.me().teleportSeq, b.me().teleportSeq];
+  a.room.send(Messages.MiniGameReport, { ...heard[0], tick: b.heard.at(-1)!.tick + 30, epoch: mine, x: 2320, y: 400 });
+  await until("put back", () => a.me().teleportSeq === mine + 1);
+  assert.equal(a.me().x, MINIGAME.x + climbRespawnPoint(0, 0).x);
+  assert.equal(b.me().teleportSeq, theirs);
   for (const seat of seats) seat.act({ action: "leave" });
   await until("out", () => outside(a) && outside(b));
 });
@@ -223,6 +246,16 @@ test("T5: the rope, the spikes and the finish show in the state; again from the 
   b.act({ action: "restart" });
   await until("again", () => !a.game().finished && a.me().x === MINIGAME.x + climbRespawnPoint(0, 0).x);
   assert.equal(a.game().respawns, 0);
+});
+
+test("T5: a client of the first version is refused and walks through where the gate stands", async () => {
+  const [host, old] = await pair({ minigame: true });
+  await warp(host, mat);
+  await refused(host, INVITE, /tải lại/);
+  await warp(old, { x: MINIGAME_GATE.left + 60, y: MINIGAME_GATE.bottom + 30 });
+  const y = MINIGAME_GATE.bottom - 40;
+  old.room.send("position", { x: old.me().x, y, direction: "up", teleportSeq: old.me().teleportSeq });
+  await until("walked through", () => old.me().y === y);
 });
 
 test("T5: refused alone, during a shift and with an older client; a shift ends the game first", async () => {

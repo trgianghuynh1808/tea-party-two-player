@@ -61,7 +61,7 @@ function lerpColor(a: number, b: number, t: number): number {
 /**
  * Global weather (T139): a screen-space colour overlay plus one ParticleLayer with a fixed pool of particles
  * (petals, rain, sun rays, fireflies, leaves, snow). Purely visual, fewer on the
- * lighter graphics levels (graphics.ts). Indoors only a light tint is drawn.
+ * lighter graphics levels (graphics.ts). Indoors only a light tint is drawn, in a mini game nothing.
  */
 export class WeatherView {
   private readonly tintRect: Phaser.GameObjects.Rectangle;
@@ -111,7 +111,9 @@ export class WeatherView {
     this.apply();
   }
 
-  setOutdoor(outdoor: boolean): void {
+  /** `tinted` false = no colour overlay at all: it covers the whole screen, which the mini game cannot spare. */
+  setOutdoor(outdoor: boolean, tinted = true): void {
+    this.tintRect.setVisible(tinted);
     if (outdoor === this.outdoor) return;
     this.outdoor = outdoor;
     this.apply();

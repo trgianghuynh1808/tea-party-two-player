@@ -33,6 +33,7 @@ import {
   HOOK_SPEED,
   JoinError,
   MAX_PLAYERS,
+  MINIGAME_PROTOCOL,
   CustomerKind,
   GROUP_EXTRA_TIME_PER_DRINK,
   MACHINE_OVERFLOW_SECONDS,
@@ -298,7 +299,7 @@ interface JoinAuth {
   eventGifts: boolean;
   /** The client knows the livestock farm (JoinOptions.livestock). */
   livestock: boolean;
-  /** The client knows the mini games (JoinOptions.minigame). */
+  /** The client knows the mini games (MINIGAME_PROTOCOL in JoinOptions.minigame). */
   minigame: boolean;
   /** The invite spent to get here: handed back if the last seat goes to someone else before onJoin. */
   invite?: Invite;
@@ -388,10 +389,11 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   /** Sessions whose client knows the livestock farm: only they see its gate, go in and get its messages. */
   private livestockSessions = new Set<string>();
   private livestockLimits = new LivestockLimits();
-  /** The mini game: its invite, the running game and its physics. */
+  /** The mini game: its invite and the running game. */
   private miniGames = new MiniGames({
     state: this.state,
     tell: (sessionId, news) => this.clients.getById(sessionId)?.send(ServerEvents.MiniGameNews, news),
+    forward: (sessionId, report) => this.clients.getById(sessionId)?.send(ServerEvents.MiniGameFriend, report),
     place: (sessionId, player, at) => this.placeForMiniGame(sessionId, player, at),
   });
   /** The tea shop's staff NPC (mirrored into state.staff by syncStaff). */
@@ -564,8 +566,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     [Messages.MiniGame]: (client: Client, payload: unknown) => {
       this.miniGames.handle(client.sessionId, payload);
     },
-    [Messages.MiniGameInput]: (client: Client, payload: unknown) => {
-      this.miniGames.input(client.sessionId, payload);
+    [Messages.MiniGameReport]: (client: Client, payload: unknown) => {
+      this.miniGames.report(client.sessionId, payload);
     },
     invite_player: (client: Client, payload: InvitePlayerMessage) => {
       this.handleInvitePlayer(client, payload);
@@ -687,7 +689,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       // The player's own wallet: their share of each shift goes there.
       const character = await this.requireCharacter(key);
       await this.openShop(name, key);
-      return { name, key, deviceId, character, invite, eventGifts: options.eventGifts === true, livestock: options.livestock === true, minigame: options.minigame === true };
+      return { name, key, deviceId, character, invite, eventGifts: options.eventGifts === true, livestock: options.livestock === true, minigame: options.minigame === MINIGAME_PROTOCOL };
     } catch (err) {
       this.returnInvite(key, invite);
       throw err;
@@ -2406,7 +2408,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const player = this.state.players.get(client.sessionId);
     const move = this.moveBudgets.get(client.sessionId);
     if (!player || !move) return;
-    // In a mini game the server moves the players (MiniGames).
+    // In a mini game they report in their own way (MiniGames.report).
     if (this.isInMiniGame(client)) return;
     // Sent before the client saw our last teleport: ignore instead of undoing the teleport.
     if (Number(payload?.teleportSeq) !== player.teleportSeq) return;

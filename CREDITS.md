@@ -1,8 +1,8 @@
 # Credits
 
 Third-party art used in the game. Source files are in `client/assets-src/farm-country/`,
-`client/assets-src/fishing/`, `client/assets-src/pond-scene/`, `client/assets-src/houses/` and
-`client/assets-src/noel/`.
+`client/assets-src/fishing/`, `client/assets-src/pond-scene/`, `client/assets-src/houses/`,
+`client/assets-src/noel/` and `client/assets-src/minigame/`.
 
 ## Garden scenery
 
@@ -265,3 +265,27 @@ The pictures in `client/public/assets/livestock/` are built by `client/assets-sr
 - **Modified pack art**: `background.png` (grass, paths, outer fence, plants, exit planks) and the `sign` in `props.png`
   cut and combine pieces of [LPC Revised] 4-Season Terrain, [LPC] Farm and LPC Sign Post: same authors, sources and
   licences as in "Garden scenery" above.
+
+## Mini game
+
+The pictures in `client/public/assets/minigame/` are **modified** (cut out, combined, resized, the lights coloured) by
+`client/assets-src/minigame/build_minigame.py`. The authors do not endorse this game.
+
+- **[Seasonal Tilesets](https://grafxkid.itch.io/seasonal-tilesets)** by GrafxKid, CC0 1.0: background, ground, trees,
+  bushes, flowers, fences and wooden signs in `course.png`.
+- **[Pixel Adventure 1](https://pixelfrog-assets.itch.io/pixel-adventure-1)** by Pixel Frog, CC0 1.0: spikes, checkpoint
+  flag, cup and boxes in `course.png`.
+- **[New Platformer Pack](https://kenney.nl/assets/new-platformer-pack)**,
+  **[Particle Pack](https://opengameart.org/content/particle-pack-80-sprites)** and
+  **[Mobile Controls](https://opengameart.org/content/mobile-controls)** by Kenney (www.kenney.nl), CC0 1.0: rope, fireflies
+  and sparkles, round button and jump icon in `extras.png`.
+- **[Rope coil](https://game-icons.net/1x1/delapouite/rope-coil.html)** icon by Delapouite, game-icons.net,
+  [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), resized: the rope button in `extras.png`.
+- `mat.png`: a smaller copy of the jute rug already in this game's furniture catalog,
+  `client/public/assets/decor/rug_jute.png` (in the game since November 2026, cut from
+  `client/assets-src/sheets/rugs-sheet-1.png`). No new outside art, but the source, author and licence of that rug sheet
+  were never recorded.
+- `gate.png`: the gate in the street, from a picture supplied by the owner of this game (`gate.webp`); not third-party
+  pack art.
+
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).

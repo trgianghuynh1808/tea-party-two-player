@@ -1,5 +1,5 @@
 import type { Room } from "@colyseus/sdk";
-import { CLIMB_LEVEL, GamePhase, MINI_GAMES, Messages, ServerEvents, getMiniGame, type Area, type MiniGameDef, type MiniGameMessage, type MiniGameNews } from "@boba/shared";
+import { CLIMB_LEVEL, GamePhase, MINI_GAMES, Messages, ServerEvents, getMiniGame, hasMiniGames, type Area, type MiniGameDef, type MiniGameMessage, type MiniGameNews } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { isTouchDevice } from "../input/TouchControls";
 import "./miniGamePanel.css";
@@ -18,7 +18,7 @@ type Offer = { do: "invite" | "wait" | "off"; why: string };
 /**
  * The mini game gate: the list of games (open while the local player is at the gate, see `setAtGate`) and the popup that
  * asks the other player, wherever they are. During a game: the side panel's section (time, how to play, "Thoát"), a line
- * while the friend has lost their connection, and the card at the finish. Everything follows `state.minigame`; on a server without it nothing shows.
+ * while the friend has lost their connection, and the card at the finish. Everything follows `state.minigame`; on a server without it (or with another MINIGAME_PROTOCOL) nothing shows.
  */
 export class MiniGamePanel {
   private readonly list = el("div", "invite-popup");
@@ -232,7 +232,7 @@ export class MiniGamePanel {
   private update() {
     // Empty until the first patch arrives; no `minigame` on older servers.
     const { state } = this.room;
-    if (!state?.players || !state.minigame?.enabled) return;
+    if (!state?.players || !hasMiniGames(state.minigame)) return;
     const { inviter, inviteGame } = state.minigame;
     const from = inviter && inviter !== this.room.sessionId ? state.players.get(inviter) : undefined;
     if (this.popup.hidden === !!from) {
