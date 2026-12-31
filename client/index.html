@@ -51,6 +51,7 @@
         <div class="lobby-social">
           <button id="lobby-leaderboard-btn" class="btn small" type="button">🏆 Xếp hạng</button>
           <button id="lobby-friends-btn" class="btn small" type="button">👥 Bạn bè</button>
+          <button id="lobby-chat-btn" class="btn small" type="button">💬 Chat</button>
         </div>
         <h2 class="rooms-title">Phòng đang mở</h2>
         <p id="lobby-status" class="lobby-status" aria-live="polite">Đang tải danh sách phòng…</p>
@@ -79,7 +80,9 @@
           <div class="game-loading-track"><div id="game-loading-bar" class="game-loading-bar"></div></div>
         </div>
         <!-- Profile chip + weather (positioned one by one on big screens, one row on phones) -->
-        <div id="hud-row" class="hud-row"></div>
+        <div id="hud-row" class="hud-row">
+          <button id="chat-hud-btn" class="chat-hud-btn" type="button" title="Trò chuyện" aria-label="Trò chuyện">💬</button>
+        </div>
         <button id="stop-action-btn" class="action-btn stop-action-btn" type="button" hidden></button>
         <div id="shift-overlay" class="shift-overlay" hidden></div>
         <div id="fishing-panel" hidden></div>
@@ -105,6 +108,7 @@
               <button id="fashion-btn" class="tool" type="button" title="Tủ đồ: mua và thay quần áo" hidden>👗<span>Thời trang</span></button>
               <button id="leaderboard-btn" class="tool" type="button" title="Bảng xếp hạng">🏆<span>Hạng</span></button>
               <button id="friends-btn" class="tool" type="button" title="Bạn bè và người chơi khác">👥<span>Bạn bè</span></button>
+              <button id="chat-btn" class="tool" type="button" title="Trò chuyện (Enter)">💬<span>Chat</span></button>
               <button id="graphics-btn" class="tool" type="button" title="Đồ hoạ: chọn mức nhẹ hay đẹp">🎨<span>Đồ hoạ</span></button>
               <button id="fullscreen-btn" class="tool" type="button" title="Toàn màn hình" hidden>⛶<span>Full</span></button>
               <button id="leave-btn" class="tool danger" type="button" title="Rời quán">🚪<span>Rời</span></button>

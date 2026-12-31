@@ -1354,6 +1354,20 @@ export class ShopScene extends Phaser.Scene {
     return this.clientPoint(view.container.x, view.container.y + FEET_Y - CHARACTER_BODY_PX / 2);
   }
 
+  /** Middle of the top of what stands over a player's head (name, held drink), in layout px (see layoutRect); null = not here. */
+  headPoint(sessionId: string): { x: number; y: number } | null {
+    const own = this.players.get(sessionId);
+    // Carried: the carrier's picture shows both, and has the names.
+    const view = own && !own.container.visible ? this.players.get(own.carriedBy) : own;
+    if (!view) return null;
+    const label = view.heldLabel.visible ? view.heldLabel : view.nameLabel;
+    const { x, y } = view.container;
+    const at = worldToScreen(this.cameras.main, x, y + label.y - label.displayHeight / 2);
+    const rect = layoutRect(this.game.canvas);
+    const scale = rect.width / this.scale.width;
+    return { x: rect.left + at.x * scale, y: rect.top + at.y * scale };
+  }
+
   /** World position -> client pixels, also while the page is turned with CSS (see forceLandscape.ts). */
   private clientPoint(x: number, y: number): { x: number; y: number } {
     const cam = this.cameras.main;

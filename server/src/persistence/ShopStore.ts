@@ -6,22 +6,23 @@ import { fileURLToPath } from "node:url";
 import { canBuildCell, getHouse, parseHousePaid, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_CELLS_PER_LAND, FARM_PLOT_COUNT, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type PlacedHouse, type ShopSave, sanitizeGiftClaims, type EventGiftClaim, type EventGiftClaims, type EventId, type EventsConfig } from "@boba/shared";
 
 /**
- * The game's database: five collections.
+ * The game's database: six collections.
  * - users: one record per username (display name, timestamps, and the id of the user's shop).
  * - shops: money + furniture, linked from the user record by shopId.
  * - decor: portal-added custom furniture (definition + cut-out PNG), one record per kind.
  * - events: one record, the seasonal-event config set in the admin portal.
  * - social: friends and friend requests, one record per username (same id as in users); missing = none.
+ * - chats: the last private messages between two friends, one record per pair; missing = none.
  *
  * Two backends:
  * - Upstash Redis (REST API) when UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN are set
- *   (keys boba:user:<id>, boba:shop:<shopId>, boba:decor:<kind>, boba:events:config and boba:social:<id>). Use this on hosts with an
+ *   (keys boba:user:<id>, boba:shop:<shopId>, boba:decor:<kind>, boba:events:config, boba:social:<id> and boba:chat:<id>). Use this on hosts with an
  *   ephemeral disk (Render free wipes it on every restart/sleep/deploy).
  * - Otherwise JSON files: <DATA_DIR>/users/<id>.json, <DATA_DIR>/shops/<shopId>.json,
- *   <DATA_DIR>/decor/<kind>.json, <DATA_DIR>/events/config.json and <DATA_DIR>/social/<id>.json (DATA_DIR defaults to
- *   server/data).
+ *   <DATA_DIR>/decor/<kind>.json, <DATA_DIR>/events/config.json, <DATA_DIR>/social/<id>.json and
+ *   <DATA_DIR>/chats/<id>.json (DATA_DIR defaults to server/data).
  */
-type Collection = "users" | "shops" | "decor" | "events" | "social";
+type Collection = "users" | "shops" | "decor" | "events" | "social" | "chats";
 
 interface Backend {
   name: string;
@@ -90,7 +91,7 @@ const fileBackend: Backend = {
 // ---------------------------------------------------------------- Upstash Redis backend (cloud)
 
 const REDIS_TIMEOUT_MS = 10_000;
-const REDIS_PREFIX: Record<Collection, string> = { users: "boba:user:", shops: "boba:shop:", decor: "boba:decor:", events: "boba:events:", social: "boba:social:" };
+const REDIS_PREFIX: Record<Collection, string> = { users: "boba:user:", shops: "boba:shop:", decor: "boba:decor:", events: "boba:events:", social: "boba:social:", chats: "boba:chat:" };
 
 function upstashBackend(url: string, token: string): Backend {
   /** Run one Redis command through the Upstash REST API: POST ["CMD", ...args]. */
@@ -728,6 +729,29 @@ export async function writeSocial(records: { key: string }[]): Promise<void> {
 
 export async function deleteSocial(key: string): Promise<void> {
   await backend.delete("social", userIdOf(key));
+}
+
+// ---------------------------------------------------------------- Private messages
+
+/** Record id of two username keys (sorted). Names never contain a line break, so no two pairs share one. */
+const chatIdOf = (players: readonly [string, string]) => `c_${createHash("sha256").update(players.join("\n")).digest("hex").slice(0, 32)}`;
+
+/** The saved conversations of these pairs, not validated (see parseConversation); undefined = none saved. */
+export async function readChats(pairs: (readonly [string, string])[]): Promise<unknown[]> {
+  const raw = await backend.readMany("chats", pairs.map(chatIdOf));
+  return raw.map((json, i) => {
+    const data = parseJson(json);
+    if (json !== undefined && data === undefined) console.warn(`[ShopStore] ignored a corrupt chat record ${chatIdOf(pairs[i])}`);
+    return data;
+  });
+}
+
+export async function writeChats(records: { players: readonly [string, string] }[]): Promise<void> {
+  await backend.writeMany("chats", records.map((record) => [chatIdOf(record.players), JSON.stringify(record)]));
+}
+
+export async function deleteChat(players: readonly [string, string]): Promise<void> {
+  await backend.delete("chats", chatIdOf(players));
 }
 
 // ---------------------------------------------------------------- Custom furniture (admin portal)

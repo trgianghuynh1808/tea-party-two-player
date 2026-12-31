@@ -58,6 +58,8 @@ export * from "./fashion";
 export * from "./fashionNet";
 /** Leaderboard, player list and friends. */
 export * from "./social";
+/** Chat: the general channel and private messages between friends. */
+export * from "./chat";
 import { RESTAURANT_STATIONS } from "./restaurant";
 import type { Venue } from "./venues";
 import type { MiniGameId } from "./minigame";

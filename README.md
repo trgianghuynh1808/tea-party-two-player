@@ -59,6 +59,21 @@ Open http://localhost:5173:
   requests you got and sent. Someone online hears about a request at once (at most once per 10 minutes from the same
   player); otherwise it waits for them, with a number on the button. Two players who ask each other become friends straight away. Friends are saved per username.
 
+**💬 Chat** opens from the lobby and in a room (or press **Enter**). It is a window beside the game, which goes on meanwhile:
+
+- **Chung** is for everyone online; it keeps the last 50 messages until the server restarts. Below it are your friends, for
+  private messages: only friends can write to each other. The last 50 messages with each friend are saved, so someone offline
+  reads them when they come back.
+- Numbers count what you haven't read: on the chat button, on the friend's name in the window and on **💬** in the friends list.
+  In the lobby, or while no shift, fishing or mini game is on, a private message also shows as a short notice; tap it to answer.
+- What a player in your room writes also shows for a few seconds over their head, or below or beside them where that would cover someone or the HUD. **🔒** marks a private message: only the two of you see it.
+- A message has at most 200 characters. After 5 in a row you can send one every 2 seconds.
+- What you typed and didn't send stays when the window closes, until you reload the page or change your name.
+- In a mini game the window is lower and at the top left, clear of the climbers. On small screens it closes when the game starts.
+- Ending a friendship deletes the messages of the two, and so does deleting a player in the portal. Private messages are not
+  part of the admin backup of a player.
+- The game has no passwords: whoever knows a name can sign in with it and read its private messages (the window says so above them). Don't write secrets.
+
 Rooms & usernames (`shared/src/lobby.ts`, `server/src/rooms/BobaShopRoom.ts`, `server/src/rooms/PresenceRoom.ts`):
 
 - A room holds at most 2 players. Each username has its own shop save (wallet + furniture). A room shows the
@@ -450,12 +465,13 @@ Phones always play in landscape (`client/src/forceLandscape.ts`):
 
 The game area scales to fit the screen; the side panel shows the orders, and cooking guides (**?**) open as pop-ups.
 Small screens (height up to 560px or width up to 820px) get a compact layout:
-- The top of the side panel stays in view with four buttons: **☰ Menu** (invite, clothes, leaderboard, friends, graphics, full screen, leave, room name),
+- The top of the side panel stays in view with four buttons: **☰ Menu** (invite, clothes, leaderboard, friends, graphics, full screen, leave, room name; at the pond, in a mini game and in narrow windows the chat too),
   **🔨 Xây**, **💃 Cảm xúc** (a pop-up grid with Múa, Ăn vạ, Ngủ, Cõng, Bế, Ôm, Hôn; the last four only show when the
   other player is close enough) and **☀️ Mở ca** (opens and closes the shift card). While one of those actions runs, a
   red stop button sits above the action button.
-- On the canvas: money, the avatar chip (tap for the profile), the weather and the shift clock in one row at the top,
+- On the canvas: money, the avatar chip (tap for the profile), the chat button, the weather and the shift clock in one row at the top,
   the joystick on the left half and the action button at the bottom right.
+- The chat takes most of the screen and shrinks to what the on-screen keyboard leaves free. The keyboard opens when you tap the input.
 - Texts and the action button on the canvas are sized for the screen (at least 11px, 14px on the button), so long
   names are shortened: the action button may show only **Lấy**, a machine **T.châu**.
 - Restaurant orders show pictures only (ingredient ➜ cooker); **?** spells the recipe out.
@@ -569,7 +585,7 @@ WebSocket from the same origin. Then either:
 - Database (`server/src/persistence/ShopStore.ts`): a **users** collection (name, createdAt, lastSeenAt, `shopId`)
   and a **shops** collection (money + furniture + house + garden + livestock farm + progression). A user record is created the first time a
   name joins, and links to that user's shop by `shopId`. Redis keys: `boba:user:<id>`, `boba:shop:<shopId>`; files: `data/users/`,
-  `data/shops/`. The event config is one more record (`boba:events:config`, `data/events/config.json`). The garden's absolute deadlines are replayed on restore (`SharedShop.tickFarm` → `advanceFarmAndLivestock`), so
+  `data/shops/`. Private messages have a record per pair of friends (`boba:chat:<id>`, `data/chats/`), saved up to 15 s after a message. The event config is one more record (`boba:events:config`, `data/events/config.json`). The garden's absolute deadlines are replayed on restore (`SharedShop.tickFarm` → `advanceFarmAndLivestock`), so
   crops, workers and birds catch up while the shop was closed without processing the same span twice
   (`farm.processedAt`). The garden catches up to now before it accepts any action, so new seeds always need their full
   grow time; while it is still behind, actions are refused with "Vườn đang cập nhật, thử lại sau giây lát".
@@ -577,6 +593,7 @@ WebSocket from the same origin. Then either:
   - `GET /admin/users/<name>`: user record + shop (money + furniture + house + progression).
     `shop.social` holds their friends and friend requests: restoring it links both sides again, with players that still
     exist and only while this player has no friends or requests. Backups without it leave friends alone.
+    Private messages are not in it: they are gone for good when the player or the friendship is deleted.
   - `PUT /admin/users/<name>/shop` with a shop save as JSON body (`{"money": 100, "decorations": [...]}`): replaces
     those parts of that user's shop, live (open rooms update right away). Fields missing from the body keep their
     current value, so a body with only `money` leaves the furniture, EXP, rod, garden and livestock farm alone. The answer has
@@ -654,5 +671,6 @@ current gift.
   side artworks can turn), **Delete** sells the selected piece, **Esc** (or a click on an empty cell) deselects.
 - Actions below: on phones the buttons are in the **💃 Cảm xúc** grid of the side panel instead of the bottom-left bar, and a red button above the action button stops the running one. An action that is running always keeps its stop button, also at the pond during a fishing session; actions you can't start while holding, hugging or kissing the other player are hidden. You can't cast while holding someone, being held or sleeping, and starting a shift ends every action.
 - Buttons **💃 Múa**, **😭 Ăn vạ**, **😴 Ngủ**, **🫂 Cõng**, **🤲 Bế**, **🤗 Ôm**, **😘 Hôn** (bottom-left of the game box) start and stop an action. They are hidden while lying or sitting and while fishing at the pond; the last four also need the other player close by.
+- Chat: **Enter** opens it and sends, **Esc** closes it. While you type, no key reaches the game; click the game to walk on with the window open.
 - Wardrobe: **👗 Thời trang** in the side panel; drag the figure sideways to turn it, also in both profile popups.
 - Touch devices: touch anywhere on the left half for a floating joystick (8 directions); the round button on the right is the action button and shows what it will do. Add `?touch=1` to the URL to force touch controls on desktop.

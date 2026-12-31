@@ -34,6 +34,9 @@ const requestNotices = new NoticeLimit(REQUEST_NOTICE_MS);
 
 const CHANGES: readonly FriendChange[] = ["send", "cancel", "accept", "decline", "remove"];
 
+/** Username keys of a player's friends. Rejects when storage can't be read. */
+export const friendKeys = async (key: string): Promise<string[]> => (await friends.get(key)).friends.map((friend) => friend.key);
+
 /** The friends of a player as they see them. Players that no longer exist are left out. */
 export async function friendState(key: string): Promise<FriendState> {
   const record = await friends.get(key);
@@ -57,6 +60,8 @@ export interface FriendAnswer {
   /** Whose FRIEND_STATE to send (username keys). */
   refresh: string[];
   notice?: { to: string; notice: FriendNotice };
+  /** A friendship with this player (username key) just ended or began: what they wrote to each other before is over. */
+  closeChatWith?: string;
 }
 
 /** One untrusted FRIEND_REQUEST of the player `me` (the key of the session's name). Never rejects. */
@@ -83,7 +88,8 @@ export async function handleFriendRequest(me: string, payload: unknown): Promise
     if (!step.changed) return { result, refresh: [me] };
     const type = step.outcome === "sent" ? "request" : step.outcome === "friends" ? "accepted" : undefined;
     const quiet = type === "request" && !requestNotices.take(me, other, Date.now());
-    return { result, refresh: [me, other], ...(type && !quiet ? { notice: { to: other, notice: { type, from: card } } } : {}) };
+    const closeChat = step.outcome === "removed" || step.outcome === "friends";
+    return { result, refresh: [me, other], ...(closeChat ? { closeChatWith: other } : {}), ...(type && !quiet ? { notice: { to: other, notice: { type, from: card } } } : {}) };
   } catch (err) {
     console.error("[social] friend request failed", err);
     return refuse("unavailable");

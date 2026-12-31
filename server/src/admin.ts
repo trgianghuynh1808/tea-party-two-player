@@ -29,7 +29,8 @@ import { deleteCustomDecor, deleteUserRecords, listUsers, loadUser, saveCustomDe
 import { forgetShop, openShop, type Piece, type RefundMode, type SharedShop } from "./shop/SharedShop.js";
 import { EVENT_PARTS, eventConfig, hasUnsavedEvents, isEventRunning, replayGift, updateEvent } from "./events/EventStore.js";
 import { countGiftClaims } from "./events/giftClaims.js";
-import { forgetFriendsOf, friendsBackup, restoreFriends } from "./social/service.js";
+import { chat } from "./chat/service.js";
+import { forgetFriendsOf, friendKeys, friendsBackup, restoreFriends } from "./social/service.js";
 import { pushFriendStates } from "./rooms/PresenceRoom.js";
 import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from "./customDecor.js";
 
@@ -40,14 +41,15 @@ import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from
  *   restaurant, house) and the house they own
  * - GET    /admin/users/:name               -> the user record + their shop (money + furniture), live from the server
  *   and everything else in the save, the garden and the livestock farm included: keep it as the backup. `shop.social`
- *   holds their friends and friend requests; restoring it links both sides again, only while the user has none
+ *   holds their friends and friend requests; restoring it links both sides again, only while the user has none.
+ *   Private messages are not in the answer
  * - PUT    /admin/users/:name/shop          -> body = a shop save ({ money, decorations }): replaces that user's shop
  *   (creates the user if they never played); fields missing from the body keep their current value
  *   (`house: null` removes the house, without a refund). A backup from before the livestock farm keeps the current farm;
  *   { livestock } alone brings back only the farm.
  *   `saved: false` = applied, but the storage write failed and is being retried. Works while the server runs: open rooms update right away.
- * - DELETE /admin/users/:name               -> body { confirm: true }: deletes the user's record and shop save
- *   (money + furniture) from storage, no backup. 409 while the user is in a room; the shop's late
+ * - DELETE /admin/users/:name               -> body { confirm: true }: deletes the user's record, shop save
+ *   (money + furniture), friends and private messages from storage, no backup. 409 while the user is in a room; the shop's late
  *   saves are blocked, so a deleted user can't be written back.
  * - GET    /admin/users/:name/decorations   -> that user's furniture with venue (tea shop / restaurant / house), plus
  *   the house they own ({ kind, label, price, cx, cy } or null), their money and level (level, xp, xp inside the level `into` / `needed`, and the settable `maxLevel`)
@@ -243,7 +245,9 @@ export function registerAdminRoutes(app: Application): void {
       const decorations = shop.pieces.length;
       await forgetShop(user.key);
       // Before the records: if this fails, the user is still there and deleting can be repeated.
+      const talkedTo = await friendKeys(user.key);
       const friends = await forgetFriendsOf(user.key);
+      await chat.forgetPlayer(user.key, talkedTo);
       await deleteUserRecords(user);
       // Requests that slipped in meanwhile; normally there are none and storage isn't asked.
       const late = await forgetFriendsOf(user.key).catch(() => []);

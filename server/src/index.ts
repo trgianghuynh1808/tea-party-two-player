@@ -23,6 +23,7 @@ import { PresenceRoom } from "./rooms/PresenceRoom.js";
 import { registerAdminRoutes } from "./admin.js";
 import { setFashionEventSource } from "./fashion/events.js";
 import { registerFashionRoutes } from "./fashion/players.js";
+import { chat } from "./chat/service.js";
 import { registerSocialRoutes } from "./social/routes.js";
 import { flushEventsWithin, isEventRunning, loadEvents, registerEventRoutes } from "./events/EventStore.js";
 import { flushAllShops } from "./shop/SharedShop.js";
@@ -144,9 +145,9 @@ await loadEvents();
 // Christmas clothes are on sale only while the event runs.
 setFashionEventSource((id) => isEventRunning(id));
 
-// Runs once every room is closed: shops still waiting for storage (or changed by the admin API) get a last chance.
+// Runs once every room is closed: shops and private messages still waiting for storage (or changed by the admin API) get a last chance.
 server.onShutdown(async () => {
-  await Promise.all([flushAllShops(SHUTDOWN_FLUSH_MS), flushEventsWithin(SHUTDOWN_FLUSH_MS)]);
+  await Promise.all([flushAllShops(SHUTDOWN_FLUSH_MS), flushEventsWithin(SHUTDOWN_FLUSH_MS), chat.store.flushWithin(SHUTDOWN_FLUSH_MS)]);
 });
 
 server.listen(port);

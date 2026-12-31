@@ -29,8 +29,10 @@ import {
   type JoinRequestResultEvent,
   type JoinOptions,
   type OnlinePlayer,
-  type PresenceJoinOptions,
+  CHAT_PROTOCOL,
   type Area,
+  type ChatJoinOptions,
+  type ChatMessageEvent,
   type RoomInfo,
   type RoomsResponse,
 } from "@boba/shared";
@@ -41,7 +43,7 @@ import { AREA_EVENT, BUILD_MODE_EVENT, BUILD_TOOL_EVENT, DECORATE_MODE_EVENT, LO
 import { forgetDrawnScene } from "./scenes/drawnScene";
 import { MiniGamePanel } from "./ui/MiniGamePanel";
 import { BuildPanel, BUILD_ROTATE } from "./ui/BuildPanel";
-import { initForceLandscape, layoutRect, patchPhaserForRotation } from "./forceLandscape";
+import { initForceLandscape, isPageRotated, layoutRect, patchPhaserForRotation, toLayout } from "./forceLandscape";
 import { DECOR_ROTATE, DecorPanel, PALETTE_DRAG_START } from "./ui/DecorPanel";
 import { OrdersPanel } from "./ui/OrdersPanel";
 import { buildRecipeGuide } from "./ui/RecipeGuide";
@@ -73,6 +75,10 @@ import { OtherProfilePopup, ProfilePanel } from "./ui/ProfilePanel";
 import { FriendsLink } from "./ui/friendsLink";
 import { FriendsPanel, type FriendsTab } from "./ui/FriendsPanel";
 import { LeaderboardPanel } from "./ui/LeaderboardPanel";
+import { ChatLink } from "./ui/chatLink";
+import { ChatPanel, countText } from "./ui/ChatPanel";
+import { ChatBubbles, type Figure } from "./ui/ChatBubbles";
+import { CHARACTER_BODY_PX, FEET_Y } from "./scenes/characterArt";
 import { hideSocialToast, isSocialToastShown, showSocialToast } from "./ui/socialToast";
 import { WeatherHud } from "./ui/WeatherHud";
 import { BASES, defaultLook, type Look } from "@boba/shared";
@@ -191,6 +197,10 @@ let eventGift: EventGift | undefined;
 let otherProfile: { popup: OtherProfilePopup; sessionId: string } | undefined;
 /** The leaderboard or friends panel while its modal is open. */
 let socialPanel: LeaderboardPanel | FriendsPanel | undefined;
+/** The chat window while it is open. */
+let chatPanel: ChatPanel | undefined;
+/** What the players of the room just said, over their heads. */
+let chatBubbles: ChatBubbles | undefined;
 
 // Presence room (who is online + invite push). Kept in step with the username: joined after picking
 // a name (lobby or in-game), rejoined when the name changes or the connection drops.
@@ -631,6 +641,7 @@ function startGame(room: Room<BobaShopState>) {
   roomNameInput.value = "";
   lobby.hidden = true;
   closeLobbyPreview();
+  closeChat();
   gameScreen.hidden = false;
   document.body.classList.add("in-game");
 
@@ -660,6 +671,8 @@ function startGame(room: Room<BobaShopState>) {
   patchPhaserForRotation(game);
   ignoreDomPresses(game);
   game.scale.on(Phaser.Scale.Events.RESIZE, placeHud);
+  chatBubbles = new ChatBubbles(gameWrap, game.canvas, () => drawnFigures(room));
+  game.events.on(Phaser.Core.Events.POST_RENDER, () => chatBubbles?.update());
   // T146: the loading overlay covers the canvas until the scene has built its first frame (reset on every start).
   gameLoadingBar.style.width = "0%";
   gameLoading.hidden = false;
@@ -703,7 +716,7 @@ function startGame(room: Room<BobaShopState>) {
   });
   // The local player's profile HUD: corner button (avatar, level, EXP bar) + popup in the modal.
   profilePanel = new ProfilePanel(room);
-  hudRow.append(profilePanel.button);
+  hudRow.prepend(profilePanel.button);
   profilePanel.button.addEventListener("click", () => {
     openModal("👤 Hồ sơ nhân vật", profilePanel!.popup);
     profilePanel!.render();
@@ -793,6 +806,9 @@ function startGame(room: Room<BobaShopState>) {
     farmPanel?.setArea(next);
     livestockPanel?.setArea(next);
     miniGamePanel?.setArea(next);
+    placeChatButton();
+    // On a small screen it would cover the climb that starts now. What was typed stays (ChatLink.drafts).
+    if (next === "minigame" && window.matchMedia("(max-height: 560px), (max-width: 820px)").matches) closeChat();
     buildBtn.hidden = next === "minigame";
     profilePanel?.setArea(next);
     weatherHud?.setArea(next);
@@ -855,7 +871,30 @@ function placeHud() {
   gameWrap.style.setProperty("--world-px", `${canvas.width / WORLD_WIDTH}px`);
 }
 
+/** Everyone of the room as drawn right now, for the speech bubbles. */
+function drawnFigures(room: Room<BobaShopState>): Map<string, Figure> {
+  const figures = new Map<string, Figure>();
+  const scene = game?.scene.getScene("ShopScene") as ShopScene | undefined;
+  for (const [sessionId, { name }] of room.state?.players ?? []) {
+    const head = scene?.headPoint(sessionId);
+    const at = scene?.playerRenderInfo(sessionId);
+    if (!scene || !head || !at) continue;
+    const onPage = (y: number) => {
+      const p = scene.worldScreenPoint(at.x, y);
+      return toLayout(p.x, p.y).y;
+    };
+    const feet = onPage(at.y + FEET_Y);
+    const body = feet - onPage(at.y + FEET_Y - CHARACTER_BODY_PX);
+    // The name is about 6px a letter on every screen; a climber only has a number.
+    const half = Math.max(body * 0.4, currentArea === "minigame" ? 0 : name.length * 3.2);
+    figures.set(sessionId, { x: head.x, left: head.x - half, right: head.x + half, top: head.y, bottom: Math.max(feet, head.y + body / 2) });
+  }
+  return figures;
+}
+
 function stopGame() {
+  chatBubbles?.destroy();
+  chatBubbles = undefined;
   otherProfile?.popup.destroy();
   otherProfile = undefined;
   stopFrameWatch?.();
@@ -878,6 +917,7 @@ function stopGame() {
   if (building) setBuilding(false);
   setBuildMode(false);
   currentArea = "shop";
+  placeChatButton();
   shiftOverlay = undefined;
   fishingPanel?.destroy();
   fishingPanel = undefined;
@@ -967,19 +1007,105 @@ const friends = new FriendsLink(
     showSocialToast(`👋 Bạn có ${incoming.length} lời mời kết bạn`, () => openFriends("requests"));
   },
 );
-friends.subscribe(() => {
+
+/** The chat of the signed-in player; follows the presence connection like `friends`. */
+const chat = new ChatLink(onChatMessage, localStorage);
+
+function setBadge(id: string, count: number) {
+  if (count) $(id).dataset.badge = countText(count);
+  else delete $(id).dataset.badge;
+}
+
+/** Friend requests and unread messages. ☰ stands for the buttons in it, but only for what is meant for this player. */
+function renderBadges() {
   const waiting = friends.incoming.length;
-  for (const id of ["friends-btn", "lobby-friends-btn", "menu-btn"]) {
-    if (waiting) $(id).dataset.badge = waiting > 99 ? "99+" : String(waiting);
-    else delete $(id).dataset.badge;
-  }
-});
+  for (const id of ["friends-btn", "lobby-friends-btn"]) setBadge(id, waiting);
+  const unread = chat.privateUnread + chat.generalUnread;
+  for (const id of ["chat-btn", "chat-hud-btn", "lobby-chat-btn"]) setBadge(id, unread);
+  setBadge("menu-btn", waiting + (document.body.classList.contains("chat-in-menu") ? chat.privateUnread : 0));
+}
+friends.subscribe(renderBadges);
+chat.subscribe(renderBadges);
+
+/** No chat with a server that doesn't know it (an older one, for minutes during a deploy). */
+function showChat() {
+  document.body.classList.toggle("chat-off", !chat.available);
+  if (!chat.available) closeChat();
+}
+chat.subscribe(showChat);
+showChat();
+
+/**
+ * Small screens: the chat button stands in the HUD row over the game, except where it would cover something: names on
+ * the dock, the climb, and windows too narrow for the row. There it is in ☰.
+ */
+function placeChatButton() {
+  const narrow = window.innerWidth < 600 && !isPageRotated();
+  document.body.classList.toggle("chat-in-menu", narrow || currentArea === "pond" || currentArea === "minigame");
+  renderBadges();
+}
+window.addEventListener("resize", placeChatButton);
+window.addEventListener("page-rotation", placeChatButton);
+placeChatButton();
+
+/** Someone wrote just now: over their head if they are in this room, else a notice for a private message. */
+function onChatMessage(event: ChatMessageEvent) {
+  const { message } = event;
+  const room = currentRoom;
+  /** Session of a player in this room. */
+  const here = (name: string) => [...(room?.state?.players ?? [])].find(([, p]) => usernameKey(p.name) === usernameKey(name))?.[0];
+  const secret = event.channel === "private";
+  const speaker = here(message.from);
+  // What we write to a friend elsewhere is nothing the other player here could answer.
+  if (speaker && (!secret || here(event.with))) return chatBubbles?.say(speaker, message.text, secret);
+  if (!secret || chat.isMe(message.from) || chatPanel || isSocialToastShown()) return;
+  // No notices over a shift, the pond or a climb: the number on the button waits.
+  if (room && (room.state?.phase === GamePhase.Playing || currentArea === "pond" || currentArea === "minigame")) return;
+  const start = [...message.text].slice(0, 40).join("");
+  showSocialToast(`💬 ${message.from}: ${start}${start === message.text ? "" : "…"}`, () => openChat(message.from));
+}
+
+function openChat(friend?: string) {
+  if (!username || !chat.available) return;
+  closeModal();
+  hideSocialToast();
+  if (chatPanel) return chatPanel.show(friend);
+  // Straight to who is waiting for an answer.
+  const waiting = chat.talks.filter((c) => c.unread).sort((a, b) => (b.last?.at ?? 0) - (a.last?.at ?? 0))[0];
+  chatPanel = new ChatPanel(chat, friends, { close: closeChat, findFriends: () => openFriends("players") }, friend ?? waiting?.with);
+  chatPanel.mount();
+}
+
+function closeChat() {
+  const panel = chatPanel;
+  chatPanel = undefined;
+  panel?.destroy();
+}
+
+/** Enter opens the chat and Esc closes it while nothing else has the keys (inside the chat ChatPanel does that). */
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.target !== document.body || e.repeat || !username || !chat.available) return;
+    if (document.querySelector(".modal:not([hidden]), .invite-popup:not([hidden]), .fw-wardrobe, #update-modal")) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (chatPanel) chatPanel.focus();
+      else openChat();
+    } else if (e.key === "Escape" && chatPanel) {
+      e.stopPropagation();
+      closeChat();
+    }
+  },
+  true,
+);
 
 function openFriends(tab?: FriendsTab) {
   if (!username) return;
   closeModal();
   hideSocialToast();
-  const panel = (socialPanel = new FriendsPanel(endpoint, username, friends, serverNow, tab));
+  if (isTouchDevice()) closeChat(); // it covers most of a phone
+  const panel = (socialPanel = new FriendsPanel(endpoint, username, friends, serverNow, { link: chat, open: openChat }, tab));
   openModal("👥 Bạn bè", panel.root);
 }
 
@@ -993,6 +1119,7 @@ function openLeaderboard() {
 for (const [ids, open] of [
   [["leaderboard-btn", "lobby-leaderboard-btn"], openLeaderboard],
   [["friends-btn", "lobby-friends-btn"], () => openFriends()],
+  [["chat-btn", "chat-hud-btn", "lobby-chat-btn"], () => (chatPanel ? closeChat() : openChat())],
 ] as const) {
   for (const id of ids) {
     const btn = $<HTMLButtonElement>(id);
@@ -1107,6 +1234,8 @@ async function syncPresence() {
   if (!nameKey) {
     invitePopup.hide();
     friends.reset();
+    chat.reset();
+    closeChat();
     hideSocialToast();
     presenceKey = undefined;
     const old = presenceRoom;
@@ -1123,7 +1252,8 @@ async function syncPresence() {
       username: username!,
       deviceId,
       social: SOCIAL_PROTOCOL,
-    } satisfies PresenceJoinOptions);
+      chat: CHAT_PROTOCOL,
+    } satisfies ChatJoinOptions);
     // Renamed (or signed out) while joining: this connection is nobody's now, drop it.
     if (!username || usernameKey(username) !== nameKey) return void room.leave().catch(() => {});
     presenceRoom = room;
@@ -1151,9 +1281,11 @@ async function syncPresence() {
       endPendingJoin(payload.reason || "Không xin được vào phòng, thử lại sau nhé.");
     });
     friends.attach(room, username);
+    chat.attach(room, username);
     room.onLeave(() => {
       if (presenceRoom !== room) return; // replaced by a newer connection of ours
       friends.disconnect();
+      chat.disconnect();
       presenceRoom = undefined;
       presenceKey = undefined;
       // Dropped (network, server restart): try again while we still have a name.

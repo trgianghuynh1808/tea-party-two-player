@@ -11,6 +11,7 @@ import {
 } from "@boba/shared";
 import { drawUntilComplete } from "../fashion/redraw";
 import { fashionComposer } from "../fashion/sceneFashion";
+import type { ChatLink } from "./chatLink";
 import type { FriendRelation, FriendsLink } from "./friendsLink";
 import "./social.css";
 
@@ -23,6 +24,12 @@ const TABS: readonly (readonly [FriendsTab, string])[] = [
   ["friends", "Bạn bè"],
   ["requests", "Lời mời"],
 ];
+
+/** Writing to a friend from their row. */
+export interface FriendChat {
+  link: ChatLink;
+  open(name: string): void;
+}
 
 const SEARCH_WAIT_MS = 300;
 /** Load the next page this far (px) before the end of the list. */
@@ -68,6 +75,7 @@ class PlayerRow {
     private readonly link: FriendsLink,
     private readonly serverNow: () => number,
     private readonly run: (action: FriendChange, name: string) => Promise<void>,
+    private readonly chat: FriendChat,
   ) {
     this.canvas.width = 44;
     this.canvas.height = 44;
@@ -115,8 +123,9 @@ class PlayerRow {
   }
 
   private renderActions() {
-    const { relation, link } = this;
-    const key = [relation, this.busy, link.ready && !!link.state, !!this.confirming].join();
+    const { relation, link, chat } = this;
+    const unread = relation === "friend" ? chat.link.conversation(this.player.name)?.unread ?? 0 : 0;
+    const key = [relation, this.busy, link.ready && !!link.state, !!this.confirming, unread].join();
     if (key === this.shownActions) return;
     this.shownActions = key;
     const button = (text: string, action: FriendChange, className = "") => {
@@ -127,12 +136,22 @@ class PlayerRow {
       node.addEventListener("click", () => void this.act(action));
       return node;
     };
+    const write = () => {
+      const node = el("button", "btn small friend-chat", "💬");
+      node.type = "button";
+      node.title = `Nhắn tin cho ${this.player.name}`;
+      node.setAttribute("aria-label", node.title);
+      if (unread) node.dataset.badge = unread > 99 ? "99+" : String(unread);
+      node.addEventListener("click", () => chat.open(this.player.name));
+      return node;
+    };
     const buttons: Record<FriendRelation, () => HTMLElement[]> = {
       none: () => [button("Kết bạn", "send", "primary")],
       outgoing: () => [button("Huỷ lời mời", "cancel")],
       incoming: () => [button("Đồng ý", "accept", "primary"), button("Từ chối", "decline")],
       friend: () => [
         el("span", "friend-badge", "✓ Bạn bè"),
+        write(),
         this.confirming ? button("Xoá thật?", "remove", "danger") : button("Xoá", "remove"),
       ],
     };
@@ -169,7 +188,7 @@ export class FriendsPanel {
   private readonly message = el("p", "friend-message");
   private rows = new Map<string, PlayerRow>();
   private readonly observer: IntersectionObserver;
-  private readonly unsubscribe: () => void;
+  private readonly unsubscribe: (() => void)[];
   private tab: FriendsTab;
 
   /** All players: the pages loaded so far. */
@@ -185,6 +204,7 @@ export class FriendsPanel {
     private readonly me: string,
     private readonly link: FriendsLink,
     private readonly serverNow: () => number,
+    private readonly chat: FriendChat,
     tab: FriendsTab = link.incoming.length ? "requests" : link.state?.friends.length ? "friends" : "players",
   ) {
     this.tab = tab;
@@ -230,13 +250,13 @@ export class FriendsPanel {
       },
       { root: this.list, rootMargin: "120px" },
     );
-    this.unsubscribe = link.subscribe(() => this.render());
+    this.unsubscribe = [link.subscribe(() => this.render()), chat.link.subscribe(() => this.render())];
     this.render();
     void this.loadMore();
   }
 
   destroy() {
-    this.unsubscribe();
+    for (const off of this.unsubscribe) off();
     this.observer.disconnect();
     this.loading?.abort();
     clearTimeout(this.searchTimer);
@@ -322,7 +342,7 @@ export class FriendsPanel {
       for (const player of players) {
         const key = usernameKey(player.name);
         const old = this.rows.get(key);
-        const row = old ?? new PlayerRow(player, link, this.serverNow, this.run);
+        const row = old ?? new PlayerRow(player, link, this.serverNow, this.run, this.chat);
         if (old) old.update(player);
         else this.observer.observe(row.root);
         rows.set(key, row);

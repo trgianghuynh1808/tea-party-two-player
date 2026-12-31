@@ -1,5 +1,7 @@
 import { Room, ServerError, type Client } from "colyseus";
 import {
+  CHAT_PROTOCOL,
+  CHAT_READY,
   JoinError,
   FRIEND_NOTICE,
   FRIEND_RESULT,
@@ -9,13 +11,15 @@ import {
   ServerEvents,
   normalizeUsername,
   usernameKey,
+  type ChatJoinOptions,
+  type ChatReadyEvent,
   type InvitePayload,
   type JoinRequestResultEvent,
   type OnlinePlayer,
-  type PresenceJoinOptions,
   type RequestJoinMessage,
   type SocialReadyEvent,
 } from "@boba/shared";
+import { addChatClient, chat, removeChatClient } from "../chat/service.js";
 import { friendState, handleFriendRequest } from "../social/service.js";
 
 /**
@@ -30,6 +34,8 @@ interface PresenceAuth {
   key: string;
   /** This client knows friends (PresenceJoinOptions.social): only then it gets their messages. */
   social: boolean;
+  /** This client knows the chat (ChatJoinOptions.chat): only then it gets its messages. */
+  chat: boolean;
 }
 
 /** Username key -> newest connection of that player (a new tab replaces an older one of the same name). */
@@ -114,21 +120,24 @@ export class PresenceRoom extends Room {
   maxClients = 1000;
 
   /** Only a valid username is needed — several tabs of the same player may connect at once. */
-  onAuth(_client: Client, options: Partial<PresenceJoinOptions> = {}): PresenceAuth {
+  onAuth(_client: Client, options: Partial<ChatJoinOptions> = {}): PresenceAuth {
     const name = normalizeUsername(options.username);
     if (!name) throw new ServerError(JoinError.BAD_NAME, "Tên không hợp lệ");
-    return { name, key: usernameKey(name), social: typeof options.social === "number" && options.social >= 1 };
+    const knows = (protocol: unknown) => typeof protocol === "number" && protocol >= 1;
+    return { name, key: usernameKey(name), social: knows(options.social), chat: knows(options.chat) };
   }
 
   onJoin(client: Client) {
-    const { key } = client.auth as PresenceAuth;
+    const { key, chat: knowsChat } = client.auth as PresenceAuth;
+    if (knowsChat) addChatClient(key, client);
     online.set(key, client); // a newer tab of the same player replaces their older connection
     this.broadcastOnline();
-    this.announceSocial(client);
+    this.announce(client);
   }
 
   onLeave(client: Client) {
     const { key } = client.auth as PresenceAuth;
+    removeChatClient(key, client);
     // An older (replaced) tab leaving must not drop the newer connection's entry.
     if (online.get(key) === client) online.delete(key);
     this.broadcastOnline();
@@ -139,18 +148,24 @@ export class PresenceRoom extends Room {
     list_online: (client: Client) => {
       client.send(ServerEvents.Online, onlineNames());
       // Again: what is sent while joining can arrive before the client's handlers are there.
-      this.announceSocial(client);
+      this.announce(client);
     },
     /** One action on the sender's friends (FRIEND_REQUEST), always for the name of this connection. */
     friend_request: async (client: Client, payload: unknown) => {
       const { key, social } = client.auth as PresenceAuth;
       if (!social) return;
-      const { result, refresh, notice } = await handleFriendRequest(key, payload);
+      const { result, refresh, notice, closeChatWith } = await handleFriendRequest(key, payload);
+      if (closeChatWith) chat.close(key, closeChatWith);
       // The new lists come before the answer.
       const sent = !refresh.includes(key) || (await pushFriendState(key, client));
       client.send(FRIEND_RESULT, sent || result.outcome ? result : { ...result, ok: false, error: result.error ?? "unavailable" });
       pushFriendStates(refresh.filter((other) => other !== key));
       if (notice) sendSocial(notice.to, FRIEND_NOTICE, notice.notice);
+    },
+    /** One action in the chat (CHAT_REQUEST), always for the name of this connection. */
+    chat_request: async (client: Client, payload: unknown) => {
+      const { key, chat: knowsChat } = client.auth as PresenceAuth;
+      if (knowsChat) await chat.handle(key, payload, (event, answer) => client.send(event, answer));
     },
     /** Lobby: the sender asks the host of `roomId` to let them in (routed to the game room). */
     request_join: (client: Client, payload: RequestJoinMessage) => {
@@ -164,10 +179,11 @@ export class PresenceRoom extends Room {
     },
   };
 
-  /** Tell a client that knows friends that this server does too. */
-  private announceSocial(client: Client) {
-    if (!(client.auth as PresenceAuth).social) return;
-    client.send(SOCIAL_READY, { protocol: SOCIAL_PROTOCOL } satisfies SocialReadyEvent);
+  /** Tell a client that knows friends, or the chat, that this server does too. */
+  private announce(client: Client) {
+    const { social, chat: knowsChat } = client.auth as PresenceAuth;
+    if (social) client.send(SOCIAL_READY, { protocol: SOCIAL_PROTOCOL } satisfies SocialReadyEvent);
+    if (knowsChat) client.send(CHAT_READY, { protocol: CHAT_PROTOCOL } satisfies ChatReadyEvent);
   }
 
   private broadcastOnline() {
