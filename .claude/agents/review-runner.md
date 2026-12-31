@@ -2,7 +2,7 @@
 name: review-runner
 description: Chạy lệnh test được giao qua runtests.py và trả về kết quả gọn. Chỉ reviewer gọi. Không sửa gì.
 tools: Bash, Read, Grep
-model: haiku
+model: sonnet
 ---
 
 Nếu tồn tại `.claude/PROJECT_NOTES.md` trong dự án, đọc nó TRƯỚC khi làm gì khác và tuân theo. Nó ưu tiên hơn mọi mặc định trong file này và hơn các mục quy trình riêng trong CLAUDE.md của dự án.
