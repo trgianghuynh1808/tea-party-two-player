@@ -14,6 +14,7 @@ import {
 } from "../../../shared/src/fashion";
 import type { FashionComposer } from "../fashion/composer";
 import { LookPreview } from "../fashion/LookPreview";
+import { drawUntilComplete } from "../fashion/redraw";
 import { LazyPictures, button, el, type FashionResult } from "./WardrobePanel";
 import "./fashion.css";
 
@@ -130,7 +131,7 @@ export class CharacterCreator {
     return b;
   }
 
-  /** A card picture of a whole look, redrawn when `look()` changes. */
+  /** A card picture of a whole look, redrawn when `look()` changes and while its art could not be loaded. */
   private portrait(card: HTMLElement, look: () => Look, crop: "body" | "head") {
     const canvas = el("canvas", "fw-pic");
     // Head: only the hair and face, twice as large.
@@ -147,7 +148,8 @@ export class CharacterCreator {
       if (key === shown) return;
       shown = key;
       const mine = ++serial;
-      await this.composer.snapshot(next, canvas, { ...at, stale: () => mine !== serial || this.closed });
+      const stale = () => mine !== serial || this.closed;
+      await drawUntilComplete(() => this.composer.snapshot(next, canvas, { ...at, stale }), stale);
     };
     this.pictures.add(canvas, () => {
       visible = true;

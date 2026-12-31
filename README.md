@@ -25,6 +25,8 @@
 
 ## Run
 
+Needs Node 22 or newer; `.nvmrc` pins Node 24, the version production runs (`nvm install` once, then `nvm use`).
+
 ```bash
 npm install
 npm run dev   # server: ws://localhost:2567, client: http://localhost:5173
@@ -503,7 +505,7 @@ WebSocket from the same origin. Then either:
   placed furniture (the 50% refund goes to the host).
 - Drag furniture from the side panel into the shop to buy it (both players, paid from the buyer's wallet).
   Drag placed furniture to move it, or drop it on **🗑** (or select it and press **Delete**) to sell it back for 50%.
-  **Esc** cancels a drag or deselects. Red outline = can't place there (machines, counters, other furniture); dropping
+  **Esc** or letting go over the side panel cancels a drag; **Esc** also deselects. Red outline = can't place there (machines, counters, other furniture); dropping
   there changes nothing and shows why. If the other player sells the piece you are dragging, or a shift starts, the drag
   is cancelled. Rugs lie on the floor, so furniture can
   go on top of them.
@@ -530,7 +532,7 @@ WebSocket from the same origin. Then either:
   own stay when the event ends and can still be moved and sold.
 - **🔨 Xây** in the yard or the garden (build mode) uses the same gestures as decorating for the one-cell pieces (trees,
   outdoor props, furniture): with no material picked, click a placed piece to select it, drag it to move it
-  (green cell = fits, red = can't), drop it on **🗑** or press **Delete** to sell it back for 50%, **R** /
+  (green cell = fits, red = can't; let go over the panel and it stays where it was), drop it on **🗑** or press **Delete** to sell it back for 50%, **R** /
   **⟳ Xoay** to turn it (only pieces with all four side artworks can turn), and **Esc** or a click on an empty cell
   to deselect. Both players can select / move /
   turn / sell; guests can still only build new pieces on empty cells (no replacing, no eraser). The panel starts

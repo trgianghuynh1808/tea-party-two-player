@@ -33,7 +33,7 @@ import {
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { propTexture } from "./YardView";
-import { ensureDecorTextures } from "./DecorController";
+import { ensureDecorTextures, releasedOnCanvas } from "./DecorController";
 import { layoutRect, toLayout } from "../forceLandscape";
 import { BUILD_PALETTE_DRAG, BUILD_PANEL_PRESS, HOUSE_PLACE, type BuildPaletteDrag, type HousePlaceRequest } from "../ui/BuildPanel";
 import { HousePlacer } from "./HouseView";
@@ -309,6 +309,8 @@ export class BuildController {
 
   private onUp(pointer: Phaser.Input.Pointer) {
     if (this.house.active) return this.house.up(pointer);
+    // Phaser only tells the mouse apart here: a finger let go over the panel also ends up in onUp.
+    if (!releasedOnCanvas(this.scene, pointer)) return this.onUpOutside(pointer);
     if (this.dragStart && pointer.id === this.dragPointerId) {
       const end = cellAt(pointer.worldX, pointer.worldY);
       const start = this.dragStart;
@@ -340,7 +342,7 @@ export class BuildController {
     this.select({ cx: cell.cx, cy: cell.cy, key: plan.to, kind: plan.kind, rotation: selected.rotation, pending: this.pendingFrom(selected) });
   }
 
-  /** Let go off the canvas (e.g. the mouse over the panel): the drag ends and nothing changes. */
+  /** Let go off the canvas (e.g. over the panel): the drag ends and nothing changes. */
   private onUpOutside(pointer: Phaser.Input.Pointer) {
     if (this.house.active) return this.house.up(pointer);
     if (this.dragStart ? pointer.id !== this.dragPointerId : pointer.id !== this.dragProp?.pointerId) return;

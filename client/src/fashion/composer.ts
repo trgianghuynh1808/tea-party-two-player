@@ -242,13 +242,16 @@ export class FashionComposer {
     return this.entry(`${kind}:${lookKey(a)}+${lookKey(b)}`, () => this.composePair(kind, a, b));
   }
 
-  /** Draw one pose of a look, without building a sheet (cards, saved outfits). Feet at (x, y), whole scale. */
-  async snapshot(look: Look, target: HTMLCanvasElement, opts: { pose?: string; x: number; y: number; scale: number; stale?: () => boolean }): Promise<void> {
+  /**
+   * Draw one pose of a look, without building a sheet (cards, saved outfits). Feet at (x, y), whole scale.
+   * Resolves to false when art was missing and default clothes or the stand-in were drawn: see redraw.ts.
+   */
+  async snapshot(look: Look, target: HTMLCanvasElement, opts: { pose?: string; x: number; y: number; scale: number; stale?: () => boolean }): Promise<boolean> {
     const pose = opts.pose ?? "walk_down_1";
     const ctx = target.getContext("2d")!;
     const m = await this.assets.manifest().catch(() => null);
     const r = m && (await this.resolve(m, look, 15000));
-    if (opts.stale?.()) return;
+    if (opts.stale?.()) return true;
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, target.width, target.height);
     ctx.save();
@@ -257,6 +260,7 @@ export class FashionComposer {
     if (m && r) for (const d of this.pieces(m, look, r.layers, pose)) blit(ctx, d, 0, 0);
     else ctx.drawImage(this.standIn(), -36, -84);
     ctx.restore();
+    return !!r && !r.missing.length;
   }
 
   /** Draw one item alone, as large as fits by a whole factor. Rejects if its file can't be loaded. */

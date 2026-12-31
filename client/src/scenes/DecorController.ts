@@ -46,6 +46,18 @@ const GRID_LINE_ALPHA = 0.35;
 /** If the server rejects a move/turn, the synced state doesn't change: re-sync to it after this long. */
 const RESYNC_MS = 600;
 
+/**
+ * Whether the pointer was let go on the game itself, not on something above or beside it such as the catalog panel.
+ * A touch always reports the element it started on (`upElement` too), so look up what is under the finger.
+ */
+export function releasedOnCanvas(scene: Phaser.Scene, pointer: Phaser.Input.Pointer): boolean {
+  const { canvas } = scene.game;
+  if (!pointer.wasTouch) return pointer.upElement === canvas;
+  if (pointer.wasCanceled) return false; // taken over by the phone: not let go at all
+  const finger = Array.from((pointer.event as TouchEvent).changedTouches).find((t) => t.identifier === pointer.identifier);
+  return !!finger && document.elementFromPoint(finger.clientX, finger.clientY) === canvas;
+}
+
 export const decorTextureKey = (kind: string, view?: string) => (view ? `decor-${kind}-${view}` : `decor-${kind}`);
 
 /** (texture key, url) of one catalog item's artwork: the single image first, then the per-facing views. */
@@ -796,8 +808,8 @@ export class DecorController {
   private onDragEnd(pointer: Phaser.Input.Pointer, obj: Phaser.GameObjects.GameObject) {
     const hit = this.viewOf(obj);
     if (!hit || this.draggingId !== hit.id || pointer.id !== this.dragPointerId) return;
-    // Let go off the canvas (e.g. the mouse over the panel): nothing changes, same as BuildController.onUpOutside.
-    if (pointer.upElement !== this.scene.game.canvas) return this.cancelDrag();
+    // Let go off the canvas (e.g. over the panel): nothing changes, same as BuildController.onUpOutside.
+    if (!releasedOnCanvas(this.scene, pointer)) return this.cancelDrag();
     const { id, view } = hit;
     this.draggingId = null;
     this.sellZone.setVisible(false);

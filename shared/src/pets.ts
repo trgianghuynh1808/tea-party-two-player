@@ -311,12 +311,12 @@ export function petTour(seed: number, round: number, def: Pick<PetDef, "roamRadi
     let full = false;
     const rest = PET_TOUR_REST_MIN + rand() * (PET_TOUR_REST_MAX - PET_TOUR_REST_MIN);
     for (let stop = 0; stop < STROLL_STOPS || (stop < MAX_STOPS && seconds(at, stroll) * speed < STROLL_PX); stop++) {
-      const from = stroll.at(-1) ?? at;
+      const from = stroll[stroll.length - 1] ?? at;
       const more = wander(from);
       if (!more) break;
       const next = [...stroll, ...more];
-      const back = wayAround(next.at(-1)!, porch, bounds)!;
-      if (time + seconds(at, next) + rest + seconds(next.at(-1)!, back) + PET_TOUR_REST_MIN > PET_TOUR_SECONDS) {
+      const back = wayAround(next[next.length - 1]!, porch, bounds)!;
+      if (time + seconds(at, next) + rest + seconds(next[next.length - 1]!, back) + PET_TOUR_REST_MIN > PET_TOUR_SECONDS) {
         full = true;
         break;
       }
@@ -327,7 +327,7 @@ export function petTour(seed: number, round: number, def: Pick<PetDef, "roamRadi
       continue; // no luck with this one: draw again
     }
     walk(at, stroll);
-    at = stroll.at(-1)!;
+    at = stroll[stroll.length - 1]!;
     go(at, at, rest, rand() < SIT_SHARE);
   }
   if (at !== porch) walk(at, wayAround(at, porch, bounds) ?? [porch]);
@@ -376,7 +376,7 @@ export function petLifePose(
     const dx = s.to.x - s.from.x;
     const dy = s.to.y - s.from.y;
     const walks = dx !== 0 || dy !== 0;
-    if (local < s.end || s === tour.steps.at(-1)) {
+    if (local < s.end || s === tour.steps[tour.steps.length - 1]) {
       if (!walks) return restingPose(s.to, facing, seed, t, s.sits && local - s.start >= SETTLE_SECONDS);
       const k = (local - s.start) / (s.end - s.start);
       return walkingPose({ x: s.from.x + dx * k, y: s.from.y + dy * k }, dx, dy, t, def.fps, facing);

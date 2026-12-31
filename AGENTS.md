@@ -5,7 +5,7 @@ Guidelines for coding agents working in this repo.
 ## Project Overview
 
 - 2-player online co-op boba tea shop game ("Tiệm Trà Be Ngọc Giang"). Players pick a username, join a room (max 2), and run timed shifts together: brewing drinks at stations, passing cups over shared counters, serving customers; shift earnings are split between both players. They can also fish at the pond, tend the host's vegetable garden next to it and visit the host's livestock farm, which lives on the garden's crops.
-- npm workspaces monorepo, Node >= 20:
+- npm workspaces monorepo, Node >= 22 (`.nvmrc` pins 24, the version production runs):
   - `client/` — Vite + TypeScript + Phaser 3.90 (fixed 960x600 world, DOM overlay UI).
   - `server/` — Node + TypeScript + Colyseus 0.18 + Express.
   - `shared/` (`@boba/shared`) — constants, menu, interaction rules, Colyseus schema used by both sides.

@@ -801,8 +801,12 @@
   .compact .ls-full,
   .compact .ls-offer,
   .compact .ls-alert:not([hidden]) ~ .ls-alert:not(.no-mill),
-  .compact .ls-alerts:has(> .no-mill:not([hidden])) > .ls-alert:not(.no-mill),
   .compact .ls-filters:not(.open) {
+    display: none;
+  }
+
+  /* On its own: a browser without :has() drops the whole rule. */
+  .compact .ls-alerts:has(> .no-mill:not([hidden])) > .ls-alert:not(.no-mill) {
     display: none;
   }
 
