@@ -24,11 +24,11 @@
 - `window.__GAME__` có `state`, `send`, các hàm render. Dùng username riêng mỗi lần, vì save ghi vào `server/data/`.
 
 ## Khác
+- Node: chạy `nvm use` trước mọi lệnh npm (`.nvmrc` ghim 24.24.0, cùng bản 24 với production; tối thiểu 22).
 - Quy ước code và docs: `AGENTS.md`. Trước khi sửa một vùng, đọc phần tương ứng trong `docs/ARCHITECTURE.md`.
 
 ## Tồn đọng sau round mobile/vườn/EXP (12/2026)
 - Chưa thử trên máy Android thật, chưa thử với save production/Upstash.
-- Cảm ứng: kéo món đã đặt rồi thả lên bảng có thể đặt ở vị trí kéo cuối thay vì huỷ (Xây và Trang trí như nhau; mới đọc code, chưa thử).
 - Test hay rớt, code cũ cũng rớt: một số bài trong `fishing.spec`; `dance` T1 đếm khung theo giờ thật.
 - Hàng rào vẫn có thể nhốt người đứng chỗ khác trong vườn; tên người chơi bị ô thời tiết che một phần ở mép phải bến ao; viền vàng quanh sofa đã xoay bị lệch.
 - ~6,5 MB ảnh nội thất vẫn tải ngầm; `BobaShopRoom.ts` và `ShopScene.ts` quá dài, nên tách dần; `npm audit` có 18 cảnh báo qua Colyseus, đừng chạy `npm audit fix --force`.
@@ -37,12 +37,15 @@
 - Ship sau: xoá `client/public/assets/characters/` (22 hình nhân vật cũ, giữ cho client cũ) cùng `tests/sprite-paths.spec.ts`.
 - Không quay server về bản trước thời trang hoặc trước trại: server cũ bỏ `wardrobe` / `livestock` ở lần lưu đầu, mất đồ đã mua. Có lỗi thì vá tiến; bắt buộc phải lùi thì sao lưu trước.
 - Giá và tiền lời của trại mới tính bằng mô phỏng, chưa chỉnh theo người chơi thật. Chưa ai xác nhận độ mượt trên Android thật.
-- Thời trang, lỗi nhỏ: thẻ nhân vật và avatar không tự vẽ lại khi tải hình lỗi (`CharacterCreator.ts`, `ProfilePanel.ts`); mua được nhưng bước mặc quá 8 s thì báo như mua hỏng (`WardrobePanel.ts`); nhận lời mời đúng lúc server vừa cập nhật thì phải mời lại (`main.ts`).
-- `Array.at` trong `shared/src/pets.ts` có thể lỗi ở Safari trước 15.4.
+- Lỗi nhỏ: nhận lời mời đúng lúc server vừa cập nhật thì phải mời lại (`main.ts`).
 - Trại: nhân viên làm xong khi chủ đứng ngoài trại rồi chủ rời phòng thì mất dòng tóm tắt (EXP, sản phẩm vẫn đủ). Hình nhà ngừng tải lại sau khoảng 80 s mất mạng.
 - Docker của dự án khác tạo/xoá card mạng làm e2e rớt với `ERR_NETWORK_CHANGED`: xem trace, chạy lại riêng bài đó.
 
 ## Tồn đọng sau round UX máy xay cám (26/12/2026)
-- `client/src/ui/livestockPanel.css` (khoảng dòng 798-807): `:has()` nằm chung danh sách selector nên trình duyệt cũ (Safari trước 15.4, Chrome trước 105) bỏ cả rule, mất bố cục gọn trên điện thoại. Tách thành rule riêng (mới đọc code, chưa thử).
 - Trên điện thoại, khi chưa mua máy, nhãn 3 dòng của máy xay che nửa dưới nhân viên đứng trước nhà và phần trên của máy (`LivestockView.ts`).
 - Chưa xem giao diện máy xay với giá thật $1.500 (test chạy ở $150), chưa thử trên máy thật.
+
+## Tồn đọng sau round mini game (31/12/2026, commit `9919d31`)
+- Chưa thử trên điện thoại thật; độ trễ điều khiển (server tính vật lý, client vẽ trễ 80 ms) chưa ai cảm nhận trên mạng thật.
+- Đi từ phía dưới lên cổng Mini game, dòng hướng dẫn bị mép trên khung hình cắt tới khi lại gần; trên điện thoại, thông báo "đã thoát trò chơi" che dòng hướng dẫn vài giây.
+- `tests/livestock.spec.ts` T2 chập chờn khi chạy 2 worker chung với spec khác: chạy với `E2E_WORKERS=1`.
