@@ -23,6 +23,10 @@
 - Vào game: nhập tên → chọn nhân vật → "Tạo phòng". Tính năng 2 người: hai phiên, người thứ hai bấm "Xin vào", chủ phòng "Đồng ý".
 - `window.__GAME__` có `state`, `send`, các hàm render. Dùng username riêng mỗi lần, vì save ghi vào `server/data/`.
 
+## Ảnh review và sự kiện
+- Ảnh chụp từ điện thoại giữ dọc bị game xoay 90 độ: **xoay thẳng lại trước khi lưu** vào `preview/` hoặc đưa người dùng (người dùng yêu cầu 01/01/2027). Mở ảnh kiểm chữ đọc được theo chiều thường.
+- Làm hoặc sửa sự kiện theo mùa: đọc và làm đủ `docs/EVENT_CHECKLIST.md`.
+
 ## Khác
 - Node: chạy `nvm use` trước mọi lệnh npm (`.nvmrc` ghim 24.24.0, cùng bản 24 với production; tối thiểu 22).
 - Quy ước code và docs: `AGENTS.md`. Trước khi sửa một vùng, đọc phần tương ứng trong `docs/ARCHITECTURE.md`.
