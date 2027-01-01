@@ -1,7 +1,10 @@
-import { rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { devices, expect, test, type Browser, type CDPSession, type Page } from "@playwright/test";
 import { BUILD_TILE, DECOR_ROOMS, WORLD_HEIGHT, WORLD_WIDTH, YARD_COLS, YARD_ROWS, canBuildCell, canPlaceDecoration, cellRect, tileKey } from "@boba/shared";
 import { joinAsHost, openShopDecorate, shopFile, userFile } from "./helpers";
+import { OWN_ADMIN_TOKEN, startOwnClient, startOwnServer, type OwnServer } from "./ownServer";
 import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
 
 /**
@@ -14,6 +17,8 @@ import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
  * - T4: a swipe that starts on a card scrolls the panel and places nothing.
  * - T5: sticky group tabs jump to their group, cards sit in two columns.
  * - T6: a placed piece let go over the panel stays where it was, and nothing is asked of the server.
+ * On a server and a client of its own (it switches events):
+ * - T7: in the yard's build panel only the running event has a tab, and it jumps to that event's group.
  */
 
 const SERVER = TEST_SERVER_URL;
@@ -437,7 +442,7 @@ for (const size of SIZES)
       test("T5: group tabs stick under the header and jump to their group, cards sit in two columns", async ({ browser }) => {
         await withCatalog(browser, size, mode, async (page) => {
           const panel = page.locator(panelOf(mode));
-          const tabs = panel.locator(".catalog-tab");
+          const tabs = panel.locator(".catalog-tab:visible"); // a switched-off event's tab is hidden
           const count = await tabs.count();
           expect(count).toBeGreaterThan(8);
           for (const i of [count - 1, 2, Math.floor(count / 2)]) {
@@ -473,3 +478,59 @@ for (const size of SIZES)
         });
       });
     });
+
+test.describe("event tabs", () => {
+  let dataDir = "";
+  let server: OwnServer | undefined;
+  let client: OwnServer | undefined;
+
+  test.beforeAll(async () => {
+    test.setTimeout(120_000);
+    dataDir = await mkdtemp(path.join(tmpdir(), "boba-build-tabs-"));
+    server = await startOwnServer(dataDir);
+    client = await startOwnClient(server.url);
+  });
+  test.afterAll(async () => {
+    await client?.stop();
+    await server?.stop();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  test("T7: the build panel on a phone shows the tab of the running event only", async ({ browser, request }) => {
+    /** Switching one event on switches the other off. No gifts: their popups would cover the buttons. */
+    const switchOn = async (id: "noel" | "tet") => {
+      const res = await request.put(`${server!.url}/admin/events/${id}`, {
+        headers: { Authorization: `Bearer ${OWN_ADMIN_TOKEN}` },
+        data: { enabled: true, furniture: true, giftBoxes: false, gift: { enabled: false } },
+      });
+      expect(res.status()).toBe(200);
+    };
+    await switchOn("noel");
+
+    const context = await browser.newContext({ ...devices["iPhone 13"], deviceScaleFactor: 1, baseURL: client!.url });
+    try {
+      const page = await context.newPage();
+      await joinAsHost(page, uniqueUser());
+      await page.locator("#build-btn").click();
+      const panel = page.locator("#build-panel");
+      await expect(panel).toBeVisible();
+
+      const tabs = { noel: "🎄 Noel", tet: "🧧 Tết" };
+      for (const [on, off] of [["noel", "tet"], ["tet", "noel"]] as const) {
+        await switchOn(on);
+        const tab = panel.locator(`.catalog-tab[title^="${tabs[on]}"]`);
+        await expect(tab).toBeVisible();
+        await expect(panel.locator(`.catalog-tab[title^="${tabs[off]}"]`)).toBeHidden();
+        await tab.tap();
+        await expect(tab).toHaveClass(/active/);
+        await expect(panel.locator(".build-group", { hasText: tabs[on] })).toBeInViewport();
+        await expect(panel.locator(".build-group", { hasText: tabs[off] })).toBeHidden();
+        // Every other tab still belongs to a group that is on screen.
+        for (const title of await panel.locator(".catalog-tab:visible").evaluateAll((els) => els.map((el) => el.getAttribute("title")!)))
+          await expect(panel.locator(".build-group", { hasText: title })).toBeVisible();
+      }
+    } finally {
+      await context.close();
+    }
+  });
+});

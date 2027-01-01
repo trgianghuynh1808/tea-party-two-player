@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import {
   ALL_STATIONS, BUILD_TILE, DECORATION_CATALOG, FARM, FARM_BUILD_COL0, FARM_BUILD_COLS, FARM_BUILD_ROW0, FARM_BUILD_ROWS, GamePhase, HOUSES, INTERACT_RANGE,
   LIVESTOCK_BARNS, MINIGAME, MINIGAME_ENTER_ZONE, MINIGAME_PROTOCOL, PLAYER_RADIUS, areaOf, bedSpots, canBuildCell, cellRect, distanceToBox, doorAt, doorsWith,
-  farmLandSpot, findInteractTarget, houseDoor, houseFrontCells, houseRoom, houseSlotAt, inRect, mapLanding, mapPlaces, planTravel, resolveCollisions, samePlace, seatSpots,
+  farmLandSpot, findInteractTarget, houseDoor, houseFrontCells, houseName, houseRoom, houseSlotAt, inRect, mapLanding, mapPlaces, planTravel, resolveCollisions, samePlace, seatSpots,
   tileKey, travelBlockedReason, type MapPlace, type MapWorld, type PlacedDecoration,
 } from "../shared/src/index.ts";
 
@@ -163,6 +163,18 @@ test("walls and fences of the players: never inside them or behind them", () => 
   }
   assert.ok(mapLanding(mapPlaces(packed).find((p) => p.id === "entry:farm")!, packed));
   assert.ok(FARM.x % BUILD_TILE === 0);
+});
+
+test("house names: numbered once the yard has more than one, the same for the door and the way in", () => {
+  const label = HOUSES[0].label;
+  assert.equal(houseName([houseAt(0)], 0), label);
+  assert.equal(houseName([undefined, undefined, houseAt(2)], 2), HOUSES[8].label);
+  assert.equal(houseName([houseAt(0), houseAt(1, HOUSES[0].id)], 1), `${label} (nhà 2)`);
+  assert.equal(houseName([houseAt(0), houseAt(1)], 0), `${label} (nhà 1)`);
+  const places = mapPlaces(world({ houses: 3 }));
+  const name = houseName([houseAt(0), houseAt(1), houseAt(2)], 2);
+  assert.equal(places.find((p) => p.id === "door:house:2")!.label, name);
+  assert.equal(places.find((p) => p.id === "entry:house:2")!.label, `Trong ${name}`);
 });
 
 test("partition walls: not into a walled-off corner of a house", () => {
