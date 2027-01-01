@@ -493,7 +493,8 @@ kumquats, lantern strings, firecrackers, a drum and a lion head, couplets and "C
 flower market across from the restaurant. The players' houses (front and room), the gates and the mini game gate are
 dressed too, the screen gets a red and gold frame, customers wear áo dài and khăn vấn, and garden workers wear a leaf
 hat. Outdoors apricot and peach blossoms fall and fireworks go off. Like at Noel, nothing blocks walking or building, and everything is gone when the event
-is switched off. Each player gets lucky money once (a red envelope, $2,000 by default) by the same rules as the Noel gift.
+is switched off. Tet has no one-off money gift like Noel's; the red
+envelopes that drop in the yard pay whoever picks them up.
 
 Tet is on by default. Only one event runs at a time: choosing another in the portal switches it off.
 Players in the game see a change within a few seconds, without reloading. Art credits: [CREDITS.md](CREDITS.md).
@@ -681,20 +682,20 @@ setting or adding money and for the event gift put commas in while you type (`1,
 
 ### Events via the portal
 
-**🎄 Event** in the admin portal (works on a phone) shows for each event (Tết, Noel) whether it is running and how many players took the
-current gift.
+**🎄 Event** in the admin portal (works on a phone) shows for each event (Tết, Noel) whether it is running, and for Noel how many players
+took the current gift.
 
 - **Sự kiện đang bật**: choose **Tết**, **Noel** or **Tắt sự kiện**. One event at a time, Tết by default; the choice applies at once.
   Each event keeps its own settings and gift round, so choosing it again pays nobody the same gift twice.
 - The switches of each event apply at once too: **Trang trí**, **Tuyết rơi**, **Menu Noel**, **Hộp quà ngoài sân** and the gift.
   Noel furniture is on sale while the event as a whole runs. Tet has its own switches: decorations, fireworks and falling
-  blossoms, menu, furniture, envelopes in the yard and the gift.
-- Gift: amount (up to $100,000) and message. **Phát lại quà** starts a new round, so everyone can take the gift once more.
+  blossoms, menu, furniture and envelopes in the yard.
+- Gift (Noel only): amount (up to $100,000) and message. **Phát lại quà** starts a new round, so everyone can take the gift once more.
 - Optional start and end dates; with no end the event runs until it is switched off or another one is chosen.
 - API: `GET /events` (public) gives the config and the server time. With the admin token: `GET /admin/events`,
   `PUT /admin/events` with `{"on": "tet"}` (or `"noel"`, or `null` for none),
   `PUT /admin/events/<noel or tet>` with any part of the config (`{"enabled": false}`, `{"gift": {"amount": 500}}`, `{"endAt": null}`; `{"enabled": true}` switches the other event off)
-  and `POST /admin/events/<noel or tet>/replay-gift` with `{"round": <current round>}`.
+  and `POST /admin/events/noel/replay-gift` with `{"round": <current round>}`. Tet has no money gift: its `gift` is ignored.
 - Rolling the server back to a version without gifts loses the "already taken" marks of every shop it saves meanwhile:
   those players get the current gift again after the next deploy.
 

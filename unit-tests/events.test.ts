@@ -1,7 +1,7 @@
 // Seasonal event config on the server (server/src/events/EventStore.ts): defaults, cleaning, saving with retries.
 import assert from "node:assert/strict";
 import { before, beforeEach, test } from "node:test";
-import { DEFAULT_EVENTS, EVENT_PARTS, MAX_GIFT_AMOUNT, MAX_GIFT_MESSAGE_LENGTH, sanitizeEvents } from "../shared/src/events.ts";
+import { DEFAULT_EVENTS, EVENT_PARTS, hasMoneyGift, MAX_GIFT_AMOUNT, MAX_GIFT_MESSAGE_LENGTH, sanitizeEvents } from "../shared/src/events.ts";
 import { NOEL_ACTIVE, NOEL_ALL_PARTS, NOEL_GIFT_BOXES, NOEL_SPECIAL_MENU } from "../shared/src/noelExtras.ts";
 import { TET_ACTIVE, TET_ALL_PARTS, TET_FURNITURE, TET_GIFT_BOXES, TET_SPECIAL_MENU } from "../shared/src/tetExtras.ts";
 
@@ -192,6 +192,12 @@ test("replaying the gift raises the round once per round seen", async () => {
   assert.equal((await store.replayGift("noel", 1))?.gift.round, 2);
   assert.equal(await store.replayGift("noel", 1), undefined);
   assert.equal(saved().gift.round, 2);
+});
+
+test("Tet has no money gift: off by default, and a change can't switch it on", async () => {
+  assert.deepEqual([hasMoneyGift("tet"), hasMoneyGift("noel"), DEFAULT_EVENTS.tet.gift.enabled], [false, true, false]);
+  const config = await store.updateEvent("tet", { theme: false, gift: { enabled: true, amount: 9 } });
+  assert.deepEqual([config?.theme, config?.gift], [false, DEFAULT_EVENTS.tet.gift]);
 });
 
 test("failed writes: the change applies at once and is retried until stored", async () => {

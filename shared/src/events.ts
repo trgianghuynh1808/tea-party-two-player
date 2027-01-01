@@ -3,7 +3,7 @@
 export const EVENT_IDS = ["noel", "tet"] as const;
 export type EventId = (typeof EVENT_IDS)[number];
 
-/** One-off money gift: each player gets it once per `round`. */
+/** One-off money gift: each player gets it once per `round`. Only events in `MONEY_GIFT_EVENTS` give one. */
 export interface EventGiftConfig {
   enabled: boolean;
   /** Exact money added to the player's wallet (not multiplied by PRICE_SCALE). */
@@ -41,6 +41,10 @@ export const EVENT_PARTS: Record<EventId, readonly EventPart[]> = {
   tet: ["theme", "fireworks", "specialMenu", "furniture", "giftBoxes"],
 };
 
+/** Events that give the one-off money gift. Tet does not, even where a saved config has its `gift` switched on. */
+const MONEY_GIFT_EVENTS: readonly EventId[] = ["noel"];
+export const hasMoneyGift = (id: EventId): boolean => MONEY_GIFT_EVENTS.includes(id);
+
 export type EventsConfig = Record<EventId, EventConfig>;
 
 export const DEFAULT_GIFT_AMOUNT = 2000;
@@ -70,7 +74,7 @@ export const DEFAULT_EVENTS: EventsConfig = {
     furniture: true,
     giftBoxes: true,
     gift: {
-      enabled: true,
+      enabled: false,
       amount: DEFAULT_GIFT_AMOUNT,
       message: "Chúc Mừng Năm Mới! Tiệm Trà lì xì bạn lấy hên, chúc bạn an khang thịnh vượng.",
       round: 1,

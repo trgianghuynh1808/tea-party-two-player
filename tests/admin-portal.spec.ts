@@ -793,7 +793,8 @@ test("T16: portal events on a phone — switches apply at once, gift and dates a
     await expect(pick("Tết")).toBeChecked();
     await expect(tab("tet")).toHaveAttribute("aria-pressed", "true");
     await expect(status).toContainText("Đang chạy");
-    await expect(page.locator(".ev-switch:visible")).toHaveCount(6);
+    await expect(page.locator(".ev-switch:visible")).toHaveCount(5);
+    await expect(page.locator("#evGiftCard")).toBeHidden(); // Tet gives no money gift
     for (const [label, field] of [
       ["Trang trí đường phố và trong tiệm", "theme"],
       ["Pháo hoa và hoa rơi", "fireworks"],
@@ -806,11 +807,6 @@ test("T16: portal events on a phone — switches apply at once, gift and dates a
       await page.getByLabel(label).check();
       await expect.poll(async () => (await tet())[field]).toBe(true);
     }
-    await page.fill("#evGiftAmount", "6868");
-    await page.fill("#evGiftMessage", "Năm mới vui vẻ");
-    await page.click("#evSaveGiftBtn");
-    await expect(msg).toHaveText("Đã lưu quà: $6,868 mỗi người.");
-    expect((await tet()).gift).toMatchObject({ enabled: true, amount: 6868, message: "Năm mới vui vẻ", round: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: "test-results/portal-events-tet-phone.png", fullPage: true });
@@ -818,6 +814,7 @@ test("T16: portal events on a phone — switches apply at once, gift and dates a
     // Looking at Noel's settings changes nothing; choosing it ends Tet and the other way round.
     await tab("noel").click();
     await expect(status).toContainText("Đang tắt");
+    await expect(page.locator("#evGiftCard")).toBeVisible();
     await expect(page.locator("#evGiftAmount")).toHaveValue("2,000");
     await expect(pick("Tết")).toBeChecked();
     expect(await enabled()).toEqual([true, false]);
@@ -829,7 +826,7 @@ test("T16: portal events on a phone — switches apply at once, gift and dates a
     expect(await enabled()).toEqual([false, true]);
     await pick("Tết").check();
     await expect(tab("tet")).toHaveAttribute("aria-pressed", "true");
-    await expect(page.locator("#evGiftAmount")).toHaveValue("6,868");
+    await expect(page.locator("#evGiftAmount")).toBeHidden();
     expect(await enabled()).toEqual([true, false]);
     await pick("Tắt sự kiện").check();
     await expect(status).toContainText("Đang tắt");

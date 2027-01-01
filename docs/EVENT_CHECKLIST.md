@@ -9,7 +9,7 @@ Khi thêm một khu, toà nhà, loại người hay giao diện mới vào game,
 | Việc | Noel / Tết làm ở đâu | Yêu cầu cho sự kiện mới |
 | --- | --- | --- |
 | Cấu hình, công tắc, mặc định | `shared/src/events.ts` (`EVENT_IDS`, `EVENT_PARTS`, `DEFAULT_EVENTS`) | Thêm id và các công tắc. Mỗi lúc chỉ một sự kiện bật (`onlyEvent`); mặc định là Tết, đổi mặc định thì hỏi người dùng |
-| Lưu cấu hình, `GET /events`, quà tiền | `server/src/events/` | Lời chúc và số tiền quà |
+| Lưu cấu hình, `GET /events`, quà tiền | `server/src/events/` | Lời chúc và số tiền quà. Chỉ Noel phát quà tiền một lần (`hasMoneyGift`); Tết đã bỏ theo yêu cầu người dùng, sự kiện mới thì hỏi trước |
 | Portal quản trị | `server/portal/index.html`, `server/src/admin.ts` | Thêm vào `EVENTS`: tự có nút chọn (radio) và tab cài đặt; tên công tắc tiếng Việt, chụp ở màn hẹp |
 | Bit trạng thái gửi cho client | `shared/src/noelExtras.ts` / `tetExtras.ts`, `server/src/noelExtras/eventState.ts`, `state.noelParts` / `tetParts` | Field mới đặt **cuối** `BobaShopState`, thêm vào `unit-tests/livestock-state.test.ts` |
 | Client bản cũ | `JoinOptions` (`tet`, `eventGifts`) | Không gửi món/tin nhắn mà bản cũ không hiểu |
@@ -56,7 +56,7 @@ Khi thêm một khu, toà nhà, loại người hay giao diện mới vào game,
 | Đồ uống ở tiệm, món ở nhà hàng | `shared/src/menu.ts`, `restaurant.ts` (`event`) | Ít nhất 2 đồ uống, 1-3 món, có hình ở đơn, trên tay và trong "Cách làm" |
 | Nội thất bán trong sự kiện | `shared/src/decor.ts` (`event`), nhóm riêng ở bảng Trang trí / Xây | Đồ đã mua giữ lại khi hết sự kiện; có hình thumbnail |
 | Quà rơi ngoài sân | `server/src/noelExtras/giftBoxes.ts`, `client/src/noel/GiftBoxes.ts` | Hình hộp, biểu tượng mũi chỉ, thông báo |
-| Thẻ quà một lần | `client/src/ui/EventGift.ts`, CSS trong `style.css` | Hình, tiêu đề, màu |
+| Thẻ quà một lần | `client/src/ui/EventGift.ts`, CSS trong `style.css` | Hình, tiêu đề, màu. Chỉ cho sự kiện có `hasMoneyGift` (Noel) |
 | Bản đồ: khung | Không đổi (Noel); viền đỏ vàng, dây lồng đèn trên mép (chỉ máy tính), `.map-card` / `.map-overlay` trong `tet.css` (Tết) | Khung theo chủ đề, không che nút và tên địa điểm |
 | Bản đồ: nền từng khu | Ảnh ngày thường, không có đồ trang trí (`client/public/assets/map/`) | Không cần đổi theo sự kiện. Đổi hình gốc của một khu thì chạy lại `npx tsx client/assets-src/map/capture.ts`; khu hay toà nhà mới phải thêm vào `shared/src/mapPlaces.ts` |
 | Bảng, hộp thoại | Không đổi (Noel); viền vàng đỏ (Tết) | Đọc rõ, không đè chữ |
