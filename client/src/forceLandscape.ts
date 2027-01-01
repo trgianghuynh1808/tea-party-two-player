@@ -54,10 +54,13 @@ function updateStacked() {
   document.body.classList.toggle(STACKED_CLASS, height > width && height >= width * CANVAS_ASPECT + MIN_PANEL_HEIGHT);
 }
 
+/** The page already fills the screen: after requestFullscreen, or as the installed app (manifest display_override). */
+export const isFullscreen = () => !!document.fullscreenElement || matchMedia("(display-mode: fullscreen)").matches;
+
 /** First tap on a phone: fullscreen + landscape lock, where supported (needs a user gesture). */
 async function lockLandscape() {
   try {
-    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+    if (!isFullscreen() && document.documentElement.requestFullscreen) {
       await document.documentElement.requestFullscreen({ navigationUI: "hide" });
     }
     const orientation = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };

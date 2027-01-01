@@ -18,6 +18,7 @@
 - [Run](#run)
 - [Gameplay](#gameplay)
 - [Mobile](#mobile)
+- [Install as an app](#install-as-an-app)
 - [Play online with a friend (free)](#play-online-with-a-friend-free)
 - [Dev options](#dev-options)
 - [Decorating and saving](#decorating--saving)
@@ -541,6 +542,26 @@ In a mini game the joystick runs, the action button jumps (hold it to jump highe
 or unties the rope; it is dim while the two of you are too far apart. **🚪 Thoát** is in the side panel.
 
 To test on a phone, open the Vite **Network** URL (e.g. `http://192.168.x.x:5173`) on the same Wi-Fi.
+
+## Install as an app
+
+The game installs as **Quán Trà Sữa** on phones and computers (a PWA: no app store). Scan the QR code, or open
+https://tea-party-game.eridev.asia/cai-dat/, and the page shows the one way that device has:
+
+- Android, and Chrome or Edge on a computer: one big **Cài đặt** button, then the browser's own question. When the browser
+  doesn't offer that within 5 seconds, or the player refuses it, the steps through its menu are shown instead.
+- iPhone and iPad: three steps (Share → **Thêm vào MH chính** → **Thêm**) with an arrow to Safari's button. Apple allows no
+  install button.
+- Inside Zalo, Messenger, Facebook...: how to open the page in Safari or Chrome, and a button that copies the link
+  (on Android also **Mở bằng Chrome**).
+- Opened from the installed app, or where the browser knows it is installed: straight to the game.
+
+On a computer the page also shows the QR code for phones. On Android the installed app starts fullscreen and sideways; on an
+iPhone held upright the game is turned like in Safari. An iPhone keeps the app's data apart from Safari's: the first time
+the player types their name again. Without installing, the game works as before.
+
+The QR code points at the production address, whatever server shows the page. After changing the address or the icon run
+`node client/assets-src/pwa/build.mjs poster.png`: it makes the icons, the QR code and a poster to print, and reads the codes back.
 
 ## Play online with a friend (free)
 
