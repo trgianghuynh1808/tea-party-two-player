@@ -215,6 +215,7 @@ import {
   type LivestockSceneEvent,
   formatMoneyFull,
   mapWorldOf,
+  landingNear,
   planTravel,
   travelBlockedReason,
   type MapTravelMessage,
@@ -799,6 +800,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     }
     const seat = seats.get(key);
     let player: Player;
+    let arriving = false;
     if (seat?.room === this) {
       // Coming back under the same name: keep the same character, position and held cup.
       this.miniGames.rejoin(seat.sessionId, client.sessionId, minigame);
@@ -807,6 +809,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       // A name can only sit in one room: leaving the old one (if any) for this one.
       seat?.room.releaseName(key);
       player = this.createPlayer();
+      arriving = true;
     }
     if (minigame) this.miniGames.add(client.sessionId);
     if (houses) this.houseSessions.add(client.sessionId);
@@ -819,7 +822,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       player.x = LIVESTOCK_YARD_SPAWN.x;
       player.y = LIVESTOCK_YARD_SPAWN.y;
       player.direction = "down";
+      arriving = true;
     }
+    if (arriving) Object.assign(player, this.freeSpot(client.sessionId, player));
     player.name = name;
     player.character = character.id;
     player.gender = character.gender;
@@ -1413,15 +1418,27 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     return resolveCollisions(door.outsideSpawn, this.state.tiles, this.state.houses);
   }
 
-  /** Take a player (and whoever they carry) somewhere else, on their feet. */
+  /** Everybody but this player and whoever they carry: who can be in their way when they arrive somewhere. */
+  private othersThan(sessionId: string): { x: number; y: number }[] {
+    const carried = this.state.players.get(sessionId)?.carrying;
+    return [...this.state.players.entries()].filter(([id]) => id !== sessionId && id !== carried).map(([, { x, y }]) => ({ x, y }));
+  }
+
+  /** Where this player lands when they are sent to `spot`: there, or beside whoever already stands there. */
+  private freeSpot(sessionId: string, spot: { x: number; y: number }): { x: number; y: number } {
+    return landingNear(spot, this.othersThan(sessionId), this.mapWorldFor(sessionId));
+  }
+
+  /** Take a player (and whoever they carry) somewhere else, on their feet: to `spot`, or beside whoever stands there. */
   private putPlayer(sessionId: string, player: Player, spot: { x: number; y: number; direction?: string }) {
     this.stopEmotes(player);
     this.releaseEmbrace(sessionId);
     player.bedId = "";
     player.seatId = "";
     player.seatSlot = 0;
-    player.x = spot.x;
-    player.y = spot.y;
+    const { x, y } = this.freeSpot(sessionId, spot);
+    player.x = x;
+    player.y = y;
     player.direction = spot.direction ?? "down";
     player.teleportSeq++;
     this.resetMoveBudget(sessionId);
@@ -2360,8 +2377,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       player.bedId = "";
       player.seatId = "";
       player.seatSlot = 0;
-      player.x = POND_ENTRY_SPAWN.x;
-      player.y = POND_ENTRY_SPAWN.y;
+      const spot = this.freeSpot(client.sessionId, POND_ENTRY_SPAWN); // one can fish from anywhere on the dock
+      player.x = spot.x;
+      player.y = spot.y;
       player.direction = "up";
       player.teleportSeq++;
       this.resetMoveBudget(client.sessionId);
@@ -2635,8 +2653,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.bedId = "";
     player.seatId = "";
     player.seatSlot = 0;
-    player.x = at.x;
-    player.y = at.y;
+    // In the course the game alone says where they are; back at the gate somebody may be standing there.
+    const { x, y } = areaOf(at) === "minigame" ? at : this.freeSpot(sessionId, at);
+    player.x = x;
+    player.y = y;
     player.direction = at.direction;
     player.teleportSeq++;
     this.resetMoveBudget(sessionId);
@@ -3067,7 +3087,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     // Leaving the pond takes the hook in; any fish on it goes free (no escape counted).
     if (areaOf(player) === "pond") this.clearHook(client.sessionId, player);
     const outside = at.outside;
-    const spawn = outside ? at.door.insideSpawn : at.door.outsideSpawn;
+    const spawn = this.freeSpot(client.sessionId, outside ? at.door.insideSpawn : at.door.outsideSpawn);
     player.bedId = "";
     player.seatId = "";
     player.seatSlot = 0;
@@ -3107,7 +3127,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const blocked = travelBlockedReason(this.state.phase, player);
     if (blocked) return answer(blocked);
     if (!this.travelLimit.take(sessionId, Date.now())) return answer("Thao tác nhanh quá, chờ một chút nhé");
-    const plan = planTravel(id, this.mapWorldFor(sessionId));
+    const plan = planTravel(id, this.mapWorldFor(sessionId), this.othersThan(sessionId));
     if (!plan.ok) return answer(plan.reason);
     if (plan.place.area === "livestock" && player.carrying && !this.livestockSessions.has(player.carrying)) {
       this.releaseCarry(sessionId);

@@ -10,7 +10,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { Client, type Room } from "@colyseus/sdk";
 import {
-  HOUSE, HOUSES, HOUSE_ENTRY_SPAWN, HOUSE_WALLS_OFF, LIVESTOCK, ROOM_NAME, YARD_SPAWN, areaOf, houseDoor, houseRoom, houseSlotAt, usernameKey, type HouseResultEvent,
+  HOUSE, HOUSES, HOUSE_ENTRY_SPAWN, HOUSE_WALLS_OFF, LANDING_GAP, LIVESTOCK, ROOM_NAME, SMALL_HOUSE_ROOM, YARD_SPAWN, areaOf, canStayInRoom, houseDoor, houseRoom, houseSlotAt, usernameKey, type HouseResultEvent,
 } from "../../shared/src/index.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
@@ -347,9 +347,11 @@ test("coming back with an older game deep in the big room, next to a friend: bot
     const again = await new Client(base).joinById(host.roomId, options("Ban Quay Lai"));
     again.onMessage("*", () => {});
     await until("small room", () => !state.houses.rooms && state.players.size === 2);
-    for (const p of state.players.values() as Iterable<any>) {
-      assert.deepEqual([p.x, p.y, p.carrying, p.carriedBy, p.hugWith, p.kissWith], [HOUSE_ENTRY_SPAWN.x, HOUSE_ENTRY_SPAWN.y, "", "", "", ""], hold);
-    }
+    const both = [...state.players.values()] as any[];
+    for (const p of both) assert.deepEqual([p.carrying, p.carriedBy, p.hugWith, p.kissWith], ["", "", "", ""], hold);
+    // One at the way in, the other beside them in the small room.
+    const at = both.map((p) => Math.hypot(p.x - HOUSE_ENTRY_SPAWN.x, p.y - HOUSE_ENTRY_SPAWN.y)).sort((a, b) => a - b);
+    assert.ok(at[0] === 0 && at[1] >= LANDING_GAP && at[1] < 2 * LANDING_GAP && both.every((p) => canStayInRoom(p, SMALL_HOUSE_ROOM)), `${hold}: ${at}`);
     await again.leave();
     await until("big room", () => state.houses.rooms);
     assert.equal(houseSlotAt(me(host)), 0);

@@ -22,6 +22,7 @@ import {
   FARM_GATE,
   FARM_LAND_H,
   FARM_LAND_W,
+  FARM_NO_BUILD_RECTS,
   FARM_WORKER_HOME,
   FARM_YARD_SPAWN,
   LIVESTOCK,
@@ -50,6 +51,7 @@ import {
   doorAt,
   farmLandSpot,
   farmReach,
+  houseSlotAt,
   inRect,
   samePlace,
   type Area,
@@ -326,7 +328,7 @@ function staysPut(p: Point, world?: MapWorld): boolean {
 
 const fixedReach = new Map<Area, Reach>();
 /** Can somebody at a spot of this place walk to the way out? */
-function reachOf(place: MapPlace, world: MapWorld): Reach {
+function reachOf(place: Pick<MapPlace, "area" | "house">, world: MapWorld): Reach {
   switch (place.area) {
     case "yard":
       return yardReach(world.tiles, world.houses, PLAYER_RADIUS);
@@ -366,12 +368,77 @@ export interface MapLanding extends Point {
   direction: Direction;
 }
 
+/** Whoever arrives stands at least this far from everybody who is already there (px), if there is room. */
+export const LANDING_GAP = 48;
+/** How far from the usual spot `landingNear` looks (px). */
+const LANDING_SEARCH = 300;
+
+const apart = (p: Point, others: readonly Point[], gap = LANDING_GAP) => others.every((o) => Math.hypot(o.x - p.x, o.y - p.y) >= gap);
+
+/** Off every doormat, not in a wall, and with a way out of the area. */
+function freeGround(place: Pick<MapPlace, "area" | "house">, world: MapWorld): Reach {
+  const doors = doorsWith(world.houses, !!world.livestock);
+  const canLeave = reachOf(place, world);
+  return (p) => !doorAt(p, DOOR_MARGIN, doors) && !(world.minigame && areaOf(p) === "yard" && inRect(p, MINIGAME_ENTER_ZONE, DOOR_MARGIN)) && staysPut(p, world) && canLeave(p);
+}
+
+/** The furniture standing in the room `at` is in. It never blocks the way, but nobody should land on it. */
+const furnitureBoxes = (at: Point, world: MapWorld): Rect[] =>
+  [...world.decorations].flatMap((piece) => (getDecorationDef(piece.kind)?.layer === "object" && samePlace(piece, at) ? footprintBox(piece) ?? [] : []));
+
+/** The same for what stands in the garden: one can walk over its lands and buildings. */
+const gardenBoxes = (): Rect[] => FARM_NO_BUILD_RECTS.filter((box) => !inRect(FARM_ENTRY_SPAWN, box));
+
+/** Steps away from a spot, nearest first, sideways before up and down. */
+const STEPS_AWAY: readonly Point[] = (() => {
+  const steps: Point[] = [];
+  for (let x = -LANDING_SEARCH; x <= LANDING_SEARCH; x += SPOT_STEP) for (let y = -LANDING_SEARCH; y <= LANDING_SEARCH; y += SPOT_STEP) steps.push({ x, y });
+  const far = (p: Point) => Math.hypot(p.x, p.y);
+  return steps.filter((p) => far(p) <= LANDING_SEARCH).sort((a, b) => far(a) - far(b) || Math.abs(a.y) - Math.abs(b.y));
+})();
+
 /**
- * Where somebody going to `place` stands: as near as can be to its usual spot, on free ground with a way out, off every
- * doormat. Spots from where the action key picks exactly this thing win, then those not on top of furniture (which
- * never blocks the way). undefined = the players' buildings leave no such spot.
+ * Where somebody sent to `at` (through a door, to the pond...) stands: exactly there, or when one of `others` already
+ * stands there, the nearest free spot of the same place with a way out. Not on furniture, and closer together only
+ * when there is no other room. `others` = everybody in the room but them and whoever they carry.
  */
-export function mapLanding(place: MapPlace, world: MapWorld): MapLanding | undefined {
+export function landingNear(at: Point, others: readonly Point[], world: MapWorld): Point {
+  const near = others.filter((o) => samePlace(o, at));
+  if (apart(at, near)) return { x: at.x, y: at.y };
+  const area = areaOf(at);
+  const ground = freeGround({ area, house: houseSlotAt(at) }, world);
+  const things = [...furnitureBoxes(at, world), ...(area === "farm" ? gardenBoxes() : [])];
+  const clear = (p: Point) => !things.some((box) => inRect(p, box));
+  const spots = STEPS_AWAY.map((step) => ({ x: at.x + step.x, y: at.y + step.y })).filter((p) => samePlace(p, at));
+  return (
+    spots.find((p) => apart(p, near) && clear(p) && ground(p)) ??
+    spots.find((p) => apart(p, near) && ground(p)) ??
+    spots.find((p) => apart(p, near, PLAYER_RADIUS) && ground(p)) ?? { x: at.x, y: at.y }
+  );
+}
+
+/**
+ * Where somebody going to `place` stands while `others` (see landingNear) are in the room: the usual spot, or when it is
+ * taken, the next best one near the place, or else the nearest one further away. undefined = no usual spot.
+ */
+export function mapLanding(place: MapPlace, world: MapWorld, others: readonly Point[] = []): MapLanding | undefined {
+  const usual = bestLanding(place, world);
+  if (!usual) return undefined;
+  const near = others.filter((o) => samePlace(o, usual));
+  if (apart(usual, near)) return usual;
+  const beside = bestLanding(place, world, near);
+  if (beside) return beside;
+  const spot = landingNear(usual, near, world);
+  return { ...spot, direction: place.facing ?? towards(spot, place.box) };
+}
+
+/**
+ * As near as can be to its usual spot, on free ground with a way out, off every
+ * doormat. Spots from where the action key picks exactly this thing win, then those not on top of furniture (which
+ * never blocks the way). undefined = the players' buildings leave no such spot. With `others` it is also apart from them
+ * and never on top of furniture.
+ */
+function bestLanding(place: MapPlace, world: MapWorld, others: readonly Point[] = []): MapLanding | undefined {
   const { box, reach } = place;
   const ideal = place.spot ?? { x: Math.round((box.left + box.right) / 2), y: Math.ceil(box.bottom) + PLAYER_RADIUS + 4 };
   const spots: Point[] = [{ ...ideal }];
@@ -382,10 +449,8 @@ export function mapLanding(place: MapPlace, world: MapWorld): MapLanding | undef
   // Some lanes are exactly as wide as a player: the grid alone would miss them.
   const near = spots.map((p) => pushedOut(p, world)).filter((p) => distanceToBox(p, box) <= reach && areaOf(p) === place.area).sort((a, b) => away(a) - away(b));
 
-  const doors = doorsWith(world.houses, !!world.livestock);
-  const canLeave = reachOf(place, world);
-  const free = (p: Point) =>
-    samePlace(p, place) && !doorAt(p, DOOR_MARGIN, doors) && !(world.minigame && inRect(p, MINIGAME_ENTER_ZONE, DOOR_MARGIN)) && staysPut(p, world) && canLeave(p);
+  const ground = freeGround(place, world);
+  const free = (p: Point) => samePlace(p, place) && apart(p, others) && ground(p);
 
   /** Could the action key, from a spot near `box`, mean this piece? */
   const rival = (piece: PlacedDecoration) => {
@@ -401,14 +466,16 @@ export function mapLanding(place: MapPlace, world: MapWorld): MapLanding | undef
     const id = target?.type === "station" ? target.def.id : target?.type === "bed" ? target.bed.id : target?.type === "seat" ? target.seat.id : "";
     return !!target && `${target.type}:${id}` === place.id;
   };
-  const standing = [...world.decorations].flatMap((piece) => (getDecorationDef(piece.kind)?.layer === "object" && samePlace(piece, place) ? footprintBox(piece) ?? [] : []));
+  const standing = furnitureBoxes(place, world);
 
   let best: MapLanding | undefined;
   let bestScore = -1;
   for (const p of near) {
     if (!free(p)) continue;
     const direction = place.facing ?? towards(p, box);
-    const score = (picksIt(p, direction) ? 2 : 0) + (standing.some((b) => inRect(p, b)) ? 0 : 1);
+    const onTop = standing.some((b) => inRect(p, b));
+    if (onTop && others.length) continue;
+    const score = (picksIt(p, direction) ? 2 : 0) + (onTop ? 0 : 1);
     if (score <= bestScore) continue;
     [best, bestScore] = [{ ...p, direction }, score];
     if (score === 3) break;
@@ -443,10 +510,10 @@ export function travelBlockedReason(phase: string, player: Point & { carriedBy: 
 
 export type TravelPlan = { ok: true; place: MapPlace; landing: MapLanding } | { ok: false; reason: string };
 
-/** Where the untrusted `id` leads right now, or why not. */
-export function planTravel(id: unknown, world: MapWorld): TravelPlan {
+/** Where the untrusted `id` leads right now, or why not. `others`: see mapLanding. */
+export function planTravel(id: unknown, world: MapWorld, others: readonly Point[] = []): TravelPlan {
   const place = mapPlaces(world).find((p) => p.id === id);
   if (!place) return { ok: false, reason: "Nơi này không còn trên bản đồ nữa" };
-  const landing = mapLanding(place, world);
+  const landing = mapLanding(place, world, others);
   return landing ? { ok: true, place, landing } : { ok: false, reason: "Đồ hoặc tường đang chắn, không có chỗ đứng ở đó" };
 }

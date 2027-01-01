@@ -10,8 +10,9 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { Client, type Room } from "@colyseus/sdk";
 import {
-  areaOf, CARRY_REACH, doorAt, GamePhase, JoinError, MAX_PLAYERS, Messages, PLAYER_COLORS, PLAYER_SPEED, resolveCollisions, ROOM_NAME, ROOMS_PATH, ServerEvents, usernameKey, YARD,
-  type InviteResultEvent, type JoinOptions, type RoomsResponse,
+  areaOf, ARRIVAL_SPAWN_POINTS, CARRY_REACH, doorAt, doorsWith, GamePhase, HOUSES, houseDoor, houseRoom, housesOf, houseSlotAt, JoinError, LANDING_GAP, mapLanding, mapPlaces, mapWorldOf, MAX_PLAYERS, Messages,
+  PLAYER_COLORS, PLAYER_SPEED, POND_ENTRY_SPAWN, resolveCollisions, ROOM_NAME, ROOMS_PATH, samePlace, ServerEvents, SHOP_ENTRY_SPAWN, usernameKey, YARD, YARD_SPAWN,
+  type DoorDef, type InviteResultEvent, type JoinOptions, type MapTravelResultEvent, type RoomsResponse,
 } from "../../shared/src/index.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
@@ -62,13 +63,13 @@ after(async () => {
 });
 
 let seq = 0;
-/** A new name with a character and an empty shop. */
-async function newPlayer(): Promise<string> {
+/** A new name with a character and an empty shop, or this one. */
+async function newPlayer(shop: object = {}): Promise<string> {
   const name = `Ban ${++seq}`;
   const id = `u_${createHash("sha256").update(usernameKey(name)).digest("hex").slice(0, 32)}`;
   const at = "2026-01-01T00:00:00.000Z";
   await writeFile(path.join(data, "users", `${id}.json`), JSON.stringify({ version: 1, name, key: usernameKey(name), shopId: id, characterId: "potion_boy", createdAt: at, lastSeenAt: at }));
-  await writeFile(path.join(data, "shops", `${id}.json`), JSON.stringify({ version: 1, money: 0, decorations: [] }));
+  await writeFile(path.join(data, "shops", `${id}.json`), JSON.stringify({ version: 1, money: 0, decorations: [], ...shop }));
   return name;
 }
 
@@ -110,27 +111,32 @@ async function listed(roomId: string) {
   return [room?.players.length, room?.maxPlayers];
 }
 
-async function fullRoom() {
-  const names: string[] = [];
-  for (let i = 0; i < MAX_PLAYERS; i++) names.push(await newPlayer());
+async function fullRoom(hostShop: object = {}) {
+  const names = [await newPlayer(hostShop)];
+  for (let i = 1; i < MAX_PLAYERS; i++) names.push(await newPlayer());
   const rooms = [await enter(names[0])];
   for (const name of names.slice(1)) rooms.push(await enter(name, rooms[0].roomId));
   await seats(rooms[0], MAX_PLAYERS, MAX_PLAYERS);
   return { names, rooms };
 }
 
-/** Everybody on a spot of their own, far enough apart to tell, free, off the doormats, and the server lets each walk away. */
-async function standApart(rooms: Room[], area: string) {
+/** Everybody on a spot of their own, at least `gap` apart, free, off the doormats, and the server lets each walk away. */
+async function standApart(rooms: Room[], area: string, gap = 60) {
+  const state = rooms[0].state as any;
+  const doors = doorsWith(housesOf(state), true);
   const spots = rooms.map((room) => ({ x: me(room).x as number, y: me(room).y as number }));
   for (const [i, p] of spots.entries()) {
     assert.equal(areaOf(p), area);
-    assert.deepEqual(resolveCollisions(p, undefined, undefined, true), p, `spot ${i} of ${area} is free`);
-    assert.ok(!doorAt(p, 24), `spot ${i} of ${area} is on a doormat`);
-    for (const q of spots.slice(i + 1)) assert.ok(Math.hypot(p.x - q.x, p.y - q.y) >= 60, `${area}: ${JSON.stringify([p, q])}`);
+    assert.deepEqual(resolveCollisions(p, state.tiles, housesOf(state), true), p, `spot ${i} of ${area} is free`);
+    assert.ok(!doorAt(p, 24, doors), `spot ${i} of ${area} is on a doormat`);
+    for (const q of spots.slice(i + 1)) assert.ok(samePlace(p, q) && Math.hypot(p.x - q.x, p.y - q.y) >= gap, `${area}: ${JSON.stringify([p, q])}`);
   }
   const step = PLAYER_SPEED / 10;
   for (const [i, room] of rooms.entries()) {
-    for (const [dx, direction] of [[step, "right"], [0, "left"]] as const) {
+    // Away to a side where nothing stands, and back.
+    const side = [step, -step].find((dx) => { const to = { x: spots[i].x + dx, y: spots[i].y }; return resolveCollisions(to, state.tiles, housesOf(state), true).x === to.x; });
+    assert.ok(side, `spot ${i} of ${area}: no way to either side`);
+    for (const [dx, direction] of [[side, "right"], [0, "left"]] as const) {
       const to = { x: spots[i].x + dx, y: spots[i].y };
       await new Promise((r) => setTimeout(r, 150)); // earns the way
       room.send(Messages.Position, { ...to, direction, teleportSeq: me(room).teleportSeq });
@@ -160,6 +166,103 @@ test("5 get in with a color and a spot each, in the yard, the tea shop and the r
     await standApart(rooms, venue);
     await until("closing time", () => (host.state as any).phase === GamePhase.Ended);
   }
+});
+
+const at = (room: Room) => ({ x: me(room).x as number, y: me(room).y as number });
+/** One after the other; the first one (nobody else is there) lands on `usual`. */
+async function arrive(rooms: Room[], usual: { x: number; y: number }, go: (room: Room) => void | Promise<void>) {
+  for (const [i, room] of rooms.entries()) {
+    const seq = me(room).teleportSeq;
+    await go(room);
+    await until(`number ${i + 1} arrives near ${JSON.stringify(usual)}`, () => me(room).teleportSeq > seq && samePlace(me(room), usual));
+    if (!i) assert.deepEqual(at(room), { x: usual.x, y: usual.y });
+  }
+}
+/** Onto the middle of the mat, and through the door. */
+const through = (door: DoorDef, side: "enter" | "exit") => async (room: Room) => {
+  const mat = door[side];
+  const seq = me(room).teleportSeq;
+  room.send("debug_warp", { x: (mat.left + mat.right) / 2, y: (mat.top + mat.bottom) / 2 });
+  await until("on the mat", () => me(room).teleportSeq > seq);
+  room.send(Messages.UseDoor);
+  await until("through the door", () => me(room).teleportSeq > seq + 1);
+};
+
+test("5 arrive at the same place one by one: by door, map, to fish and in a house, each on a spot of their own", { timeout: 120_000 }, async () => {
+  const house = { kind: HOUSES[0].id, cx: 16, cy: 12, paid: 1 };
+  const { rooms } = await fullRoom({ house, decorations: [{ kind: "chair", x: SHOP_ENTRY_SPAWN.x + 50, y: SHOP_ENTRY_SPAWN.y, rotation: 0 }] });
+  const state = rooms[0].state as any;
+  const doors = doorsWith(housesOf(state), true);
+  assert.equal(doors.length, 6);
+  for (const door of doors) {
+    await arrive(rooms, door.insideSpawn, through(door, "enter"));
+    await standApart(rooms, door.inside, LANDING_GAP);
+    await arrive(rooms, door.outsideSpawn, through(door, "exit"));
+    await standApart(rooms, "yard", LANDING_GAP);
+  }
+
+  for (const id of ["door:shop", "station:trash", "dock", "entry:farm", "entry:livestock", "entry:house:0"]) {
+    const place = mapPlaces(mapWorldOf(state)).find((p) => p.id === id)!;
+    await arrive(rooms, mapLanding(place, mapWorldOf(state))!, async (room) => {
+      await new Promise((r) => setTimeout(r, 500)); // the rate limit
+      const answer = new Promise<MapTravelResultEvent>((r) => room.onMessage(ServerEvents.MapTravelResult, r));
+      room.send(Messages.MapTravel, { id });
+      assert.deepEqual(await answer, { id, ok: true });
+    });
+    await standApart(rooms, place.area, LANDING_GAP);
+  }
+  assert.ok(rooms.every((room) => houseSlotAt(me(room)) === 0));
+
+  await arrive(rooms, POND_ENTRY_SPAWN, (room) => room.send(Messages.StartFishing));
+  await standApart(rooms, "pond", LANDING_GAP);
+  for (const room of rooms) {
+    room.send(Messages.Cast);
+    await until("the hook is out", () => me(room).hookState && Math.abs(me(room).hookX - me(room).x) < 0.01);
+  }
+});
+
+test("arriving where somebody stands: carried along, a house sold with people in it, a new player, and a client from before", { timeout: 90_000 }, async () => {
+  const house = { kind: HOUSES[0].id, cx: 16, cy: 12, paid: 1 };
+  const rooms = [await enter(await newPlayer({ house }))];
+  for (let i = 1; i < 4; i++) rooms.push(await enter(await newPlayer(), rooms[0].roomId));
+  const [host, a, b, c] = rooms;
+  const state = host.state as any;
+  const shop = doorsWith(housesOf(state), true)[0];
+
+  // Whoever is carried is not in their carrier's way, and comes to the same spot.
+  await lineUp([a, b], [0, 40]);
+  a.send(Messages.Carry);
+  await until("carried", () => me(b).carriedBy === a.sessionId);
+  await through(shop, "enter")(a);
+  await until("both inside", () => samePlace(me(b), SHOP_ENTRY_SPAWN));
+  assert.deepEqual([at(a), at(b)], [SHOP_ENTRY_SPAWN, SHOP_ENTRY_SPAWN]);
+  a.send(Messages.Carry);
+  await until("put down", () => !me(b).carriedBy);
+
+  // The house goes while all four are in it: they come out in front of it, side by side.
+  const door = houseDoor(house, houseRoom(0, house.kind))!;
+  await arrive(rooms, door.insideSpawn, through(door, "enter"));
+  host.send("house_action", { action: "sell", slot: 0, from: house.kind });
+  await until("out", () => rooms.every((room) => areaOf(me(room)) === "yard"));
+  await standApart(rooms, "yard", LANDING_GAP);
+
+  // c waits where the next new player would appear.
+  const spot = ARRIVAL_SPAWN_POINTS[4];
+  c.send("debug_warp", spot);
+  await until("c waits", () => me(c).x === spot.x && me(c).y === spot.y);
+  const next = await enter(await newPlayer(), host.roomId);
+  assert.equal(me(next).colorIndex, 4);
+  await standApart([c, next], "yard", LANDING_GAP);
+
+  // Two with an older game: the same, and nobody is pulled back when they walk on.
+  const old = [await enter(await newPlayer(), undefined, { ...OLD, houses: undefined, houseWalls: undefined, livestock: undefined })];
+  old.push(await enter(await newPlayer(), old[0].roomId, { ...OLD, houses: undefined, houseWalls: undefined, livestock: undefined }));
+  await arrive(old, SHOP_ENTRY_SPAWN, through(shop, "enter"));
+  await standApart(old, "shop", LANDING_GAP);
+  await arrive(old, YARD_SPAWN, through(shop, "exit"));
+  const seqs = old.map((room) => me(room).teleportSeq);
+  await standApart(old, "yard", LANDING_GAP);
+  assert.deepEqual(old.map((room) => me(room).teleportSeq), seqs);
 });
 
 test("one of 5 drops: the seat is kept, and they come back to the same place and color", { timeout: 60_000 }, async () => {

@@ -895,11 +895,14 @@ function placeHud() {
   gameWrap.style.setProperty("--world-px", `${canvas.width / WORLD_WIDTH}px`);
 }
 
+/** Half a name's height (world px). */
+const NAME_HALF_HEIGHT = 9;
+
 /** Everyone of the room as drawn right now, for the speech bubbles. */
 function drawnFigures(room: Room<BobaShopState>): Map<string, Figure> {
   const figures = new Map<string, Figure>();
   const scene = game?.scene.getScene("ShopScene") as ShopScene | undefined;
-  for (const [sessionId, { name }] of room.state?.players ?? []) {
+  for (const [sessionId, player] of room.state?.players ?? []) {
     const head = scene?.headPoint(sessionId);
     const at = scene?.playerRenderInfo(sessionId);
     if (!scene || !head || !at) continue;
@@ -909,9 +912,10 @@ function drawnFigures(room: Room<BobaShopState>): Map<string, Figure> {
     };
     const feet = onPage(at.y + FEET_Y);
     const body = feet - onPage(at.y + FEET_Y - CHARACTER_BODY_PX);
+    const name = onPage(at.y + at.nameY + NAME_HALF_HEIGHT); // under the feet where people stand close
     // The name is about 6px a letter on every screen; a climber only has a number.
-    const half = Math.max(body * 0.4, currentArea === "minigame" ? 0 : name.length * 3.2);
-    figures.set(sessionId, { x: head.x, left: head.x - half, right: head.x + half, top: head.y, bottom: Math.max(feet, head.y + body / 2) });
+    const half = Math.max(body * 0.4, currentArea === "minigame" ? 0 : player.name.length * 3.2);
+    figures.set(sessionId, { x: head.x, left: head.x - half, right: head.x + half, top: head.y, bottom: Math.max(feet, head.y + body / 2, name) });
   }
   return figures;
 }

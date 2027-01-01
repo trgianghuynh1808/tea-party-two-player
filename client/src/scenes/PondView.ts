@@ -23,10 +23,10 @@ import { POND_BACKGROUND, POND_FLOAT, POND_HOOK, POND_SCENERY, type SceneryItem 
 /** Phones have no Space key, and only this much fits between the profile chip and the weather. */
 const POND_HOW_TO_TOUCH = "Thả câu · giữ để kéo";
 
-/** Same breakpoint as the compact layout in style.css: the enlarged casting sign hangs in the water below this world y,
- *  clear of the players on the dock and their names. */
+/** Same breakpoint as the compact layout in style.css: the casting sign is larger there and hidden while fishing. */
 const COMPACT = window.matchMedia("(max-height: 560px), (max-width: 820px)");
-const COMPACT_HOW_TO_TOP = 184;
+/** The casting sign hangs in the water below this world y, clear of the players on the dock and their names. */
+const HOW_TO_TOP = 184;
 
 const GROUND_DEPTH = -1000;
 /** Loose scenery on the bottom stays below the fish (whose depth is their y, always positive), so it never hides one. */
@@ -392,16 +392,15 @@ export class PondView {
       .setOrigin(0, 0.5)
       .setDepth(SIGN_DEPTH);
     const howTo = this.scene.add
-      .text((DOCK.left + DOCK.right) / 2, DOCK.top - 8, isTouchDevice() ? POND_HOW_TO_TOUCH : "Đứng trên bờ · Space: thả câu, giữ để kéo", {
+      .text((DOCK.left + DOCK.right) / 2, HOW_TO_TOP, isTouchDevice() ? POND_HOW_TO_TOUCH : "Đứng trên bờ · Space: thả câu, giữ để kéo", {
         fontFamily: "sans-serif",
         fontSize: "12px",
         color: "#3d2c29",
         backgroundColor: "#fdf6ecd9",
         padding: { x: 5, y: 2 },
       })
-      .setOrigin(0.5)
+      .setOrigin(0.5, 0)
       .setDepth(SIGN_DEPTH);
-    if (COMPACT.matches) howTo.setOrigin(0.5, 0).setY(COMPACT_HOW_TO_TOP);
     this.howTo = howTo;
     this.ground.push(exit, howTo);
     this.sized(13, exit);

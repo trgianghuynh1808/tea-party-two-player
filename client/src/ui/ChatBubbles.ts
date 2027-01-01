@@ -9,6 +9,8 @@ const SHOW_MAX_MS = 8000;
 const GAP = 8;
 /** Kept free at the sides of the canvas and around what must stay in view. */
 const EDGE = 4;
+/** How much further down the lower row under a crowd is: past a bubble of one line or the names under the feet. */
+const LOWER = 34;
 /** The tip keeps this far from the corners of the bubble. */
 const TIP_EDGE = 14;
 /** Parts of the page a bubble keeps off. They move seldom: measured again after HUD_MS. */
@@ -20,6 +22,7 @@ const FIGURE_WEIGHT = 4;
 const HUD_WEIGHT = 3;
 const BUBBLE_WEIGHT = 4;
 const BELOW_COST = 300;
+const LOWER_COST = 700;
 const BESIDE_COST = 600;
 const SHIFT_COST = 100;
 /** Per px between the speaker and where the tip can point. */
@@ -89,6 +92,7 @@ function spotsOf({ width, height, spot }: BubbleBox, figure: Figure, figures: re
     const extra = Math.abs(shift) * SHIFT_COST;
     add(`above${shift}`, "above", left, figure.top - GAP - height, extra);
     add(`below${shift}`, "below", left, figure.bottom + GAP, BELOW_COST + extra);
+    add(`lower${shift}`, "below", left, figure.bottom + GAP + LOWER, LOWER_COST + extra);
   }
   const slack = Math.max(0, height / 2 - TIP_EDGE);
   for (const shift of [0, -1, 1]) {
