@@ -5,7 +5,8 @@
   python build.py --only a,b   redraw only these ids (while designing)
   python build.py --sheets     pictures of everything for review, from the exported files (.claude/screenshots/)
 
-Needs Python 3.10+ with numpy and Pillow. All art is drawn by these scripts from curves; no picture is read.
+Needs Python 3.10+ with numpy and Pillow 12 (other versions draw the same pixels but compress the PNGs differently, so
+--check reports every file). All art is drawn by these scripts from curves; no picture is read.
 """
 import argparse, os, sys, time
 sys.dont_write_bytecode = True

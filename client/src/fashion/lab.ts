@@ -40,8 +40,9 @@ void composer.preload().catch((e) => console.warn("fashion preload", e));
 
 let wardrobe: Wardrobe = createCharacter(emptyWardrobe(), defaultLook((params.get("base") as BaseId) ?? "mai"), { returning: false })!;
 let money = Number(params.get("money") ?? 48500);
-/** The "noel" event; the button on the wardrobe view (`?events=1` shows it) switches it. */
-let activeEvents: string[] = params.get("event") === "noel" ? ["noel"] : [];
+/** The event that is on (`?event=noel` / `tet`); the button on the wardrobe view (`?events=1` shows it) goes through them. */
+const EVENT_CHOICES: string[][] = [[], ["tet"], ["noel"]];
+let activeEvents = EVENT_CHOICES.find(([id]) => id === (params.get("event") ?? undefined)) ?? [];
 const delay = Number(params.get("delay") ?? 150);
 const reply = async (ok: boolean): Promise<FashionResult> => {
   await sleep(delay);
@@ -77,10 +78,10 @@ function openWardrobe() {
   });
   panel.mount();
   const toggle = document.createElement("button");
-  const label = () => (toggle.textContent = `Noel: ${activeEvents.length ? "bật" : "tắt"}`);
+  const label = () => (toggle.textContent = `Sự kiện: ${activeEvents[0] ?? "tắt"}`);
   toggle.style.cssText = "position:fixed;top:12px;left:110px;z-index:100;padding:4px 8px";
   toggle.onclick = () => {
-    activeEvents = activeEvents.length ? [] : ["noel"];
+    activeEvents = EVENT_CHOICES[(EVENT_CHOICES.indexOf(activeEvents) + 1) % EVENT_CHOICES.length]!;
     label();
     sync();
   };

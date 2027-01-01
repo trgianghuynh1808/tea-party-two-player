@@ -168,9 +168,46 @@ Id (ô): `non_noel` Nón Noel (mu, ôm đầu: dùng tóc `flat`); `sung_tuan_lo
 `ao_len_noel` Áo len Noel (ao); `bo_ong_gia_noel` Bộ ông già Noel (bo); `vay_ba_noel` Váy bà Noel (bo); `bo_tuan_loc` Bộ tuần lộc (bo);
 `khan_noel` Khăn quàng Noel (co); `bot_long` Bốt lông (giay).
 
-- `FashionItem.event?: "noel"`. Món có `event` chỉ bán khi event đó bật; đã mua thì giữ và mặc bình thường.
+- `FashionItem.event?: "noel" | "tet"`. Món có `event` chỉ bán khi event đó bật; đã mua thì giữ và mặc bình thường.
 - `checkPurchase(w, money, kind, id, activeEvents: readonly string[] = [])`: món event mà event không bật thì `not_for_sale`.
 - `randomLook(seed)` không dùng món event; `GIFT_OUTFITS` không có món event.
 - UI: món event chỉ hiện khi event bật hoặc đã sở hữu.
 
 - Cũng không có mảnh (cố ý): `vong_co` khi nhìn từ sau.
+
+## 7. Đồ Tết (bổ sung)
+
+Id (ô), vẽ trong `tools/clothes_tet.py`:
+`ao_dai_gam_vang` Áo dài gấm vàng (bo);
+`ao_dai_gam_do` Áo dài gấm đỏ (bo);
+`ao_dai_gam_tim` Áo dài gấm tím (bo);
+`ao_dai_hoa_mai` Áo dài hoa mai (bo);
+`ao_dai_hoa_dao` Áo dài hoa đào (bo);
+`ao_tac_do` Áo tấc đỏ (bo);
+`ao_tac_lam` Áo tấc lam (bo);
+`ao_nhat_binh` Áo Nhật Bình (bo);
+`ba_ba_hoa` Áo bà ba hoa đào (bo);
+`ba_ba_mai` Áo bà ba hoa mai (bo);
+`bo_lan` Bộ múa lân (bo);
+`ao_than_tai` Áo Thần Tài (bo);
+`hai_gam` Hài gấm đỏ (giay);
+`hai_ngoc` Hài gấm xanh ngọc (giay);
+`guoc_son` Guốc sơn hoa đào (giay);
+`khan_dong_do` Khăn đóng gấm đỏ (mu);
+`khan_dong_lam` Khăn đóng gấm lam (mu);
+`man_hoa_mai` Mấn hoa mai (mu);
+`non_quai_thao` Nón quai thao (mu);
+`non_la_mai` Nón lá hoa mai (mu);
+`dau_lan` Mũ đầu lân (mu);
+`mu_canh_chuon` Mũ cánh chuồn (mu);
+`cai_hoa_mai` Cài tóc hoa mai (mu);
+`cai_hoa_dao` Cài tóc hoa đào (mu);
+`li_xi_deo` Lì xì đeo cổ (co);
+`kieng_vang` Kiềng vàng (co);
+`khan_lua_dao` Khăn lụa hoa đào (co);
+`canh_hoa_dao` Cành hoa đào (lung);
+`canh_hoa_mai` Cành hoa mai (lung);
+`ba_lo_banh_chung` Ba lô bánh chưng (lung);
+`long_den` Lồng đèn đỏ (lung).
+
+- `event: "tet"`, luật như đồ Noel ở mục 6. `non_quai_thao`, `non_la_mai` dùng tóc `deep`; khăn đóng, mấn, mũ đầu lân, mũ cánh chuồn dùng tóc `flat`.
