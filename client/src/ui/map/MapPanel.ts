@@ -13,6 +13,7 @@ import {
   getHouse,
   houseBox,
   houseList,
+  houseName,
   housesOf,
   travelBlockedReason,
   type MapPlace,
@@ -244,9 +245,9 @@ export class MapPanel {
     return space ? this.labelOf(space) : place.label;
   }
 
-  /** Two houses of one kind get numbers. */
+  /** A house is called what its places in the list are. */
   private labelOf(space: MapSpace) {
-    return space.house !== undefined && this.spaces.filter((s) => s.kind === space.kind).length > 1 ? `${space.label} ${space.house + 1}` : space.label;
+    return space.house === undefined ? space.label : houseName(houseList(housesOf(this.room.state)), space.house);
   }
 
   private paintTabs() {
@@ -502,7 +503,8 @@ export class MapPanel {
       face.inList.show(player);
       const at = this.at(id) ?? player;
       const key = spaceKeyAt(at, state);
-      const where = spaceLabel(key, this.spaces);
+      const sheet = this.spaces.find((s) => s.key === key);
+      const where = sheet ? this.labelOf(sheet) : spaceLabel(key, this.spaces);
       if (face.where.textContent !== where) face.where.textContent = where;
       face.onMap.el.hidden = key !== this.key;
       if (key !== this.key) continue;

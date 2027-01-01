@@ -214,6 +214,12 @@ const FIXED_PLACES: readonly MapPlace[] = [
   entry("farm", "Trong vườn rau", FARM_ENTRY_SPAWN, "down"),
 ];
 
+/** What the house in `slot` is called everywhere on the map: numbered as soon as the yard has more than one. */
+export function houseName(houses: readonly (HouseLike | undefined)[], slot: number): string {
+  const label = houseDefOf(houses[slot])?.label ?? "Nhà";
+  return houses.filter(Boolean).length > 1 ? `${label} (nhà ${slot + 1})` : label;
+}
+
 /** Everything on the map right now, street first. */
 export function mapPlaces(world: MapWorld): MapPlace[] {
   const places = [...FIXED_PLACES];
@@ -244,14 +250,13 @@ export function mapPlaces(world: MapWorld): MapPlace[] {
   if (world.minigame) places.push(door("minigame", "Cổng Mini game", MINIGAME_GATE, MINIGAME_ENTER_ZONE, MINIGAME_YARD_SPAWNS[0]));
 
   const houses = houseList(world.houses);
-  const several = houses.filter(Boolean).length > 1;
   /** Houses people can go into, by slot. */
   const open = new Set<number>();
   for (const d of doorsWith(world.houses)) {
     if (d.house === undefined) continue;
     const slot = d.house;
     const def = houseDefOf(houses[slot])!;
-    const name = several ? `${def.label} (nhà ${slot + 1})` : def.label;
+    const name = houseName(houses, slot);
     open.add(slot);
     const own = { house: slot, subject: def.id };
     places.push({ ...door(`house:${slot}`, name, houseRect(houses[slot])!, d.enter, d.outsideSpawn), ...own });
