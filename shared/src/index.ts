@@ -11,6 +11,8 @@ export const SERVER_PORT = 2567;
 
 /** Usernames, room list and join rules. */
 export * from "./lobby";
+/** Player PINs: HTTP contract, error codes. */
+export * from "./pin";
 
 export const WORLD_WIDTH = 960;
 export const WORLD_HEIGHT = 600;

@@ -1,14 +1,15 @@
 import express, { type Application, type NextFunction, type Request, type Response } from "express";
-import { normalizeUsername, usernameKey } from "@boba/shared";
 import {
   PIN_ERROR_STATUS,
   PIN_PATH,
   isPin,
+  normalizeUsername,
+  usernameKey,
   type PinErrorCode,
   type PinErrorResponse,
   type PinStatusResponse,
   type PinTokenResponse,
-} from "../../../shared/src/pin.js";
+} from "@boba/shared";
 import { clientAddress } from "./address.js";
 import type { PinLoginResult, PinSetResult } from "./PinService.js";
 import { pins } from "./service.js";
@@ -19,8 +20,11 @@ function refuse(res: Response, error: PinErrorCode, more: Omit<PinErrorResponse,
   res.status(PIN_ERROR_STATUS[error]).json({ error, ...more } satisfies PinErrorResponse);
 }
 
-/** The PIN API of the lobby (contract in shared/src/pin.ts). CORS: the client is hosted elsewhere. */
-export function registerPinRoutes(app: Application): void {
+/**
+ * The PIN API of the lobby (contract in shared/src/pin.ts). CORS: the client is hosted elsewhere.
+ * `onSet`: a name just got its first PIN. Called before the answer, so a join with the new token comes after it.
+ */
+export function registerPinRoutes(app: Application, onSet: (key: string) => void): void {
   app.use(PREFIX, (_req, res, next) => {
     res.set({
       "Access-Control-Allow-Origin": "*",
@@ -59,7 +63,11 @@ export function registerPinRoutes(app: Application): void {
         refuse(res, "pin_unavailable");
       }
     });
-  tokenRoute(PIN_PATH.set, (key, pin, address) => pins.set(key, pin, address));
+  tokenRoute(PIN_PATH.set, async (key, pin, address) => {
+    const result = await pins.set(key, pin, address);
+    if (result.ok) onSet(key);
+    return result;
+  });
   tokenRoute(PIN_PATH.login, (key, pin, address) => pins.login(key, pin, address));
 
   // A body that can't be read. Express would log it, and a JSON error quotes the text: that may be a PIN.
@@ -71,9 +79,9 @@ export function registerPinRoutes(app: Application): void {
  * ADMIN_TOKEN for these too (401, or 404 while it is not set). The name needs no user record.
  * - GET    /admin/users/:name/pin -> { name, hasPin, createdAt, lockedMs } (lockedMs > 0: locked after wrong tries)
  * - DELETE /admin/users/:name/pin -> { ok, name }: removes the PIN and the lock, ends every device token; whoever signs in
- *   next may set a new one
+ *   next may set a new one. Who is playing goes on until then: setting a PIN ends the sessions from before it
  */
-export function registerPinAdminRoutes(app: Application): void {
+export function registerPinAdminRoutes(app: Application, onReset: (key: string) => void): void {
   const route = app.route("/admin/users/:name/pin");
   route.get(async (req, res) => {
     const name = normalizeUsername(req.params.name);
@@ -90,6 +98,7 @@ export function registerPinAdminRoutes(app: Application): void {
     if (!name) return void res.status(400).json({ error: "bad name" });
     try {
       await pins.reset(usernameKey(name));
+      onReset(usernameKey(name));
       console.log(`[admin] reset the PIN of ${name}`);
       res.json({ ok: true, name });
     } catch (err) {

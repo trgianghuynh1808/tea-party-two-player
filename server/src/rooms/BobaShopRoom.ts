@@ -238,6 +238,7 @@ import { eventConfig, isEventRunning } from "../events/EventStore.js";
 import { openShop, shopOf, type Piece, type SharedShop, type ShopEvent } from "../shop/SharedShop.js";
 import { loadUser } from "../persistence/ShopStore.js";
 import { registerJoinRequestHandler, registerSeatLookup, sendInvite, sendToPlayer } from "./PresenceRoom.js";
+import { onSessionsEnd, requirePlayer, stillAllowed } from "./playerAccess.js";
 
 const FIRST_ORDER_DELAY_SECONDS = 2;
 /** Override shift length for quick testing, e.g. SHIFT_SECONDS=20 npm run dev. */
@@ -345,6 +346,8 @@ interface JoinAuth {
   tet: boolean;
   /** The client knows rooms of MAX_PLAYERS (JoinOptions.bigRoom). */
   bigRoom: boolean;
+  /** See stillAllowed. */
+  pass: number;
   /** The invite spent to get here: handed back if the last seat goes to someone else before onJoin. */
   invite?: Invite;
 }
@@ -373,6 +376,11 @@ const seats = new Map<string, Seat>();
 // The presence room reports which game room each online player is in: it asks the seats map owned
 // here through this callback (so PresenceRoom doesn't have to import this module back).
 registerSeatLookup((key) => seats.get(key)?.room.roomId);
+// Their player goes, like when the name joins another room; the room itself and every shop stay as they are.
+onSessionsEnd((key) => {
+  seats.get(key)?.room.releaseName(key);
+  seats.delete(key);
+});
 /** Live game rooms by room id: the presence room routes lobby join requests to the right one. */
 const rooms = new Map<string, BobaShopRoom>();
 // Lobby join requests (Messages.RequestJoin) arrive through the presence room: it looks the room up
@@ -678,6 +686,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const host = normalizeUsername(options.username);
     if (!host) throw new ServerError(JoinError.BAD_NAME, "Tên không hợp lệ");
     this.hostKey = usernameKey(host);
+    await requirePlayer(host, this.hostKey, options.pinToken);
     await this.requireCharacter(this.hostKey);
     const hostShop = await this.openShop(host, this.hostKey);
     rooms.set(this.roomId, this); // so the presence room can route lobby join requests here
@@ -734,12 +743,13 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
   // ---------------------------------------------------------------- Players: join / drop / come back / leave
 
-  /** Check the username and that there's a seat (a returning player reuses their own). */
+  /** Check the username, its PIN token and that there's a seat (a returning player reuses their own). */
   async onAuth(_client: Client, options: Partial<JoinOptions> = {}): Promise<JoinAuth> {
     const name = normalizeUsername(options.username);
     if (!name) throw new ServerError(JoinError.BAD_NAME, "Tên không hợp lệ");
     const key = usernameKey(name);
     const deviceId = typeof options.deviceId === "string" ? options.deviceId.slice(0, 64) : "";
+    const pass = await requirePlayer(name, key, options.pinToken);
 
     const seat = seats.get(key);
     // Same name still connected from another browser: someone else is using it. From the same browser
@@ -760,7 +770,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       // The player's own wallet: their share of each shift goes there.
       const character = await this.requireCharacter(key);
       await this.openShop(name, key);
-      return { name, key, deviceId, character, invite, eventGifts: options.eventGifts === true, livestock: options.livestock === true, houses: options.houses === true, houseWalls: options.houses === true && options.houseWalls === true, minigame: options.minigame === MINIGAME_PROTOCOL, tet: options.tet === true, bigRoom: options.bigRoom === true };
+      return { name, key, deviceId, character, pass, invite, eventGifts: options.eventGifts === true, livestock: options.livestock === true, houses: options.houses === true, houseWalls: options.houses === true && options.houseWalls === true, minigame: options.minigame === MINIGAME_PROTOCOL, tet: options.tet === true, bigRoom: options.bigRoom === true };
     } catch (err) {
       this.returnInvite(key, invite);
       throw err;
@@ -790,7 +800,13 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   onJoin(client: Client) {
-    const { name, key, deviceId, character, invite, eventGifts, livestock, houses, houseWalls, minigame, tet, bigRoom } = client.auth as JoinAuth;
+    const { name, key, deviceId, character, pass, invite, eventGifts, livestock, houses, houseWalls, minigame, tet, bigRoom } = client.auth as JoinAuth;
+    try {
+      stillAllowed(name, key, pass);
+    } catch (err) {
+      this.returnInvite(key, invite);
+      throw err;
+    }
     // onAuth awaited storage since its check: another guest may have taken the last seat meanwhile. Nothing
     // below awaits, so this check and taking the seat can't be interleaved with another join.
     const noSeat = this.noSeatFor(key, bigRoom);

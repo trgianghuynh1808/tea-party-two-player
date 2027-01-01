@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { PIN_PATH, isPin } from "../shared/src/pin.ts";
+import { PIN_PATH, isPin } from "@boba/shared";
 import { clientAddress } from "../server/src/auth/address.ts";
 import { PinService } from "../server/src/auth/PinService.ts";
 import { pinSuite, newKey } from "./pinSuite.ts";

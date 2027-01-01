@@ -1,6 +1,7 @@
 // PINs over Upstash (a fake one), and what happens when it fails.
 import assert from "node:assert/strict";
 import { afterEach, before, beforeEach, test } from "node:test";
+import { PinJoinError } from "@boba/shared";
 import { PinService } from "../server/src/auth/PinService.ts";
 import { pinSuite, newKey } from "./pinSuite.ts";
 
@@ -123,4 +124,30 @@ test("deleting a user frees the name", async () => {
   await store.deleteUserRecords(user);
   assert.deepEqual([...stored.keys()].filter((k) => k !== SECRET && stored.get(k)!.includes(key)), []);
   assert.deepEqual(await pins.status(key, undefined), { hasPin: false, authorized: true });
+});
+
+test("the way in: refused without the token, unavailable while storage is, and too late once a PIN was set meanwhile", async () => {
+  const { endSessions, forgetRefusal, requirePlayer, stillAllowed } = await import("../server/src/rooms/playerAccess.ts");
+  const pins = new PinService(store.pinStorage);
+  const key = newKey();
+  const pass = await requirePlayer(key, key, undefined);
+  stillAllowed(key, key, pass);
+  const set = await pins.set(key, "1234", "a");
+  const token = set.ok ? set.token : "";
+  endSessions(key);
+  assert.throws(() => stillAllowed(key, key, pass), { code: PinJoinError.PIN_REQUIRED });
+  stillAllowed(key, key, await requirePlayer(key, key, token));
+
+  broken = down;
+  await assert.rejects(requirePlayer(key, key, token), { code: PinJoinError.PIN_UNAVAILABLE });
+  await assert.rejects(requirePlayer(key, key, undefined), { code: PinJoinError.PIN_UNAVAILABLE });
+  // An old page asks every few seconds: storage is only read for the first of them, and for anyone with a token.
+  let reads = 0;
+  broken = () => void reads++;
+  for (let i = 0; i < 5; i++) await assert.rejects(requirePlayer(key, key, undefined), { code: PinJoinError.PIN_REQUIRED, message: /tải lại trang/ });
+  assert.equal(reads, 1);
+  await requirePlayer(key, key, token);
+  await pins.reset(key);
+  forgetRefusal(key);
+  await requirePlayer(key, key, undefined);
 });
