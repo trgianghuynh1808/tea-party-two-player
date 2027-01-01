@@ -540,7 +540,7 @@
   }
 
   .map-overlay {
-    padding: 6px max(6px, env(safe-area-inset-right)) 6px max(6px, env(safe-area-inset-left));
+    padding: 6px max(6px, var(--safe-right)) 6px max(6px, var(--safe-left));
   }
 
   .map-card {

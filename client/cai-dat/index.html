@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f9b8c6" />
+    <title>Cài Quán Trà Sữa</title>
+    <meta name="description" content="Cài game Quán Trà Sữa vào điện thoại hoặc máy tính." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/assets/pwa/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Quán Trà Sữa" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  </head>
+  <body>
+    <main class="install-card">
+      <header>
+        <img class="logo" src="/favicon.svg" alt="" width="104" height="104" />
+        <h1>Quán Trà Sữa</h1>
+      </header>
+      <!-- Filled by src/install/main.ts for the device that opened the page -->
+      <div id="install-body" aria-live="polite"></div>
+      <noscript>Trình duyệt này đang tắt JavaScript nên chưa cài được game.</noscript>
+      <a id="play-link" class="play-link" href="%BASE_URL%">Chơi luôn, không cần cài</a>
+    </main>
+    <aside id="install-qr" class="install-qr" hidden>
+      <img src="/assets/pwa/qr-install.png" alt="Mã QR mở trang cài đặt" width="240" height="240" />
+      <p><strong>Chơi trên điện thoại?</strong>Mở camera, quét mã này</p>
+    </aside>
+    <div id="install-arrow" class="install-arrow" aria-hidden="true" hidden>
+      <span>Bấm ở đây</span>
+      <svg viewBox="0 0 24 32"><path d="M12 2v24M3 18l9 10 9-10" /></svg>
+    </div>
+    <script type="module" src="/src/install/main.ts"></script>
+  </body>
+</html>

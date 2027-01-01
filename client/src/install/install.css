@@ -1,0 +1,390 @@
+/* The install page, in the colours of the lobby card and the app icon. Phones read it upright. */
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  align-items: center;
+  align-content: center;
+  justify-content: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  background: #f9b8c6 radial-gradient(#fff6 12%, transparent 13%) 0 0 / 44px 44px;
+  color: #3d2c29;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* Room for the arrow beside the browser's own button. */
+body:has(.install-arrow[data-spot^="bottom"]:not([hidden])) {
+  padding-bottom: 112px;
+}
+
+body:has(.install-arrow[data-spot^="top-right"]:not([hidden])) {
+  padding-top: 104px;
+}
+
+.install-card,
+.install-qr {
+  border: 3px solid #3d2c29;
+  border-radius: 24px;
+  background: #fffaf3;
+  box-shadow: 0 6px 0 #3d2c29;
+  text-align: center;
+}
+
+.install-card {
+  width: 400px;
+  max-width: 100%;
+  padding: 20px;
+}
+
+.logo {
+  display: block;
+  margin: 0 auto;
+  border: 3px solid #3d2c29;
+  border-radius: 26px;
+}
+
+h1 {
+  margin: 10px 0 14px;
+  font-size: 30px;
+  line-height: 1.15;
+}
+
+.lead {
+  margin: 12px 0;
+  font-size: 17px;
+  line-height: 1.4;
+}
+
+.lead.big {
+  font-size: 26px;
+  font-weight: 800;
+}
+
+.lead.small {
+  font-size: 15px;
+  color: #6b5b57;
+}
+
+.btn {
+  display: block;
+  width: 100%;
+  padding: 12px 16px;
+  border: 2px solid #3d2c29;
+  border-radius: 14px;
+  background: #fff;
+  color: #3d2c29;
+  font: inherit;
+  font-size: 17px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(2px);
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.btn.primary {
+  border-color: #8f3a25;
+  background: #c9492b;
+  color: #fff;
+}
+
+.btn.huge {
+  padding: 20px 16px;
+  font-size: 26px;
+}
+
+.steps {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  counter-reset: step;
+  list-style: none;
+  text-align: left;
+}
+
+.steps li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 56px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: #fde4ea;
+  font-size: 17px;
+  line-height: 1.35;
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step);
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #3d2c29;
+  color: #fff;
+  font-weight: 800;
+  line-height: 32px;
+  text-align: center;
+}
+
+/* The browser's own buttons, drawn like they look there. */
+.glyph {
+  width: 30px;
+  height: 30px;
+  padding: 4px;
+  border-radius: 8px;
+  background: #fff;
+  fill: none;
+  stroke: #0a6cd6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+  vertical-align: middle;
+}
+
+.glyph.dots {
+  fill: #3d2c29;
+  stroke: none;
+}
+
+.glyph.up {
+  transform: rotate(90deg);
+}
+
+.page-link {
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px;
+  border: 0;
+  background: none;
+  color: #6b5b57;
+  font-size: 16px; /* smaller makes iPhones zoom in */
+  text-align: center;
+}
+
+.play-link {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 10px;
+  color: #6b5b57;
+  font-size: 15px;
+}
+
+.install-qr {
+  padding: 16px;
+}
+
+.install-qr img {
+  display: block;
+  margin: 0 auto;
+}
+
+.install-qr p {
+  margin: 8px 0 0;
+  font-size: 15px;
+}
+
+.install-qr strong {
+  display: block;
+  font-size: 17px;
+}
+
+/* ---------------------------------------------------------------- Arrow to the browser's button */
+
+.install-arrow {
+  position: fixed;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: #3d2c29;
+  font-size: 17px;
+  font-weight: 800;
+  pointer-events: none;
+  animation: nudge 1s ease-in-out infinite alternate;
+}
+
+.install-arrow svg {
+  width: 42px;
+  height: 56px;
+  fill: none;
+  stroke: #c9492b;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 5;
+}
+
+.install-arrow[data-spot="bottom"] {
+  right: 0;
+  bottom: 10px;
+  left: 0;
+}
+
+.install-arrow[data-spot="bottom-right"] {
+  right: 12px;
+  bottom: 10px;
+  align-items: flex-end;
+}
+
+.install-arrow[data-spot^="top-right"] {
+  top: 10px;
+  right: 12px;
+  flex-direction: column-reverse;
+  align-items: flex-end;
+}
+
+.install-arrow[data-spot^="top-right"] svg {
+  transform: scaleY(-1);
+}
+
+/* iPad Safari: Share, New tab and Tabs stand in that corner, in this order. */
+.install-arrow[data-spot="top-right-third"] {
+  right: 72px;
+}
+
+/* A phone on its side: Safari moves its bar, and the Share button with it, to the top right. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .install-arrow[data-spot^="bottom"] {
+    top: 10px;
+    right: 60px;
+    bottom: auto;
+    left: auto;
+    flex-direction: column-reverse;
+  }
+
+  .install-arrow[data-spot^="bottom"] svg {
+    transform: scaleY(-1);
+  }
+
+  body:has(.install-arrow[data-spot^="bottom"]:not([hidden])) {
+    padding-bottom: 16px;
+  }
+}
+
+/* Small phones: everything in one look, no scrolling. */
+@media (max-height: 700px) and (max-width: 480px) {
+  .install-card {
+    padding: 14px;
+  }
+
+  .logo {
+    width: 72px;
+    height: 72px;
+    border-radius: 18px;
+  }
+
+  h1 {
+    margin: 6px 0;
+    font-size: 25px;
+  }
+
+  .lead {
+    margin: 8px 0;
+  }
+}
+
+/* iPhone SE and the like: the name beside the logo. */
+@media (max-height: 600px) and (max-width: 480px) {
+  header {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .logo {
+    width: 52px;
+    height: 52px;
+    margin: 0;
+    border-radius: 14px;
+  }
+
+  .play-link {
+    margin-top: 0;
+    padding: 6px;
+  }
+}
+
+/* Phones on their side: logo left, steps right, clear of the arrow. */
+@media (orientation: landscape) and (max-height: 500px) {
+  body {
+    justify-content: flex-start;
+    padding-top: 12px !important;
+  }
+
+  .install-card {
+    display: grid;
+    grid-template-columns: 150px 1fr;
+    gap: 0 16px;
+    align-items: center;
+    width: 600px;
+    max-width: calc(100% - 200px);
+    padding: 12px;
+  }
+
+  #install-body {
+    grid-row: span 2;
+    grid-column: 2;
+    grid-row-start: 1;
+  }
+
+  .logo {
+    width: 84px;
+    height: 84px;
+  }
+
+  h1 {
+    font-size: 22px;
+  }
+
+  .lead {
+    margin: 6px 0;
+  }
+
+  .steps {
+    gap: 6px;
+    margin: 6px 0;
+  }
+
+  .steps li {
+    min-height: 48px;
+    padding: 4px 10px;
+    font-size: 16px;
+  }
+}
+
+@keyframes nudge {
+  to {
+    translate: 0 -8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .install-arrow {
+    animation: none;
+  }
+}

@@ -21,6 +21,8 @@
     "@playwright/test": "^1.65.1",
     "@types/node": "^26.6.6",
     "concurrently": "^10.0.7",
+    "jsqr": "^1.4.0",
+    "qrcode": "^1.5.4",
     "tsx": "^4.23.15"
   },
   "engines": {
