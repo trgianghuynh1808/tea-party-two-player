@@ -50,5 +50,16 @@ export function npcHat(): string {
   return id && getFashionItem(id)?.slot === "mu" ? id : "";
 }
 
-/** The look with the event hat on; "" leaves it as it is. */
-export const withNpcHat = (look: Look, hat: string): Look => (hat ? equip(look, hat) : look);
+/** Tet's headwear: whoever is not in a uniform or overalls dresses in an áo dài with it. */
+const TET_HAT = "khan_van";
+const AO_DAI = ["ao_dai_do", "ao_dai_cach_tan", "ao_dai_trang"];
+const WORK_CLOTHES = /^(dp_|yem_)/;
+
+/** The look with the event hat on (and at Tet the clothes that go with it); "" leaves it as it is. */
+export function withNpcHat(look: Look, hat: string): Look {
+  if (!hat) return look;
+  if (hat !== TET_HAT || WORK_CLOTHES.test(look.items.bo ?? "")) return equip(look, hat);
+  // The same person always gets the same one.
+  const pick = [...JSON.stringify(look)].reduce((sum, c) => sum + c.charCodeAt(0), 0) % AO_DAI.length;
+  return equip(equip(look, AO_DAI[pick]), hat);
+}

@@ -54,6 +54,7 @@ import { initUpdateChecker } from "./updateChecker";
 import { initNoelLobby } from "./noel/NoelLobby";
 import { initTetLobby } from "./tet/TetLobby";
 import { isNoelThemeOn } from "./noel/noelRules";
+import { isTetThemeOn } from "./tet/tetRules";
 import { EventGift } from "./ui/EventGift";
 import { FishingPanel } from "./ui/FishingPanel";
 import { ActionMenu } from "./ui/ActionButton";
@@ -95,8 +96,8 @@ import { WardrobeLink } from "./fashion/wardrobeLink";
 initUpdateChecker();
 initNoelLobby();
 initTetLobby();
-// Customers, waiters and the chef wear the Santa hat while the Christmas decorations are up.
-setNpcHatSource(() => (isNoelThemeOn() ? "non_noel" : undefined));
+// Customers, waiters and the chef wear the event's hat while its decorations are up (at Tet customers wear áo dài too).
+setNpcHatSource(() => (isTetThemeOn() ? "khan_van" : isNoelThemeOn() ? "non_noel" : undefined));
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 

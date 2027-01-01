@@ -1,8 +1,10 @@
 import "./tet.css";
+import { tetPicture } from "@boba/shared";
 import { onGraphicsChange } from "../graphics";
 import { onEventChange, startEventStore } from "../noel/eventStore";
 import { ATLAS_SIZE, atlasUrl, FIREWORKS, FIREWORK_FRAMES, FIREWORK_PX, PETALS, PETAL_PX, PETAL_TURNS, artBox, type TetArt } from "./tetArt";
 import { tetEffects } from "./tetEffects";
+import { loadPicture } from "./tetPictures";
 import { isTetFireworksOn, isTetThemeOn } from "./tetRules";
 
 /** What stands beside the lobby card: picture, px from the middle of the page, scale, px above the bottom. */
@@ -24,6 +26,25 @@ const SKY: [distance: number, top: number, delay: number][] = [
 const FIREWORK_MS = 3400;
 const LOBBY_PETALS = 16;
 
+/** What the frames of tet.css draw (the lobby card, the game screen): custom property name, picture. */
+const FRAME_ART: [name: string, art: TetArt][] = [
+  ["string", "day_nho"],
+  ["phao", "phao_treo"],
+];
+
+/** Hand the frames their pictures, cut out of the atlas; nothing is fetched while the event is off. */
+function frame(): void {
+  for (const [name, art] of FRAME_ART) {
+    void loadPicture(tetPicture(art)).then(
+      (image) => {
+        // Switched off while it was loading.
+        if (isTetThemeOn()) document.body.style.setProperty(`--tet-${name}`, `url("${image.src}")`);
+      },
+      () => {},
+    );
+  }
+}
+
 /** Dress up the lobby while the event is on. Once per page: the lobby stays behind the rooms, so it never stops. */
 export function initTetLobby(): void {
   startEventStore();
@@ -37,7 +58,11 @@ function refreshTetLobby(): void {
   const theme = isTetThemeOn();
   document.getElementById("tet-lobby")?.remove();
   document.body.classList.toggle("tet-theme", theme);
-  if (!theme) return;
+  if (!theme) {
+    for (const [name] of FRAME_ART) document.body.style.removeProperty(`--tet-${name}`);
+    return;
+  }
+  frame();
   const layer = document.createElement("div");
   layer.id = "tet-lobby";
   layer.setAttribute("aria-hidden", "true");

@@ -1,32 +1,78 @@
 import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
-import { areaOf, weatherOfSlot, type Area } from "@boba/shared";
+import {
+  areaOf,
+  getHouse,
+  hasMiniGames,
+  houseDoor,
+  houseList,
+  housePictureBox,
+  houseRect,
+  houseRoomAt,
+  housesOf,
+  weatherOfSlot,
+  type Area,
+} from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { onEventChange, startEventStore } from "../noel/eventStore";
 import { overlaps, placedBoxes, type Box } from "../noel/placedBoxes";
 import { Fireworks } from "./Fireworks";
 import { PetalFall } from "./PetalFall";
-import { ATLAS_KEY, loadTetArt } from "./tetArt";
+import { ATLAS_KEY, PETALS, PETAL_TURNS, frameOf, loadTetArt } from "./tetArt";
 import { tetEffects } from "./tetEffects";
-import { TET_LAYOUT, type HungPiece, type StandingPiece } from "./tetLayout";
+import { removeTetHats, updateTetHats } from "./tetHats";
+import {
+  LIGHTS_ON,
+  STRING_WIDTH,
+  TET_LAYOUT,
+  houseFrontDecor,
+  houseRoomDecor,
+  miniGameGateDecor,
+  type HungPiece,
+  type StandingPiece,
+  type StringRow,
+  type TetLayout,
+} from "./tetLayout";
 import { isTetFireworksOn, isTetThemeOn } from "./tetRules";
 
 /** Lamp glow texture made by LightView; its layer, above the night tint. */
 const GLOW_KEY = "light-glow";
 const GLOW_PX = 128;
 const GLOW_DEPTH = 9501;
-const LANTERN_GLOW = { radius: 84, strength: 0.34, color: 0xff9a55 };
+const GLOW_COLOR = 0xff9a55;
+const LANTERN_GLOW = { radius: 84, strength: 0.34 };
+/** Strings hang side by side and their lights add up: each one only a little, or the wall behind them burns out. */
+const STRING_GLOW = { radius: 76, strength: 0.1 };
+const STALL_GLOW = { radius: 56, strength: 0.3 };
 const NIGHT_FADE_SECONDS = 3;
 /** Someone right behind a piece: it turns see-through, so nobody gets lost. */
 const BEHIND_ALPHA = 0.4;
 const SPACE_CHECK_SECONDS = 0.5;
 /** Where nothing falls and nothing flies: under a roof, and in the climb. */
 const SHELTERED: readonly Area[] = ["shop", "restaurant", "house", "minigame"];
+/** Fallen blossoms lie on the ground, under the doormats and hints. */
+const GROUND_DEPTH = -905;
+/** A house's decorations fade with it while somebody stands behind it (HouseView.COVERING_ALPHA). */
+const COVERING_ALPHA = 0.45;
 
 interface Standing {
   image: Phaser.GameObjects.Image;
   box: Box;
   free: boolean;
+}
+
+interface Glow {
+  image: Phaser.GameObjects.Image;
+  strength: number;
+  phase: number;
+  /** The piece it shines from: no piece, no light. */
+  from?: Standing;
+}
+
+/** What hangs on one house, faded with it. */
+interface HouseFront {
+  objects: (Phaser.GameObjects.Image | Phaser.GameObjects.Text)[];
+  box: Box;
 }
 
 /**
@@ -40,7 +86,10 @@ export class TetView {
   private artReady = false;
   private objects: Phaser.GameObjects.GameObject[] = [];
   private standing: Standing[] = [];
-  private glows: { image: Phaser.GameObjects.Image; phase: number }[] = [];
+  private houseFronts: HouseFront[] = [];
+  /** What `varying()` was when the area was built. */
+  private builtFor?: string;
+  private glows: Glow[] = [];
   private petals?: PetalFall;
   private fireworks?: Fireworks;
   private night = -1;
@@ -64,6 +113,7 @@ export class TetView {
       this.stopLoading?.();
       this.clear();
       this.stopEffects();
+      removeTetHats(scene);
     };
     scene.events.once(SHUTDOWN, stop).once(DESTROY, stop);
     this.refresh();
@@ -74,6 +124,7 @@ export class TetView {
     this.stopLoading?.();
     this.stopLoading = undefined;
     this.clear();
+    if (!isTetThemeOn()) removeTetHats(this.scene);
     if (!isTetThemeOn() && !isTetFireworksOn()) {
       this.night = -1; // switched on again, it starts at the light of that moment
       return;
@@ -95,8 +146,15 @@ export class TetView {
     }
     if (!isTetThemeOn() && !isTetFireworksOn()) return this.stopEffects();
     this.clock += dt;
+    // A house bought, moved or sold, or the room grown: build again.
+    if (this.builtFor !== undefined && this.builtFor !== this.varying()) {
+      this.clear();
+      this.build(area);
+    }
     this.updateNight(dt);
     this.updateStanding(dt);
+    this.updateHouseFronts(dt);
+    if (this.artReady && isTetThemeOn()) updateTetHats(this.scene);
     this.updateEffects(dt, !SHELTERED.includes(area));
   }
 
@@ -129,10 +187,10 @@ export class TetView {
     const step = dt / NIGHT_FADE_SECONDS;
     this.night = this.night < 0 ? target : target > this.night ? Math.min(target, this.night + step) : Math.max(target, this.night - step);
     const shown = this.night > 0 && tetEffects().glow;
-    for (const { image, phase } of this.glows) {
-      image.setVisible(shown);
+    for (const { image, strength, phase, from } of this.glows) {
+      image.setVisible(shown && (!from || from.free));
       // Candles waver.
-      if (shown) image.setAlpha(this.night * LANTERN_GLOW.strength * (1 + 0.12 * Math.sin(this.clock * 2.3 + phase)));
+      if (shown) image.setAlpha(this.night * strength * (1 + 0.12 * Math.sin(this.clock * 2.3 + phase)));
     }
   }
 
@@ -156,25 +214,101 @@ export class TetView {
     for (const o of this.objects) o.destroy();
     this.objects = [];
     this.standing = [];
+    this.houseFronts = [];
     this.glows = [];
+    this.builtFor = undefined;
   }
 
   // ---------------------------------------------------------------- Putting an area's pieces up
 
+  /** What the dressing of the current area depends on besides the area itself. */
+  private varying(): string {
+    const houses = houseList(housesOf(this.room.state));
+    if (this.area === "yard") {
+      const fronts = houses.map((h) => (h ? `${h.kind},${h.cx},${h.cy}` : "")).join(";");
+      return `${fronts}|${hasMiniGames(this.room.state.minigame)}`;
+    }
+    if (this.area !== "house") return "";
+    const room = this.myRoom();
+    return room ? `${room.x},${room.width},${room.height}` : "";
+  }
+
+  private myRoom() {
+    const me = this.room.state.players.get(this.room.sessionId);
+    return me && houseRoomAt(me, housesOf(this.room.state));
+  }
+
   private build(area: Area) {
-    const { standing, hung } = TET_LAYOUT[area];
-    for (const p of hung) this.hang(p);
-    for (const p of standing) this.stand(p);
+    this.builtFor = this.varying();
+    this.put(TET_LAYOUT[area]);
+    if (area === "yard") {
+      if (hasMiniGames(this.room.state.minigame)) this.put(miniGameGateDecor());
+      for (const house of houseList(housesOf(this.room.state))) this.dressHouse(house);
+    }
+    const room = area === "house" ? this.myRoom() : undefined;
+    if (room) this.put(houseRoomDecor(room));
     this.spaceCheckIn = 0;
     this.updateNight(0);
     this.updateStanding(0);
   }
 
+  private put({ standing, hung, strings, petals }: TetLayout) {
+    for (const p of petals) this.strew(p);
+    for (const p of strings) this.string(p);
+    for (const p of hung) this.hang(p);
+    for (const p of standing) this.stand(p);
+  }
+
+  /** The front of one of the players' houses. Its pots stand on the house's own footprint, so they never block anybody. */
+  private dressHouse(house: ReturnType<typeof houseList>[number]) {
+    const def = house && getHouse(house.kind);
+    const rect = houseRect(house);
+    const door = houseDoor(house);
+    if (!def || !rect || !door) return;
+    const { standing, hung, petals } = houseFrontDecor(rect, (door.enter.left + door.enter.right) / 2);
+    const from = this.objects.length;
+    for (const p of petals) this.strew(p);
+    const own = this.objects.length;
+    for (const p of hung) this.hang(p);
+    for (const p of standing) this.scenery(p).setDepth(rect.bottom + 0.3);
+    const objects = this.objects.slice(Math.max(from, own)).filter((o) => !this.glows.some((g) => g.image === o));
+    this.houseFronts.push({ objects: objects as HouseFront["objects"], box: housePictureBox(def, rect) });
+  }
+
+  private updateHouseFronts(dt: number) {
+    const people: { x: number; y: number }[] = [];
+    this.room.state.players.forEach((p) => people.push(p));
+    for (const { objects, box } of this.houseFronts) {
+      const covering = people.some((p) => p.y < box.bottom && p.y > box.top + 6 && p.x > box.left - 8 && p.x < box.right + 8);
+      for (const o of objects) o.setAlpha(Phaser.Math.Linear(o.alpha, covering ? COVERING_ALPHA : 1, Math.min(1, dt * 5)));
+    }
+  }
+
+  private string({ x, y, count, depth }: StringRow) {
+    for (let i = 0; i < count; i++) {
+      const left = x + i * STRING_WIDTH;
+      const image = this.scene.add.image(left, y, ATLAS_KEY, "day_nho").setOrigin(0).setDepth(depth);
+      this.objects.push(image);
+      this.addGlow(left + STRING_WIDTH / 2, y + image.height * 0.6, STRING_GLOW);
+    }
+  }
+
+  /** Fallen blossoms over a box; the same places every time. */
+  private strew({ left, top, width, height, count }: TetLayout["petals"][number]) {
+    for (let i = 0; i < count; i++) {
+      // The R2 sequence: these two steps belong together, others line the points up in slanted rows.
+      const x = left + ((i * 0.754878 + 0.1) % 1) * width;
+      const y = top + ((i * 0.56984 + 0.3) % 1) * height;
+      const frame = frameOf(PETALS[(i * 5) % 2], i % (2 * PETAL_TURNS));
+      this.objects.push(this.scene.add.image(x, y, ATLAS_KEY, frame).setDepth(GROUND_DEPTH).setAlpha(0.9));
+    }
+  }
+
   private hang({ art, x, y, depth, text }: HungPiece) {
     const image = this.scene.add.image(x, y, ATLAS_KEY, art).setOrigin(0.5, 0).setDepth(depth);
     this.objects.push(image);
-    if (text) this.write(image, text, art === "cau_doi");
-    else this.addGlow(x, y + image.height * 0.6);
+    if (text) this.write(image, text, art === "cau_doi" || art === "cau_doi_nho");
+    else if (art === "long_den" || art === "day_long_den") this.addGlow(x, y + image.height * 0.6, LANTERN_GLOW);
   }
 
   /** Gold lettering on a blank sign, as big as its frame allows. A couplet reads downwards, a word a line. */
@@ -182,7 +316,7 @@ export class TetView {
     const label = this.scene.add
       .text(sign.x, sign.y + sign.height / 2, downwards ? text.split(" ").join("\n") : text, {
         fontFamily: "sans-serif",
-        fontSize: downwards ? "11px" : "17px",
+        fontSize: downwards ? "11px" : sign.width < 100 ? "13px" : "17px",
         fontStyle: "bold",
         color: "#ffe9a8",
         align: "center",
@@ -196,23 +330,31 @@ export class TetView {
     this.objects.push(label);
   }
 
-  private stand({ art, x, y, flip }: StandingPiece) {
+  private scenery({ art, x, y, flip }: StandingPiece) {
     const image = this.scene.add.image(x, y, ATLAS_KEY, art).setOrigin(0.5, 1).setDepth(y).setFlipX(!!flip);
     this.objects.push(image);
-    const { width: w, height: h } = image;
-    this.standing.push({ image, free: true, box: { left: x - w * 0.42, right: x + w * 0.42, top: y - h, bottom: y } });
+    return image;
   }
 
-  private addGlow(x: number, y: number) {
+  private stand(piece: StandingPiece) {
+    const { x, y } = piece;
+    const image = this.scenery(piece);
+    const { width: w, height: h } = image;
+    const standing = { image, free: true, box: { left: x - w * 0.42, right: x + w * 0.42, top: y - h, bottom: y } };
+    this.standing.push(standing);
+    for (const [dx, dy] of LIGHTS_ON[piece.art] ?? []) this.addGlow(x + dx, y + dy, STALL_GLOW, standing);
+  }
+
+  private addGlow(x: number, y: number, { radius, strength }: { radius: number; strength: number }, from?: Standing) {
     if (!this.scene.textures.exists(GLOW_KEY)) return;
     const image = this.scene.add
       .image(x, y, GLOW_KEY)
-      .setTint(LANTERN_GLOW.color)
-      .setScale((LANTERN_GLOW.radius * 2) / GLOW_PX)
+      .setTint(GLOW_COLOR)
+      .setScale((radius * 2) / GLOW_PX)
       .setDepth(GLOW_DEPTH)
       .setBlendMode(Phaser.BlendModes.ADD)
       .setVisible(false);
     this.objects.push(image);
-    this.glows.push({ image, phase: Math.random() * Math.PI * 2 });
+    this.glows.push({ image, strength, from, phase: Math.random() * Math.PI * 2 });
   }
 }

@@ -38,6 +38,8 @@ import { FEET_Y } from "./characterArt";
 import { floorParts, wallParts } from "./houseRoomArt";
 import { addSceneArt } from "./sceneArt";
 import type { DrawnHouseWall } from "./HouseWallView";
+import { TET_HOUSE_HINT_RISE } from "../tet/tetLayout";
+import { isTetThemeOn } from "../tet/tetRules";
 import { HOUSE_PLACING, type HousePlaceRequest, type HousePlacing } from "../ui/BuildPanel";
 
 const FLOOR_DEPTH = -1000;
@@ -259,6 +261,7 @@ class HouseOutside {
   }
 
   showHint(on: boolean) {
+    if (on && this.box) this.hint.setY(this.picture.y + (isTetThemeOn() ? Math.min(HINT_RISE, TET_HOUSE_HINT_RISE) : HINT_RISE));
     if (this.hint.visible !== on) this.hint.setVisible(on);
   }
 

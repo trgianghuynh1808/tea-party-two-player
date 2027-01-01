@@ -74,9 +74,66 @@ body.in-game #tet-lobby {
   }
 }
 
+/* The card's frame: red and gold edges, lanterns along the top, firecrackers down both sides. */
 body.tet-theme #lobby {
   position: relative;
   z-index: 1;
+  padding-top: 40px;
+  box-shadow:
+    0 0 0 4px #c8202f,
+    0 0 0 7px #ffd166,
+    0 18px 40px rgba(0, 0, 0, 0.45);
+}
+
+body.tet-theme #lobby::before,
+body.tet-theme #lobby::after {
+  content: "";
+  position: absolute;
+  top: -8px;
+  right: 0;
+  left: 0;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+body.tet-theme #lobby::before {
+  height: 38px;
+  background: var(--tet-string, none) center top / auto 38px repeat-x;
+}
+
+body.tet-theme #lobby::after {
+  top: 24px;
+  right: -40px;
+  left: -40px;
+  height: 120px;
+  background:
+    var(--tet-phao, none) left top / auto 120px no-repeat,
+    var(--tet-phao, none) right top / auto 120px no-repeat;
+}
+
+/* In the game: the same edges around the screen and the panel, and lanterns over the top of the screen. */
+body.tet-theme.in-game #game-screen {
+  background: linear-gradient(#5c1220, #33101c);
+}
+
+body.tet-theme.in-game .game-wrap {
+  background: var(--tet-string, none) center top / auto 38px repeat-x;
+}
+
+/* Where the screen fills the height (phones) the strip would only peek out beside it. */
+@media (pointer: coarse) {
+  body.tet-theme.in-game .game-wrap {
+    background: none;
+  }
+}
+
+body.tet-theme #game canvas,
+body.tet-theme .side-panel,
+body.tet-theme .modal-card {
+  box-shadow:
+    0 0 0 2px #ffd166,
+    0 0 0 5px #c8202f,
+    0 8px 32px rgba(0, 0, 0, 0.4);
 }
 
 @media (max-height: 560px) {

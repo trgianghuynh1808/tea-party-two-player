@@ -164,6 +164,22 @@ def main():
         "hoa_roi_mai": blossoms("furniture/bonsai_mai", (17, 46, 41, 70), lambda r, g, b, a: a > 200 and r > 200 and g > 130 and b < 190),
         "hoa_roi_dao": blossoms("furniture/bonsai_dao", (17, 46, 41, 70), lambda r, g, b, a: a > 200 and r > 190 and b > 110),
     }
+    # The rest of the dressing: strings that frame a screen, the fronts of the players' houses, the flower market.
+    atlas |= {
+        "day_nho": high(pieces["day_long_den"], 38),
+        "long_den": high(trimmed("street/long_den_do"), 34),
+        "cau_doi_nho": framed(high(couplet, 64), 24, 58, 6),
+        "bien_nho": framed(high(plaque, 30), 72, 24, 6),
+        "mai_nho": high(pieces["hoa_mai"], 78),
+        "dao_nho": high(pieces["hoa_dao"], 78),
+        "quat_nho": high(pieces["cay_quat"], 58),
+        "phao_treo": high(pieces["day_phao"], 60),
+        "li_xi_treo": high(trimmed("items/li_xi_de"), 30),
+        "quay_hoa": high(trimmed("street/quay_hoa"), 132),
+        "quay_mut": high(trimmed("street/quay_mut"), 128),
+        "quay_banh_chung": high(trimmed("street/quay_banh_chung"), 130),
+        "bang_ron": high(trimmed("street/bang_ron_trong"), 64),
+    }
     sheet, places = pack(atlas)
     path = PUBLIC / "tet/atlas.png"
     save(sheet, path)

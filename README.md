@@ -483,8 +483,10 @@ The event is off by default and never ends by itself; an admin switches it (see 
 ### Tet event
 
 While the Tet event runs, the lobby and every area are dressed for the Lunar New Year: apricot and peach blossom trees,
-kumquats, lanterns, a drum and a lion head, couplets and "Chúc Mừng Năm Mới" over the doors. Outdoors apricot and peach
-blossoms fall and fireworks go off. Like at Noel, nothing blocks walking or building, and everything is gone when the event
+kumquats, lantern strings, firecrackers, a drum and a lion head, couplets and "Chúc Mừng Năm Mới" over the doors, a Tet
+flower market across from the restaurant. The players' houses (front and room), the gates and the mini game gate are
+dressed too, the screen gets a red and gold frame, customers wear áo dài and khăn vấn, and garden workers wear a leaf
+hat. Outdoors apricot and peach blossoms fall and fireworks go off. Like at Noel, nothing blocks walking or building, and everything is gone when the event
 is switched off. Each player gets lucky money once (a red envelope, $2,000 by default) by the same rules as the Noel gift.
 
 Tet is on by default. Switching it on in the portal switches Noel off.

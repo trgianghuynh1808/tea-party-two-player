@@ -33,12 +33,34 @@ export function wearNoelHat(sprite: Phaser.GameObjects.Sprite, facingOf: FacingO
   });
 }
 
+/** What an event puts on these heads: its picture per direction, and how it sits. */
+export interface HatArt {
+  ready: (scene: Phaser.Scene) => boolean;
+  /** Texture and frame looking `facing` (see FacingOf). */
+  frame: (facing: number) => [key: string, frame?: string];
+  /** The hat covers this share of the head's width with a brim of `brimPx`. */
+  overhang: number;
+  brimPx: number;
+  /** Where the brim sits below the top of the head, as a share of the head's width. */
+  drop: number;
+  originY: number;
+}
+
+const NOEL_HAT: HatArt = {
+  ready: (scene) => hasArt(scene, PLAIN_HAT),
+  frame: (facing) => artFrame(PLAIN_HAT, facing),
+  overhang: HAT_OVERHANG,
+  brimPx: HAT_BRIM_PX,
+  drop: BRIM_DROP,
+  originY: HAT_FEET_Y,
+};
+
 /** Called every frame while the hats are on. */
-export function updateNoelHats(scene: Phaser.Scene): void {
+export function updateNoelHats(scene: Phaser.Scene, art: HatArt = NOEL_HAT): void {
   for (const [sprite, wearer] of wearers) {
     if (sprite.scene !== scene) continue;
-    wearer.hat ??= createHat(scene, sprite);
-    if (wearer.hat) place(wearer.hat, sprite, wearer.facingOf);
+    wearer.hat ??= createHat(scene, sprite, art);
+    if (wearer.hat) place(wearer.hat, sprite, wearer.facingOf, art);
   }
 }
 
@@ -51,29 +73,30 @@ export function removeNoelHats(scene: Phaser.Scene): void {
   }
 }
 
-function createHat(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite) {
-  if (!hasArt(scene, PLAIN_HAT)) return undefined;
+function createHat(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite, art: HatArt) {
+  if (!art.ready(scene)) return undefined;
   const parent = sprite.parentContainer;
-  const hat = new Phaser.GameObjects.Sprite(scene, 0, 0, ...artFrame(PLAIN_HAT));
+  const hat = new Phaser.GameObjects.Sprite(scene, 0, 0, ...art.frame(0));
   if (parent) parent.addAt(hat, parent.getIndex(sprite) + 1);
   else scene.add.existing(hat);
   return hat;
 }
 
-function place(hat: Phaser.GameObjects.Sprite, sprite: Phaser.GameObjects.Sprite, facingOf: FacingOf) {
+function place(hat: Phaser.GameObjects.Sprite, sprite: Phaser.GameObjects.Sprite, facingOf: FacingOf, art: HatArt) {
   if (!sprite.parentContainer) hat.setDepth(sprite.depth + 0.01);
   if (!sprite.visible) return void hat.setVisible(false);
   const frame = Number(sprite.frame.name);
   const head = headOf(sprite.texture, frame);
   if (!head) return void hat.setVisible(false);
-  const scale = ((head.width * HAT_OVERHANG) / HAT_BRIM_PX) * sprite.scaleX;
+  const scale = ((head.width * art.overhang) / art.brimPx) * sprite.scaleX;
+  const [key, part] = art.frame(facingOf(frame, sprite));
   hat
-    .setOrigin(0.5, HAT_FEET_Y)
+    .setTexture(key, part)
+    .setOrigin(0.5, art.originY)
     .setScale(scale)
-    .setFrame(artFrame(PLAIN_HAT, facingOf(frame, sprite))[1]!)
     .setPosition(
       sprite.x + (head.x - sprite.frame.realWidth * sprite.originX) * sprite.scaleX * (sprite.flipX ? -1 : 1),
-      sprite.y + (head.top + head.width * BRIM_DROP - sprite.frame.realHeight * sprite.originY) * sprite.scaleY,
+      sprite.y + (head.top + head.width * art.drop - sprite.frame.realHeight * sprite.originY) * sprite.scaleY,
     );
   hat.setVisible(true).setFlipX(sprite.flipX).setAlpha(sprite.alpha);
 }
