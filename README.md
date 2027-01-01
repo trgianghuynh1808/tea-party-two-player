@@ -173,10 +173,15 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   egg + brewed coffee on a plate) in the restaurant. The staff member and the chef can make them. When it is switched off,
   nobody orders them any more, and orders already taken can still be made and served.
 
+- Tet menu: while the Tet event's special menu is on, customers also order **Trà sen Tết** ($32, Trà xanh → Kem cheese) and
+  **Hạt dưa đỏ** ($30, Dưa hấu → Trân châu) in the tea shop, and **Bánh chưng** ($57), **Hộp mứt Tết** ($54) and **Mâm ngũ quả** ($25) in the
+  restaurant, with the same rules as the Noel menu.
+
 - Noel gift boxes: while the Noel event's gift boxes are on, a box falls in the yard every 2-4 minutes (the first after
   20 seconds, at most 3 at once), on open ground, never inside a house or a fenced-in place. Walk onto it to open it:
   $15-$40 for whoever gets there first, up to 8 boxes per player per day (Vietnam time). A pointer at the edge of the
   screen shows the way to the nearest box. A box nobody takes disappears after 10 minutes.
+  During Tet lucky money envelopes (**bao lì xì**) fall by the same rules and count towards the same 8 a day.
 
 Add or change drinks, ingredients and machines in `shared/src/menu.ts`; shift length, pace and star thresholds per venue in `shared/src/venues.ts`.
 
@@ -467,7 +472,16 @@ wallet ($2,000 by default, not multiplied by `PRICE_SCALE`). While the "Sẵn s�
 sits below the board if there is room; in a mini game it waits until you are out. It is paid once per username and gift round, whatever the
 player does with the page; the box comes back on the next visit until it is closed with **Cảm ơn!**.
 
-The event is on by default and never ends by itself; an admin switches it (see [Events via the portal](#events-via-the-portal)).
+The event is off by default and never ends by itself; an admin switches it (see [Events via the portal](#events-via-the-portal)).
+
+### Tet event
+
+While the Tet event runs, the lobby and every area are dressed for the Lunar New Year: apricot and peach blossom trees,
+kumquats, lanterns, a drum and a lion head, couplets and "Chúc Mừng Năm Mới" over the doors. Outdoors apricot and peach
+blossoms fall and fireworks go off. Like at Noel, nothing blocks walking or building, and everything is gone when the event
+is switched off. Each player gets lucky money once (a red envelope, $2,000 by default) by the same rules as the Noel gift.
+
+Tet is on by default. Switching it on in the portal switches Noel off.
 Players in the game see a change within a few seconds, without reloading. Art credits: [CREDITS.md](CREDITS.md).
 
 ## Mobile
@@ -529,8 +543,8 @@ WebSocket from the same origin. Then either:
 - `FISH_SECONDS=20 npm run dev` — shorter fishing sessions for testing (server only; default 600).
 - `WEATHER_SLOT_SECONDS=60 npm run dev` — shorter weather slots (default 600 = 10 minutes; server only; the season/day cycle is 8 slots).
 - `FISH_TEST=1 npm run dev` — test fishing mode: every fish is a Cá rô that always bites; the VIPs never appear on their own (summon one with `debug_spawn_mermaid`) (server only).
-- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid`, `debug_order`, `debug_noel` and `debug_gift_box` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add an ordinary fish with its species id; `debug_reel_mode` with `miss: true` makes every ordinary fish dodge your hook, or add a take-away order `{ drinks: [...] }` during a shift, or set the weather slot with `debug_weather { slot }`; server only; used by e2e).
-- `EVENTS_DEFAULT=off npm run dev` — seasonal events start switched off while no event config is saved (server only; unset = Noel on). A saved config always wins.
+- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid`, `debug_order`, `debug_noel`, `debug_tet` and `debug_gift_box` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add an ordinary fish with its species id; `debug_reel_mode` with `miss: true` makes every ordinary fish dodge your hook, or add a take-away order `{ drinks: [...] }` during a shift, or set the weather slot with `debug_weather { slot }`; server only; used by e2e).
+- `EVENTS_DEFAULT=off npm run dev` — seasonal events start switched off while no event config is saved (server only; unset = Tet on, Noel off). A saved config always wins.
 - `EVENTS_RECORD=<name>` — keep the event config in a record of its own instead of `config` (server only; the e2e server uses `e2e`).
 - `PRICE_SCALE=<n>` (server) / `VITE_PRICE_SCALE=<n>` (client) — multiplier for everything the player buys (furniture, build tiles, rods, garden land, workers, birds, barns, feed mill, young animals); default 10, so `$40` shows as `$400`. Earnings (drinks, tips, fish, crop sales) are not scaled. Playwright sets both to 1.
 - `VITE_SERVER_URL=http://host:2567` — point the client at another game server.
@@ -577,6 +591,8 @@ WebSocket from the same origin. Then either:
 - Christmas furniture (group **🎄 Noel**: two trees, fireplace, snowman, gift pile, reindeer chair, wreath, stockings,
   light string, rug) is only sold while the Noel event runs; the group appears and disappears live. Pieces you
   own stay when the event ends and can still be moved and sold.
+- Tet furniture (14 pieces: blossom trees, kumquat, bonsai, lantern post, offering table, drum, lion head, wall hangings...) is
+  sold the same way while the Tet event's **Bán nội thất Tết** switch is on.
 - **🔨 Xây** in the yard or the garden (build mode) uses the same gestures as decorating for the one-cell pieces (trees,
   outdoor props, furniture): with no material picked, click a placed piece to select it, drag it to move it
   (green cell = fits, red = can't; let go over the panel and it stays where it was), drop it on **🗑** or press **Delete** to sell it back for 50%, **R** /
@@ -647,16 +663,17 @@ setting or adding money and for the event gift put commas in while you type (`1,
 
 ### Events via the portal
 
-**🎄 Event** in the admin portal (works on a phone) shows whether the Noel event is running and how many players took the
+**🎄 Event** in the admin portal (works on a phone) shows for each event (Tết, Noel) whether it is running and how many players took the
 current gift.
 
 - Switches apply at once: the whole event, **Trang trí**, **Tuyết rơi**, **Menu Noel**, **Hộp quà ngoài sân** and the gift.
-  Noel furniture is on sale while the event as a whole runs.
+  Noel furniture is on sale while the event as a whole runs. Tet has its own switches: decorations, fireworks and falling
+  blossoms, menu, furniture, envelopes in the yard and the gift.
 - Gift: amount (up to $100,000) and message. **Phát lại quà** starts a new round, so everyone can take the gift once more.
 - Optional start and end dates; with no end the event runs until it is switched off.
 - API: `GET /events` (public) gives the config and the server time. With the admin token: `GET /admin/events`,
-  `PUT /admin/events/noel` with any part of the config (`{"enabled": false}`, `{"gift": {"amount": 500}}`, `{"endAt": null}`)
-  and `POST /admin/events/noel/replay-gift` with `{"round": <current round>}`.
+  `PUT /admin/events/<noel or tet>` with any part of the config (`{"enabled": false}`, `{"gift": {"amount": 500}}`, `{"endAt": null}`)
+  and `POST /admin/events/<noel or tet>/replay-gift` with `{"round": <current round>}`.
 - Rolling the server back to a version without gifts loses the "already taken" marks of every shop it saves meanwhile:
   those players get the current gift again after the next deploy.
 

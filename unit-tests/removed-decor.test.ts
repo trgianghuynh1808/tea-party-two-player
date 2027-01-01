@@ -73,7 +73,7 @@ test("every catalog picture is on disk, and no decor picture is left without a p
   const root = "client/public/";
   const used = new Set<string>();
   for (const def of DECORATION_CATALOG) for (const url of [def.image, ...Object.values(def.views ?? {})]) if (url) used.add(url);
-  for (const url of used) assert.ok(existsSync(root + url), url);
+  for (const url of used) assert.ok(existsSync(root + url.split("#")[0]), url); // `#name`: a piece of an atlas
   const files = (dir: string): string[] =>
     readdirSync(root + dir).flatMap((name) => (statSync(`${root}${dir}/${name}`).isDirectory() ? files(`${dir}/${name}`) : [`${dir}/${name}`]));
   const props = new Set(BUILD_TILES.map((t) => `assets/decor/yard/${t.image}.png`));

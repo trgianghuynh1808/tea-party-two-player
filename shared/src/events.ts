@@ -1,6 +1,6 @@
 // Seasonal events switched on and off from the admin portal. Shared contract of server and client.
 
-export const EVENT_IDS = ["noel"] as const;
+export const EVENT_IDS = ["noel", "tet"] as const;
 export type EventId = (typeof EVENT_IDS)[number];
 
 /** One-off money gift: each player gets it once per `round`. */
@@ -16,10 +16,17 @@ export interface EventGiftConfig {
 export interface EventConfig {
   /** Master switch; every part below is off while this is false. */
   enabled: boolean;
-  /** Decorations. */
+  /** Decorations, on the street and inside the shops. */
   theme: boolean;
-  snow: boolean;
+  /** Noel only: falling snow. */
+  snow?: boolean;
+  /** Tet only: fireworks and falling petals. */
+  fireworks?: boolean;
+  /** Customers order the event's drinks and dishes. */
   specialMenu: boolean;
+  /** Tet only: the event's furniture is on sale. Noel's is on sale as long as the event runs. */
+  furniture?: boolean;
+  /** Presents to pick up in the yard: gift boxes (Noel), lucky money envelopes (Tet). */
   giftBoxes: boolean;
   gift: EventGiftConfig;
   /** Optional window in epoch milliseconds. No endAt = runs until switched off. */
@@ -27,16 +34,23 @@ export interface EventConfig {
   endAt?: number;
 }
 
+/** The switches each event has, in the order the portal shows them. An event's config holds exactly these. */
+export type EventPart = "theme" | "snow" | "fireworks" | "specialMenu" | "furniture" | "giftBoxes";
+export const EVENT_PARTS: Record<EventId, readonly EventPart[]> = {
+  noel: ["theme", "snow", "specialMenu", "giftBoxes"],
+  tet: ["theme", "fireworks", "specialMenu", "furniture", "giftBoxes"],
+};
+
 export type EventsConfig = Record<EventId, EventConfig>;
 
 export const DEFAULT_GIFT_AMOUNT = 2000;
 export const MAX_GIFT_AMOUNT = 100_000;
 export const MAX_GIFT_MESSAGE_LENGTH = 200;
 
-/** Used while nothing has been saved: Noel is on. */
+/** Used while nothing has been saved: Tet is on, Noel is off (they do not run together unless the admin wants it). */
 export const DEFAULT_EVENTS: EventsConfig = {
   noel: {
-    enabled: true,
+    enabled: false,
     theme: true,
     snow: true,
     specialMenu: true,
@@ -45,6 +59,20 @@ export const DEFAULT_EVENTS: EventsConfig = {
       enabled: true,
       amount: DEFAULT_GIFT_AMOUNT,
       message: "Giáng sinh an lành! Tiệm Trà gửi bạn một món quà nhỏ.",
+      round: 1,
+    },
+  },
+  tet: {
+    enabled: true,
+    theme: true,
+    fireworks: true,
+    specialMenu: true,
+    furniture: true,
+    giftBoxes: true,
+    gift: {
+      enabled: true,
+      amount: DEFAULT_GIFT_AMOUNT,
+      message: "Chúc Mừng Năm Mới! Tiệm Trà lì xì bạn lấy hên, chúc bạn an khang thịnh vượng.",
       round: 1,
     },
   },
@@ -81,7 +109,8 @@ const time = (raw: unknown): number | undefined =>
 
 /**
  * Turns anything into a valid config. Missing or wrongly typed fields come from `fallback`; numbers are
- * clamped. `startAt` / `endAt` are never taken from `fallback`: absent, null or invalid means "not set".
+ * clamped. `startAt` / `endAt` are never taken from `fallback`: absent, null or invalid means "not set". Only the
+ * switches `fallback` has are kept.
  */
 export function sanitizeEventConfig(raw: unknown, fallback: EventConfig = DEFAULT_EVENTS.noel): EventConfig {
   const r = asRecord(raw);
@@ -89,8 +118,10 @@ export function sanitizeEventConfig(raw: unknown, fallback: EventConfig = DEFAUL
   const config: EventConfig = {
     enabled: bool(r.enabled, fallback.enabled),
     theme: bool(r.theme, fallback.theme),
-    snow: bool(r.snow, fallback.snow),
+    ...(fallback.snow === undefined ? {} : { snow: bool(r.snow, fallback.snow) }),
+    ...(fallback.fireworks === undefined ? {} : { fireworks: bool(r.fireworks, fallback.fireworks) }),
     specialMenu: bool(r.specialMenu, fallback.specialMenu),
+    ...(fallback.furniture === undefined ? {} : { furniture: bool(r.furniture, fallback.furniture) }),
     giftBoxes: bool(r.giftBoxes, fallback.giftBoxes),
     gift: {
       enabled: bool(g.enabled, fallback.gift.enabled),
@@ -107,12 +138,30 @@ export function sanitizeEventConfig(raw: unknown, fallback: EventConfig = DEFAUL
   return config;
 }
 
-/** Sanitizes a whole saved or received map; unknown event ids are dropped. */
+/**
+ * Sanitizes a whole saved or received map; unknown event ids are dropped. An event it does not mention is off: the
+ * server that sent it does not have that event.
+ */
 export function sanitizeEvents(raw: unknown): EventsConfig {
   const r = asRecord(raw);
   return Object.fromEntries(
-    EVENT_IDS.map((id) => [id, sanitizeEventConfig(r[id], DEFAULT_EVENTS[id])]),
+    EVENT_IDS.map((id) => {
+      const known = typeof r[id] === "object" && r[id] !== null;
+      const config = sanitizeEventConfig(r[id], DEFAULT_EVENTS[id]);
+      return [id, known ? config : { ...config, enabled: false }];
+    }),
   ) as EventsConfig;
+}
+
+/**
+ * The server's saved config. One from before Tet existed starts Tet the first time and ends a running Noel; once Tet is
+ * in the record (any change saves it), both stay the way the admin left them. `tetByDefault` = false keeps Tet off.
+ */
+export function upgradeSavedEvents(raw: unknown, tetByDefault = true): EventsConfig {
+  const events = sanitizeEvents(raw);
+  const { tet } = asRecord(raw);
+  if (!tetByDefault || (typeof tet === "object" && tet !== null)) return events;
+  return { noel: { ...events.noel, enabled: false }, tet: structuredClone(DEFAULT_EVENTS.tet) };
 }
 
 // ---------------------------------------------------------------- Gift claims

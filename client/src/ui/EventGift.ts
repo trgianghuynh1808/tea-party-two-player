@@ -1,8 +1,9 @@
 import type { Room } from "@colyseus/sdk";
-import { EVENT_GIFT, EVENT_GIFT_SEEN, type EventGiftEvent, type EventGiftSeenMessage, type EventId } from "@boba/shared";
+import { EVENT_GIFT, EVENT_GIFT_SEEN, type EventGiftEvent, type EventGiftSeenMessage, type EventId, tetPicture } from "@boba/shared";
 import { setMoney } from "./money";
 import type { BobaShopState } from "@boba/shared/schema";
 import { layoutRect } from "../forceLandscape";
+import { loadPicture } from "../tet/tetPictures";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
   Object.assign(document.createElement(tag), { className, textContent: text });
@@ -12,10 +13,10 @@ const BOARD = "#shift-overlay:not([hidden]) .shift-card";
 /** Room kept around the card when it stands below the board (its red rim included). */
 const BOARD_GAP_PX = 8;
 
-const TITLES: Record<EventId, string> = { noel: "🎄 Quà Giáng sinh" };
+const TITLES: Record<EventId, string> = { noel: "🎄 Quà Giáng sinh", tet: "🧧 Lì xì đầu năm" };
 
 /**
- * The gift card of a running event: a box that opens by itself and shows the money (already in the wallet) and the
+ * The gift card of a running event: a box that opens by itself (at Tet a lucky money envelope) and shows the money (already in the wallet) and the
  * message. A small card at the top of the game, not a modal: the game goes on around it until it is closed. The
  * server repeats EVENT_GIFT until the card was closed (EVENT_GIFT_SEEN), so a repeat of the same gift is normal.
  */
@@ -96,15 +97,17 @@ export class EventGift {
   private show(gift: EventGiftEvent) {
     this.removeCard();
     this.shown = gift;
-    const card = el("section", "event-gift");
+    const isTet = gift.event === "tet";
+    const card = el("section", `event-gift${isTet ? " tet" : ""}`);
     card.id = "event-gift";
     card.setAttribute("role", "status");
 
     const box = el("div", "event-gift-box");
     box.setAttribute("aria-hidden", "true");
     // Built with the app base: the client may be served under a sub-path.
-    box.style.setProperty("--gift-art", `url("${import.meta.env.BASE_URL}assets/noel/gifts.png")`);
-    box.append(el("span", "event-gift-glow"), el("span", "event-gift-base"), el("span", "event-gift-lid"));
+    const art = `${import.meta.env.BASE_URL}${isTet ? tetPicture("li_xi_0") : "assets/noel/gifts.png"}`;
+    void loadPicture(art).then((picture) => box.style.setProperty("--gift-art", `url("${picture.src}")`), () => {});
+    box.append(el("span", "event-gift-glow"), ...(isTet ? ["envelope"] : ["base", "lid"]).map((part) => el("span", `event-gift-${part}`)));
 
     const text = el("div", "event-gift-text");
     text.append(el("h2", "", TITLES[gift.event] ?? "🎁 Quà tặng"));

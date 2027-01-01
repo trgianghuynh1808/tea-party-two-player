@@ -692,30 +692,42 @@ test("T14: portal inputs — a saved field is cleared, a refused value stays, an
 
 // ---------------------------------------------------------------- Seasonal events
 
-const publicNoel = async (url: string) =>
-  ((await (await fetch(`${url}/events`)).json()) as { events: { noel: EventConfig } }).events.noel;
+const publicEvents = async (url: string) =>
+  ((await (await fetch(`${url}/events`)).json()) as { events: Record<"noel" | "tet", EventConfig> }).events;
+const publicNoel = async (url: string) => (await publicEvents(url)).noel;
 
 test("T15: events API — public read, writes need the token, bad data is cleaned, everything survives a restart", async ({ request }) => {
   test.setTimeout(120_000);
   const dataDir = await mkdtemp(path.join(tmpdir(), "boba-events-"));
   let server: Awaited<ReturnType<typeof startOwnServer>> | undefined;
   try {
-    server = await startOwnServer(dataDir);
+    server = await startOwnServer(dataDir, undefined, { productionEvents: true });
     const res = await request.get(`${server.url}/events`);
     expect(res.headers()["access-control-allow-origin"]).toBe("*");
     expect(res.headers()["cache-control"]).toBe("no-store");
-    // Nothing saved yet: on, with no end.
-    expect(await publicNoel(server.url)).toEqual(DEFAULT_EVENTS.noel);
+    // Nothing saved yet: Tet is on, with no end, and Noel is off.
+    expect(await publicEvents(server.url)).toEqual(DEFAULT_EVENTS);
 
     const url = `${server.url}/admin/events`;
     for (const headers of [undefined, { Authorization: "Bearer wrong" }]) {
       expect((await request.get(url, { headers })).status()).toBe(401);
-      expect((await request.put(`${url}/noel`, { headers, data: { enabled: false } })).status()).toBe(401);
+      expect((await request.put(`${url}/noel`, { headers, data: { enabled: true } })).status()).toBe(401);
       expect((await request.post(`${url}/noel/replay-gift`, { headers, data: { round: 1 } })).status()).toBe(401);
     }
-    expect((await publicNoel(server.url)).enabled).toBe(true);
+    expect((await publicNoel(server.url)).enabled).toBe(false);
 
-    expect((await request.put(`${url}/tet`, { headers: AUTH, data: {} })).status()).toBe(404);
+    // Noel can be switched on next to Tet; switching Tet on again ends it.
+    const setEnabled = async (id: string, enabled: boolean) => {
+      expect((await request.put(`${url}/${id}`, { headers: AUTH, data: { enabled } })).status()).toBe(200);
+      const events = await publicEvents(server!.url);
+      return [events.tet.enabled, events.noel.enabled];
+    };
+    expect(await setEnabled("noel", true)).toEqual([true, true]);
+    expect(await setEnabled("tet", false)).toEqual([false, true]);
+    expect(await setEnabled("tet", true)).toEqual([true, false]);
+    expect(await setEnabled("noel", true)).toEqual([true, true]);
+
+    expect((await request.put(`${url}/trung_thu`, { headers: AUTH, data: {} })).status()).toBe(404);
     expect((await request.put(`${url}/noel`, { headers: AUTH, data: [] })).status()).toBe(400);
     expect((await request.put(`${url}/noel`, { headers: AUTH, data: { startAt: 2000, endAt: 1000 } })).status()).toBe(400);
     expect((await request.post(`${url}/noel/replay-gift`, { headers: AUTH, data: {} })).status()).toBe(400);
@@ -728,6 +740,7 @@ test("T15: events API — public read, writes need the token, bad data is cleane
     expect(await put.json()).toMatchObject({ saved: true, events: { noel: { running: true, claimed: 0 } } });
     expect(await publicNoel(server.url)).toEqual({
       ...DEFAULT_EVENTS.noel,
+      enabled: true,
       snow: false,
       gift: { enabled: true, amount: MAX_GIFT_AMOUNT, message: "Hi", round: 1 },
     });
@@ -739,7 +752,7 @@ test("T15: events API — public read, writes need the token, bad data is cleane
     expect(before).toMatchObject({ enabled: false, snow: false, gift: { round: 2 } });
 
     await server.stop();
-    server = await startOwnServer(dataDir);
+    server = await startOwnServer(dataDir, undefined, { productionEvents: true });
     expect(await publicNoel(server.url)).toEqual(before);
   } finally {
     await server?.stop();
@@ -750,7 +763,7 @@ test("T15: events API — public read, writes need the token, bad data is cleane
 test("T16: portal events on a phone — switches apply at once, gift and dates are checked, replay asks first, no sideways scroll", async ({ browser }) => {
   test.setTimeout(120_000);
   const dataDir = await mkdtemp(path.join(tmpdir(), "boba-events-"));
-  const server = await startOwnServer(dataDir);
+  const server = await startOwnServer(dataDir, undefined, { productionEvents: true });
   const context = await browser.newContext({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true });
   try {
     const page = await context.newPage();
@@ -761,6 +774,57 @@ test("T16: portal events on a phone — switches apply at once, gift and dates a
     const status = page.locator("#evStatus");
     const msg = page.locator("#msg");
     const noel = () => publicNoel(server.url);
+    const tet = async () => (await publicEvents(server.url)).tet;
+    const both = page.locator("#evBoth");
+
+    // Tet comes first: it is the one running.
+    await expect(page.locator("#evHeading")).toContainText("Tết");
+    await expect(status).toContainText("Đang chạy");
+    await expect(page.locator(".ev-switch:visible")).toHaveCount(7);
+    for (const [label, field] of [
+      ["Trang trí đường phố và trong tiệm", "theme"],
+      ["Pháo hoa và hoa rơi", "fireworks"],
+      ["Món Tết", "specialMenu"],
+      ["Bán nội thất Tết", "furniture"],
+      ["Lì xì rơi ngoài sân", "giftBoxes"],
+    ] as const) {
+      await page.getByLabel(label).uncheck();
+      await expect.poll(async () => (await tet())[field]).toBe(false);
+      await page.getByLabel(label).check();
+      await expect.poll(async () => (await tet())[field]).toBe(true);
+    }
+    await page.fill("#evGiftAmount", "6868");
+    await page.fill("#evGiftMessage", "Năm mới vui vẻ");
+    await page.click("#evSaveGiftBtn");
+    await expect(msg).toHaveText("Đã lưu quà: $6,868 mỗi người.");
+    expect((await tet()).gift).toMatchObject({ enabled: true, amount: 6868, message: "Năm mới vui vẻ", round: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: "test-results/portal-events-tet-phone.png", fullPage: true });
+
+    // Noel next to it: asked first, then a warning stays until one is off. Tet switched on again ends Noel.
+    await page.locator("[data-event-tab=noel]").click();
+    await expect(status).toContainText("Đang tắt");
+    await expect(page.locator("#evGiftAmount")).toHaveValue("2,000");
+    page.once("dialog", (dialog) => void dialog.dismiss());
+    await page.getByLabel("Bật event Noel").click();
+    await expect(page.getByLabel("Bật event Noel")).not.toBeChecked();
+    expect((await noel()).enabled).toBe(false);
+    await expect(both).toBeHidden();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByLabel("Bật event Noel").click();
+    await expect(both).toBeVisible();
+    await page.locator("[data-event-tab=tet]").click();
+    await page.getByLabel("Bật event Tết").uncheck();
+    await expect(both).toBeHidden();
+    expect([(await tet()).enabled, (await noel()).enabled]).toEqual([false, true]);
+    await page.getByLabel("Bật event Tết").check();
+    await expect(msg).toContainText("Noel đã tự tắt");
+    expect([(await tet()).enabled, (await noel()).enabled]).toEqual([true, false]);
+    await page.getByLabel("Bật event Tết").uncheck();
+    await expect(status).toContainText("Đang tắt");
+    await page.locator("[data-event-tab=noel]").click();
+    await page.getByLabel("Bật event Noel").check();
     await expect(status).toContainText("Đang chạy");
     await expect(status).toContainText("Chạy tới khi bạn tắt");
     await expect(page.locator("#evClaimed")).toHaveText("0 người đã nhận quà");
@@ -778,8 +842,8 @@ test("T16: portal events on a phone — switches apply at once, gift and dates a
       ["Menu Noel", "specialMenu"],
       ["Hộp quà ngoài sân", "giftBoxes"],
     ] as const) {
-      await expect(page.getByLabel(label)).toBeChecked();
-      await page.getByLabel(label).uncheck();
+      await expect(page.getByLabel(label, { exact: true })).toBeChecked();
+      await page.getByLabel(label, { exact: true }).uncheck();
       await expect.poll(async () => (await noel())[field]).toBe(false);
     }
     await page.getByLabel("Phát quà cho người chơi").uncheck();
@@ -863,6 +927,7 @@ test("T17: switching the event on and off in the portal reaches a player in a ro
     await admin.fill("#tokenInput", ADMIN_TOKEN);
     await admin.click("#loginBtn");
     await admin.click("#openEventsBtn");
+    await admin.locator("[data-event-tab=noel]").click();
     await admin.getByLabel("Bật event Noel").check();
     await expect(admin.locator("#evStatus")).toContainText("Đang chạy");
     expect(await seenByGame()).toBe(true);

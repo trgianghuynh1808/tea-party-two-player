@@ -1,20 +1,10 @@
 import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
-import {
-  areaOf,
-  cellRect,
-  getBuildTile,
-  getDecorationDef,
-  houseBox,
-  houseList,
-  housesOf,
-  parseTileKey,
-  weatherOfSlot,
-  type Area,
-} from "@boba/shared";
+import { areaOf, weatherOfSlot, type Area } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { SnowFall } from "./SnowFall";
 import { onNoelChange, startEventStore } from "./eventStore";
+import { overlaps, placedBoxes, type Box } from "./placedBoxes";
 import { ATLAS_KEY, animKey, artFrame, hasArt, loadAreaArt } from "./noelArt";
 import { BULB_SHINE, STRING_GLOW, TREE_GLOW, TWINKLE, noelEffects } from "./noelEffects";
 import { removeNoelHats, updateNoelHats } from "./noelHats";
@@ -31,16 +21,6 @@ const NIGHT_FADE_SECONDS = 3;
 /** Someone right behind a tree: it turns see-through, like a curtain, so nobody gets lost. */
 const BEHIND_ALPHA = 0.4;
 const SPACE_CHECK_SECONDS = 0.5;
-/** About the tallest outdoor prop (tree) as drawn. */
-const OUTDOOR_PROP_PX = 80;
-
-interface Box {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-}
-const overlaps = (a: Box, b: Box) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 
 /** A standing piece, with what goes with it (a tree's glow). */
 interface Standing {
@@ -161,7 +141,7 @@ export class NoelView {
     this.spaceCheckIn -= dt;
     if (this.spaceCheckIn <= 0) {
       this.spaceCheckIn = SPACE_CHECK_SECONDS;
-      const taken = this.placedBoxes();
+      const taken = this.area ? placedBoxes(this.room, this.area) : [];
       for (const s of this.standing) s.free = !taken.some((box) => overlaps(box, s.box));
     }
     const people: { x: number; y: number }[] = [];
@@ -172,36 +152,6 @@ export class NoelView {
       image.setVisible(free).setAlpha(alpha);
       if (glow && !free) glow.setVisible(false);
     }
-  }
-
-  /** Everything players have placed in this area, as big as it is drawn: Noel pieces keep clear of it. */
-  private placedBoxes(): Box[] {
-    const boxes: Box[] = [];
-    const { decorations, tiles } = this.room.state;
-    if (this.area === "shop" || this.area === "restaurant") {
-      decorations?.forEach((d) => {
-        const def = getDecorationDef(d.kind);
-        if (!def || def.layer === "wall" || areaOf(d) !== this.area) return;
-        const bottom = d.y + def.height / 2;
-        const height = Math.max(def.height, def.imageHeight ?? 0);
-        boxes.push({ left: d.x - def.width / 2, right: d.x + def.width / 2, top: bottom - height, bottom });
-      });
-    } else if (this.area === "yard") {
-      // Nothing can be built on the lots, but a tall house beside or below the shop's lot reaches over it.
-      boxes.push(...houseList(housesOf(this.room.state)).flatMap((house) => houseBox(house) ?? []));
-    } else if (this.area === "farm") {
-      tiles?.forEach((kind, key) => {
-        const cell = parseTileKey(key);
-        if (!cell) return;
-        const r = cellRect(cell.cx, cell.cy);
-        if (areaOf({ x: r.left, y: r.top }) !== "farm") return;
-        const def = getBuildTile(kind);
-        const decor = def?.decor ? getDecorationDef(def.decor) : undefined;
-        const height = decor ? (decor.imageHeight ?? decor.height) : def?.shape === "prop" ? OUTDOOR_PROP_PX : 0;
-        boxes.push({ left: r.left, right: r.right, top: Math.min(r.top, r.bottom - height), bottom: r.bottom });
-      });
-    }
-    return boxes;
   }
 
   private clear() {

@@ -88,6 +88,11 @@ export interface JoinOptions {
    * taken out of the synced state (they stay in the host's save) and none can be built: `state.houses.wallsOn` is false.
    */
   houseWalls?: boolean;
+  /**
+   * This client knows the Tet drinks and dishes. While somebody in the room doesn't, customers order none: that player
+   * could not see such an order.
+   */
+  tet?: boolean;
 }
 
 /** Matchmaking errors (thrown by the room, shown in the lobby). */

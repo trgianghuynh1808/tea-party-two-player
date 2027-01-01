@@ -7,6 +7,7 @@ import {
   CUSTOM_DECOR_PREFIX,
   DECORATION_CATALOG,
   EVENT_IDS,
+  EVENT_PARTS,
   MAX_GIFT_AMOUNT,
   MAX_GIFT_MESSAGE_LENGTH,
   addCustomDecoration,
@@ -27,7 +28,7 @@ import {
 } from "@boba/shared";
 import { deleteCustomDecor, deleteUserRecords, listUsers, loadUser, saveCustomDecor, storageName, type CustomDecorRecord } from "./persistence/ShopStore.js";
 import { forgetShop, openShop, type Piece, type RefundMode, type SharedShop } from "./shop/SharedShop.js";
-import { EVENT_PARTS, eventConfig, hasUnsavedEvents, isEventRunning, replayGift, updateEvent } from "./events/EventStore.js";
+import { eventConfig, hasUnsavedEvents, isEventRunning, replayGift, updateEvent } from "./events/EventStore.js";
 import { countGiftClaims } from "./events/giftClaims.js";
 import { chat } from "./chat/service.js";
 import { forgetFriendsOf, friendKeys, friendsBackup, restoreFriends } from "./social/service.js";
@@ -69,12 +70,12 @@ import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from
  *   a PNG, signature-checked and <= CUSTOM_DECOR_MAX_IMAGE_BYTES; 409 over CUSTOM_DECOR_MAX_ITEMS)
  * - DELETE /admin/custom-decor/:kind        -> removes the piece; 404 if unknown, 409 while any user's
  *   furniture or yard still uses it
- * - GET    /admin/events                    -> { events: { <id>: { config, running, claimed } }, parts, now, saved, storage,
+ * - GET    /admin/events                    -> { events: { <id>: { config, running, claimed, parts } }, now, saved, storage,
  *   maxGiftAmount, maxGiftMessageLength }; `claimed` = players who took the current gift round
- *   (null = could not be counted right now), `parts` = the EVENT_PARTS this server has
+ *   (null = could not be counted right now), `parts` = the switches this event has (EVENT_PARTS)
  * - PUT    /admin/events/:id                -> body = any part of an EventConfig; missing or invalid fields keep their
  *   value, numbers are clamped, startAt / endAt: null clears the date, gift.round is ignored. 400 if it would end
- *   before it starts. Applies at once; `saved: false` = the storage write failed and is being retried.
+ *   before it starts. Switching tet on switches noel off. Applies at once; `saved: false` = the storage write failed and is being retried.
  * - POST   /admin/events/:id/replay-gift    -> body { round } (the current one): starts the next gift round; 409 if it moved on
  *   (both answer like GET)
  */
@@ -517,11 +518,10 @@ export function registerAdminRoutes(app: Application): void {
         console.error("[admin] counting gift claims failed", err);
         return null;
       });
-      return [id, { config, running: isEventRunning(id), claimed }] as const;
+      return [id, { config, running: isEventRunning(id), claimed, parts: EVENT_PARTS[id] }] as const;
     });
     return {
       events: Object.fromEntries(await Promise.all(entries)),
-      parts: EVENT_PARTS,
       now: Date.now(),
       saved: !hasUnsavedEvents(),
       storage: storageName,

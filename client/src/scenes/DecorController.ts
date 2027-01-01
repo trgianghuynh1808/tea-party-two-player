@@ -1,4 +1,5 @@
 import { IMAGE_RETRY_MS } from "../noelExtras/lazyImages";
+import { queuePicture } from "../tet/pictureFile";
 import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
 import {
@@ -113,7 +114,7 @@ export function preloadDecorTextures(scene: Phaser.Scene, kinds: Set<string>) {
   for (const def of DECORATION_CATALOG) {
     if (!kinds.has(def.kind)) continue;
     const art = decorArt(def);
-    for (const [key, url] of [...art.image, ...art.views]) scene.load.image(key, url);
+    for (const [key, url] of [...art.image, ...art.views]) queuePicture(scene, key, url);
   }
 }
 
@@ -128,7 +129,7 @@ function loadDecorFiles(scene: Phaser.Scene, files: [string, string][], done: ()
     if (!alive()) return;
     const missing = files.filter(([key]) => !scene.textures.exists(key));
     if (!missing.length) return done();
-    for (const [key, url] of missing) scene.load.image(key, url);
+    for (const [key, url] of missing) queuePicture(scene, key, url);
     scene.load.once(Phaser.Loader.Events.COMPLETE, () => {
       if (!alive()) return;
       // Files added while the loader was finishing stay queued: start another run for them.

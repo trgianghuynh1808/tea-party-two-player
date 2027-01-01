@@ -1,4 +1,4 @@
-// Catalog cards (Decorate and Build panels) of the pieces that are only sold while the Noel event runs.
+// Catalog cards (Decorate and Build panels) of the pieces that are only sold while their event (Noel, Tet) sells them.
 import { Callbacks, type Room } from "@colyseus/sdk";
 import { eventSaleOpen, type EventId } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
@@ -23,14 +23,18 @@ export function markEventItem(el: HTMLElement, event: EventId | undefined) {
  */
 export function watchEventItems(room: Room<BobaShopState>, groups: EventGroup[]): () => void {
   const seasonal = groups.filter((g) => g.items.some((el) => el.dataset.event));
-  const sync = (parts: number) => {
+  const sync = () => {
+    // A server from before an event has no such field: its cards stay hidden.
+    const { noelParts = 0, tetParts = 0 } = room.state;
     for (const { target, tab, items, count } of seasonal) {
-      for (const el of items) el.hidden = !eventSaleOpen({ event: el.dataset.event as EventId | undefined }, parts);
+      for (const el of items) el.hidden = !eventSaleOpen({ event: el.dataset.event as EventId | undefined }, noelParts, tetParts);
       const shown = items.filter((el) => !el.hidden).length;
       target.hidden = tab.hidden = shown === 0;
       if (count) count.textContent = String(shown);
     }
   };
-  sync(room.state.noelParts ?? 0); // a server from before the event has no such field: stays hidden
-  return Callbacks.get(room).listen("noelParts", (parts) => sync(parts ?? 0));
+  sync();
+  const $ = Callbacks.get(room);
+  const offs = [$.listen("noelParts", sync), $.listen("tetParts", sync)];
+  return () => offs.forEach((off) => off());
 }

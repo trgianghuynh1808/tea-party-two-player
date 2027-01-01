@@ -51,6 +51,7 @@ import { ShiftOverlay } from "./ui/ShiftOverlay";
 import { TEST_MODE_PARAM, installTestHook, isTestMode } from "./testHook";
 import { initUpdateChecker } from "./updateChecker";
 import { initNoelLobby } from "./noel/NoelLobby";
+import { initTetLobby } from "./tet/TetLobby";
 import { isNoelThemeOn } from "./noel/noelRules";
 import { EventGift } from "./ui/EventGift";
 import { FishingPanel } from "./ui/FishingPanel";
@@ -92,6 +93,7 @@ import { WardrobeLink } from "./fashion/wardrobeLink";
 
 initUpdateChecker();
 initNoelLobby();
+initTetLobby();
 // Customers, waiters and the chef wear the Santa hat while the Christmas decorations are up.
 setNpcHatSource(() => (isNoelThemeOn() ? "non_noel" : undefined));
 
@@ -559,7 +561,7 @@ function tryRejoinFromUrl() {
 }
 
 function joinOptions(roomName?: string): JoinOptions {
-  return { username: username!, deviceId, roomName, eventGifts: true, livestock: true, minigame: MINIGAME_PROTOCOL, houses: true, houseWalls: true };
+  return { username: username!, deviceId, roomName, eventGifts: true, livestock: true, minigame: MINIGAME_PROTOCOL, houses: true, houseWalls: true, tet: true };
 }
 
 function describeError(err: unknown): string {
@@ -726,7 +728,7 @@ function startGame(room: Room<BobaShopState>) {
   weatherHud = new WeatherHud(room);
   wardrobe = new WardrobeLink(room);
   hudRow.append(weatherHud.node);
-  // Gift card of a running event (Noel); waits for the loading overlay to go.
+  // Gift card of a running event (Noel, Tet); waits for the loading overlay to go.
   eventGift = new EventGift(gameWrap, room);
   decorPanel = new DecorPanel(
     decorRoot,

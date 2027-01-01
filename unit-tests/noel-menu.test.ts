@@ -46,8 +46,9 @@ const DISH_IDS = ["yule_log"];
 const ids = (venue: Venue, progress: number, parts?: number) => venueMenu(venue, progress, parts).map((i) => i.id);
 
 test("event bits follow the config", () => {
-  const noel = DEFAULT_EVENTS.noel;
-  assert.equal(noelParts(Date.now()), NOEL_ALL_PARTS, "on by default");
+  const noel = { ...DEFAULT_EVENTS.noel, enabled: true };
+  assert.equal(noelParts(Date.now(), noel), NOEL_ALL_PARTS);
+  assert.equal(noelParts(Date.now()), 0, "off by default");
   assert.equal(noelParts(0, { ...noel, enabled: false }), 0);
   assert.equal(noelParts(0, { ...noel, specialMenu: false }), NOEL_ACTIVE | NOEL_GIFT_BOXES);
   assert.equal(noelParts(0, { ...noel, giftBoxes: false }), NOEL_ACTIVE | NOEL_SPECIAL_MENU);

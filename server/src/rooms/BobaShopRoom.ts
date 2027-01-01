@@ -193,6 +193,9 @@ import {
   NOEL_ALL_PARTS,
   NOEL_REFRESH_SECONDS,
   type DebugNoelMessage,
+  TET_ALL_PARTS,
+  TET_SPECIAL_MENU,
+  type DebugTetMessage,
   type DebugGiftBoxMessage,
   DEBUG_GIFT_BOX,
   GIFT_BOX_DAILY_LIMIT,
@@ -213,7 +216,7 @@ import { LivestockLimits } from "../livestock/limits.js";
 import { mirrorLivestock, syncCounts } from "../livestock/mirror.js";
 import { handleFashionMessage } from "../fashion/actions.js";
 import { legacyCharacterFor } from "../fashion/players.js";
-import { noelParts } from "../noelExtras/eventState.js";
+import { noelParts, tetParts } from "../noelExtras/eventState.js";
 import { GiftBoxField } from "../noelExtras/giftBoxes.js";
 import { eventSaleClosed } from "../noelExtras/furnitureSale.js";
 import { StaffBot } from "../shop/StaffBot.js";
@@ -322,6 +325,8 @@ interface JoinAuth {
   houseWalls: boolean;
   /** The client knows the mini games (MINIGAME_PROTOCOL in JoinOptions.minigame). */
   minigame: boolean;
+  /** The client knows the Tet menu (JoinOptions.tet). */
+  tet: boolean;
   /** The invite spent to get here: handed back if the last seat goes to someone else before onJoin. */
   invite?: Invite;
 }
@@ -397,11 +402,13 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private touchedShops = new Set<SharedShop>();
   /** Seconds until the next sparse garden tick (see update / tickFarm). */
   private farmTickLeft = FARM_TICK_SECONDS;
-  /** Seconds until the Noel event state is read again. */
+  /** Seconds until the Noel and Tet event states are read again. */
   private noelRefreshLeft = 0;
   /** Test-only (debug_noel, DEBUG_WARP=1): forced Noel bits; null = follow the event. */
   private noelOverride: number | null = null;
-  /** The Noel gift boxes in the yard (synced as state.giftBoxes). Whoever takes one is paid into their own wallet. */
+  /** Test-only (debug_tet, DEBUG_WARP=1): the same for Tet. */
+  private tetOverride: number | null = null;
+  /** The Noel gift boxes and Tet envelopes in the yard (synced as state.giftBoxes). Whoever takes one is paid into their own wallet. */
   private giftBoxes?: GiftBoxField;
   /** Seconds left before the workers' work waiting in the host's shop (SharedShop.farmWork) is reported. */
   private farmWorkDueIn = FARM_WORK_NOTICE_SECONDS;
@@ -414,6 +421,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private houseSessions = new Set<string>();
   /** Sessions whose client knows partition walls in the houses (see syncHouseWalls). */
   private wallSessions = new Set<string>();
+  /** Sessions whose client knows the Tet menu. */
+  private tetSessions = new Set<string>();
   /** The mini game: its invite and the running game. */
   private miniGames = new MiniGames({
     state: this.state,
@@ -626,6 +635,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
             this.noelOverride = typeof payload?.parts === "number" ? payload.parts & NOEL_ALL_PARTS : null;
             this.updateNoel(NOEL_REFRESH_SECONDS);
           },
+          debug_tet: (_client: Client, payload: DebugTetMessage) => {
+            this.tetOverride = typeof payload?.parts === "number" ? payload.parts & TET_ALL_PARTS : null;
+            this.updateNoel(NOEL_REFRESH_SECONDS);
+          },
           [DEBUG_GIFT_BOX]: (_client: Client, payload?: DebugGiftBoxMessage) => {
             const { x, y } = payload ?? {};
             this.giftBoxes?.drop(typeof x === "number" && typeof y === "number" ? { x, y } : undefined);
@@ -663,9 +676,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
         return key ? shopOf(key).openGiftBox(amount) : undefined;
       },
       taken: (event) => this.broadcast(GIFT_BOX_TAKEN, event),
-      refused: (sessionId) =>
+      refused: (sessionId, event) =>
         this.clients.getById(sessionId)?.send(ServerEvents.Notice, {
-          text: `Bạn đã mở đủ ${GIFT_BOX_DAILY_LIMIT} hộp quà hôm nay, mai quay lại nhé!`,
+          text: `Bạn đã mở đủ ${GIFT_BOX_DAILY_LIMIT} ${event === "tet" ? "bao lì xì" : "hộp quà"} hôm nay, mai quay lại nhé!`,
         }),
     });
     this.state.hostName = host;
@@ -718,7 +731,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       // The player's own wallet: their share of each shift goes there.
       const character = await this.requireCharacter(key);
       await this.openShop(name, key);
-      return { name, key, deviceId, character, invite, eventGifts: options.eventGifts === true, livestock: options.livestock === true, houses: options.houses === true, houseWalls: options.houses === true && options.houseWalls === true, minigame: options.minigame === MINIGAME_PROTOCOL };
+      return { name, key, deviceId, character, invite, eventGifts: options.eventGifts === true, livestock: options.livestock === true, houses: options.houses === true, houseWalls: options.houses === true && options.houseWalls === true, minigame: options.minigame === MINIGAME_PROTOCOL, tet: options.tet === true };
     } catch (err) {
       this.returnInvite(key, invite);
       throw err;
@@ -731,7 +744,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   onJoin(client: Client) {
-    const { name, key, deviceId, character, invite, eventGifts, livestock, houses, houseWalls, minigame } = client.auth as JoinAuth;
+    const { name, key, deviceId, character, invite, eventGifts, livestock, houses, houseWalls, minigame, tet } = client.auth as JoinAuth;
     // onAuth awaited storage since its check: another guest may have taken the last seat meanwhile. Nothing
     // below awaits, so this check and taking the seat can't be interleaved with another join.
     if (this.isFullFor(key)) {
@@ -752,6 +765,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (minigame) this.miniGames.add(client.sessionId);
     if (houses) this.houseSessions.add(client.sessionId);
     if (houseWalls) this.wallSessions.add(client.sessionId);
+    if (tet) this.tetSessions.add(client.sessionId);
     if (livestock) this.livestockSessions.add(client.sessionId);
     else if (areaOf(player) === "livestock") {
       // Came back with a client that can't show the farm they were in: wait in front of its gate.
@@ -818,6 +832,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.livestockSessions.delete(sessionId);
     this.houseSessions.delete(sessionId);
     this.wallSessions.delete(sessionId);
+    this.tetSessions.delete(sessionId);
     this.livestockLimits.forget(sessionId);
     this.miniGames.leave(sessionId);
     if (this.replaced.delete(sessionId)) return; // the player lives on under another session (or room)
@@ -1802,7 +1817,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   /** A new customer (or group) walks in; undefined when there is no free seat for them. */
   private createOrder(progress: number): Order | undefined {
     let kind = pickCustomerKind(progress);
-    const menu = venueMenu(this.state.venue, progress, this.state.noelParts);
+    const menu = venueMenu(this.state.venue, progress, this.state.noelParts, this.state.tetParts);
     const randomDrink = () => menu[Math.floor(Math.random() * menu.length)].id;
     let count = kind === CustomerKind.Group ? (progress >= 0.6 && Math.random() < 0.5 ? 3 : 2) : 1;
 
@@ -2490,13 +2505,21 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (this.state.weatherSecondsLeft !== secondsLeft) this.state.weatherSecondsLeft = secondsLeft;
   }
 
-  /** Mirror the running parts of the Noel event into the schema, re-read every NOEL_REFRESH_SECONDS. */
+  /** Mirror the running parts of the Noel and Tet events into the schema, re-read every NOEL_REFRESH_SECONDS. */
   private updateNoel(dt: number) {
     this.noelRefreshLeft -= dt;
     if (dt < NOEL_REFRESH_SECONDS && this.noelRefreshLeft > 0) return;
     this.noelRefreshLeft = NOEL_REFRESH_SECONDS;
     const parts = this.noelOverride ?? noelParts(Date.now());
     if (this.state.noelParts !== parts) this.state.noelParts = parts;
+    const tet = this.tetOverride ?? this.liveTetParts();
+    if (this.state.tetParts !== tet) this.state.tetParts = tet;
+  }
+
+  /** Without the menu while somebody here has a client that would not show its orders. */
+  private liveTetParts(): number {
+    const everyoneKnowsMenu = [...this.state.players.keys()].every((id) => this.tetSessions.has(id));
+    return tetParts(Date.now()) & (everyoneKnowsMenu ? TET_ALL_PARTS : ~TET_SPECIAL_MENU);
   }
 
   /** Test-only: make the weather clock show the given slot. */
@@ -3042,7 +3065,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private handleBuildTiles(client: Client, payload: BuildTilesMessage) {
     const key = this.sessionNames.get(client.sessionId);
     if (!this.hostShop || !key) return;
-    const closed = eventSaleClosed(payload?.tool, this.state.noelParts);
+    const closed = eventSaleClosed(payload?.tool, this.state.noelParts, this.state.tetParts);
     if (closed) return client.send(ServerEvents.InteractFailed, { reason: closed });
     const payer = shopOf(key);
     const error = this.hostShop.build(
@@ -3333,7 +3356,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (blocked) return client.send(ServerEvents.InteractFailed, { reason: blocked });
     const key = this.sessionNames.get(client.sessionId);
     if (!key) return;
-    const closed = eventSaleClosed(payload?.kind, this.state.noelParts);
+    const closed = eventSaleClosed(payload?.kind, this.state.noelParts, this.state.tetParts);
     if (closed) return client.send(ServerEvents.InteractFailed, { reason: closed });
     if (!this.isInShownRoom(payload?.kind, payload?.x, payload?.y, payload?.rotation)) return client.send(ServerEvents.InteractFailed, { reason: "Không đặt được ở đây" });
     const error = this.hostShop!.buy(payload?.kind, payload?.x, payload?.y, payload?.rotation, shopOf(key));

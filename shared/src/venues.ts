@@ -3,6 +3,7 @@
 
 import { DRINKS, cupContents, describeItem, getDrink, isCup, makeCup, matchDrink, type MenuItem } from "./menu";
 import { NOEL_SPECIAL_MENU, hasNoelPart } from "./noelExtras";
+import { TET_SPECIAL_MENU, hasTetPart } from "./tetExtras";
 import { describeKitchenItem, dishItem, dishesAvailable, getDish, isKitchenItem, matchDish } from "./restaurant";
 
 export type Venue = "shop" | "restaurant";
@@ -68,13 +69,14 @@ export const venueOrderDuration = (venue: string, progress: number) => {
 };
 
 /**
- * What customers may order at this point of a shift. Event items need their special menu on (`noelParts`: synced
- * NOEL_* bits). Only ordering depends on it: recipes and getMenuItem always know every item, so an order taken
+ * What customers may order at this point of a shift. Event items need the special menu of their own event on
+ * (`noelParts`, `tetParts`: synced NOEL_* and TET_* bits). Only ordering depends on it: recipes and getMenuItem always know every item, so an order taken
  * before the menu was switched off can still be made, served and paid.
  */
-export function venueMenu(venue: string, progress = 1, noelParts = 0): MenuItem[] {
+export function venueMenu(venue: string, progress = 1, noelParts = 0, tetParts = 0): MenuItem[] {
   const menu: MenuItem[] = venue === "restaurant" ? dishesAvailable(progress) : DRINKS;
-  return menu.filter((item) => !item.event || hasNoelPart(noelParts, NOEL_SPECIAL_MENU));
+  const isOn = { noel: hasNoelPart(noelParts, NOEL_SPECIAL_MENU), tet: hasTetPart(tetParts, TET_SPECIAL_MENU) };
+  return menu.filter((item) => !item.event || isOn[item.event]);
 }
 
 /** A drink or a dish, by id. */

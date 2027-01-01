@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -44,10 +45,18 @@ async function start(cwd: string, args: string[], env: NodeJS.ProcessEnv, url: s
 }
 
 /**
- * A game server with its data in `dataDir` and, like production, the default event config (Noel on). `stop` ends it
- * the way a deploy does (SIGTERM). Pass the `port` of a stopped one to start it again at the same address.
+ * A game server with its data in `dataDir` and Noel running, Tet off; `productionEvents` leaves out that config: a new
+ * server then does what production does. `stop` ends it the way a deploy does (SIGTERM). Pass the `port` of a stopped
+ * one to start it again at the same address (the events stay as they were).
  */
-export async function startOwnServer(dataDir: string, port?: number): Promise<OwnServer & { port: number }> {
+export async function startOwnServer(dataDir: string, port?: number, { productionEvents = false } = {}): Promise<OwnServer & { port: number }> {
+  if (!productionEvents) {
+    await mkdir(path.join(dataDir, "events"), { recursive: true });
+    const config = JSON.stringify({ noel: { enabled: true }, tet: { enabled: false } });
+    await writeFile(path.join(dataDir, "events", "config.json"), config, { flag: "wx" }).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "EEXIST") throw err;
+    });
+  }
   const usedPort = port ?? (await freePort());
   const env = {
     ADMIN_TOKEN: OWN_ADMIN_TOKEN,

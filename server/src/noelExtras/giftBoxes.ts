@@ -14,13 +14,17 @@ import {
   ARRIVAL_SPAWN_POINTS,
   BUILD_TILE,
   NOEL_GIFT_BOXES,
+  TET_GIFT_BOXES,
   OUTDOOR,
   SHOP_LOT,
   YARD,
   areaOf,
   cellAt,
   floorAt,
+  giftBoxEvent,
+  giftBoxId,
   hasNoelPart,
+  hasTetPart,
   houseBox,
   houseCells,
   houseDoor,
@@ -31,6 +35,7 @@ import {
   parseTileKey,
   resolveCollisions,
   structureAt,
+  type EventId,
   type HouseLike,
   type HouseSet,
   type HousesLike,
@@ -162,7 +167,7 @@ const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
 type PlayerView = Pick<Player, "name" | "x" | "y" | "online" | "carriedBy" | "bedId" | "seatId">;
 /** The part of the room state used here (a plain Map fits too: the schema classes cannot be loaded in unit tests). */
-export interface GiftBoxState extends Pick<BobaShopState, "noelParts"> {
+export interface GiftBoxState extends Pick<BobaShopState, "noelParts" | "tetParts"> {
   tiles: YardTiles;
   /** The host's houses (housesOf). */
   house?: HouseLike;
@@ -185,10 +190,21 @@ export interface GiftBoxHost {
   pay(sessionId: string, amount: number): number | undefined;
   taken(event: GiftBoxTakenEvent): void;
   /** The player stands on a box but had all of today's. Told once per box. */
-  refused(sessionId: string): void;
+  refused(sessionId: string, event: EventId): void;
 }
 
-/** The gift boxes of one room: when and where they fall, who gets them, when they go. */
+/** Events whose presents fall right now. */
+function droppingEvents({ noelParts, tetParts }: Pick<GiftBoxState, "noelParts" | "tetParts">): EventId[] {
+  const events: EventId[] = [];
+  if (hasNoelPart(noelParts, NOEL_GIFT_BOXES)) events.push("noel");
+  if (hasTetPart(tetParts, TET_GIFT_BOXES)) events.push("tet");
+  return events;
+}
+
+/**
+ * The presents of one room, Noel gift boxes and Tet envelopes: when and where they fall, who gets them, when they go.
+ * With both events on, each one that falls is of either.
+ */
 export class GiftBoxField {
   private untilNext = GIFT_BOX_FIRST_SECONDS;
   private seq = 0;
@@ -205,8 +221,9 @@ export class GiftBoxField {
 
   tick(dt: number) {
     const boxes = this.state.giftBoxes;
-    if (!hasNoelPart(this.state.noelParts, NOEL_GIFT_BOXES)) {
-      if (boxes.size) for (const id of [...boxes.keys()]) this.remove(id);
+    const dropping = droppingEvents(this.state);
+    if (boxes.size) for (const id of [...boxes.keys()]) if (!dropping.includes(giftBoxEvent(id))) this.remove(id);
+    if (!dropping.length) {
       this.untilNext = GIFT_BOX_FIRST_SECONDS;
       return;
     }
@@ -226,10 +243,12 @@ export class GiftBoxField {
   /** Let a box fall, at `at` (tests) or somewhere near a player who is outdoors, else near the shops. */
   drop(at?: Point): boolean {
     const boxes = this.state.giftBoxes;
-    if (boxes.size >= GIFT_BOX_MAX || !hasNoelPart(this.state.noelParts, NOEL_GIFT_BOXES)) return false;
+    const dropping = droppingEvents(this.state);
+    if (boxes.size >= GIFT_BOX_MAX || !dropping.length) return false;
     const spot = at ?? this.pickSpot();
     if (!spot) return false;
-    const id = `gift_${++this.seq}`;
+    const event = dropping.length > 1 ? dropping[Math.floor(this.random() * dropping.length)] : dropping[0];
+    const id = giftBoxId(event, ++this.seq);
     this.lifetimes.set(id, GIFT_BOX_LIFETIME_SECONDS);
     boxes.set(id, this.host.makeBox(spot));
     return true;
@@ -260,12 +279,12 @@ export class GiftBoxField {
         const key = `${id} ${sessionId}`;
         if (!this.told.has(key)) {
           this.told.add(key);
-          this.host.refused(sessionId);
+          this.host.refused(sessionId, giftBoxEvent(id));
         }
         continue;
       }
       this.remove(id);
-      this.host.taken({ by: sessionId, name: player.name, amount, today, x: box.x, y: box.y });
+      this.host.taken({ event: giftBoxEvent(id), by: sessionId, name: player.name, amount, today, x: box.x, y: box.y });
       return;
     }
   }

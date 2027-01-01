@@ -19,6 +19,7 @@ import {
   formatMoney,
 } from "@boba/shared";
 import type { BobaShopState, Order } from "@boba/shared/schema";
+import { showPicture } from "../tet/tetPictures";
 
 const hex = (color: number) => "#" + color.toString(16).padStart(6, "0");
 
@@ -149,7 +150,7 @@ export class OrdersPanel {
       const name = Object.assign(document.createElement("span"), { className: "name" });
       if (picture) {
         const img = Object.assign(document.createElement("img"), { className: "thumb", alt: "", draggable: false });
-        img.src = `${import.meta.env.BASE_URL}${picture}`;
+        showPicture(img, `${import.meta.env.BASE_URL}${picture}`);
         name.append(img);
       }
       name.append(drink.name);

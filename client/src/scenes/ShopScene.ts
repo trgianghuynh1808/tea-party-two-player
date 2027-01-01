@@ -126,6 +126,7 @@ import { cullOffscreen } from "./offscreen";
 import { MiniGameView, type MiniGameRenderInfo } from "./MiniGameView";
 import { REMOTE_INTERP_DELAY_MS, positionAt, pushSample, type PositionSample } from "./remoteMotion";
 import { NoelView } from "../noel/NoelView";
+import { TetView } from "../tet/TetView";
 import { GiftBoxes } from "../noel/GiftBoxes";
 import { CHARACTER_BODY_PX, FEET_Y, WALK_GRACE_S } from "./characterArt";
 
@@ -620,7 +621,7 @@ export class ShopScene extends Phaser.Scene {
     this.houseWalls = new HouseWallView(this, room);
     this.wallBuilder = new HouseWallBuilder(this, room, (px, text) => this.sized(px / FONT_SCALE, text));
     this.build = new BuildController(this, room);
-    // Noel gift boxes in the yard (self-contained, see client/src/noel/GiftBoxes.ts).
+    // Noel gift boxes and Tet envelopes in the yard (self-contained, see client/src/noel/GiftBoxes.ts).
     new GiftBoxes(this, room, (text, color) => this.toast(text, color, 2500));
     // The fishing pond's interior (fish + hook lines), drawn from the synced state; the rod and
     // line follow each player's rendered position so they don't lag a patch behind the walking angler.
@@ -655,6 +656,8 @@ export class ShopScene extends Phaser.Scene {
 
     // Noel decorations over every area while the event is on (self-contained, see client/src/noel).
     new NoelView(this, room);
+    // The same for Tet (client/src/tet).
+    new TetView(this, room);
 
     $.onAdd("players", (player, sessionId) => {
       const view = this.createPlayerView(player, sessionId === room.sessionId, sessionId);

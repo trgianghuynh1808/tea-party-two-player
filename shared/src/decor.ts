@@ -6,6 +6,7 @@ import type { ProgressSave } from "./progression";
 import type { Wardrobe } from "./fashion";
 import type { EventGiftClaims, EventId } from "./events";
 import { NOEL_ACTIVE, hasNoelPart, type GiftBoxDay } from "./noelExtras";
+import { TET_FURNITURE, hasTetPart, tetPicture } from "./tetExtras";
 import { scaled } from "./pricing";
 import { PET_ATLAS, PET_ROAM_RADIUS, PET_SPEED, atlasPet, type PetDef } from "./pets";
 
@@ -115,6 +116,9 @@ export function footprintOf(def: DecorationDef, rotation = 0): { width: number; 
 /** Two soaking places side by side in a bath tub (94 wide): 44 px apart. */
 const TUB_SLOTS: { dx: number; dy: number }[] = [{ dx: -22, dy: 0 }, { dx: 22, dy: 0 }];
 
+/** Artwork of a catalog piece under assets/decor/; "tet/<name>" is a piece of the Tet atlas. */
+const artPath = (image: string) => (image.startsWith("tet/") ? tetPicture(image.slice(4)) : `assets/decor/${image}.png`);
+
 const decor = (
   kind: string,
   label: string,
@@ -134,7 +138,7 @@ const decor = (
   width,
   height,
   layer: "object",
-  image: `assets/decor/${image}.png`,
+  image: artPath(image),
   imageHeight,
   rotation,
 });
@@ -196,7 +200,8 @@ const viewsBed = (def: DecorationDef, pillows: Record<DecorationView, { x: numbe
 /** Catalog groups, in display order (decorate panel sections). */
 export const DECORATION_CATEGORIES = [
   { id: "plants", title: "🌿 Cây cảnh" },
-  // Second, not first: the first group is the one opened by default, and this one hides when the event is off.
+  // Not first: the first group is the one opened by default, and these hide when their event is off.
+  { id: "tet", title: "🧧 Tết" },
   { id: "noel", title: "🎄 Noel" },
   { id: "seating", title: "🪑 Bàn ghế" },
   { id: "living", title: "🛋️ Phòng khách" },
@@ -215,6 +220,8 @@ const inCategory = (category: DecorationCategory, defs: DecorationDef[]): Decora
 
 /** Christmas pieces: only sold while the Noel event runs. */
 const noelOnly = (defs: DecorationDef[]): DecorationDef[] => defs.map((d) => ({ ...d, event: "noel" }));
+/** Lunar New Year pieces: only sold while the Tet event runs. */
+const tetOnly = (defs: DecorationDef[]): DecorationDef[] => defs.map((d) => ({ ...d, event: "tet" }));
 
 /** Wall art fills its box on the wall (width/height = on-screen size, keep the artwork's aspect ratio). */
 const wallArt = (kind: string, label: string, price: number, image: string, width: number, height: number, color = 0xd4a373): DecorationDef => ({
@@ -228,7 +235,7 @@ const wallArt = (kind: string, label: string, price: number, image: string, widt
   layer: "wall",
   // Cut from the sheets in client/assets-src/sheets/ (slice_sheet.py, names in <sheet>.names.json).
   // `image` may include a folder (e.g. "bathroom/mirror"): then it is used as-is under assets/decor/.
-  image: `assets/decor/${image.includes("/") ? image : `wall/${image}`}.png`,
+  image: artPath(image.includes("/") ? image : `wall/${image}`),
 });
 
 // Kinds are saved in shop files: keep existing ones (plant, lamp, chair, table, rug) when changing the catalog.
@@ -264,6 +271,27 @@ export const DECORATION_CATALOG: DecorationDef[] = [
       wallArt("noel_stockings", "Tất Noel treo", 80, "noel/stockings", 100, 57, 0xc92f35),
       wallArt("noel_lights", "Dây đèn Noel", 90, "noel/lights", 184, 41, 0xf0b02f),
       rug("noel_rug", "Thảm Noel", 130, "noel/rug", 0xc92f35, 176, 69),
+    ]),
+  ),
+  // Tet set. Sizes are those of the trimmed pictures (preview/tet/SOURCES.md): the pixel art ones at one art pixel =
+  // one world pixel, the bigger ones scaled down. Footprint = the pot, base or feet.
+  ...inCategory(
+    "tet",
+    tetOnly([
+      decor("tet_apricot_tree", "Cây mai vàng", 240, "tet/hoa_mai", 46, 24, 150, 0xf2c230),
+      decor("tet_peach_tree", "Cây đào hồng", 240, "tet/hoa_dao", 46, 24, 150, 0xe75480),
+      decor("tet_kumquat_tree", "Cây quất", 180, "tet/cay_quat", 44, 24, 110, 0xf28c28),
+      decor("tet_apricot_bonsai", "Bonsai mai vàng", 160, "tet/bonsai_mai", 70, 26, 122, 0xf2c230),
+      decor("tet_peach_bonsai", "Bonsai đào", 160, "tet/bonsai_dao", 70, 26, 122, 0xe75480),
+      decor("tet_lantern_post", "Đèn lồng đứng", 90, "tet/den_long_dung", 54, 20, 87, 0xd62839),
+      decor("tet_offering_table", "Bàn cúng Tết", 120, "tet/ban_cung", 76, 24, 59, 0xb5253a),
+      decor("tet_drum", "Trống hội", 200, "tet/trong_hoi_lon", 100, 32, 110, 0xb5253a),
+      decor("tet_lion_head", "Đầu lân", 110, "tet/dau_lan", 44, 20, 60, 0xe63946),
+      decor("tet_goat_plush", "Dê bông", 80, "tet/de_bong", 44, 20, 60, 0xf3e3cf),
+      decor("tet_goat_statue", "Tượng ba dê vàng", 250, "tet/tuong_ba_de", 78, 26, 92, 0xe0ac3a),
+      decor("tet_firecracker_box", "Thùng pháo", 60, "tet/thung_phao", 44, 22, 60, 0xb5253a),
+      wallArt("tet_firecracker_string", "Dây pháo đỏ", 70, "tet/day_phao", 45, 86, 0xd62839),
+      wallArt("tet_lantern_string", "Dây đèn lồng", 100, "tet/day_long_den", 138, 60, 0xd62839),
     ]),
   ),
   ...inCategory("seating", [
@@ -476,9 +504,19 @@ export const DECORATION_CATALOG: DecorationDef[] = [
 /** Pieces on sale in the Decorate palette (retired ones are hidden but still resolve via getDecorationDef). */
 export const decorationsForSale = (): DecorationDef[] => DECORATION_CATALOG.filter((d) => !d.retired);
 
-/** May this piece be bought right now? Seasonal ones only while their event runs. `noelParts` = BobaShopState.noelParts. */
-export const eventSaleOpen = (def: { event?: EventId }, noelParts: number): boolean =>
-  def.event === undefined || hasNoelPart(noelParts, NOEL_ACTIVE);
+/** May this piece be bought right now? Seasonal ones only while their own event sells them. `noelParts` / `tetParts`: see BobaShopState. */
+export function eventSaleOpen(def: { event?: EventId }, noelParts: number, tetParts = 0): boolean {
+  switch (def.event) {
+    case undefined:
+      return true;
+    case "noel":
+      return hasNoelPart(noelParts, NOEL_ACTIVE);
+    case "tet":
+      return hasTetPart(tetParts, TET_FURNITURE);
+    default:
+      return false; // an event this version does not know
+  }
+}
 
 export const getDecorationDef = (kind: string) => DECORATION_CATALOG.find((d) => d.kind === kind);
 

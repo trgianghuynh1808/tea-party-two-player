@@ -1,5 +1,6 @@
 // Noel menu, furniture and gift boxes: the parts of the "noel" event these features look at, synced to clients
 // as one bitmask (`BobaShopState.noelParts`). 0 = the event is off.
+import type { EventId } from "./events";
 
 /** The event is running at all. Always set together with the bits below. */
 export const NOEL_ACTIVE = 1;
@@ -36,7 +37,7 @@ export const GIFT_BOX_LIFETIME_SECONDS = 600;
 export const GIFT_BOX_MIN_MONEY = 15;
 export const GIFT_BOX_MAX_MONEY = 40;
 export const GIFT_BOX_MONEY_STEP = 5;
-/** Boxes one player may open per day (Vietnam time), over every room. */
+/** Boxes one player may open per day (Vietnam time), over every room and event. */
 export const GIFT_BOX_DAILY_LIMIT = 8;
 /** A player this close to a box (px) picks it up by walking onto it. */
 export const GIFT_BOX_REACH = 38;
@@ -61,6 +62,8 @@ export function sanitizeGiftBoxDay(raw: unknown): GiftBoxDay | undefined {
 /** Server -> client: somebody in the room opened a gift box. */
 export const GIFT_BOX_TAKEN = "gift_box_taken";
 export interface GiftBoxTakenEvent {
+  /** Which event's present it was; missing from older servers, which only have Noel. */
+  event?: EventId;
   /** Session id and name of whoever got the money. */
   by: string;
   name: string;

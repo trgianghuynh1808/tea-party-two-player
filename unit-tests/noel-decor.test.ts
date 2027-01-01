@@ -10,6 +10,7 @@ import {
   NOEL_ALL_PARTS,
   NOEL_GIFT_BOXES,
   NOEL_SPECIAL_MENU,
+  TET_ALL_PARTS,
   canPlaceDecoration,
   eventSaleOpen,
   getBuildTile,
@@ -28,7 +29,7 @@ test("8 to 12 Noel pieces, all in the Noel group; standing ones are also build t
     assert.equal(d.category, "noel", d.kind);
     assert.equal(getBuildTile(`decor_${d.kind}`)?.event, d.layer === "object" ? "noel" : undefined, d.kind);
   }
-  assert.equal(BUILD_TILES.filter((t) => t.event).length, noel.filter((d) => d.layer === "object").length);
+  assert.equal(BUILD_TILES.filter((t) => t.event === "noel").length, noel.filter((d) => d.layer === "object").length);
 });
 
 test("artwork exists and is drawn at its own proportions", () => {
@@ -59,11 +60,11 @@ test("Noel pieces are only bought while the event is active; other pieces always
     assert.ok(eventSaleOpen(d, NOEL_ALL_PARTS));
     assert.ok(!eventSaleOpen(d, 0));
     assert.ok(!eventSaleOpen(d, NOEL_SPECIAL_MENU | NOEL_GIFT_BOXES));
-    assert.equal(eventSaleClosed(d.kind, NOEL_ACTIVE), undefined);
-    assert.ok(eventSaleClosed(d.kind, 0));
-    if (d.layer === "object") assert.ok(eventSaleClosed(`decor_${d.kind}`, 0));
+    assert.equal(eventSaleClosed(d.kind, NOEL_ACTIVE, 0), undefined);
+    assert.match(eventSaleClosed(d.kind, 0, TET_ALL_PARTS)!, /Noel/);
+    if (d.layer === "object") assert.ok(eventSaleClosed(`decor_${d.kind}`, 0, 0));
   }
-  for (const kind of ["chair", "decor_chair", "floor_wood", "erase", "no_such_kind", undefined, null, {}]) assert.equal(eventSaleClosed(kind, 0), undefined);
+  for (const kind of ["chair", "decor_chair", "floor_wood", "erase", "no_such_kind", undefined, null, {}]) assert.equal(eventSaleClosed(kind, 0, 0), undefined);
 });
 
 test("a placed Noel piece survives saving and loading, whatever the event does", () => {

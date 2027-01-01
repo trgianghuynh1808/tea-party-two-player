@@ -4,6 +4,7 @@ import { setMoney } from "./money";
 import type { BobaShopState } from "@boba/shared/schema";
 import { addRotateBadge, makeRotateButton } from "./rotateUi";
 import { decorImageUrl } from "../customCatalog";
+import { showPicture } from "../tet/tetPictures";
 import { layoutRect } from "../forceLandscape";
 import { HOUSE_WALL_SHEET, HOUSE_WALL_SHEET_SIZE, wallThumbBox } from "../scenes/houseWallArt";
 import { HOUSE_WALL_TOOL, pickHouseWallTool } from "./houseWallTool";
@@ -362,8 +363,7 @@ export class DecorPanel {
     if (def.image) {
       const img = document.createElement("img");
       img.className = "swatch-img";
-      if (def.event) img.loading = "lazy"; // nothing is fetched for a hidden card
-      img.src = decorImageUrl(def.image);
+      showPicture(img, decorImageUrl(def.image), !!def.event); // nothing is fetched for a hidden card
       img.alt = "";
       img.draggable = false;
       swatch = img;

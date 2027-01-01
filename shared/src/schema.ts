@@ -349,7 +349,7 @@ export class MiniGameState extends Schema {
   @type("uint8") protocol: number = 0;
 }
 
-/** A Noel gift box lying in the yard (world position of its foot); see shared/src/noelExtras.ts. */
+/** A present lying in the yard (world position of its foot); its id tells the event, see giftBoxEvent. */
 export class GiftBox extends Schema {
   @type("number") x: number = 0;
   @type("number") y: number = 0;
@@ -403,7 +403,7 @@ export class BobaShopState extends Schema {
 
   /** Running parts of the Noel event (NOEL_* bits in shared/src/noelExtras.ts); 0 = off. */
   @type("uint8") noelParts: number = 0;
-  /** Noel gift boxes in the yard, by id. */
+  /** Noel gift boxes and Tet envelopes in the yard, by id (giftBoxEvent). */
   @type({ map: GiftBox }) giftBoxes = new MapSchema<GiftBox>();
 
   /** This server takes `pat_pet`. Missing on older ones, which disconnect whoever sends a message they don't know. */
@@ -418,6 +418,9 @@ export class BobaShopState extends Schema {
   /** The mini game. */
   @type(MiniGameState) minigame = new MiniGameState();
 
-  /** All the host's houses (keep last: clients and servers of different versions match fields by position). */
+  /** All the host's houses. */
   @type(HousesState) houses = new HousesState();
+
+  /** Running parts of the Tet event (TET_* bits in shared/src/tetExtras.ts); 0 = off. Keep last: clients and servers of different versions match fields by position. */
+  @type("uint8") tetParts: number = 0;
 }

@@ -292,6 +292,30 @@ The pictures in `client/public/assets/items/noel/` are original art drawn by
 The furniture in `client/public/assets/decor/noel/` is original art drawn by
 `client/assets-src/noel-extras/draw_noel_furniture.py`; no outside sources.
 
+## Lunar New Year
+
+`client/public/assets/tet/atlas.png` holds every Lunar New Year picture of the game: a few pictures of three packs, trimmed,
+scaled, cut and put together in one sheet by `client/assets-src/tet/build_tet.py` (pages read on 2026-12-31 and 2027-01-01).
+
+**These pictures are in this repository only as part of this game. They may not be taken out of it: do not extract, reuse,
+share, resell or redistribute them, alone or in another asset pack, changed or not.** All three packs forbid passing their
+files on, so neither the packs nor single cut-out pictures are in this repository. Whoever wants the art gets it from its author.
+
+| Pack | Author | Terms | AI, as stated there |
+| --- | --- | --- | --- |
+| [Lunar New Year Pixel Asset Pack](https://zy-lovechinaculture.itch.io/lunar-new-year) v1.02 (free) | ZY | Personal and commercial use, changes allowed, may ship inside a game, credit optional. Forbidden (its License.txt): to "resell, redistribute or share the sprites on their own or as part of another asset pack", "even if modified" | "AI Assisted: Code, Text" |
+| [Southeast Asian Night Market Vol.6](https://lanternalley.itch.io/southeast-asian-night-market-vol-6), free samples only | Lantern Alley | Commercial use, changes allowed. Forbidden (its page): "do not resell or redistribute as an asset pack". The samples carry no licence file of their own | made with AI |
+| [Lunar New Year & Tết Icons](https://holuxyz.itch.io/lunar-new-year-tet-icons), free samples only | holuxyz | Personal and commercial use, changes allowed. Forbidden (its page): "Reselling or redistributing the raw files as a standalone pack is not allowed". The samples carry no licence file of their own | made with AI |
+
+From ZY: the drum, lion head, goat plush and statue, lanterns, offering table, firecracker box, both bonsai, falling blossoms,
+couplets and plaques, the gold and the striped firework, tea set, box of candied fruit and goat envelope. From Lantern Alley: the apricot and peach
+trees, the firecracker string, the red firework and the lotus envelope. From holuxyz: the kumquat tree, banh chung, melon seeds
+and fruit tray.
+
+Changed: the blossoms of the apricot and peach bonsai (ZY's plum tree) and the melon seeds were recoloured, backgrounds
+were removed, stray turquoise specks on the lotus envelope were painted over, and the imitation characters on the couplets
+and the plaque were wiped; the game writes its own text on them.
+
 ## Livestock farm
 
 The pictures in `client/public/assets/livestock/` are built by `client/assets-src/livestock/build_livestock.py`

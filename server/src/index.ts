@@ -11,6 +11,7 @@ import {
   normalizeUsername,
   usernameKey,
   type PlayerCharacterResponse,
+  EVENT_IDS,
   PRESENCE_ROOM_NAME,
   ROOMS_PATH,
   ROOM_NAME,
@@ -155,5 +156,5 @@ console.log(`[BobaShop] Colyseus server listening on ws://localhost:${port}`);
 console.log(`[BobaShop] Saving users + shops to ${storageName}`);
 console.log(`[BobaShop] Admin API ${ADMIN_TOKEN ? "enabled" : "disabled (set ADMIN_TOKEN to enable)"}`);
 console.log(`[BobaShop] Custom furniture from the portal: ${customDecors} piece(s)`);
-console.log(`[BobaShop] Noel event: ${isEventRunning("noel") ? "running" : "off"}`);
+console.log(`[BobaShop] Events running: ${EVENT_IDS.filter((id) => isEventRunning(id)).join(", ") || "none"}`);
 if (serveClient) console.log(`[BobaShop] Serving client from ${clientDist} → http://localhost:${port}`);

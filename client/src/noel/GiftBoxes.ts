@@ -1,15 +1,24 @@
 import Phaser from "phaser";
 import { Callbacks, type Room } from "@colyseus/sdk";
-import { GIFT_BOX_DAILY_LIMIT, GIFT_BOX_TAKEN, areaOf, type GiftBoxTakenEvent, formatMoney } from "@boba/shared";
+import { GIFT_BOX_DAILY_LIMIT, GIFT_BOX_TAKEN, areaOf, giftBoxEvent, type EventId, type GiftBoxTakenEvent, formatMoney, tetPicture } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { loadImages } from "../noelExtras/lazyImages";
 
-const ART_URLS = [0, 1].map((i) => `${import.meta.env.BASE_URL}assets/items/noel/gift_box_${i}.png`);
+const url = (path: string) => `${import.meta.env.BASE_URL}${path}`;
+/** Two pictures per event, taken in turns. */
+const ART: Record<EventId, string[]> = {
+  noel: [url("assets/items/noel/gift_box_0.png"), url("assets/items/noel/gift_box_1.png")],
+  tet: [url(tetPicture("li_xi_0")), url(tetPicture("li_xi_1"))],
+};
+const WORDS: Record<EventId, { icon: string; one: string; unit: string }> = {
+  noel: { icon: "🎁", one: "hộp quà", unit: "hộp" },
+  tet: { icon: "🧧", one: "bao lì xì", unit: "bao" },
+};
 /**
- * Everything drawn for the boxes, in one texture painted once when the pictures arrive: on phones every change of
+ * Everything drawn for one event's boxes, in one texture painted once when the pictures arrive: on phones every change of
  * texture is one more draw call, and a box with its shine and shadow is a single one this way.
  */
-const SHEET_KEY = "noel-gift-boxes";
+const sheetKey = (event: EventId) => `${event}-gift-boxes`;
 const BOX_PX = 64;
 const SHINE = { width: 104, height: 92 };
 const SHADOW = { width: 60, height: 18 };
@@ -25,7 +34,8 @@ const DROP_PX = 260;
 interface BoxView {
   x: number;
   y: number;
-  /** Which of the pictures it is. */
+  event: EventId;
+  /** Which of the event's pictures it is. */
   art: number;
   /** Missing until the pictures are there. */
   drawn?: { shadow: Phaser.GameObjects.Image; shine: Phaser.GameObjects.Image; image: Phaser.GameObjects.Image };
@@ -40,7 +50,7 @@ export class GiftBoxes {
   private readonly views = new Map<string, BoxView>();
   /** The pointer at the edge, made with the pictures. */
   private pointer?: { disc: Phaser.GameObjects.Image; icon: Phaser.GameObjects.Image; arrow: Phaser.GameObjects.Image };
-  private artAsked = false;
+  private readonly artAsked = new Set<EventId>();
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -69,15 +79,16 @@ export class GiftBoxes {
   }
 
   private add(id: string, x: number, y: number) {
-    const view: BoxView = { x, y, art: (Number(id.split("_")[1]) || 0) % ART_URLS.length };
+    const event = giftBoxEvent(id);
+    const view: BoxView = { x, y, event, art: (Number(id.split("_")[1]) || 0) % ART[event].length };
     this.views.set(id, view);
-    if (this.scene.textures.exists(SHEET_KEY)) this.draw(view);
-    else this.loadArt();
+    if (this.scene.textures.exists(sheetKey(event))) this.draw(view);
+    else this.loadArt(event);
   }
 
   private draw(view: BoxView) {
     const { x, y } = view;
-    const piece = (frame: string, top: number, depth: number) => this.scene.add.image(x, top, SHEET_KEY, frame).setDepth(depth);
+    const piece = (frame: string, top: number, depth: number) => this.scene.add.image(x, top, sheetKey(view.event), frame).setDepth(depth);
     const shine = piece("shine", y - 24, y - 0.2);
     const shadow = piece("shadow", y - 2, y - 0.1);
     const image = piece(`box-${view.art}`, y - DROP_PX, y).setOrigin(0.5, 1);
@@ -91,12 +102,12 @@ export class GiftBoxes {
     });
   }
 
-  private loadArt() {
-    if (this.artAsked) return;
-    this.artAsked = true;
-    loadImages(this.scene, ART_URLS, (pictures) => {
-      if (!this.scene.textures.exists(SHEET_KEY)) paintSheet(this.scene, pictures);
-      for (const view of this.views.values()) if (!view.drawn) this.draw(view);
+  private loadArt(event: EventId) {
+    if (this.artAsked.has(event)) return;
+    this.artAsked.add(event);
+    loadImages(this.scene, ART[event], (pictures) => {
+      if (!this.scene.textures.exists(sheetKey(event))) paintSheet(this.scene, sheetKey(event), pictures);
+      for (const view of this.views.values()) if (!view.drawn && view.event === event) this.draw(view);
     });
   }
 
@@ -109,10 +120,11 @@ export class GiftBoxes {
   }
 
   /** Coins and the amount fly out of the box; everyone in the room sees who got it. */
-  private burst({ by, name, amount, today, x, y }: GiftBoxTakenEvent) {
+  private burst({ event = "noel", by, name, amount, today, x, y }: GiftBoxTakenEvent) {
+    const { icon, one, unit } = WORDS[event] ?? WORDS.noel;
     const mine = by === this.room.sessionId;
-    if (mine) this.toast(`🎁 Bạn mở hộp quà: +${formatMoney(amount)} (${today}/${GIFT_BOX_DAILY_LIMIT} hộp hôm nay)`, "#2a9d8f");
-    else this.toast(`🎁 ${name} mở hộp quà: +${formatMoney(amount)}`, "#2a9d8f");
+    if (mine) this.toast(`${icon} Bạn mở ${one}: +${formatMoney(amount)} (${today}/${GIFT_BOX_DAILY_LIMIT} ${unit} hôm nay)`, "#2a9d8f");
+    else this.toast(`${icon} ${name} mở ${one}: +${formatMoney(amount)}`, "#2a9d8f");
 
     const text = this.scene.add
       .text(x, y - 76, `+${formatMoney(amount)}`, { fontFamily: "sans-serif", fontSize: "34px", fontStyle: "bold", color: "#ffd166" })
@@ -144,12 +156,13 @@ export class GiftBoxes {
 
   /** The nearest box, unless one is on screen already or the player is not in the yard. */
   private boxToPointAt(view: Phaser.Geom.Rectangle): BoxView | undefined {
-    if (!this.views.size || !this.scene.textures.exists(SHEET_KEY)) return undefined;
+    if (!this.views.size) return undefined;
     const me = this.room.state.players.get(this.room.sessionId);
     if (!me || areaOf(me) !== "yard") return undefined;
     let nearest: BoxView | undefined;
     let best = Infinity;
     for (const box of this.views.values()) {
+      if (!box.drawn) continue;
       if (view.contains(box.x, box.y - 20)) return undefined;
       const far = Math.hypot(box.x - me.x, box.y - me.y);
       if (far < best) [nearest, best] = [box, far];
@@ -165,7 +178,11 @@ export class GiftBoxes {
       if (this.pointer?.disc.visible) for (const o of Object.values(this.pointer)) o.setVisible(false);
       return;
     }
-    const { disc, icon, arrow } = (this.pointer ??= this.makePointer());
+    const sheet = sheetKey(target.event);
+    const { disc, icon, arrow } = (this.pointer ??= this.makePointer(sheet));
+    for (const [frame, image] of [["disc", disc], ["box-0", icon], ["arrow", arrow]] as const) {
+      if (image.texture.key !== sheet) image.setTexture(sheet, frame);
+    }
     const [cx, cy] = [cam.width / 2, cam.height / 2];
     const angle = Math.atan2(target.y - view.centerY, target.x - view.centerX);
     const [dx, dy] = [Math.cos(angle), Math.sin(angle)];
@@ -178,8 +195,8 @@ export class GiftBoxes {
     arrow.setPosition(x + dx * 36, y + dy * 36).setRotation(angle).setVisible(true);
   }
 
-  private makePointer() {
-    const piece = (frame: string, depth: number) => this.scene.add.image(0, 0, SHEET_KEY, frame).setDepth(depth).setScrollFactor(0);
+  private makePointer(sheet: string) {
+    const piece = (frame: string, depth: number) => this.scene.add.image(0, 0, sheet, frame).setDepth(depth).setScrollFactor(0);
     return {
       arrow: piece("arrow", OVER_DEPTH),
       disc: piece("disc", OVER_DEPTH + 0.1),
@@ -188,14 +205,18 @@ export class GiftBoxes {
   }
 }
 
-/** Paint SHEET_KEY: the box pictures next to their shine and shadow and the parts of the pointer. */
-function paintSheet(scene: Phaser.Scene, pictures: HTMLImageElement[]) {
+/** Paint an event's sheet: the box pictures next to their shine and shadow and the parts of the pointer. */
+function paintSheet(scene: Phaser.Scene, key: string, pictures: HTMLImageElement[]) {
   const pieces: { name: string; width: number; height: number; paint: (g: CanvasRenderingContext2D) => void }[] = [
     ...pictures.map((img, i) => ({
       name: `box-${i}`,
       width: BOX_PX,
       height: BOX_PX,
-      paint: (g: CanvasRenderingContext2D) => g.drawImage(img, 0, 0, BOX_PX, BOX_PX),
+      paint: (g: CanvasRenderingContext2D) => {
+        const scale = Math.min(1, BOX_PX / Math.max(img.width, img.height));
+        const [w, h] = [img.width * scale, img.height * scale];
+        g.drawImage(img, (BOX_PX - w) / 2, BOX_PX - h, w, h);
+      },
     })),
     { name: "shine", ...SHINE, paint: (g) => ellipse(g, SHINE, "rgba(255, 224, 138, 0.4)") },
     { name: "shadow", ...SHADOW, paint: (g) => ellipse(g, SHADOW, "rgba(29, 43, 58, 0.35)") },
@@ -224,7 +245,7 @@ function paintSheet(scene: Phaser.Scene, pictures: HTMLImageElement[]) {
   ];
   const gap = 2; // so that no piece picks up a neighbour's edge
   const width = pieces.reduce((sum, p) => sum + p.width + gap, 0);
-  const sheet = scene.textures.createCanvas(SHEET_KEY, width, Math.max(...pieces.map((p) => p.height)));
+  const sheet = scene.textures.createCanvas(key, width, Math.max(...pieces.map((p) => p.height)));
   if (!sheet) return;
   let x = 0;
   for (const p of pieces) {

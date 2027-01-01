@@ -38,6 +38,7 @@ import { isTouchDevice } from "../input/TouchControls";
 import { makeCatalogBar, makeCatalogTitle, type CatalogGroup } from "./DecorPanel";
 import { addRotateBadge, makeRotateButton } from "./rotateUi";
 import { decorImageUrl } from "../customCatalog";
+import { showPicture } from "../tet/tetPictures";
 import { layoutRect } from "../forceLandscape";
 import { markEventItem, watchEventItems, type EventGroup } from "../noelExtras/eventItems";
 import type { BobaShopState } from "@boba/shared/schema";
@@ -638,7 +639,9 @@ export class BuildPanel {
     const el = Object.assign(document.createElement("button"), { type: "button", className: "decor-item build-item" });
     let swatch: HTMLElement;
     if (image) {
-      swatch = Object.assign(document.createElement("img"), { className: pixelArt ? "swatch-img pixel" : "swatch-img", loading: "lazy", src: decorImageUrl(image), alt: "" });
+      const img = Object.assign(document.createElement("img"), { className: pixelArt ? "swatch-img pixel" : "swatch-img", alt: "" });
+      showPicture(img, decorImageUrl(image), true);
+      swatch = img;
     } else {
       swatch = Object.assign(document.createElement("span"), { className: "swatch" });
       swatch.style.background = `linear-gradient(135deg, ${color} 60%, ${accent} 60%)`;
