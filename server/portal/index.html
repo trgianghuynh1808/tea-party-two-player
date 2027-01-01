@@ -233,7 +233,7 @@
       <p class="muted">Công tắc áp dụng ngay, người đang chơi thấy đổi sau vài giây.</p>
     </div>
 
-    <div class="card ev-card">
+    <div id="evGiftCard" class="card ev-card">
       <h2>Quà tặng</h2>
       <label class="ev-switch"><span data-event-label="gift"></span><input type="checkbox" data-event-field="gift"></label>
       <p><strong id="evClaimed"></strong> <span id="evRound" class="muted"></span></p>
@@ -1157,7 +1157,7 @@ const EVENTS = {
     title: "🧧 Tết",
     labels: {
       theme: "Trang trí đường phố và trong tiệm", fireworks: "Pháo hoa và hoa rơi", specialMenu: "Món Tết",
-      furniture: "Bán nội thất Tết", giftBoxes: "Lì xì rơi ngoài sân", gift: "Lì xì cho người chơi (một lần)",
+      furniture: "Bán nội thất Tết", giftBoxes: "Lì xì rơi ngoài sân",
     },
   },
   noel: {
@@ -1201,7 +1201,7 @@ function eventStatus(config, running, now) {
 /** Status, switches and claim count. The text fields are left alone: they may be half typed. */
 function renderEvent(data) {
   eventData = data;
-  const { config, running, claimed, parts } = data.events[eventId];
+  const { config, running, claimed, parts, moneyGift } = data.events[eventId];
   const on = eventOn();
   for (const radio of document.querySelectorAll("[name=evOn]")) radio.checked = radio.value === (on ?? "");
   for (const tab of document.querySelectorAll("[data-event-tab]")) {
@@ -1221,6 +1221,7 @@ function renderEvent(data) {
     box.checked = field === "gift" ? config.gift.enabled : config[field] === true;
     document.querySelector(`[data-event-label="${field}"]`).textContent = EVENTS[eventId].labels[field] ?? "";
   }
+  $("evGiftCard").hidden = !moneyGift;
   $("evClaimed").textContent = claimed === null ? "Chưa đếm được số người đã nhận quà" : claimed + " người đã nhận quà";
   $("evRound").textContent = "(đợt " + config.gift.round + ")";
   $("evGiftMax").textContent = "tối đa " + fmtMoneyFull(data.maxGiftAmount);
