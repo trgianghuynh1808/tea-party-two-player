@@ -616,6 +616,14 @@ export class ShopScene extends Phaser.Scene {
   private bindRoom(room: Room<BobaShopState>) {
     this.updateStatus();
     const $ = Callbacks.get(room);
+    // The room outlives the scene: it goes on sending until the server has closed it, and drawing on destroyed texts
+    // throws. Everything listened to here is let go with the scene; by what it belongs to, dropped when that goes.
+    const listening = new Map<string, (() => void)[]>();
+    const keep = (of: string, ...offs: (() => void)[]) => void listening.set(of, [...(listening.get(of) ?? []), ...offs]);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      for (const offs of listening.values()) for (const off of offs) off();
+      listening.clear();
+    });
 
     // The yard outside the shop and building on it.
     this.yard = new YardView(this, room, (px, text) => this.sized(px / FONT_SCALE, text));
@@ -661,7 +669,7 @@ export class ShopScene extends Phaser.Scene {
     // The same for Tet (client/src/tet).
     new TetView(this, room);
 
-    $.onAdd("players", (player, sessionId) => {
+    keep("room", $.onAdd("players", (player, sessionId) => {
       const view = this.createPlayerView(player, sessionId === room.sessionId, sessionId);
       this.players.set(sessionId, view);
       this.fitCloseTexts();
@@ -669,45 +677,46 @@ export class ShopScene extends Phaser.Scene {
       if (view.isLocal) this.cameras.main.startFollow(view.container, true);
       this.updateStatus();
 
-      $.onChange(player, () => this.onPlayerChanged(view, player));
-      $.listen(player, "direction", (dir) => {
-        if (!view.isLocal) view.direction = dir;
-      });
-      $.listen(player, "heldItem", (item) => this.applyHeldItem(view, item));
-      $.listen(player, "name", () => this.applyName(view, player));
-      $.listen(player, "online", () => this.applyName(view, player));
+      keep(
+        sessionId,
+        $.onChange(player, () => this.onPlayerChanged(view, player)),
+        $.listen(player, "direction", (dir) => {
+          if (!view.isLocal) view.direction = dir;
+        }),
+        $.listen(player, "heldItem", (item) => this.applyHeldItem(view, item)),
+        $.listen(player, "name", () => this.applyName(view, player)),
+        $.listen(player, "online", () => this.applyName(view, player)),
+      );
       if (view.isLocal) {
         // The first call only tells what we came with.
-        $.listen(player, "xp", (xp, before) => {
+        keep(sessionId, $.listen(player, "xp", (xp, before) => {
           const { level } = levelFromExp(xp);
           if (before !== undefined && level > levelFromExp(before).level) this.toast(`🎉 Lên cấp ${level}!`, "#2a9d8f", 3000);
-        });
+        }));
       }
       // HUD: my own wallet (shift earnings are split between players when the shift ends).
-      if (view.isLocal) $.listen(player, "money", (money) => {
+      if (view.isLocal) keep(sessionId, $.listen(player, "money", (money) => {
         this.money = money;
         this.showMoney();
-      });
-    });
+      }));
+    }));
 
-    $.onRemove("players", (_player, sessionId) => {
+    keep("room", $.onRemove("players", (_player, sessionId) => {
+      listening.delete(sessionId);
       this.players.get(sessionId)?.container.destroy(); // the body goes with its sprite
       this.players.delete(sessionId);
       this.updateStatus();
-    });
+    }));
 
-    $.onAdd("stations", (station, id) => {
+    keep("room", $.onAdd("stations", (station, id) => {
       const view = this.stations.get(id);
       if (!view) return;
       const apply = () => this.applyStationItem(view, station.item, station.progress, station.overflow);
-      $.listen(station, "item", apply);
-      $.listen(station, "progress", apply);
-      $.listen(station, "overflow", apply);
-    });
+      keep(id, $.listen(station, "item", apply), $.listen(station, "progress", apply), $.listen(station, "overflow", apply));
+    }));
 
-    $.listen("phase", () => this.updateShiftText(room.state));
-    $.listen("shiftTimeLeft", () => this.updateShiftText(room.state));
-    $.listen("combo", () => this.updateShiftText(room.state));
+    const showShift = () => this.updateShiftText(room.state);
+    keep("room", $.listen("phase", showShift), $.listen("shiftTimeLeft", showShift), $.listen("combo", showShift));
 
     const decor = new DecorController(this, room, fs);
     this.decor = decor;
@@ -717,24 +726,33 @@ export class ShopScene extends Phaser.Scene {
       () => [...(this.yard?.petSpots() ?? []), ...decor.petSpots()],
       () => !this.building && !this.decorating,
     );
-    $.onAdd("decorations", (deco) => {
+    keep("room", $.onAdd("decorations", (deco) => {
       decor.add(deco);
-      $.listen(deco, "x", () => decor.syncPosition(deco.id));
-      $.listen(deco, "y", () => decor.syncPosition(deco.id));
-      $.listen(deco, "rotation", () => decor.syncRotation(deco.id));
-    });
-    $.onRemove("decorations", (deco) => decor.remove(deco.id));
+      keep(
+        deco.id,
+        $.listen(deco, "x", () => decor.syncPosition(deco.id)),
+        $.listen(deco, "y", () => decor.syncPosition(deco.id)),
+        $.listen(deco, "rotation", () => decor.syncRotation(deco.id)),
+      );
+    }));
+    keep("room", $.onRemove("decorations", (deco) => {
+      listening.delete(deco.id);
+      decor.remove(deco.id);
+    }));
 
     // Customers sitting at the tables (take-away orders are only shown in the orders panel).
     const customers = new CustomerController(this, room);
     this.customers = customers;
-    $.onAdd("orders", (order) => {
+    keep("room", $.onAdd("orders", (order) => {
       customers.addOrder(order);
-      $.listen(order, "servedMask", () => customers.syncServed(order.id));
-    });
-    $.onRemove("orders", (order) => customers.removeOrder(order.id));
+      keep(order.id, $.listen(order, "servedMask", () => customers.syncServed(order.id)));
+    }));
+    keep("room", $.onRemove("orders", (order) => {
+      listening.delete(order.id);
+      customers.removeOrder(order.id);
+    }));
 
-    room.onMessage(ServerEvents.Delivered, (msg: DeliveredEvent) => {
+    keep("room", room.onMessage(ServerEvents.Delivered, (msg: DeliveredEvent) => {
       // Arrives before the order's removal: the last servedMask change of a removed order isn't synced.
       if (msg.served >= msg.total) this.customers?.markServed(msg.orderId);
       const who =
@@ -745,26 +763,25 @@ export class ShopScene extends Phaser.Scene {
       }
       const notes = msg.notes.length ? ` (${msg.notes.join(", ")})` : "";
       this.toast(`${who} giao ${msg.drinkName}! +${formatMoney(msg.amount)}${notes}`, "#2a9d8f");
-    });
-    room.onMessage(ServerEvents.OrderExpired, (msg: OrderExpiredEvent) => {
+    }));
+    keep("room", room.onMessage(ServerEvents.OrderExpired, (msg: OrderExpiredEvent) => {
       this.toast(`Khách bỏ về (${msg.label}) −${formatMoney(msg.penalty)} · mất combo`, "#e76f51");
-    });
-    room.onMessage(ServerEvents.MachineOverflow, (msg: MachineOverflowEvent) => {
+    }));
+    keep("room", room.onMessage(ServerEvents.MachineOverflow, (msg: MachineOverflowEvent) => {
       this.toast(msg.burnt ? `${msg.machine}: đồ ăn bị cháy! Bỏ vào thùng rác` : `Máy ${msg.machine} bị tràn, mất ly!`, "#e63946");
-    });
-    room.onMessage(ServerEvents.InteractFailed, (msg: { reason: string }) => {
+    }));
+    keep("room", room.onMessage(ServerEvents.InteractFailed, (msg: { reason: string }) => {
       this.toast(msg.reason, "#e63946");
-    });
-    room.onMessage(ServerEvents.MiniGameNews, (msg: MiniGameNews) => this.toast(msg.text, msg.type === "refused" ? "#e63946" : "#457b9d", 2500));
-    room.onMessage(ServerEvents.Notice, (msg: NoticeEvent) => this.toast(msg.text, "#2a9d8f"));
+    }));
+    keep("room", room.onMessage(ServerEvents.MiniGameNews, (msg: MiniGameNews) => this.toast(msg.text, msg.type === "refused" ? "#e63946" : "#457b9d", 2500)));
+    keep("room", room.onMessage(ServerEvents.Notice, (msg: NoticeEvent) => this.toast(msg.text, "#2a9d8f")));
     // A successful tending action briefly shows the matching tool on the doer's hand, for
     // everyone in the room (the server broadcasts it, sender included). Refused actions,
     // panel transactions and automated work never send this event.
-    const offFarmTool = room.onMessage(ServerEvents.FarmToolUsed, (msg: FarmToolUsedEvent) => {
+    keep("room", room.onMessage(ServerEvents.FarmToolUsed, (msg: FarmToolUsedEvent) => {
       const view = this.players.get(msg.sessionId);
       if (view) this.showFarmTool(view, msg.action);
-    });
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => offFarmTool());
+    }));
     this.game.events.emit(SCENE_READY_EVENT);
     // The rest of the catalog's artwork loads now; pieces already shown as placeholders are redrawn as it lands.
     this.decorLoadPending = true;
