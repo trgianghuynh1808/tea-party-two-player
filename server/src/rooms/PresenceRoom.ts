@@ -6,6 +6,7 @@ import {
   FRIEND_NOTICE,
   FRIEND_RESULT,
   FRIEND_STATE,
+  REPLACED_CLOSE_CODE,
   SOCIAL_PROTOCOL,
   SOCIAL_READY,
   ServerEvents,
@@ -16,11 +17,13 @@ import {
   type InvitePayload,
   type JoinRequestResultEvent,
   type OnlinePlayer,
+  type PinTokenOption,
   type RequestJoinMessage,
   type SocialReadyEvent,
 } from "@boba/shared";
 import { addChatClient, chat, removeChatClient } from "../chat/service.js";
 import { friendState, handleFriendRequest } from "../social/service.js";
+import { onSessionsEnd, requirePlayer, stillAllowed } from "./playerAccess.js";
 
 /**
  * Lightweight room every named client joins (lobby or in-game) so the server knows who is online
@@ -36,10 +39,35 @@ interface PresenceAuth {
   social: boolean;
   /** This client knows the chat (ChatJoinOptions.chat): only then it gets its messages. */
   chat: boolean;
+  /** See stillAllowed. */
+  pass: number;
+  /** Put out, the connection is closing: nothing it still sends counts. */
+  ended?: boolean;
 }
+
+/** Every connection, older tabs included. */
+const connected = new Set<Client>();
 
 /** Username key -> newest connection of that player (a new tab replaces an older one of the same name). */
 const online = new Map<string, Client>();
+
+onSessionsEnd((key) => {
+  for (const client of connected) {
+    const auth = client.auth as PresenceAuth;
+    if (auth.key !== key) continue;
+    client.auth = { ...auth, social: false, chat: false, ended: true } satisfies PresenceAuth;
+    forget(key, client);
+    client.leave(REPLACED_CLOSE_CODE);
+  }
+});
+
+/** Nothing is pushed to this connection any more. */
+function forget(key: string, client: Client): void {
+  connected.delete(client);
+  removeChatClient(key, client);
+  // An older (replaced) tab leaving must not drop the newer connection's entry.
+  if (online.get(key) === client) online.delete(key);
+}
 
 /**
  * Which game room each username key currently plays in. The seats map lives in BobaShopRoom's module,
@@ -119,16 +147,20 @@ export class PresenceRoom extends Room {
   autoDispose = false;
   maxClients = 1000;
 
-  /** Only a valid username is needed — several tabs of the same player may connect at once. */
-  onAuth(_client: Client, options: Partial<ChatJoinOptions> = {}): PresenceAuth {
+  /** A valid username, and the token if it has a PIN. Several tabs of the same player may connect at once. */
+  async onAuth(_client: Client, options: Partial<ChatJoinOptions & PinTokenOption> = {}): Promise<PresenceAuth> {
     const name = normalizeUsername(options.username);
     if (!name) throw new ServerError(JoinError.BAD_NAME, "Tên không hợp lệ");
+    const key = usernameKey(name);
+    const pass = await requirePlayer(name, key, options.pinToken);
     const knows = (protocol: unknown) => typeof protocol === "number" && protocol >= 1;
-    return { name, key: usernameKey(name), social: knows(options.social), chat: knows(options.chat) };
+    return { name, key, social: knows(options.social), chat: knows(options.chat), pass };
   }
 
   onJoin(client: Client) {
-    const { key, chat: knowsChat } = client.auth as PresenceAuth;
+    const { name, key, chat: knowsChat, pass } = client.auth as PresenceAuth;
+    stillAllowed(name, key, pass);
+    connected.add(client);
     if (knowsChat) addChatClient(key, client);
     online.set(key, client); // a newer tab of the same player replaces their older connection
     this.broadcastOnline();
@@ -136,10 +168,7 @@ export class PresenceRoom extends Room {
   }
 
   onLeave(client: Client) {
-    const { key } = client.auth as PresenceAuth;
-    removeChatClient(key, client);
-    // An older (replaced) tab leaving must not drop the newer connection's entry.
-    if (online.get(key) === client) online.delete(key);
+    forget((client.auth as PresenceAuth).key, client);
     this.broadcastOnline();
   }
 
@@ -169,7 +198,8 @@ export class PresenceRoom extends Room {
     },
     /** Lobby: the sender asks the host of `roomId` to let them in (routed to the game room). */
     request_join: (client: Client, payload: RequestJoinMessage) => {
-      const { name, key } = client.auth as PresenceAuth;
+      const { name, key, ended } = client.auth as PresenceAuth;
+      if (ended) return;
       const roomId = typeof payload?.roomId === "string" ? payload.roomId : "";
       const error = joinRequestOf(roomId, name, key);
       if (error) {

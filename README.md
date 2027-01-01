@@ -35,7 +35,8 @@ npm run dev   # server: ws://localhost:2567, client: http://localhost:5173
 
 Open http://localhost:5173:
 
-1. Pick a username (no password; remembered by the browser).
+1. Pick a username (remembered by the browser) and, the first time, a 4-digit PIN for it, typed twice. Players from before
+   PINs are asked at their next sign-in. The PIN is only asked again on a new device or browser (see "Player PINs").
    A name without a character first creates one: one of four people (**Mai**, **Linh**, **Khoa**, **Tuấn**), a free
    hairstyle, and the hair and eye colours. Leaving halfway saves nothing; the name is asked again next time. Players from
    before the wardrobe existed are asked once too: they also pick one whole outfit as a gift, and their money, EXP, shop,
@@ -73,7 +74,22 @@ Open http://localhost:5173:
 - In a mini game the window is lower and at the top left, clear of the climbers. On small screens it closes when the game starts.
 - Ending a friendship deletes the messages of the two, and so does deleting a player in the portal. Private messages are not
   part of the admin backup of a player.
-- The game has no passwords: whoever knows a name can sign in with it and read its private messages (the window says so above them). Don't write secrets.
+- Whoever can sign in with a name can read its private messages: anyone while it has no PIN, and a 4-digit PIN is not strong protection. Don't write secrets, passwords or PINs (the window says so above the messages).
+
+Player PINs (`shared/src/pin.ts`, `server/src/auth/`, `client/src/ui/PinPanel.ts`):
+
+- **What it is for**: 4 digits keep friends who know each other from signing in with somebody else's name, by a typo or as a
+  joke. It is not real account security: don't reuse a PIN that matters elsewhere.
+- The first one to set a PIN for a name keeps the name. Names without a PIN work as before. Setting one ends every other
+  session of that name; other tabs of the same browser connect again by themselves, other devices are asked for the PIN.
+- The device that set or entered the PIN is remembered (a token in the browser's storage; clearing site data means entering it again).
+  **Đổi tên khác** leaves the PIN screen for another name. On phones the screen has its own number keys.
+- Setting a PIN fails (server busy, too many set from this network): **Để sau, vào chơi trước** lets you play, and the next sign-in asks again.
+- **Wrong tries**: the 5th wrong PIN for a name locks it for 30 seconds, and each further one for twice as long, up to an
+  hour; the right PIN, or 24 hours without a wrong one, starts the count over. One network has 20 wrong tries over all names, then
+  1 minute doubling up to an hour (forgotten after 6 quiet hours), and can set 20 PINs, then waits 10 minutes or more (forgotten after a quiet hour).
+- **Forgotten PIN**: players can't change or recover it themselves, an admin resets it: portal → the player → **Đặt lại mã PIN**, or the
+  admin API below. Whoever signs in with the name next sets the new PIN, so tell the player to do it right away.
 
 Rooms & usernames (`shared/src/lobby.ts`, `server/src/rooms/BobaShopRoom.ts`, `server/src/rooms/PresenceRoom.ts`):
 
@@ -587,6 +603,7 @@ WebSocket from the same origin. Then either:
 - `EVENTS_DEFAULT=off npm run dev` — seasonal events start switched off while no event config is saved (server only; unset = Tet on, Noel off). A saved config always wins.
 - `EVENTS_RECORD=<name>` — keep the event config in a record of its own instead of `config` (server only; the e2e server uses `e2e`).
 - `PRICE_SCALE=<n>` (server) / `VITE_PRICE_SCALE=<n>` (client) — multiplier for everything the player buys (furniture, build tiles, rods, garden land, workers, birds, barns, feed mill, young animals); default 10, so `$40` shows as `$400`. Earnings (drinks, tips, fish, crop sales) are not scaled. Playwright sets both to 1.
+- `http://localhost:5173/?test=1&pin=1` — ask for a first PIN in test mode. With `?test=1` alone a name without a PIN is not asked to set one; a name that has one always needs it (the server has no exception).
 - `VITE_SERVER_URL=http://host:2567` — point the client at another game server.
 - `npm run test:unit` — pure unit tests in `unit-tests/` (no browser, no server).
 - `npx playwright test` — e2e tests run on their own ports (server 2568, client 5174) and never reuse your dev server on 2567/5173.
@@ -658,7 +675,11 @@ WebSocket from the same origin. Then either:
 - Database (`server/src/persistence/ShopStore.ts`): a **users** collection (name, createdAt, lastSeenAt, `shopId`)
   and a **shops** collection (money + furniture + house + garden + livestock farm + progression). A user record is created the first time a
   name joins, and links to that user's shop by `shopId`. Redis keys: `boba:user:<id>`, `boba:shop:<shopId>`; files: `data/users/`,
-  `data/shops/`. Private messages have a record per pair of friends (`boba:chat:<id>`, `data/chats/`), saved up to 15 s after a message. The event config is one more record (`boba:events:config`, `data/events/config.json`). The garden's absolute deadlines are replayed on restore (`SharedShop.tickFarm` → `advanceFarmAndLivestock`), so
+  `data/shops/`. Private messages have a record per pair of friends (`boba:chat:<id>`, `data/chats/`), saved up to 15 s after a message. The event config is one more record (`boba:events:config`, `data/events/config.json`).
+  PINs are in records of their own, never in a shop save or its backup: `boba:pin:<id>` (hashed), `boba:pintries:<id>` (wrong tries) and the
+  secret they are hashed with, `boba:secret:pin` (files: `data/pins/`, `data/pinTries/`, `data/secrets/pin.json`).
+  **Never delete `boba:secret:pin`, and keep a private backup of it**: without it no PIN and no remembered device is valid any more, and an admin has to
+  reset every player who has a PIN. The garden's absolute deadlines are replayed on restore (`SharedShop.tickFarm` → `advanceFarmAndLivestock`), so
   crops, workers and birds catch up while the shop was closed without processing the same span twice
   (`farm.processedAt`). The garden catches up to now before it accepts any action, so new seeds always need their full
   grow time; while it is still behind, actions are refused with "Vườn đang cập nhật, thử lại sau giây lát".
@@ -678,6 +699,9 @@ WebSocket from the same origin. Then either:
   - `PATCH /admin/users/<name>/level` with `{"set": 5}` (integer, 1 to 999): sets the EXP total to the minimum of that level, so
     the EXP inside the level restarts at 0 (also when setting the current level); money and the other stats stay. Written,
     read back and compared like the money, then answers `{ok, level, xp, shopId, storage}`. Players in a room see it right away.
+  - `GET /admin/users/<name>/pin`: `{name, hasPin, createdAt, lockedMs}` (`lockedMs` > 0: locked after wrong tries), never the PIN.
+    `DELETE /admin/users/<name>/pin` removes the PIN and the lock and ends every remembered device. Both also work for a name without a user
+    record, e.g. a PIN set by somebody who never created a character: the portal doesn't list those. Deleting a player deletes their PIN too.
 - If the save can't be read (storage down), rooms can't be opened ("Không tải được quán") until it can, so an
   empty shop never overwrites the real save.
 - Catalog and placement rules: `shared/src/decor.ts`.

@@ -56,7 +56,16 @@ export async function submitPlayerName(page: Page, username: string, base?: Base
   await page.locator("#name-form button[type=submit]").click();
   const shown = (selector: string) =>
     page.waitForFunction((s) => !!document.querySelector(s) || !!(window as { __GAME__?: unknown }).__GAME__, selector);
-  await shown(".fw-creator, #lobby-main:not([hidden])");
+  await shown(".pin-form, .fw-creator, #lobby-main:not([hidden])");
+  // Only without ?test=1: like every player, a new name sets its PIN first (typed twice).
+  if (await page.locator(".pin-form").isVisible()) {
+    for (const title of ["Đặt mã PIN cho", "Nhập lại mã PIN"]) {
+      await page.locator(".pin-title", { hasText: title }).waitFor();
+      await page.locator(".pin-input").fill("1234");
+      await page.locator(".pin-next").click();
+    }
+    await shown(".fw-creator, #lobby-main:not([hidden])");
+  }
   if (await page.locator(".fw-creator").isVisible()) await createCharacter(page, base);
   await shown("#lobby-main:not([hidden])");
 }

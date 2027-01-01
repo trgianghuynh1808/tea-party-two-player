@@ -12,6 +12,7 @@ import {
 } from "@boba/shared";
 import { confirmUserCharacter, loadShop, loadUser, userIdOf, type UserRecord } from "../persistence/ShopStore.js";
 import { openShop, type SharedShop } from "../shop/SharedShop.js";
+import { refusePlayer } from "../rooms/playerAccess.js";
 import { createPlayerCharacter } from "./actions.js";
 
 /** Old-style character (Player.character / gender) of someone who only has a new one: clients from before fashion draw it. */
@@ -45,7 +46,10 @@ const describe = (user: UserRecord | undefined, shop: SharedShop): PlayerFashion
     ? { created: true, returning: false, look: shop.wardrobe.look }
     : { created: false, returning: playedBefore(user, shop) };
 
-/** Lobby: does this name have a character, and create it. Names have no password, like PLAYER_CHARACTER_PATH. */
+/**
+ * Lobby: does this name have a character (public: everyone sees how a player looks), and create it (not without the token
+ * of a name with a PIN, like PLAYER_CHARACTER_PATH).
+ */
 export function registerFashionRoutes(app: Application): void {
   app.use(PLAYER_FASHION_PATH, (_req, res, next) => {
     res.set({
@@ -77,6 +81,7 @@ export function registerFashionRoutes(app: Application): void {
     if (!name) return res.sendStatus(400);
     const key = usernameKey(name);
     try {
+      if (await refusePlayer(res, key, req.body.pinToken)) return;
       const user = await loadUser(key);
       const shop = await openShop(name, key, false);
       const error = createPlayerCharacter(shop, req.body.look, req.body.gift, playedBefore(user, shop));

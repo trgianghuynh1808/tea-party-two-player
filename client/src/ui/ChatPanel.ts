@@ -34,7 +34,7 @@ export class ChatPanel {
   private readonly rail = el("div", "chat-rail");
   private readonly list = el("div", "chat-messages");
   private readonly newer = el("button", "chat-newer", "↓ Tin mới");
-  private readonly privacy = el("p", "chat-privacy", "Ai vào cùng tên đều đọc được, đừng gửi mật khẩu.");
+  private readonly privacy = el("p", "chat-privacy", "Để an toàn, đừng gửi mật khẩu hay mã PIN.");
   private readonly error = el("p", "chat-error");
   private readonly form = el("form", "chat-form");
   private readonly input = el("input", "chat-input");

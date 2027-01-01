@@ -21,7 +21,9 @@ import {
 } from "@boba/shared";
 import { BobaShopRoom } from "./rooms/BobaShopRoom.js";
 import { PresenceRoom } from "./rooms/PresenceRoom.js";
+import { endSessions, forgetRefusal, refusePlayer } from "./rooms/playerAccess.js";
 import { registerAdminRoutes } from "./admin.js";
+import { registerPinAdminRoutes, registerPinRoutes } from "./auth/routes.js";
 import { setFashionEventSource } from "./fashion/events.js";
 import { registerFashionRoutes } from "./fashion/players.js";
 import { chat } from "./chat/service.js";
@@ -106,6 +108,7 @@ const server = defineServer({
       const character = getLegacyCharacter(req.body?.characterId);
       if (!name || !character) return res.sendStatus(400);
       try {
+        if (await refusePlayer(res, usernameKey(name), req.body.pinToken)) return;
         const characterId = await confirmUserCharacter(name, usernameKey(name), character.id);
         res.json({ characterId } satisfies PlayerCharacterResponse);
       } catch {
@@ -114,7 +117,9 @@ const server = defineServer({
     });
     registerFashionRoutes(app);
     registerSocialRoutes(app);
+    registerPinRoutes(app, endSessions);
     registerAdminRoutes(app);
+    registerPinAdminRoutes(app, forgetRefusal); // after registerAdminRoutes: behind its ADMIN_TOKEN check
     registerEventRoutes(app);
     // Public custom-furniture catalog + artwork PNGs (fetched by the client on page load).
     registerCustomDecorRoutes(app);

@@ -1,11 +1,12 @@
 // Lobby: usernames, room list and join rules shared by server (validation) and client (forms, messages).
 //
-// - Players pick a username (no password). Coming back with the same name takes over your player again
-//   (position, held cup), e.g. after closing the tab by accident.
+// - Players pick a username, kept by a PIN once they set one (see pin.ts). Coming back with the same name takes
+//   over your player again (position, held cup), e.g. after closing the tab by accident.
 // - Each username has its own shop save (money + furniture). Anyone can open a room (max MAX_PLAYERS players):
 //   the room shows the furniture of whoever opened it, and only they can decorate it.
 // - Earnings of a shift are split equally between the players in the room when the shift ends.
 // - A dropped player keeps their seat for RECONNECT_GRACE_SECONDS; a room with nobody left is removed.
+import type { PinTokenOption } from "./pin";
 
 /** Players per room. */
 export const MAX_PLAYERS = 5;
@@ -63,7 +64,7 @@ export interface RoomMetadata {
 }
 
 /** Options sent with client.create() / client.joinById(). */
-export interface JoinOptions {
+export interface JoinOptions extends PinTokenOption {
   username: string;
   /** Random id remembered by the browser: the same name from the same browser may replace a stale tab. */
   deviceId: string;
