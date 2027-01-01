@@ -103,7 +103,7 @@ test("T1: garden, mill, meals, growing up, eggs, meat and a pig by weight", asyn
   await expect(sellAll).toContainText("Bán hết");
   await paid(sellAll, Number((await sellAll.textContent())!.replace(/\D/g, "")));
   await page.locator('.ls-tab[data-tab="animals"]').tap();
-  for (const [id, label, price] of [[3, "Bán $200", 200], [4, "Bán $2.320", 2320]] as const) { // 112 kg and one meal of 4 kg
+  for (const [id, label, price] of [[3, "Bán $200", 200], [4, "Bán $2,320", 2320]] as const) { // 112 kg and one meal of 4 kg
     const card = page.locator(`.ls-card[data-id="${id}"]`);
     await expect(card.locator(".ls-sell")).toHaveText(label);
     await card.locator(".ls-sell").tap();

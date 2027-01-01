@@ -1,0 +1,471 @@
+/* The chat: its window, the button of the compact HUD and the bubbles in the game (tabs and badges: social.css). */
+
+/* Beside the game, above its bottom-left buttons; not a modal. Below the modals (50) and the notices. */
+.chat-panel {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 49;
+  box-sizing: border-box;
+  overflow: hidden; /* without it Chrome leaves a hole in the game where the window was before the keyboard opened */
+  width: 440px;
+  max-width: calc(100% - 32px);
+  height: min(420px, calc(100vh - 32px));
+  border: 2px solid #3d2c29;
+  border-radius: 14px;
+  background: #f6efe6;
+  color: #3d2c29;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+
+body.in-game .chat-panel {
+  bottom: 84px;
+  height: min(420px, calc(100vh - 190px));
+}
+
+/* A game starts at the bottom left: into the sky, and lower. */
+body.in-minigame .chat-panel {
+  top: 16px;
+  bottom: auto;
+  height: min(250px, calc(100vh - 32px));
+}
+
+.chat-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 8px 10px 10px;
+}
+
+.chat-inner header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chat-inner h2 {
+  overflow: hidden;
+  margin: 0;
+  font-size: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-inner .chat-close {
+  flex: none;
+  min-width: 44px;
+  min-height: 40px;
+}
+
+.chat-body {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  min-height: 0;
+}
+
+.chat-rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 5px;
+  width: 136px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.chat-rail .chat-tab {
+  flex: none;
+  gap: 6px;
+  min-height: 42px;
+  padding: 4px 8px;
+}
+
+.chat-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #b9aa9a;
+}
+
+.chat-dot.online {
+  background: #2fa866;
+}
+
+.chat-count {
+  flex: none;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #d62839;
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.chat-find {
+  font-size: 12px;
+}
+
+.chat-talk {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.chat-messages {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 2px solid #e3d5c6;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.chat-messages:focus-visible {
+  outline: 3px solid #2a7f9e;
+  outline-offset: -2px;
+}
+
+/* Few messages: at the bottom, next to the input. */
+.chat-messages > :first-child {
+  margin-top: auto;
+}
+
+.chat-message {
+  align-self: flex-start;
+  flex: none;
+  box-sizing: border-box;
+  overflow: hidden; /* piled up marks must not cover other messages */
+  max-width: 88%;
+  padding: 4px 10px 6px;
+  border-radius: 4px 12px 12px;
+  background: #f3e9dc;
+}
+
+.chat-message.mine {
+  align-self: flex-end;
+  border-radius: 12px 4px 12px 12px;
+  background: #d8efea;
+}
+
+.chat-message p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.chat-head {
+  display: block;
+  color: #6b5b57;
+  font-size: 11px;
+}
+
+.chat-head strong {
+  color: #1f7a70;
+}
+
+.chat-newer {
+  position: absolute;
+  bottom: 56px;
+  left: 50%;
+  padding: 5px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: #2a9d8f;
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  transform: translateX(-50%);
+  cursor: pointer;
+}
+
+.chat-privacy {
+  flex: none;
+  margin: 0;
+  color: #6b5b57;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.chat-error {
+  flex: none;
+  margin: 0;
+  color: #b3261e;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.chat-error:empty,
+.chat-length:empty {
+  display: none;
+}
+
+.chat-form {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-input {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  border: 2px solid #d8cbb9;
+  border-radius: 10px;
+  background: #fff;
+  color: #3d2c29;
+  font: inherit;
+  font-size: 16px; /* 16px+ stops iOS from zooming into the field */
+}
+
+.chat-input:focus {
+  outline: none;
+  border-color: #e76f51;
+}
+
+.chat-length {
+  flex: none;
+  color: #6b5b57;
+  font-size: 11px;
+}
+
+.chat-length.bad {
+  color: #b3261e;
+  font-weight: 700;
+}
+
+.chat-send {
+  flex: none;
+  min-height: 44px;
+}
+
+/* .narrow and .low: ChatPanel.fit. */
+
+/* A narrow window: friends in one row above the messages. */
+.chat-panel.narrow .chat-body {
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chat-panel.narrow .chat-rail {
+  flex-direction: row;
+  width: auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.chat-panel.narrow .chat-rail .chat-tab {
+  max-width: 150px;
+}
+
+/* The phone's keyboard leaves little: only the messages and the input. */
+.chat-panel.low .chat-inner {
+  gap: 4px;
+  padding: 2px 8px 6px;
+}
+
+.chat-panel.low .chat-inner .chat-close {
+  min-height: 32px;
+}
+
+.chat-panel.low .chat-inner h2 {
+  font-size: 14px;
+}
+
+.chat-panel.low .chat-privacy,
+.chat-panel.low .chat-rail {
+  display: none;
+}
+
+.chat-panel.low .chat-messages {
+  padding: 4px 8px;
+}
+
+/* ---------------------------------------------------------------- Ways in */
+
+/* The server doesn't know the chat (yet): ChatLink.available. */
+body.chat-off :is(#chat-btn, #chat-hud-btn, #lobby-chat-btn, .friend-chat) {
+  display: none;
+}
+
+/* Compact HUD, beside the profile chip (main.ts moves it into ☰ where it would be in the way). */
+.chat-hud-btn {
+  display: none;
+}
+
+@media (max-height: 560px), (max-width: 820px) {
+  body:not(.chat-in-menu) #chat-btn {
+    display: none;
+  }
+
+  .chat-hud-btn {
+    display: block;
+    flex: none;
+    width: 40px;
+    height: 40px;
+    margin-right: auto;
+    padding: 0;
+    border: 2px solid #3d2c29;
+    border-radius: 50%;
+    background: #fdf6eccc;
+    font-size: 18px;
+    line-height: 1;
+    pointer-events: auto;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  /* The row may touch the top of the screen. */
+  .chat-hud-btn[data-badge]::after {
+    top: 1px;
+    right: -9px;
+  }
+
+  body.chat-in-menu .chat-hud-btn {
+    display: none;
+  }
+
+  /* As big as the keyboard allows (--free-*: ChatPanel.fit). */
+  .chat-panel,
+  body.in-game .chat-panel,
+  body.in-minigame .chat-panel {
+    --side: max(6px, env(safe-area-inset-left), env(safe-area-inset-right));
+    top: calc(var(--free-y) + 6px);
+    bottom: auto;
+    left: calc(var(--free-x) + max(var(--side), (var(--free-w) - 640px) / 2));
+    width: min(640px, calc(var(--free-w) - 2 * var(--side)));
+    max-width: none;
+    height: calc(var(--free-h) - 12px);
+  }
+}
+
+/* ---------------------------------------------------------------- In the game */
+
+.chat-bubble {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 20; /* under the HUD */
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 220px;
+  padding: 5px 11px 6px;
+  border: 2px solid #3d2c29;
+  border-radius: 12px;
+  background: #fffdf8;
+  color: #3d2c29;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  box-shadow: 0 2px 6px rgba(61, 44, 41, 0.25);
+  pointer-events: none;
+  animation: chat-bubble-in 0.15s ease-out;
+}
+
+@keyframes chat-bubble-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Cuts here and not at the bubble, whose tip sticks out. */
+.chat-bubble span {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: -3px;
+  padding-top: 3px; /* room for the marks of capitals (Ễ) */
+  overflow-wrap: anywhere;
+  text-align: center;
+  text-wrap: balance; /* no word alone on the last line */
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.chat-bubble::after {
+  content: "";
+  position: absolute;
+  bottom: -6px;
+  left: calc(var(--tip, 50%) - 6px);
+  width: 8px;
+  height: 8px;
+  border: solid #3d2c29;
+  border-width: 0 2px 2px 0;
+  background: #fffdf8;
+  transform: rotate(45deg);
+}
+
+/* data-side = where the bubble is, seen from the speaker (ChatBubbles). */
+.chat-bubble[data-side="below"]::after {
+  top: -6px;
+  bottom: auto;
+  transform: rotate(225deg);
+}
+
+.chat-bubble[data-side="left"]::after,
+.chat-bubble[data-side="right"]::after {
+  top: calc(var(--tip, 50%) - 6px);
+  bottom: auto;
+}
+
+.chat-bubble[data-side="left"]::after {
+  right: -6px;
+  left: auto;
+  transform: rotate(-45deg);
+}
+
+.chat-bubble[data-side="right"]::after {
+  left: -6px;
+  transform: rotate(135deg);
+}
+
+/* The way ahead must stay in view. */
+body.in-minigame .chat-bubble span {
+  -webkit-line-clamp: 2;
+}
+
+body.in-minigame .chat-bubble {
+  max-width: 160px;
+}
+
+@media (max-height: 560px), (max-width: 820px) {
+  .chat-bubble {
+    max-width: 160px;
+    padding: 3px 8px 4px;
+    font-size: 12px;
+  }
+
+  .chat-bubble span {
+    -webkit-line-clamp: 2;
+  }
+}

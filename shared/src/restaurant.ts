@@ -10,6 +10,7 @@
 // - Like the tea shop, every step is checked against the menu: you can't cook or plate something no dish uses.
 
 import { type MenuItem, StationType, WALL_BOTTOM, type StationDef } from "./menu";
+import { tetPicture } from "./tetExtras";
 import { RESTAURANT } from "./world";
 
 // ---------------------------------------------------------------- Cooking methods
@@ -175,6 +176,10 @@ export const DISHES: DishDef[] = [
   dish("latte", "Cà phê latte", 20, "glass", ["coffee.brew", "milk"], 0.1),
   // Noel: a sponge roll with coffee cream.
   { ...dish("yule_log", "Bánh khúc cây", 58, "plate", ["egg.blend.boil", "coffee.brew"], 0.2, "assets/items/noel/yule_log.png"), event: "noel" },
+  // Tet: sticky rice cake with meat, candied fruit, and the five-fruit tray.
+  { ...dish("tet_banh_chung", "Bánh chưng", 57, "plate", ["rice.boil", "beef.chop.boil"], 0.2, tetPicture("banh_chung")), event: "tet" },
+  { ...dish("tet_candied_fruit", "Hộp mứt Tết", 54, "bowl", ["orange.chop.boil", "potato.chop.boil"], 0.3, tetPicture("hop_mut")), event: "tet" },
+  { ...dish("tet_fruit_tray", "Mâm ngũ quả", 25, "plate", ["orange", "tomato"], 0, tetPicture("mam_ngu_qua")), event: "tet" },
 ];
 
 export const getDish = (id: string) => DISHES.find((d) => d.id === id);

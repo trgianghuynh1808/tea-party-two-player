@@ -28,6 +28,8 @@ export * from "./characters";
 export * from "./actions";
 /** Price scale for purchases (T1). */
 export * from "./pricing";
+/** How amounts of money are written. */
+export * from "./money";
 /** Global weather clock: seasons, day/night, looks (T139). */
 export * from "./weather";
 
@@ -54,9 +56,14 @@ export * from "./progression";
 /** Clothes, hair and character creation: rules, catalog, messages. */
 export * from "./fashion";
 export * from "./fashionNet";
+/** Leaderboard, player list and friends. */
+export * from "./social";
+/** Chat: the general channel and private messages between friends. */
+export * from "./chat";
 import { RESTAURANT_STATIONS } from "./restaurant";
 import type { Venue } from "./venues";
 import type { MiniGameId } from "./minigame";
+import type { ClimbLevelId } from "./minigameLevels";
 
 // Message payloads (client -> server)
 /**
@@ -122,8 +129,10 @@ export const Messages = {
   UpgradeRod: "upgrade_rod",
   /** A garden action (till / sow / water / harvest / catch_pest, or host-only buying, hiring, selling): payload narrowed by `parseFarmAction` to the FarmAction union (distinguished by `action`). */
   FarmAction: "farm_action",
-  /** Buy, move, swap or sell the house (host only): HouseAction, always answered with ServerEvents.HouseResult. */
+  /** Buy, move, swap or sell a house (host only): HouseAction, always answered with ServerEvents.HouseResult. */
   HouseAction: "house_action",
+  /** Build or erase partition walls in a house: BuildHouseWallsMessage. Only while `state.houses.wallsOn`. */
+  BuildHouseWalls: "build_house_walls",
   /** Invite to, answer, leave or restart a mini game, or tie the rope: MiniGameMessage. Only when `hasMiniGames(state.minigame)`. */
   MiniGame: "minigame",
   /** Where the sender's own player is in a mini game and what they do, some 30 times a second: ClimbReport. */
@@ -148,6 +157,8 @@ export const Messages = {
   DebugWeather: "debug_weather",
   /** Test-only (DEBUG_WARP=1): force this room's Noel event bits: DebugNoelMessage. */
   DebugNoel: "debug_noel",
+  /** Test-only (DEBUG_WARP=1): force this room's Tet event bits: DebugTetMessage. */
+  DebugTet: "debug_tet",
 } as const;
 
 export interface PatPetMessage {
@@ -283,8 +294,8 @@ export interface NoticeEvent {
 
 /** Messages.MiniGame (client -> server). What comes of it shows in `state.minigame`; ServerEvents.MiniGameNews tells the rest. */
 export type MiniGameMessage =
-  /** Ask the other player; only in front of the gate. Inviting back to the same game accepts. */
-  | { action: "invite"; game: MiniGameId }
+  /** Ask the other player; only in front of the gate. Inviting back to the same game and level accepts. No level = the first. */
+  | { action: "invite"; game: MiniGameId; level?: ClimbLevelId }
   /** The inviter takes it back. */
   | { action: "cancel" }
   | { action: "accept" }
@@ -293,6 +304,10 @@ export type MiniGameMessage =
   | { action: "leave" }
   /** From the start again, once finished. */
   | { action: "restart" }
+  /** Another level (the next one, or any), once finished. */
+  | { action: "play"; level: ClimbLevelId }
+  /** Both back to the checkpoint. */
+  | { action: "checkpoint" }
   /** Tie or untie. */
   | { action: "rope" };
 
@@ -400,9 +415,12 @@ export * from "./lights";
 /** Where furniture can go (tea shop / restaurant / house). */
 export * from "./placement";
 export * from "./world";
-/** The player's house: catalog, placement and trading rules. */
+/** The player's houses: catalog, rooms, placement and trading rules. */
 export * from "./houses";
-import { houseRect, type HouseLike } from "./houses";
+/** Partition walls and doors inside the houses. */
+export * from "./houseWalls";
+import { SMALL_HOUSE_ROOM, houseRects, houseRoomAt, type HousesLike, houseWallsOf } from "./houses";
+import { houseCellAt, houseWallRects } from "./houseWalls";
 import {
   BUILD_TILE,
   DOCK,
@@ -413,7 +431,6 @@ import {
   LIVESTOCK_GATE,
   LIVESTOCK_WALK,
   MINIGAME_GATE,
-  HOUSE,
   HOUSE_WALL_BOTTOM,
   OUTDOOR,
   PROP_ART_DROP,
@@ -445,10 +462,10 @@ export interface Vec2 {
 
 /**
  * Advance a position by input direction over dt seconds, resolving collisions with stations / walls and world bounds.
- * `tiles` = the yard's synced tiles (walls and fences block), `house` = the synced state.house (its footprint blocks),
+ * `tiles` = the yard's synced tiles (walls and fences block), `house` = housesOf(state) (footprints block, rooms end at their walls),
  * `livestock`, `minigame` = see resolveCollisions.
  */
-export function stepMovement(pos: Vec2, dx: number, dy: number, dtSeconds: number, tiles?: TileGetter, house?: HouseLike, livestock = false, minigame = true): Vec2 {
+export function stepMovement(pos: Vec2, dx: number, dy: number, dtSeconds: number, tiles?: TileGetter, house?: HousesLike, livestock = false, minigame = true): Vec2 {
   let nx = dx;
   let ny = dy;
   const len = Math.hypot(nx, ny);
@@ -497,7 +514,7 @@ export const ALL_STATIONS: StationDef[] = [...STATIONS, ...RESTAURANT_STATIONS];
  * `livestock` = this player's client and the server both know the livestock farm, so its gate stands in the street.
  * `minigame` = the same for the mini game gate; pass false only when one of them does not know it.
  */
-export function resolveCollisions(pos: Vec2, tiles?: TileGetter, house?: HouseLike, livestock = false, minigame = true): Vec2 {
+export function resolveCollisions(pos: Vec2, tiles?: TileGetter, house?: HousesLike, livestock = false, minigame = true): Vec2 {
   const area = areaOf(pos);
   if (area === "yard") return resolveYardCollisions(pos, tiles, house, livestock, minigame);
   // The game's own physics decide there (stepClimber).
@@ -513,8 +530,21 @@ export function resolveCollisions(pos: Vec2, tiles?: TileGetter, house?: HouseLi
     ({ x, y } = pushOutOfRect(x, y, s.x - s.width / 2, s.y - s.height / 2, s.x + s.width / 2, s.y + s.height / 2));
   }
 
+  const own = area === "house" ? houseRoomAt(pos, house) ?? SMALL_HOUSE_ROOM : undefined;
+  const walls = own && houseWallsOf(house);
+  if (own && walls) {
+    // Only the cells the player circle can touch.
+    const from = houseCellAt(own, x - PLAYER_RADIUS, y - PLAYER_RADIUS);
+    const to = houseCellAt(own, x + PLAYER_RADIUS, y + PLAYER_RADIUS);
+    for (let cy = from.cy; cy <= to.cy; cy++) {
+      for (let cx = from.cx; cx <= to.cx; cx++) {
+        for (const r of houseWallRects(walls, own, cx, cy)) ({ x, y } = pushOutOfRect(x, y, r.left, r.top, r.right, r.bottom));
+      }
+    }
+  }
+
   // Players can't walk up the back wall (their feet stay on the floor).
-  const box = area === "shop" ? { x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT } : area === "house" ? HOUSE : RESTAURANT;
+  const box = area === "shop" ? { x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT } : own ?? RESTAURANT;
   x = Math.max(box.x + PLAYER_RADIUS, Math.min(box.x + box.width - PLAYER_RADIUS, x));
   y = Math.max(box.y + (area === "house" ? HOUSE_WALL_BOTTOM : WALL_BOTTOM), Math.min(box.y + box.height - PLAYER_RADIUS, y));
   return { x, y };
@@ -530,10 +560,9 @@ function resolveLivestockCollisions(pos: Vec2): Vec2 {
   return { x: LIVESTOCK.x + x, y: LIVESTOCK.y + y };
 }
 
-function resolveYardCollisions(pos: Vec2, tiles?: TileGetter, house?: HouseLike, livestock = false, minigame = true): Vec2 {
+function resolveYardCollisions(pos: Vec2, tiles?: TileGetter, house?: HousesLike, livestock = false, minigame = true): Vec2 {
   let { x, y } = pos;
-  const own = houseRect(house);
-  for (const b of [SHOP_BUILDING, RESTAURANT_BUILDING, POND_BUILDING, FARM_GATE, ...(livestock ? [LIVESTOCK_GATE] : []), ...(minigame ? [MINIGAME_GATE] : []), ...(own ? [own] : [])]) ({ x, y } = pushOutOfRect(x, y, b.left, b.top, b.right, b.bottom));
+  for (const b of [SHOP_BUILDING, RESTAURANT_BUILDING, POND_BUILDING, FARM_GATE, ...(livestock ? [LIVESTOCK_GATE] : []), ...(minigame ? [MINIGAME_GATE] : []), ...houseRects(house)]) ({ x, y } = pushOutOfRect(x, y, b.left, b.top, b.right, b.bottom));
   if (tiles) {
     // Only the cells the player circle can touch.
     const c0 = Math.floor((x - PLAYER_RADIUS - YARD.x) / BUILD_TILE);
@@ -727,7 +756,7 @@ export function findBedSpot(
 }
 
 /** Where a player getting out of `bed` stands: just in front of it (then pushed out of stations / walls). */
-export function bedExitPoint(bed: BedSpot, tiles?: TileGetter, house?: HouseLike): Vec2 {
+export function bedExitPoint(bed: BedSpot, tiles?: TileGetter, house?: HousesLike): Vec2 {
   const box = footprintBox(bed);
   return resolveCollisions({ x: bed.x, y: (box?.bottom ?? bed.y) + PLAYER_RADIUS + 4 }, tiles, house);
 }
@@ -841,7 +870,7 @@ export function findSeatSpot(
 }
 
 /** Where a player getting off `seat` stands: just in front of it (then pushed out of stations / walls). */
-export function seatExitPoint(seat: SeatSpot, tiles?: TileGetter, house?: HouseLike): Vec2 {
+export function seatExitPoint(seat: SeatSpot, tiles?: TileGetter, house?: HousesLike): Vec2 {
   const box = footprintBox(seat);
   return resolveCollisions({ x: seat.x, y: (box?.bottom ?? seat.y) + PLAYER_RADIUS + 4 }, tiles, house);
 }
@@ -898,7 +927,9 @@ export function findInteractTarget(
 }
 
 export * from "./interaction";
-/** Seasonal events (Noel) switched from the admin portal. */
+/** Seasonal events (Noel, Tet) switched from the admin portal. */
 export * from "./events";
 /** Noel menu, furniture and gift boxes: the synced event bits. */
 export * from "./noelExtras";
+/** The same for Tet. */
+export * from "./tetExtras";

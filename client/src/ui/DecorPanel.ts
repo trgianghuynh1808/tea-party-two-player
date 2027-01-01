@@ -1,9 +1,13 @@
 import { Callbacks, type Room } from "@colyseus/sdk";
-import { decorationsForSale, DECORATION_CATEGORIES, DECORATION_REFUND_RATE, rotationCount, type Area, type DecorationDef } from "@boba/shared";
+import { BUILD_REFUND_RATE, ERASE_TOOL, HOUSE_WALLS, HOUSE_WALLS_OFF, decorationsForSale, DECORATION_CATEGORIES, DECORATION_REFUND_RATE, rotationCount, type Area, type DecorationDef } from "@boba/shared";
+import { setMoney, setPrice } from "./money";
 import type { BobaShopState } from "@boba/shared/schema";
 import { addRotateBadge, makeRotateButton } from "./rotateUi";
 import { decorImageUrl } from "../customCatalog";
+import { showPicture } from "../tet/tetPictures";
 import { layoutRect } from "../forceLandscape";
+import { HOUSE_WALL_SHEET, HOUSE_WALL_SHEET_SIZE, wallThumbBox } from "../scenes/houseWallArt";
+import { HOUSE_WALL_TOOL, pickHouseWallTool } from "./houseWallTool";
 import { markEventItem, watchEventItems, type EventGroup } from "../noelExtras/eventItems";
 
 /** game.events event: the player started dragging a catalog item out of the panel. */
@@ -20,6 +24,8 @@ export interface PaletteDragStart {
 }
 
 const hex = (color: number) => "#" + color.toString(16).padStart(6, "0");
+
+const WALLS_TITLE = "🧱 Tường ngăn";
 
 /** Which catalog groups are expanded, remembered between visits (first group open by default). */
 const OPEN_SECTIONS_KEY = "decor-open-sections";
@@ -70,7 +76,7 @@ export function makeCatalogBar(rotateBtn: HTMLElement, groups: CatalogGroup[]): 
     if (!panel || !node.offsetWidth || Math.abs(panel.scrollTop - jumpedTo) < 1) return;
     jumpedTo = -1;
     const line = stuckBottom() + 12;
-    let current = 0;
+    let current = Math.max(0, groups.findIndex(({ target }) => target.offsetWidth)); // the first one shown here
     groups.forEach(({ target }, i) => {
       if (target.offsetWidth && layoutRect(target).top <= line) current = i;
     });
@@ -132,6 +138,109 @@ export function makeCatalogTitle(root: HTMLElement, text: string, notes: HTMLEle
 }
 
 /**
+ * "Tường ngăn" in the catalog: walls, the door and the eraser for the inside of a house. Like the materials of the yard's
+ * Build panel: pressing one picks it (again: drops it), nothing is picked to start with, and HouseWallBuilder draws with it.
+ */
+class HouseWallTools {
+  readonly section = document.createElement("details");
+  private readonly buttons = new Map<string, HTMLButtonElement>();
+  private readonly items = Object.assign(document.createElement("div"), { className: "decor-section-items" });
+  private readonly offNote = Object.assign(document.createElement("p"), { className: "hint house-walls-off", hidden: true, textContent: `${HOUSE_WALLS_OFF}. Tường đã xây không mất.` });
+  private picked = "";
+  private area: Area = "shop";
+  private host = false;
+
+  constructor(
+    private readonly room: Room<BobaShopState>,
+    /** Told when the group appears or goes away. */
+    private readonly onShown: (shown: boolean) => void,
+  ) {
+    const { section, items } = this;
+    section.className = "decor-section house-walls";
+    section.open = true;
+    section.hidden = true;
+    const summary = document.createElement("summary");
+    summary.append(Object.assign(document.createElement("span"), { textContent: WALLS_TITLE }));
+    for (const def of HOUSE_WALLS) items.append(this.button(def.kind, def.label, def.price, wallThumb(def.kind)));
+    const eraser = Object.assign(document.createElement("span"), { className: "swatch-wall", textContent: "🧽" });
+    items.append(this.button(ERASE_TOOL, "Tẩy (kéo để dỡ)", 0, eraser));
+    section.append(summary, this.offNote, items);
+    window.addEventListener(HOUSE_WALL_TOOL, this.onTool);
+    room.onStateChange(this.update);
+  }
+
+  setArea(area: Area) {
+    this.area = area;
+    if (this.picked) pickHouseWallTool("");
+    this.update();
+  }
+
+  /** Guests build on empty cells only, without the eraser, like in the yard. */
+  setHost(host: boolean) {
+    this.host = host;
+    this.buttons.get(ERASE_TOOL)!.hidden = !host;
+    if (!host && this.picked === ERASE_TOOL) pickHouseWallTool("");
+  }
+
+  destroy() {
+    window.removeEventListener(HOUSE_WALL_TOOL, this.onTool);
+    this.room.onStateChange.remove(this.update);
+  }
+
+  /** Not there on older servers. While the other player's version doesn't know the walls, a note says why nothing can be built. */
+  private update = () => {
+    const { houses } = this.room.state;
+    const off = !houses?.wallsOn;
+    if (off !== this.items.hidden) {
+      this.items.hidden = off;
+      this.offNote.hidden = !off;
+      if (off && this.picked) pickHouseWallTool("");
+    }
+    const shown = this.area === "house" && !!houses?.enabled;
+    if (shown !== this.section.hidden) return;
+    this.section.hidden = !shown;
+    if (!shown && this.picked) pickHouseWallTool("");
+    this.onShown(shown);
+  };
+
+  private onTool = (e: Event) => {
+    this.picked = (e as CustomEvent<string>).detail;
+    for (const [tool, el] of this.buttons) {
+      el.classList.toggle("selected", tool === this.picked);
+      el.setAttribute("aria-pressed", String(tool === this.picked));
+    }
+  };
+
+  private button(tool: string, label: string, price: number, picture: HTMLElement) {
+    const el = Object.assign(document.createElement("button"), { type: "button", className: "decor-item build-item" });
+    const cost = document.createElement("strong");
+    if (price) setPrice(cost, price, "/ô");
+    el.append(picture, Object.assign(document.createElement("span"), { className: "name", textContent: label }), cost);
+    el.dataset.houseWall = tool;
+    el.setAttribute("aria-pressed", "false");
+    el.addEventListener("click", () => {
+      pickHouseWallTool(this.picked === tool ? "" : tool);
+      el.blur(); // keep Space / WASD for the game
+    });
+    this.buttons.set(tool, el);
+    return el;
+  }
+}
+
+/** Cut out of the game's picture of the walls, at half its size. */
+function wallThumb(kind: string): HTMLElement {
+  const { x, y, width, height } = wallThumbBox(kind);
+  const el = Object.assign(document.createElement("span"), { className: "swatch-wall" });
+  const { style } = el;
+  style.width = `${width / 2}px`;
+  style.height = `${height / 2}px`;
+  style.backgroundImage = `url("${import.meta.env.BASE_URL}${HOUSE_WALL_SHEET}")`;
+  style.backgroundSize = `${HOUSE_WALL_SHEET_SIZE.width / 2}px ${HOUSE_WALL_SHEET_SIZE.height / 2}px`;
+  style.backgroundPosition = `${-x / 2}px ${-y / 2}px`;
+  return el;
+}
+
+/**
  * Furniture catalog shown in the side panel while decorating.
  * Press on an item and drag it into the shop to buy & place it (handled by ShopScene).
  */
@@ -139,6 +248,7 @@ export class DecorPanel {
   private items: { el: HTMLElement; price: number }[] = [];
   private moneyLabel: HTMLElement;
   private readonly help: HTMLElement;
+  private readonly walls: HouseWallTools;
   private unsubscribers: (() => void)[] = [];
 
   constructor(
@@ -158,7 +268,6 @@ export class DecorPanel {
     });
     const help = (this.help = document.createElement("p"));
     help.className = "hint";
-    this.setArea("shop");
 
     const title = makeCatalogTitle(root, "🪑 Trang trí", [guestNote, help]);
     const rotateBtn = makeRotateButton(onRotate);
@@ -170,6 +279,15 @@ export class DecorPanel {
     const groups = [...DECORATION_CATEGORIES, { id: "other", title: "📦 Khác" }];
     const sections: CatalogGroup[] = [];
     const eventGroups: Omit<EventGroup, "tab">[] = [];
+    this.walls = new HouseWallTools(room, (shown) => {
+      const [wallTab, ...others] = bar.tabs;
+      if (shown) others[0].before(wallTab);
+      else wallTab.remove();
+      others.forEach((tab, i) => tab.classList.toggle("active", !shown && i === 0));
+      wallTab.classList.toggle("active", shown);
+    });
+    list.append(this.walls.section);
+    sections.push({ title: WALLS_TITLE, target: this.walls.section });
     for (const group of groups) {
       const defs = decorationsForSale().filter((d) => (d.category ?? "other") === group.id);
       if (defs.length === 0) continue;
@@ -202,8 +320,12 @@ export class DecorPanel {
     const bar = makeCatalogBar(rotateBtn, sections);
     root.append(title, this.moneyLabel, guestNote, help, bar.node, list);
     bar.attach();
-    this.unsubscribers.push(bar.destroy);
-    this.unsubscribers.push(watchEventItems(room, eventGroups.map((g, i) => ({ ...g, tab: bar.tabs[i] }))));
+    bar.tabs[0].remove(); // the walls: in a house only
+    bar.tabs[0].classList.remove("active");
+    bar.tabs[1]?.classList.add("active");
+    this.setArea("shop");
+    this.unsubscribers.push(bar.destroy, () => this.walls.destroy());
+    this.unsubscribers.push(watchEventItems(room, eventGroups.map((g, i) => ({ ...g, tab: bar.tabs[i + 1] }))));
 
     const $ = Callbacks.get(room);
     // Furniture bought here is paid from the buyer's own wallet (host or guest helping out).
@@ -211,18 +333,24 @@ export class DecorPanel {
       $.onAdd("players", (player, sessionId) => {
         if (sessionId !== room.sessionId) return;
         this.unsubscribers.push($.listen(player, "money", (money) => this.updateMoney(money)));
-        this.unsubscribers.push($.listen(player, "host", (host) => (guestNote.hidden = host)));
+        this.unsubscribers.push($.listen(player, "host", (host) => {
+          guestNote.hidden = host;
+          this.walls.setHost(host);
+        }));
       }),
     );
   }
 
   /** The player's house is decorated like the tea shop and the restaurant, but no customers come there. */
   setArea(area: Area) {
+    this.walls.setArea(area);
     const place = area === "house" ? "nhà" : "quán";
     this.help.textContent =
       `Kéo đồ vào ${place} để mua. Kéo đồ trong ${place} để di chuyển, kéo vào 🗑 để bán lại ${DECORATION_REFUND_RATE * 100}%. ` +
       "Bấm R (hoặc ⟳) để xoay món đang kéo / vừa chọn; món có ⟳ xoay được." +
-      (area === "house" ? "" : " Khách chỉ ngồi ghế/đôn đặt sát Bàn khách (để được mang nước ra bàn).");
+      (area === "house"
+        ? ` Tường ngăn: chọn loại tường rồi kéo trên sàn để vẽ, cửa đặt lên một ô của tường ngang, Esc hoặc bấm lại để bỏ chọn; xây đè hoặc tẩy được hoàn ${BUILD_REFUND_RATE * 100}%.`
+        : " Khách chỉ ngồi ghế/đôn đặt sát Bàn khách (để được mang nước ra bàn).");
   }
 
   destroy() {
@@ -237,8 +365,7 @@ export class DecorPanel {
     if (def.image) {
       const img = document.createElement("img");
       img.className = "swatch-img";
-      if (def.event) img.loading = "lazy"; // nothing is fetched for a hidden card
-      img.src = decorImageUrl(def.image);
+      showPicture(img, decorImageUrl(def.image), !!def.event); // nothing is fetched for a hidden card
       img.alt = "";
       img.draggable = false;
       swatch = img;
@@ -251,7 +378,7 @@ export class DecorPanel {
     name.className = "name";
     name.textContent = def.label;
     const price = document.createElement("strong");
-    price.textContent = `$${def.price}`;
+    setPrice(price, def.price);
     el.append(swatch, name, price);
     addRotateBadge(el, rotationCount(def) > 1);
     markEventItem(el, def.event);
@@ -266,7 +393,7 @@ export class DecorPanel {
   }
 
   private updateMoney(money: number) {
-    this.moneyLabel.textContent = `💰 Ví của bạn có $${money}`;
+    setMoney(this.moneyLabel, money, "💰 Ví của bạn có ");
     for (const { el, price } of this.items) el.classList.toggle("disabled", money < price);
   }
 }

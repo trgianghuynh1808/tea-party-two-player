@@ -16,8 +16,10 @@ import {
   parseFood,
   type IngredientId,
   type MenuItem,
+  formatMoney,
 } from "@boba/shared";
 import type { BobaShopState, Order } from "@boba/shared/schema";
+import { showPicture } from "../tet/tetPictures";
 
 const hex = (color: number) => "#" + color.toString(16).padStart(6, "0");
 
@@ -148,7 +150,7 @@ export class OrdersPanel {
       const name = Object.assign(document.createElement("span"), { className: "name" });
       if (picture) {
         const img = Object.assign(document.createElement("img"), { className: "thumb", alt: "", draggable: false });
-        img.src = `${import.meta.env.BASE_URL}${picture}`;
+        showPicture(img, `${import.meta.env.BASE_URL}${picture}`);
         name.append(img);
       }
       name.append(drink.name);
@@ -163,7 +165,7 @@ export class OrdersPanel {
         this.onHelp(drink.id);
       });
       const right = Object.assign(document.createElement("span"), { className: "title-right" });
-      right.append(Object.assign(document.createElement("span"), { className: "price", textContent: `$${price}` }), help);
+      right.append(Object.assign(document.createElement("span"), { className: "price", textContent: formatMoney(price) }), help);
       title.append(name, right);
       item.append(title, recipeSteps(drink));
       card.append(item);

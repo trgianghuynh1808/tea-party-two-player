@@ -10,7 +10,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { Client, type Room } from "@colyseus/sdk";
 import {
-  areaOf, CLIMB_LEVEL, climbRespawnPoint, Messages, MINIGAME, MINIGAME_ENTER_ZONE, MINIGAME_GATE, MINIGAME_PROTOCOL, MINIGAME_YARD_SPAWNS, ROOM_NAME, ServerEvents, usernameKey,
+  areaOf, CLIMB_LEVEL, CLIMB_LEVELS, climbRespawnPoint, Messages, MINIGAME, MINIGAME_ENTER_ZONE, MINIGAME_GATE, MINIGAME_PROTOCOL, MINIGAME_YARD_SPAWNS, ROOM_NAME, ServerEvents, usernameKey,
   type ClimbInput, type ClimbReport, type MiniGameMessage, type MiniGameNews,
 } from "../../shared/src/index.ts";
 import { ClimbSim } from "../../client/src/scenes/climbSim.ts";
@@ -139,10 +139,10 @@ const outside = (seat: Seat) => MINIGAME_YARD_SPAWNS.some((p) => p.x === seat.me
 async function clean(seat: Seat) {
   // Messages can arrive a moment before the state they tell about.
   await until("nothing going on", () => !seat.game().inviter && !seat.game().game);
-  const { enabled, inviteGame, inviter, game, first, second, rope, airborne, checkpoint, respawns, finished, timeMs, paused, protocol } = seat.game();
+  const { enabled, inviteGame, inviter, game, first, second, rope, airborne, checkpoint, respawns, finished, timeMs, paused, protocol, level, inviteLevel, gates, clock, newBest } = seat.game();
   assert.deepEqual(
-    { enabled, inviteGame, inviter, game, first, second, rope, airborne, checkpoint, respawns, finished, timeMs, paused, protocol },
-    { enabled: false, inviteGame: "", inviter: "", game: "", first: "", second: "", rope: false, airborne: 0, checkpoint: 0, respawns: 0, finished: false, timeMs: 0, paused: false, protocol: MINIGAME_PROTOCOL },
+    { enabled, inviteGame, inviter, game, first, second, rope, airborne, checkpoint, respawns, finished, timeMs, paused, protocol, level, inviteLevel, gates, clock, newBest },
+    { enabled: false, inviteGame: "", inviter: "", game: "", first: "", second: "", rope: false, airborne: 0, checkpoint: 0, respawns: 0, finished: false, timeMs: 0, paused: false, protocol: MINIGAME_PROTOCOL, level: "", inviteLevel: "", gates: 0, clock: 0, newBest: false },
   );
 }
 
@@ -246,6 +246,36 @@ test("T5: the rope, the spikes and the finish show in the state; again from the 
   b.act({ action: "restart" });
   await until("again", () => !a.game().finished && a.me().x === MINIGAME.x + climbRespawnPoint(0, 0).x);
   assert.equal(a.game().respawns, 0);
+});
+
+test("T39: a chosen level, the one after it, and the host's best time, also in their next room", async () => {
+  const seats = await pair();
+  const [a, b] = seats;
+  const last = CLIMB_LEVELS.at(-1)!;
+  const before = CLIMB_LEVELS.at(-2)!;
+  await warp(b, mat);
+  b.act({ ...INVITE, level: before.id }); // the guest may ask too
+  await until("the invite", () => a.game().inviteLevel === before.id);
+  a.act({ action: "accept" });
+  await until("both in", () => seats.every((s) => inGame(s) && s.game().level === before.id));
+  await until("the clock runs", () => a.game().clock > 0);
+  const at = before.buttons[0];
+  await warp(a, { x: MINIGAME.x + at.x, y: at.y });
+  await until("the door opens", () => b.game().gates === 1);
+  for (const s of seats) await warp(s, { x: MINIGAME.x + before.flag.x, y: before.flag.y });
+  await until("finished", () => seats.every((s) => s.game().finished && s.game().newBest));
+  const { timeMs } = a.game();
+  for (const s of seats) await until("the best time", () => s.game().best.get(before.id) === timeMs);
+  a.act({ action: "play", level: last.id });
+  await until("the next level", () => seats.every((s) => s.game().level === last.id && !s.game().finished && !s.game().newBest));
+  await until("there", () => a.me().y === last.spawn.y);
+  a.act({ action: "checkpoint" });
+  await until("back", () => b.game().respawns === 1);
+  a.act({ action: "leave" });
+  await clean(a);
+  for (const s of [b, a]) await s.room.leave();
+  const again = await until("in again", () => enter(`Chu ${seq}`).catch(() => undefined));
+  await until("still there", () => again.game().best.get(before.id) === timeMs);
 });
 
 test("T5: a client of the first version is refused and walks through where the gate stands", async () => {

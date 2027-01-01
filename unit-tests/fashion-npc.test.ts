@@ -1,7 +1,7 @@
 // Customers' and staff's clothes (client/src/fashion/npcLooks.ts): pure, no browser.
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { CHEF_LOOK, STAFF_LOOK, guestLook, npcHat, setNpcHatSource, withNpcHat } from "../client/src/fashion/npcLooks";
+import { CHEF_LOOK, LIVESTOCK_LOOKS, STAFF_LOOK, guestLook, npcHat, setNpcHatSource, withNpcHat } from "../client/src/fashion/npcLooks";
 import { getFashionItem, layersOf } from "../shared/src/fashion";
 
 afterEach(() => setNpcHatSource(() => undefined));
@@ -52,5 +52,17 @@ test("the event hat goes over a look only while the event names a real hat", () 
   for (const bad of ["ao_len_noel", "no_such_item", ""]) {
     setNpcHatSource(() => bad);
     assert.equal(npcHat(), "", bad);
+  }
+});
+
+test("Tet: khăn vấn on everyone, áo dài on whoever is not dressed for work", () => {
+  const customer = withNpcHat(guestLook("room", "order", 1), "khan_van");
+  assert.equal(customer.items.mu, "khan_van");
+  assert.match(customer.items.bo ?? "", /^ao_dai_/);
+  assert.deepEqual(withNpcHat(guestLook("room", "order", 1), "khan_van"), customer);
+  for (const look of [STAFF_LOOK, CHEF_LOOK, LIVESTOCK_LOOKS.braids]) {
+    const dressedUp = withNpcHat(look, "khan_van");
+    assert.equal(dressedUp.items.mu, "khan_van");
+    assert.equal(dressedUp.items.bo, look.items.bo);
   }
 });

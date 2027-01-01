@@ -252,6 +252,20 @@ export class HouseState extends Schema {
   @type("number") paid: number = 0;
 }
 
+/** Every house of the host (a HouseSet, see housesOf). */
+export class HousesState extends Schema {
+  /** True on servers that know several houses: `slot` in a HouseAction counts. Else only state.house is there. */
+  @type("boolean") enabled: boolean = false;
+  /** Everybody in the room knows the full-size rooms, so they are in use; else see JoinOptions.houses. */
+  @type("boolean") rooms: boolean = false;
+  /** MAX_HOUSES rows, index = slot, kind "" = none; the first one is the same as state.house. */
+  @type([HouseState]) list = new ArraySchema<HouseState>();
+  /** Everybody in the room knows partition walls: they are in `walls` and can be built. False on older servers. */
+  @type("boolean") wallsOn: boolean = false;
+  /** Partition walls and doors in the full-size rooms: houseWallKey -> kind (see houseWalls.ts). New fields go below. */
+  @type({ map: "string" }) walls = new MapSchema<string>();
+}
+
 // ---------------------------------------------------------------- Livestock farm (see shared/src/livestock.ts)
 
 /** One animal (mirrors LivestockAnimal). Hidden counters (progress, unweighed) are not synced. */
@@ -333,9 +347,20 @@ export class MiniGameState extends Schema {
   @type("boolean") paused: boolean = false;
   /** MINIGAME_PROTOCOL of the server: clients show no gate and send no messages about mini games unless it is theirs (`hasMiniGames`). */
   @type("uint8") protocol: number = 0;
+  /** ClimbLevelId of the invite and of the running game; "" = none. */
+  @type("string") inviteLevel: string = "";
+  @type("string") level: string = "";
+  /** The run's clock (ms), which platforms and saws go by: told now and then, clients run their own in between (ClimbSim). Stands still while paused. */
+  @type("number") clock: number = 0;
+  /** Bit i = gate i of the level is open. */
+  @type("uint16") gates: number = 0;
+  /** The host's best times by ClimbLevelId, in ms; not in there = never finished. */
+  @type({ map: "number" }) best = new MapSchema<number>();
+  /** Finished faster than ever before (also the first time). New fields go after this one. */
+  @type("boolean") newBest: boolean = false;
 }
 
-/** A Noel gift box lying in the yard (world position of its foot); see shared/src/noelExtras.ts. */
+/** A present lying in the yard (world position of its foot); its id tells the event, see giftBoxEvent. */
 export class GiftBox extends Schema {
   @type("number") x: number = 0;
   @type("number") y: number = 0;
@@ -389,18 +414,24 @@ export class BobaShopState extends Schema {
 
   /** Running parts of the Noel event (NOEL_* bits in shared/src/noelExtras.ts); 0 = off. */
   @type("uint8") noelParts: number = 0;
-  /** Noel gift boxes in the yard, by id. */
+  /** Noel gift boxes and Tet envelopes in the yard, by id (giftBoxEvent). */
   @type({ map: GiftBox }) giftBoxes = new MapSchema<GiftBox>();
 
   /** This server takes `pat_pet`. Missing on older ones, which disconnect whoever sends a message they don't know. */
   @type("boolean") petPats: boolean = true;
 
-  /** The host's house. */
+  /** The host's first house, for clients that know only one. */
   @type(HouseState) house = new HouseState();
 
   /** The host's livestock farm. */
   @type(LivestockState) livestock = new LivestockState();
 
-  /** The mini game (keep last: clients and servers of different versions match fields by position). */
+  /** The mini game. */
   @type(MiniGameState) minigame = new MiniGameState();
+
+  /** All the host's houses. */
+  @type(HousesState) houses = new HousesState();
+
+  /** Running parts of the Tet event (TET_* bits in shared/src/tetExtras.ts); 0 = off. Keep last: clients and servers of different versions match fields by position. */
+  @type("uint8") tetParts: number = 0;
 }

@@ -7,6 +7,7 @@ import {
   CUSTOM_DECOR_PREFIX,
   DECORATION_CATALOG,
   EVENT_IDS,
+  EVENT_PARTS,
   MAX_GIFT_AMOUNT,
   MAX_GIFT_MESSAGE_LENGTH,
   addCustomDecoration,
@@ -27,8 +28,11 @@ import {
 } from "@boba/shared";
 import { deleteCustomDecor, deleteUserRecords, listUsers, loadUser, saveCustomDecor, storageName, type CustomDecorRecord } from "./persistence/ShopStore.js";
 import { forgetShop, openShop, type Piece, type RefundMode, type SharedShop } from "./shop/SharedShop.js";
-import { EVENT_PARTS, eventConfig, hasUnsavedEvents, isEventRunning, replayGift, updateEvent } from "./events/EventStore.js";
+import { eventConfig, hasUnsavedEvents, isEventRunning, replayGift, updateEvent } from "./events/EventStore.js";
 import { countGiftClaims } from "./events/giftClaims.js";
+import { chat } from "./chat/service.js";
+import { forgetFriendsOf, friendKeys, friendsBackup, restoreFriends } from "./social/service.js";
+import { pushFriendStates } from "./rooms/PresenceRoom.js";
 import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from "./customDecor.js";
 
 /**
@@ -37,14 +41,16 @@ import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from
  * - GET    /admin/users                     -> all users with money, level, xp, furniture counts per venue (tea shop,
  *   restaurant, house) and the house they own
  * - GET    /admin/users/:name               -> the user record + their shop (money + furniture), live from the server
- *   and everything else in the save, the garden and the livestock farm included: keep it as the backup
+ *   and everything else in the save, the garden and the livestock farm included: keep it as the backup. `shop.social`
+ *   holds their friends and friend requests; restoring it links both sides again, only while the user has none.
+ *   Private messages are not in the answer
  * - PUT    /admin/users/:name/shop          -> body = a shop save ({ money, decorations }): replaces that user's shop
  *   (creates the user if they never played); fields missing from the body keep their current value
  *   (`house: null` removes the house, without a refund). A backup from before the livestock farm keeps the current farm;
  *   { livestock } alone brings back only the farm.
  *   `saved: false` = applied, but the storage write failed and is being retried. Works while the server runs: open rooms update right away.
- * - DELETE /admin/users/:name               -> body { confirm: true }: deletes the user's record and shop save
- *   (money + furniture) from storage, no backup. 409 while the user is in a room; the shop's late
+ * - DELETE /admin/users/:name               -> body { confirm: true }: deletes the user's record, shop save
+ *   (money + furniture), friends and private messages from storage, no backup. 409 while the user is in a room; the shop's late
  *   saves are blocked, so a deleted user can't be written back.
  * - GET    /admin/users/:name/decorations   -> that user's furniture with venue (tea shop / restaurant / house), plus
  *   the house they own ({ kind, label, price, cx, cy } or null), their money and level (level, xp, xp inside the level `into` / `needed`, and the settable `maxLevel`)
@@ -64,12 +70,12 @@ import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from
  *   a PNG, signature-checked and <= CUSTOM_DECOR_MAX_IMAGE_BYTES; 409 over CUSTOM_DECOR_MAX_ITEMS)
  * - DELETE /admin/custom-decor/:kind        -> removes the piece; 404 if unknown, 409 while any user's
  *   furniture or yard still uses it
- * - GET    /admin/events                    -> { events: { <id>: { config, running, claimed } }, parts, now, saved, storage,
+ * - GET    /admin/events                    -> { events: { <id>: { config, running, claimed, parts } }, now, saved, storage,
  *   maxGiftAmount, maxGiftMessageLength }; `claimed` = players who took the current gift round
- *   (null = could not be counted right now), `parts` = the EVENT_PARTS this server has
+ *   (null = could not be counted right now), `parts` = the switches this event has (EVENT_PARTS)
  * - PUT    /admin/events/:id                -> body = any part of an EventConfig; missing or invalid fields keep their
  *   value, numbers are clamped, startAt / endAt: null clears the date, gift.round is ignored. 400 if it would end
- *   before it starts. Applies at once; `saved: false` = the storage write failed and is being retried.
+ *   before it starts. Switching tet on switches noel off. Applies at once; `saved: false` = the storage write failed and is being retried.
  * - POST   /admin/events/:id/replay-gift    -> body { round } (the current one): starts the next gift round; 409 if it moved on
  *   (both answer like GET)
  */
@@ -95,13 +101,15 @@ async function shopOfUser(name: string) {
   return { shop: await openShop(user.name, user.key, false) };
 }
 
-/** The house a user owns, with its catalog name and price; null = none. */
-function houseInfo(shop: SharedShop) {
-  const { house } = shop;
+/** One of a user's houses, with its catalog name and price; null = none. */
+function houseInfo(house: SharedShop["house"]) {
   if (!house) return null;
   const def = getHouse(house.kind);
   return { kind: house.kind, label: def?.label ?? house.kind, price: def?.price ?? 0, cx: house.cx, cy: house.cy };
 }
+
+/** Every house a user owns, with its slot. */
+const housesInfo = (shop: SharedShop) => shop.houses.flatMap((h, slot) => (h ? [{ slot, ...houseInfo(h)! }] : []));
 
 /** What stands in the livestock farm, for the user list and the user's page. */
 function livestockInfo({ livestock }: SharedShop) {
@@ -181,7 +189,8 @@ export function registerAdminRoutes(app: Application): void {
               house: pieces.filter((p) => p.venue === "house").length,
               tiles: shop.tiles.size,
             },
-            house: houseInfo(shop),
+            house: houseInfo(shop.house),
+            houses: housesInfo(shop),
             livestock: livestockInfo(shop),
           };
         }),
@@ -200,7 +209,8 @@ export function registerAdminRoutes(app: Application): void {
       const user = await loadUser(usernameKey(name));
       if (!user) return void res.status(404).json({ error: "user not found" });
       const shop = await openShop(user.name, user.key, false);
-      res.json({ user, shop: shop.snapshot() });
+      // Inside `shop`, the part of the backup that is sent back to restore it; a shop save itself has no `social`.
+      res.json({ user, shop: { ...shop.snapshot(), social: await friendsBackup(user.key) } });
     } catch (err) {
       console.error("[admin] read failed", err);
       res.status(500).json({ error: String(err) });
@@ -213,8 +223,10 @@ export function registerAdminRoutes(app: Application): void {
     try {
       const shop = await openShop(name, usernameKey(name), false);
       const dropped = await shop.replace(req.body);
+      const friends = await restoreFriends(usernameKey(name), req.body?.social);
+      if (friends.length) pushFriendStates([usernameKey(name), ...friends]);
       console.log(`[admin] restored shop of ${name}: $${shop.money}, ${shop.pieces.length} decorations (${dropped} dropped)`);
-      res.json({ ok: true, shopId: shop.shopId, money: shop.money, decorations: shop.pieces.length, dropped, livestock: livestockInfo(shop), saved: !shop.hasUnsavedChanges(), storage: storageName });
+      res.json({ ok: true, shopId: shop.shopId, money: shop.money, decorations: shop.pieces.length, dropped, friends: friends.length, livestock: livestockInfo(shop), saved: !shop.hasUnsavedChanges(), storage: storageName });
     } catch (err) {
       console.error("[admin] restore failed", err);
       res.status(500).json({ error: String(err) });
@@ -236,7 +248,14 @@ export function registerAdminRoutes(app: Application): void {
       const money = shop.money;
       const decorations = shop.pieces.length;
       await forgetShop(user.key);
+      // Before the records: if this fails, the user is still there and deleting can be repeated.
+      const talkedTo = await friendKeys(user.key);
+      const friends = await forgetFriendsOf(user.key);
+      await chat.forgetPlayer(user.key, talkedTo);
       await deleteUserRecords(user);
+      // Requests that slipped in meanwhile; normally there are none and storage isn't asked.
+      const late = await forgetFriendsOf(user.key).catch(() => []);
+      pushFriendStates([user.key, ...friends, ...late]);
       console.log(`[admin] deleted user ${name} ($${money}, ${decorations} decoration(s))`);
       res.json({ ok: true, name, money, decorations });
     } catch (err) {
@@ -252,7 +271,7 @@ export function registerAdminRoutes(app: Application): void {
       const found = await shopOfUser(name);
       if ("error" in found) return void res.status(404).json({ error: "user not found" });
       const { money, progress } = found.shop;
-      res.json({ name, money, xp: progress.xp, ...levelFromExp(progress.xp), maxLevel: ADMIN_MAX_LEVEL, house: houseInfo(found.shop), livestock: livestockInfo(found.shop), pieces: found.shop.piecesByVenue() });
+      res.json({ name, money, xp: progress.xp, ...levelFromExp(progress.xp), maxLevel: ADMIN_MAX_LEVEL, house: houseInfo(found.shop.house), houses: housesInfo(found.shop), livestock: livestockInfo(found.shop), pieces: found.shop.piecesByVenue() });
     } catch (err) {
       console.error("[admin] read decorations failed", err);
       res.status(500).json({ error: String(err) });
@@ -499,11 +518,10 @@ export function registerAdminRoutes(app: Application): void {
         console.error("[admin] counting gift claims failed", err);
         return null;
       });
-      return [id, { config, running: isEventRunning(id), claimed }] as const;
+      return [id, { config, running: isEventRunning(id), claimed, parts: EVENT_PARTS[id] }] as const;
     });
     return {
       events: Object.fromEntries(await Promise.all(entries)),
-      parts: EVENT_PARTS,
       now: Date.now(),
       saved: !hasUnsavedEvents(),
       storage: storageName,

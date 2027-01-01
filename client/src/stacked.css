@@ -1,0 +1,137 @@
+/* Upright window on a computer (body.stacked, set by forceLandscape.ts): the game on top over the whole width, the
+ * panel with the buttons and orders below it. Phones held upright are turned instead and never get this class. */
+
+body.stacked {
+  --pad: 16px;
+  --gap: 12px;
+  --hud-strip: 0px; /* room above the canvas for the HUD */
+  --stage-below: 0px; /* room under the canvas */
+  /* Top of the side panel in the window. */
+  --panel-top: calc(var(--pad) + var(--hud-strip) + (100vw - 2 * var(--pad)) * 0.625 + var(--stage-below) + var(--gap));
+}
+
+body.stacked #game-screen {
+  flex-direction: column;
+  gap: var(--gap);
+  padding: var(--pad);
+}
+
+body.stacked .game-wrap {
+  flex: none;
+  height: calc(var(--panel-top) - var(--pad) - var(--gap));
+}
+
+body.stacked #game {
+  inset: var(--hud-strip) 0 var(--stage-below);
+}
+
+body.stacked .side-panel {
+  flex: 1;
+  width: auto;
+  min-height: 0;
+}
+
+/* The width goes to more cards in a row, not to wider ones. */
+body.stacked .orders {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  align-items: start;
+}
+
+@media (max-width: 820px) {
+  body.stacked {
+    --pad: 6px;
+    --gap: 6px;
+    --hud-strip: 46px;
+  }
+
+  /* Pond: the session's bar stands under the canvas instead of on it. */
+  body.stacked:has(#fishing-panel:not([hidden])) {
+    --stage-below: 46px;
+  }
+
+  /* A row of its own: the canvas is too small here to be covered. */
+  body.stacked .hud-row {
+    top: 0;
+    left: 0;
+    width: 100%;
+  }
+
+  body.stacked .fishing-hud {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    max-width: 100%;
+    transform: none;
+  }
+
+  /* Low and wide, its button under the canvas: the toast above it must not touch its first line. */
+  body.stacked .fishing-reel {
+    bottom: 0;
+    width: min(340px, 100%);
+  }
+
+  body.stacked .reel-label {
+    white-space: nowrap;
+  }
+
+  /* The panel has room: the outer steps stay off its edges. */
+  body.stacked .ls-steps {
+    margin-inline: 0;
+  }
+
+  /* ☰, 💃 and ☀️ open right below their buttons, over the panel. */
+  body.stacked .game-menu.open,
+  body.stacked .action-bar.open {
+    position: fixed;
+    top: calc(var(--panel-top) + 56px);
+    right: var(--pad);
+  }
+
+  body.stacked .game-menu.open {
+    right: auto;
+    left: var(--pad);
+  }
+
+  body.stacked .shift-overlay:not(.collapsed) {
+    position: fixed;
+    inset: calc(var(--panel-top) + 54px) var(--pad) var(--pad);
+    align-items: flex-start;
+    border-radius: 0 0 6px 6px;
+    background: #f6efe6;
+    overflow-y: auto;
+  }
+
+  body.stacked .shift-card {
+    box-shadow: none;
+  }
+
+  body.stacked #build-panel .decor-list,
+  body.stacked .decor-section-items {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  }
+
+  /* The title and ✕ stay by scrolling the body under them, not with position: sticky: over the canvas Chromium leaves a
+   * dark box where a sticky title stood once the next window opens with another height. */
+  body.stacked .modal-card {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  body.stacked .modal-card header {
+    position: static;
+    flex: none;
+  }
+
+  body.stacked #modal-body {
+    min-height: 0;
+    overflow: hidden auto;
+  }
+
+  body.stacked.in-game .social-toast {
+    top: 54px;
+    left: 50%;
+    max-width: calc(100% - 24px);
+  }
+}

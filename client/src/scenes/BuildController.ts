@@ -23,6 +23,7 @@ import {
   cellsForTool,
   getBuildTile,
   houseBlocksTile,
+  housesOf,
   isFarmCell,
   normalizeTileRotation,
   planCellChange,
@@ -30,12 +31,13 @@ import {
   propAnchor,
   tileKey,
   type BuildTilesMessage,
+  formatMoneyFull,
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { propTexture } from "./YardView";
 import { ensureDecorTextures, releasedOnCanvas } from "./DecorController";
 import { layoutRect, toLayout } from "../forceLandscape";
-import { BUILD_PALETTE_DRAG, BUILD_PANEL_PRESS, HOUSE_PLACE, type BuildPaletteDrag, type HousePlaceRequest } from "../ui/BuildPanel";
+import { BUILD_PALETTE_DRAG, BUILD_PANEL_PRESS, BUILD_TOOL_DROP, HOUSE_PLACE, type BuildPaletteDrag, type HousePlaceRequest } from "../ui/BuildPanel";
 import { HousePlacer } from "./HouseView";
 import { isScreenUi } from "../input/TouchControls";
 
@@ -67,6 +69,7 @@ interface SelectedProp {
  * its outline, a door goes on one cell. The hover preview only shows with a tool picked; R turns a prop tool's ghost.
  * With no tool picked, it works like decorate mode: tap a placed prop to select it, drag it to move
  * (or onto the 🗑 zone to sell), R / ⟳ to turn it, Delete to sell, Esc or an empty cell to deselect.
+ * With a tool picked, Esc gives up the drag, or else drops the tool (like HouseWallBuilder).
  * The preview shows the affected cells and the price; the server re-checks and applies it.
  * While the host picks a spot for their house (HousePlacer), presses on the yard move that house instead.
  */
@@ -353,7 +356,7 @@ export class BuildController {
 
   /** planTileMove, with the house and its doorway in the way. */
   private planMove(key: string, to: { cx: number; cy: number }) {
-    if (houseBlocksTile(this.room.state.house, to.cx, to.cy, "structure")) return undefined;
+    if (houseBlocksTile(housesOf(this.room.state), to.cx, to.cy, "structure")) return undefined;
     return planTileMove(this.room.state.tiles ?? new Map(), key, to.cx, to.cy);
   }
 
@@ -369,7 +372,7 @@ export class BuildController {
     for (const { cx, cy } of cellsForTool(this.tool, from.cx, from.cy, to.cx, to.cy)) {
       const change = tiles && planCellChange(tiles, this.tool, cx, cy, !this.isHost());
       if (!change) continue;
-      if (!erase && houseBlocksTile(this.room.state.house, cx, cy, def?.shape === "floor" ? "floor" : "structure")) continue;
+      if (!erase && houseBlocksTile(housesOf(this.room.state), cx, cy, def?.shape === "floor" ? "floor" : "structure")) continue;
       const oldDef = getBuildTile(change.old);
       cost += (def?.price ?? 0) - (oldDef ? buildRefund(oldDef) : 0);
       count++;
@@ -390,7 +393,7 @@ export class BuildController {
       this.ghost.setTexture(tex.key).setScale(tex.scale).setPosition(at.x, at.y + 2).setVisible(true);
     }
     const r = cellRect(to.cx, to.cy);
-    const text = cost >= 0 ? `${count} ô · $${cost}` : `${count} ô · hoàn $${-cost}`;
+    const text = cost >= 0 ? `${count} ô · ${formatMoneyFull(cost)}` : `${count} ô · hoàn ${formatMoneyFull(-cost)}`;
     this.costLabel
       .setText(text)
       .setBackgroundColor(cost > 0 && cost > this.money() ? "#e63946" : "#3d2c29")
@@ -424,7 +427,7 @@ export class BuildController {
     }
     this.sellZoneBg.setFillStyle(ERASE_COLOR, overSell ? 0.4 : 0.18);
     this.costLabel
-      .setText(`Bán hoàn $${buildRefund(def)}`)
+      .setText(`Bán hoàn ${formatMoneyFull(buildRefund(def))}`)
       .setBackgroundColor("#3d2c29")
       .setPosition(cellRect(selected.cx, selected.cy).right + 4, cellRect(selected.cx, selected.cy).top)
       .setVisible(overSell);
@@ -458,7 +461,7 @@ export class BuildController {
     this.select({ ...selected, rotation: next, pending: this.pendingFrom(selected) });
   }
 
-  /** R turns, Delete sells, Esc deselects. Physical key codes, so Vietnamese IMEs don't swallow them. */
+  /** R turns, Delete sells, Esc deselects or puts the material down. Physical key codes, so Vietnamese IMEs don't swallow them. */
   private onKeyDown = (e: KeyboardEvent) => {
     if (!this.enabled) return;
     const target = e.target as HTMLElement | null;
@@ -476,6 +479,13 @@ export class BuildController {
     if (e.code === "Escape" && this.palette) {
       e.preventDefault();
       this.cancelPalette();
+      return;
+    }
+    if (e.code === "Escape" && this.tool) {
+      e.preventDefault();
+      if (!this.dragStart) return void window.dispatchEvent(new Event(BUILD_TOOL_DROP));
+      this.dragStart = undefined;
+      this.clearPreview();
       return;
     }
     if (e.code === "Escape" && this.selected) {

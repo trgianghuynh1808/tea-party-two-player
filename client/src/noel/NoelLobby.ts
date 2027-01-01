@@ -1,6 +1,7 @@
 import "./noel.css";
 import { onGraphicsChange } from "../graphics";
-import { onNoelChange, startEventStore } from "./eventStore";
+import { isTetThemeOn } from "../tet/tetRules";
+import { onEventChange, onNoelChange, startEventStore } from "./eventStore";
 import { noelEffects } from "./noelEffects";
 import { isNoelSnowOn, isNoelThemeOn } from "./noelRules";
 
@@ -26,13 +27,15 @@ const PIECES: [name: string, distance: number, scale: number, bottom: number][] 
 export function initNoelLobby(): void {
   startEventStore();
   onNoelChange(refreshNoelLobby);
+  onEventChange("tet", refreshNoelLobby);
   onGraphicsChange(refreshNoelLobby);
   refreshNoelLobby();
 }
 
 /** Match the lobby to the event and `noelEffects()`; everything goes away again when the event is switched off. */
 export function refreshNoelLobby(): void {
-  const theme = isNoelThemeOn();
+  // With both events on, the lobby is dressed for Tet.
+  const theme = isNoelThemeOn() && !isTetThemeOn();
   document.body.classList.toggle("noel-theme", theme);
   const shown = document.getElementById("noel-lobby");
   if (!theme) {

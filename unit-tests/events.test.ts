@@ -1,8 +1,9 @@
 // Seasonal event config on the server (server/src/events/EventStore.ts): defaults, cleaning, saving with retries.
 import assert from "node:assert/strict";
 import { before, beforeEach, test } from "node:test";
-import { DEFAULT_EVENTS, MAX_GIFT_AMOUNT, MAX_GIFT_MESSAGE_LENGTH } from "../shared/src/events.ts";
+import { DEFAULT_EVENTS, EVENT_PARTS, MAX_GIFT_AMOUNT, MAX_GIFT_MESSAGE_LENGTH, sanitizeEvents } from "../shared/src/events.ts";
 import { NOEL_ACTIVE, NOEL_ALL_PARTS, NOEL_GIFT_BOXES, NOEL_SPECIAL_MENU } from "../shared/src/noelExtras.ts";
+import { TET_ACTIVE, TET_ALL_PARTS, TET_FURNITURE, TET_GIFT_BOXES, TET_SPECIAL_MENU } from "../shared/src/tetExtras.ts";
 
 process.env.UPSTASH_REDIS_REST_URL = "http://fake-storage.invalid";
 process.env.UPSTASH_REDIS_REST_TOKEN = "test";
@@ -35,16 +36,76 @@ beforeEach(async () => {
 });
 const saved = () => JSON.parse(stored.get(KEY) ?? "{}").noel;
 
-test("nothing saved: noel is on without an end; EVENTS_DEFAULT=off only changes that default", async () => {
+/** What an admin who runs only Noel has saved. */
+const noelOnly = { noel: { ...DEFAULT_EVENTS.noel, enabled: true }, tet: { ...DEFAULT_EVENTS.tet, enabled: false } };
+const running = () => [store.isEventRunning("tet"), store.isEventRunning("noel")];
+
+test("nothing saved: Tet is on without an end, Noel off; EVENTS_DEFAULT=off only changes that default", async () => {
+  assert.deepEqual(store.eventConfig("tet"), DEFAULT_EVENTS.tet);
   assert.deepEqual(store.eventConfig("noel"), DEFAULT_EVENTS.noel);
-  assert.equal(store.isEventRunning("noel", Date.now() + 1e12), true);
+  assert.equal(store.isEventRunning("tet", Date.now() + 1e12), true);
+  assert.deepEqual(running(), [true, false]);
   process.env.EVENTS_DEFAULT = "off";
   await store.loadEvents();
-  assert.equal(store.isEventRunning("noel"), false);
-  assert.equal(DEFAULT_EVENTS.noel.enabled, true);
+  assert.deepEqual(running(), [false, false]);
+  assert.equal(DEFAULT_EVENTS.tet.enabled, true);
   stored.set(KEY, JSON.stringify(DEFAULT_EVENTS));
   await store.loadEvents();
-  assert.equal(store.isEventRunning("noel"), true);
+  assert.deepEqual(running(), [true, false]);
+});
+
+test("a config from before Tet: Tet starts and Noel ends, its other settings stay; the admin's next choice lasts", async () => {
+  const older = { noel: { ...noelOnly.noel, snow: false, gift: { ...noelOnly.noel.gift, round: 4 } } };
+  stored.set(KEY, JSON.stringify(older));
+  for (let start = 0; start < 2; start++) {
+    await store.loadEvents();
+    assert.deepEqual(running(), [true, false]);
+  }
+  assert.deepEqual(store.eventConfig("noel"), { ...older.noel, enabled: false });
+  await store.updateEvent("noel", { enabled: true });
+  await store.loadEvents();
+  assert.deepEqual(running(), [true, true]);
+  await store.updateEvent("tet", { enabled: false });
+  await store.loadEvents();
+  assert.deepEqual(running(), [false, true]);
+  // A server that starts with events off (e2e) keeps such a config as it is.
+  process.env.EVENTS_DEFAULT = "off";
+  stored.set(KEY, JSON.stringify(older));
+  await store.loadEvents();
+  assert.deepEqual(running(), [false, true]);
+});
+
+test("switching Tet on switches Noel off; other changes of Tet leave a Noel the admin put back", async () => {
+  stored.set(KEY, JSON.stringify(noelOnly));
+  await store.loadEvents();
+  await store.updateEvent("tet", { theme: false });
+  assert.deepEqual(running(), [false, true]);
+  await store.updateEvent("tet", { enabled: true });
+  assert.deepEqual(running(), [true, false]);
+  assert.equal(saved().enabled, false);
+  await store.updateEvent("noel", { enabled: true });
+  await store.updateEvent("tet", { enabled: true, fireworks: false });
+  assert.deepEqual(running(), [true, true]);
+});
+
+test("a server without Tet never switches it on in a newer client; each event holds its own switches only", () => {
+  assert.deepEqual([sanitizeEvents(noelOnly).noel.enabled, sanitizeEvents({ noel: noelOnly.noel }).tet.enabled], [true, false]);
+  for (const tet of [null, 1, "on"]) assert.equal(sanitizeEvents({ tet }).tet.enabled, false);
+  const { noel, tet } = sanitizeEvents({ noel: { furniture: true, fireworks: true }, tet: { snow: true, furniture: false } });
+  const switches = (config: object) => Object.keys(config).filter((key) => key !== "enabled" && key !== "gift").sort();
+  assert.deepEqual([switches(noel), switches(tet)], [[...EVENT_PARTS.noel].sort(), [...EVENT_PARTS.tet].sort()]);
+  assert.equal(tet.furniture, false);
+});
+
+test("the Tet switches reach the rooms' event bits at once", async () => {
+  const { noelParts, tetParts } = await import("../server/src/noelExtras/eventState.ts");
+  assert.deepEqual([tetParts(Date.now()), noelParts(Date.now())], [TET_ALL_PARTS, 0]);
+  await store.updateEvent("tet", { specialMenu: false });
+  assert.equal(tetParts(Date.now()), TET_ACTIVE | TET_GIFT_BOXES | TET_FURNITURE);
+  await store.updateEvent("tet", { specialMenu: true, furniture: false, giftBoxes: false });
+  assert.equal(tetParts(Date.now()), TET_ACTIVE | TET_SPECIAL_MENU);
+  await store.updateEvent("tet", { enabled: false });
+  assert.equal(tetParts(Date.now()), 0);
 });
 
 test("a change is stored and read back on the next start, a corrupt record falls back to the default", async () => {
@@ -59,7 +120,7 @@ test("a change is stored and read back on the next start, a corrupt record falls
 
 test("a config saved before the menu and gift box switches existed has both on", async () => {
   const { specialMenu: _menu, giftBoxes: _boxes, ...older } = DEFAULT_EVENTS.noel;
-  stored.set(KEY, JSON.stringify({ noel: { ...older, theme: false } }));
+  stored.set(KEY, JSON.stringify({ ...noelOnly, noel: { ...older, enabled: true, theme: false } }));
   await store.loadEvents();
   const { theme, specialMenu, giftBoxes } = store.eventConfig("noel");
   assert.deepEqual([theme, specialMenu, giftBoxes], [false, true, true]);
@@ -69,7 +130,7 @@ test("a config saved before the menu and gift box switches existed has both on",
 
 test("the menu and gift box switches reach the rooms' event bits at once", async () => {
   const { noelParts } = await import("../server/src/noelExtras/eventState.ts");
-  assert.ok(["specialMenu", "giftBoxes"].every((part) => (store.EVENT_PARTS as readonly string[]).includes(part)));
+  await store.updateEvent("noel", { enabled: true });
   await store.updateEvent("noel", { specialMenu: false });
   assert.equal(noelParts(Date.now()), NOEL_ACTIVE | NOEL_GIFT_BOXES);
   await store.updateEvent("noel", { specialMenu: true, giftBoxes: false });
@@ -80,7 +141,7 @@ test("the menu and gift box switches reach the rooms' event bits at once", async
 
 test("bad values keep the current ones, numbers are clamped, the round cannot be set", async () => {
   const start = Date.now() + 1000;
-  await store.updateEvent("noel", { startAt: start, endAt: start + 1000 });
+  await store.updateEvent("noel", { enabled: true, startAt: start, endAt: start + 1000 });
   const config = await store.updateEvent("noel", {
     enabled: "no", theme: 0, extra: 1, startAt: "x", endAt: 1e300,
     gift: { amount: 1e12, message: "a".repeat(5000), round: 99 },
@@ -95,7 +156,7 @@ test("bad values keep the current ones, numbers are clamped, the round cannot be
 
 test("dates: null clears, an end before the start changes nothing", async () => {
   const now = Date.now();
-  await store.updateEvent("noel", { startAt: now + 1000, endAt: now + 2000 });
+  await store.updateEvent("noel", { enabled: true, startAt: now + 1000, endAt: now + 2000 });
   assert.equal(await store.updateEvent("noel", { endAt: now + 500, snow: false }), undefined);
   assert.equal(store.eventConfig("noel").snow, true);
   assert.deepEqual([999, 1000, 2000].map((t) => store.isEventRunning("noel", now + t)), [false, true, false]);

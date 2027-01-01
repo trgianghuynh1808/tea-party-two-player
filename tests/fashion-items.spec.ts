@@ -18,6 +18,8 @@ import {
   type FashionItem,
   type Look,
   type Slot,
+  formatMoneyFull,
+  formatPrice,
 } from "@boba/shared";
 import {
   addProbe,
@@ -399,7 +401,7 @@ async function buyWearTakeOff(p: Pair, thing: Thing, veil: Veil) {
   if (!own) {
     paid = scaled(thing.price);
     expect(paid, "price").toBeGreaterThan(0);
-    await expect(action).toHaveText(`Mua $${paid.toLocaleString("vi-VN")}`);
+    await expect(action).toHaveText(`Mua ${formatPrice(paid)}`);
     await action.dblclick(); // an impatient player pays once
   } else if (!isPlain) await action.click();
   await expect(worn.locator(".fw-price")).toHaveText("Đang mặc");
@@ -1119,7 +1121,7 @@ for (const [width, height] of [[640, 360], [360, 800]] as const) {
 
       // Buy: paid once, worn.
       const buy = page.locator(".fw-bar .fw-btn");
-      await expect(buy).toHaveText(`Mua $${scaled(dress.price).toLocaleString("vi-VN")}`);
+      await expect(buy).toHaveText(`Mua ${formatPrice(scaled(dress.price))}`);
       await buy.tap();
       await expect(card(page, dress.name).locator(".fw-price")).toHaveText("Đang mặc");
       expect((await player(page, id)).money).toBe(START - scaled(dress.price));
@@ -1129,7 +1131,7 @@ for (const [width, height] of [[640, 360], [360, 800]] as const) {
       // Too dear: it says how much is missing and the button does nothing.
       await openTab("lung");
       await tapCard(wings);
-      await expect(page.locator(".fw-info .short")).toHaveText(`Còn thiếu $${(scaled(wings.price) - 100).toLocaleString("vi-VN")}`);
+      await expect(page.locator(".fw-info .short")).toHaveText(`Còn thiếu ${formatMoneyFull(scaled(wings.price) - 100)}`);
       await expect(buy).toBeDisabled();
       const at = await middle(".fw-bar .fw-btn");
       await page.touchscreen.tap(at.x, at.y);

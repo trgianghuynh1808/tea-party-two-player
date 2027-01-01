@@ -65,7 +65,7 @@ const seasonalArt = new Map<string, string>();
 const seasonalAsked = new WeakMap<Phaser.Textures.TextureManager, Map<string, Set<() => void>>>();
 
 function preloadItemArt(scene: Phaser.Scene, key: string, url: string) {
-  if (url.startsWith("assets/items/noel/")) seasonalArt.set(key, url);
+  if (/^assets\/(items\/noel|tet)\//.test(url)) seasonalArt.set(key, url);
   else scene.load.image(key, url);
 }
 

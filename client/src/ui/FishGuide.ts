@@ -1,5 +1,6 @@
 import type { Room } from "@colyseus/sdk";
-import { FISH, FISH_TIERS, RODS, TIER_LABELS, parseCaught, type Area } from "@boba/shared";
+import { FISH, FISH_TIERS, RODS, TIER_LABELS, parseCaught, type Area, formatMoney, formatPrice } from "@boba/shared";
+import { priceTitle } from "./money";
 import type { BobaShopState } from "@boba/shared/schema";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
@@ -62,7 +63,7 @@ export class FishGuide {
         icon.addEventListener("load", () => markShrunk(icon));
         icon.src = `${import.meta.env.BASE_URL}assets/fish/${fish.id}.png`;
         const count = el("span", "fish-guide-count");
-        row.append(icon, el("span", "fish-guide-name", fish.name), el("span", "fish-guide-price", `$${fish.price}`), count);
+        row.append(icon, el("span", "fish-guide-name", fish.name), el("span", "fish-guide-price", formatMoney(fish.price)), count);
         this.fishRows.set(fish.id, { row, count });
         fishSection.append(row);
       }
@@ -72,10 +73,11 @@ export class FishGuide {
     rodSection.dataset.testid = "fish-guide-rods";
     rodSection.append(el("h2", "", "🎣 Các loại cần câu"));
     for (const rod of RODS) {
-      const price = rod.price ? `$${rod.price}` : "Miễn phí";
+      const price = el("span", "fish-guide-price", `${rod.price ? formatPrice(rod.price) : "Miễn phí"} · kéo x${rod.reel.toFixed(1)}`);
+      price.title = priceTitle(rod.price);
       const row = el("div", "fish-guide-row");
       row.dataset.rod = String(rod.level);
-      row.append(el("span", "fish-guide-name", rod.name), el("span", "fish-guide-price", `${price} · kéo x${rod.reel.toFixed(1)}`));
+      row.append(el("span", "fish-guide-name", rod.name), price);
       this.rodRows.set(rod.level, row);
       rodSection.append(row);
     }

@@ -1683,6 +1683,13 @@ h1 {
   color: #3d2c29;
 }
 
+/* A shortened amount (ui/money.ts): a tap writes it out. */
+.money-short {
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
 .fishing-hud button {
   pointer-events: auto;
   width: auto;
@@ -2482,6 +2489,22 @@ body.force-landscape .decor-item {
 .house-card.owned {
   border-color: #2a9d8f;
   background: #eaf6f4;
+  flex-wrap: wrap;
+}
+
+/* Three buttons in a row under the name: several owned houses stay short. */
+.house-card.owned .house-text {
+  flex-basis: 50%;
+}
+
+.house-card.owned .house-actions {
+  flex-basis: 100%;
+  flex-direction: row;
+}
+
+.house-card.owned .house-btn {
+  flex: 1;
+  padding: 4px 2px;
 }
 
 .house-thumb {
@@ -2656,6 +2679,16 @@ body.force-landscape .decor-item {
 
 .swatch.circle {
   border-radius: 50%;
+}
+
+/* Walls and the door for the inside of a house: a piece of the game's picture (DecorPanel wallThumb). */
+.swatch-wall {
+  flex-shrink: 0;
+  min-width: 16px;
+  text-align: center;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  pointer-events: none;
 }
 
 /* Furniture artwork thumbnail in the decorate panel. */
@@ -3763,6 +3796,24 @@ body.force-landscape .rotate-hint {
   height: calc(19 * var(--gift-px));
   transform-origin: 90% 100%;
   animation: event-gift-open 0.45s 1.1s ease-out both;
+}
+
+/* Tet: a lucky money envelope on a red and gold card. */
+.event-gift-envelope {
+  position: absolute;
+  inset: 0;
+  background: var(--gift-art) center / contain no-repeat;
+  animation: event-gift-pop 0.5s 1.1s ease-out backwards;
+}
+
+.event-gift.tet {
+  border-color: #e9b44c;
+  background: linear-gradient(#c3202f, #96162a);
+  color: #fff3d6;
+}
+
+.event-gift.tet .event-gift-amount {
+  color: #ffe27a;
 }
 
 .event-gift-glow {

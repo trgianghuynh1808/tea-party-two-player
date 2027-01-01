@@ -11,6 +11,10 @@ import type Phaser from "phaser";
 import { isTouchDevice } from "./input/TouchControls";
 
 const ROTATED_CLASS = "force-landscape";
+const STACKED_CLASS = "stacked";
+/** Shape of the canvas (height / width) and the least height worth giving to the panel under it, in CSS px. */
+const CANVAS_ASPECT = 600 / 960;
+const MIN_PANEL_HEIGHT = 240;
 
 let rotated = false;
 
@@ -44,6 +48,12 @@ function update() {
   window.dispatchEvent(new Event("page-rotation"));
 }
 
+/** Computers are never turned: in an upright window the game goes on top and the side panel below it (stacked.css). */
+function updateStacked() {
+  const { innerWidth: width, innerHeight: height } = window;
+  document.body.classList.toggle(STACKED_CLASS, height > width && height >= width * CANVAS_ASPECT + MIN_PANEL_HEIGHT);
+}
+
 /** First tap on a phone: fullscreen + landscape lock, where supported (needs a user gesture). */
 async function lockLandscape() {
   try {
@@ -58,7 +68,11 @@ async function lockLandscape() {
 }
 
 export function initForceLandscape() {
-  if (!isTouchDevice()) return;
+  if (!isTouchDevice()) {
+    updateStacked();
+    window.addEventListener("resize", updateStacked);
+    return;
+  }
   update();
   window.addEventListener("resize", update);
   window.addEventListener("orientationchange", () => setTimeout(update, 100));

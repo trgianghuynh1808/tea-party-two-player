@@ -10,6 +10,9 @@ import {
   GIFT_BOX_MIN_MONEY,
   NOEL_ACTIVE,
   NOEL_ALL_PARTS,
+  TET_ALL_PARTS,
+  TET_GIFT_BOXES,
+  giftBoxEvent,
   HOUSES,
   PLAYER_RADIUS,
   cellRect,
@@ -99,7 +102,7 @@ test("with every kind of house in the yard: no box in it, behind it or before it
 });
 
 type TestPlayer = { name: string; x: number; y: number; online: boolean; carriedBy: string; bedId: string; seatId: string };
-let state: { house?: PlacedHouse; noelParts: number; tiles: Map<string, string>; players: Map<string, TestPlayer>; giftBoxes: Map<string, GiftBox> };
+let state: { house?: PlacedHouse; noelParts: number; tetParts: number; tiles: Map<string, string>; players: Map<string, TestPlayer>; giftBoxes: Map<string, GiftBox> };
 let events: GiftBoxTakenEvent[];
 let refused: string[];
 let opened: Record<string, number>;
@@ -111,7 +114,7 @@ const join = (id: string, x: number, y: number) => {
   return p;
 };
 beforeEach(() => {
-  state = { noelParts: NOEL_ALL_PARTS, tiles: new Map(), players: new Map(), giftBoxes: new Map() };
+  state = { noelParts: NOEL_ALL_PARTS, tetParts: 0, tiles: new Map(), players: new Map(), giftBoxes: new Map() };
   events = [];
   refused = [];
   opened = {};
@@ -177,6 +180,31 @@ test("at most three boxes, spread out near the player, gone after a while and at
   const id = [...state.giftBoxes.keys()][0];
   for (let t = 0; t <= GIFT_BOX_LIFETIME_SECONDS; t++) field.tick(1);
   assert.ok(!state.giftBoxes.has(id));
+});
+
+test("Tet envelopes fall by the Tet switch alone, and switching one event off leaves the other's presents", () => {
+  state.noelParts = 0;
+  assert.equal(field.drop(AT), false);
+  state.tetParts = TET_ALL_PARTS & ~TET_GIFT_BOXES;
+  assert.equal(field.drop(AT), false);
+  state.tetParts = TET_ALL_PARTS;
+  field.drop({ x: 1500, y: 2020 });
+  assert.deepEqual([...state.giftBoxes.keys()].map(giftBoxEvent), ["tet"]);
+  state.noelParts = NOEL_ALL_PARTS;
+  state.tetParts = 0;
+  field.tick(0.02);
+  assert.equal(state.giftBoxes.size, 0);
+  field.drop({ x: 1500, y: 2020 });
+  state.tetParts = TET_ALL_PARTS;
+  field.tick(0.02);
+  assert.deepEqual([...state.giftBoxes.keys()].map(giftBoxEvent), ["noel"]);
+  state.noelParts = 0;
+  field.tick(0.02);
+  assert.equal(state.giftBoxes.size, 0);
+  join("a", AT.x, AT.y);
+  field.drop(AT);
+  field.tick(0.02);
+  assert.deepEqual(events.map((e) => e.event), ["tet"]);
 });
 
 test("building on a box's place takes it away", () => {

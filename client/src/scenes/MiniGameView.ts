@@ -10,13 +10,21 @@ import {
   Messages,
   ServerEvents,
   WORLD_WIDTH,
+  climbMoverAt,
+  getClimbLevel,
+  isClimbGateOpen,
+  isOnClimbButton,
+  nextClimbLevel,
   type ClimbInput,
+  type ClimbLevel,
   type ClimbReport,
+  type ClimbSign,
+  type ClimbTheme,
   type MiniGameMessage,
 } from "@boba/shared";
 import type { BobaShopState, Player } from "@boba/shared/schema";
 import type { PlayerBody } from "../fashion/playerView";
-import type { TouchPictures } from "../input/TouchControls";
+import { isTouchDevice, type TouchPictures } from "../input/TouchControls";
 import { FEET_Y } from "./characterArt";
 import { ClimbSim } from "./climbSim";
 import {
@@ -24,14 +32,19 @@ import {
   FLAG_FRAMES,
   ROPE_STEP,
   SCENERY_SCALE,
+  buildGround,
   coursePicture,
   ensureCourseArt,
   extraPicture,
   flagPicture,
   groundPicture,
   isGround,
+  removeGround,
   ropePicture,
+  themePicture,
+  themeStrips,
 } from "./miniGameArt";
+import { decorOf } from "./miniGameArtDecor";
 
 /** People are drawn smaller than elsewhere: one stands on the other's head (CLIMB_BODY_HEIGHT), feet in the hair. */
 const BODY_SCALE = 0.8;
@@ -45,8 +58,12 @@ const SIDE_NUMBER_GAP = 21;
 const SKY_DEPTH = -1000;
 /** Trees and the like stand behind the ground's edge. */
 const DECOR_DEPTH = -510;
+/** Behind the ground: an open door sinks into it, and a saw sticks out of it. */
+const MACHINE_DEPTH = -505;
 const GROUND_DEPTH = -500;
 const LIGHTS_DEPTH = -480;
+/** In front of what floats through the air, so that no flake covers a letter. */
+const SIGN_DEPTH = -470;
 /** People keep one depth, player 2 in front: setting it sorts the whole scene. */
 const PEOPLE_DEPTH = 600;
 const SPIKES_DEPTH = 650;
@@ -56,6 +73,8 @@ const HUD_DEPTH = 9000;
 /** The camera rests while we are this near the middle of the view, and glides after us beyond that (share of the way per second). */
 const CAMERA_REST = 70;
 const CAMERA_PACE = 7;
+/** Where in the view we are (share of its width): more to the left on touch screens, whose buttons cover the right. */
+const CAMERA_PLACE = isTouchDevice() ? 0.38 : 0.5;
 /** From the left of a checkpoint's picture to the middle of its pole. */
 const POLE_X = 15;
 const FLAG_FPS = 14;
@@ -67,41 +86,11 @@ const ROPE_THICKNESS = 0.75;
 const KNOT_PIECES = 3;
 const KNOT = { stretch: 0.85, thickness: 0.55 };
 
-type Decor = "tree" | "fir" | "blossom" | "bush" | "sign" | "fence" | "flower0" | "flower1" | "flower2" | "flower3";
-/** Only looks: [picture, middle x, surface y, art pixels to world px]. Nothing here looks like something to stand on. */
-const DECOR: readonly [Decor, number, number, number][] = [
-  ["tree", 46, 520, 2], ["fence", 160, 520, 2], ["bush", 100, 520, 2], ["flower1", 226, 520, 2], ["flower2", 246, 520, 2],
-  ["fir", 440, 520, 3], ["bush", 396, 520, 2], ["flower0", 500, 520, 2],
-  ["blossom", 655, 400, 2], ["bush", 716, 400, 2], ["flower3", 760, 400, 2], ["flower1", 778, 400, 2], ["fence", 850, 400, 2], ["bush", 925, 400, 2], ["sign", 974, 400, 2],
-  ["bush", 1130, 400, 2], ["tree", 1290, 400, 2], ["flower2", 1160, 400, 2], ["sign", 1326, 400, 2],
-  ["bush", 1470, 440, 2],
-  ["blossom", 1640, 480, 2], ["fence", 1800, 480, 2], ["fir", 1860, 480, 2], ["bush", 1822, 480, 2],
-  ["fir", 1960, 360, 3], ["flower1", 2020, 360, 2], ["bush", 2050, 360, 2], ["flower3", 2100, 360, 2],
-  ["tree", 2190, 400, 3], ["fence", 2255, 400, 2], ["bush", 2150, 400, 2], ["blossom", 2370, 400, 3], ["flower2", 2262, 400, 2],
-];
-/**
- * The hints: middle, and between which places of our own player they show. Only the hint for the place one is at, so they
- * neither crowd the start nor cover each other on phones, where the letters are bigger.
- */
-interface Sign {
-  x: number;
-  y: number;
-  from: number;
-  to: number;
-  text: string;
-}
-const SIGNS: readonly Sign[] = [
-  { x: 190, y: 400, from: 0, to: 210, text: "Cùng nhau đi tới chiếc cúp bên phải ➜" },
-  { x: 400, y: 330, from: 210, to: 620, text: "Vách cao quá! Đứng lên đầu bạn để lên trước,\nrồi buộc dây và đi xa mép để kéo bạn lên" },
-  { x: 880, y: 232, from: 620, to: 1100, text: "Đang buộc dây: lại sát nhau cho dây chùng rồi mới nhảy,\nhoặc tháo dây trước khi nhảy" },
-  { x: 850, y: 298, from: 620, to: 1100, text: "Coi chừng gai!\nChạm vào là cả hai về điểm lưu" },
-  { x: 1225, y: 280, from: 1100, to: 1430, text: "Điểm lưu: cả hai cùng chạm cờ" },
-  { x: CLIMB_LEVEL.flag.x - 40, y: CLIMB_LEVEL.flag.y - 150, from: 1900, to: Infinity, text: "Đích: cả hai cùng đứng đây" },
-];
+/** The hints. Only the one for the place we are at shows, so they neither crowd the start nor cover each other on phones, where the letters are bigger. */
 /** Seconds for a hint to come or go; how far it stays from the sides of the view. */
 const SIGN_FADE_SECONDS = 0.25;
 const SIGN_MARGIN = 10;
-/** Fireflies: where each one hovers. */
+/** Fireflies of the first level: where each one hovers. */
 const FIREFLIES: readonly [number, number][] = [
   [90, 430], [210, 470], [395, 450], [540, 470], [650, 330], [765, 365], [905, 340], [1050, 500], [1140, 350],
   [1300, 330], [1385, 500], [1555, 500], [1655, 420], [1790, 430], [1940, 290], [2090, 330], [2175, 330], [2380, 340],
@@ -111,6 +100,35 @@ const CUP_SPARKLES: readonly [number, number][] = [[-34, -78], [30, -92], [38, -
 
 /** How long somebody stays squashed after landing. */
 const LAND_SECONDS = 0.14;
+
+/** Pictures a second of what moves; the trampoline's jump and the cup's are one round each time. */
+const SAW_FPS = 20;
+const WHEEL_FPS = 12;
+const SPRING_FPS = 20;
+const CUP_FPS = 12;
+const FRAMES = 8;
+/** How fast doors and bridges follow their button (share of the way per second), how much of a bridge shows while it is away. */
+const GATE_PACE = 12;
+const BRIDGE_AWAY = 0.45;
+/** World px between two links of the track under a platform. */
+const TRACK_STEP = 20;
+/** The sea covers the floor of a pit up to here. */
+const SEA = { depth: 655, height: 40, alpha: 0.72 };
+
+/** What floats through the air of a level: falling and drifting px/s, one every so many ms. */
+const AIR: Partial<Record<ClimbTheme, { frames: string[]; scale: [number, number]; fall: [number, number]; drift: [number, number]; every: number }>> = {
+  blossom: { frames: ["confetti4"], scale: [1, 2], fall: [28, 55], drift: [-34, -8], every: 420 },
+  autumn: { frames: ["confetti2", "confetti3", "confetti5"], scale: [1.4, 2.4], fall: [35, 70], drift: [-40, 14], every: 380 },
+  snow: { frames: ["dust"], scale: [0.35, 0.9], fall: [40, 85], drift: [-26, 10], every: 110 },
+};
+
+/** World px: a box, an end of a ledge, one piece of a door. */
+const BOX = 40;
+const LEDGE = 32;
+const DOOR_PIECE = 64;
+const platformFrame = (width: number, i: number) => `platform${width / COURSE_SCALE}-${i}`;
+/** How fast each part of the background goes by (1 = like the ground). */
+const SCENERY_PACE: Record<string, number> = { far: 0.1, middle: 0.25, near: 0.5, top: 0.5 };
 
 const TOUCH_PICTURES: TouchPictures = { button: extraPicture("button"), action: extraPicture("jump"), extra: extraPicture("rope-icon") };
 
@@ -126,6 +144,8 @@ export interface MiniGamePerson {
 
 /** Drawing state of one person. */
 interface Motion {
+  /** Went up this fast at the last frame, px/s. */
+  rising: number;
   /** Soles as drawn, in the course's coordinates. */
   x: number;
   y: number;
@@ -165,9 +185,27 @@ export class MiniGameView {
   private readonly flags: Phaser.GameObjects.Image[] = [];
   private readonly fireflies: Phaser.GameObjects.Image[] = [];
   private readonly sparkles: Phaser.GameObjects.Image[] = [];
-  private readonly signs: { sign: Sign; label: Phaser.GameObjects.Text }[] = [];
+  private readonly signs: { sign: ClimbSign; label: Phaser.GameObjects.Text }[] = [];
   private readonly loading: Phaser.GameObjects.Text;
-  private built = false;
+  /** What moves in the level, by its index there. */
+  private readonly machines = {
+    platforms: [] as Phaser.GameObjects.Image[],
+    saws: [] as Phaser.GameObjects.Image[],
+    springs: [] as { image: Phaser.GameObjects.Image; since: number }[],
+    buttons: [] as Phaser.GameObjects.Image[],
+    /** `open`: 0 to 1, as drawn. */
+    gates: [] as { images: Phaser.GameObjects.Image[]; open: number }[],
+    sea: [] as Phaser.GameObjects.TileSprite[],
+  };
+  private cup?: Phaser.GameObjects.Image;
+  /** Seconds since both reached the cup; -1 = not there yet. */
+  private cheering = -1;
+  private dust?: Phaser.GameObjects.Particles.ParticleEmitter;
+  private confetti?: Phaser.GameObjects.Particles.ParticleEmitter;
+  /** How many of `shown` stay from level to level. */
+  private readonly lasting: number;
+  /** The level that is up. */
+  private built?: ClimbLevel;
   private clock = 0;
   /** Points to the friend while they are out of view. */
   private readonly arrow: Phaser.GameObjects.Text;
@@ -188,7 +226,6 @@ export class MiniGameView {
     this.sim = new ClimbSim(room.sessionId, (report) => room.send(Messages.MiniGameReport, report));
     const offReports = room.onMessage(ServerEvents.MiniGameFriend, (report: ClimbReport) => this.sim.receive(report, performance.now()));
     scene.events.once("shutdown", offReports);
-    for (const sign of SIGNS) this.addSign(sign);
     this.loading = scene.add
       .text(WORLD_WIDTH / 2, 90, "Đang tải hình…", { fontFamily: "sans-serif", fontSize: "16px", fontStyle: "bold", color: "#3d2c29" })
       .setOrigin(0.5)
@@ -202,8 +239,8 @@ export class MiniGameView {
       .setDepth(HUD_DEPTH);
     sized(14, this.arrow);
     this.shown.push(this.arrow);
+    this.lasting = this.shown.length;
     this.setShown(false);
-    this.build();
   }
 
   setShown(shown: boolean) {
@@ -215,11 +252,17 @@ export class MiniGameView {
     this.epoch = -1;
     this.respawns = this.room.state.minigame?.respawns ?? 0;
     if (shown) this.motions.clear();
+    else this.takeDown();
+  }
+
+  /** The level being played. */
+  private get level(): ClimbLevel {
+    return getClimbLevel(this.room.state.minigame?.level) ?? CLIMB_LEVEL;
   }
 
   /** The pictures of the two round buttons on touch screens, once they are there. */
   get touchPictures(): TouchPictures | null {
-    return this.built ? TOUCH_PICTURES : null;
+    return ensureCourseArt(this.scene, this.level.theme) ? TOUCH_PICTURES : null;
   }
 
   // ---------------------------------------------------------------- Controls
@@ -257,7 +300,7 @@ export class MiniGameView {
     const x = at?.x ?? player.x - MINIGAME.x;
     const y = at?.y ?? player.y - MINIGAME.y;
     let m = this.motions.get(view.sessionId);
-    if (!m || Math.hypot(x - m.x, y - m.y) > 100) this.motions.set(view.sessionId, (m = { x, y, walk: 0, still: 1, falling: false, landing: 0, numberSide: 0 }));
+    if (!m || Math.hypot(x - m.x, y - m.y) > 100) this.motions.set(view.sessionId, (m = { x, y, walk: 0, still: 1, falling: false, landing: 0, numberSide: 0, rising: 0 }));
     const dx = x - m.x;
     const vy = dt > 0 ? (y - m.y) / dt : 0;
     m.x = x;
@@ -269,10 +312,16 @@ export class MiniGameView {
       m.falling = vy > 60 || (m.falling && vy > -30);
       m.landing = 0;
     } else {
-      if (m.falling) m.landing = LAND_SECONDS;
+      if (m.falling) {
+        m.landing = LAND_SECONDS;
+        this.dust?.explode(5, MINIGAME.x + x, MINIGAME.y + y - 3);
+      }
       m.falling = false;
       m.landing = Math.max(0, m.landing - dt);
     }
+    // Thrown by a spring: nothing else starts anybody upwards this fast.
+    if (-vy > 330 && m.rising < 330) this.bounce(x, y);
+    m.rising = -vy;
     m.still = Math.abs(dx) > 0.2 ? 0 : m.still + dt;
     m.walk = m.still < 0.1 && !inAir ? m.walk + dt : 0;
 
@@ -330,6 +379,7 @@ export class MiniGameView {
     if (game.rope && a && b && this.built) this.drawRope(a, b);
     else this.hideRope();
     this.animate(dt);
+    this.runMachines(dt);
     this.moveCamera(dt);
     this.showSigns(dt);
     this.pointToFriend();
@@ -355,15 +405,18 @@ export class MiniGameView {
     const epoch = this.room.state.players.get(this.room.sessionId)?.teleportSeq;
     if (!us || epoch === undefined) return;
     const cam = this.scene.cameras.main;
-    const x = MINIGAME.x + us.x - WORLD_WIDTH / 2;
+    // The area is as wide as the widest level.
+    const { width } = this.level;
+    const clampX = (to: number) => Math.min(cam.clampX(to), MINIGAME.x + width - WORLD_WIDTH);
+    const x = MINIGAME.x + us.x - WORLD_WIDTH * CAMERA_PLACE;
     if (epoch !== this.epoch) {
       this.epoch = epoch;
-      cam.scrollX = cam.clampX(x);
+      cam.scrollX = clampX(x);
       return;
     }
     const off = x - cam.scrollX;
     const beyond = Math.sign(off) * Math.max(0, Math.abs(off) - CAMERA_REST);
-    if (beyond) cam.scrollX = cam.clampX(cam.scrollX + beyond * (1 - Math.exp(-CAMERA_PACE * dt)));
+    if (beyond) cam.scrollX = clampX(cam.scrollX + beyond * (1 - Math.exp(-CAMERA_PACE * dt)));
   }
 
   /** From waist to waist, hanging down as far as there is rope to spare. */
@@ -426,6 +479,71 @@ export class MiniGameView {
     });
   }
 
+  /** Somebody was thrown up from about here. */
+  private bounce(x: number, y: number) {
+    this.built?.springs.forEach((s, i) => {
+      if (Math.abs(x - s.x - s.width / 2) > s.width / 2 + 14 || s.y - y > 70 || y > s.y + 4) return;
+      this.machines.springs[i].since = 0;
+      this.dust?.explode(6, MINIGAME.x + s.x + s.width / 2, MINIGAME.y + s.y - 14);
+    });
+  }
+
+  /** Platforms and saws by the run's clock, doors, bridges and buttons by who stands where. */
+  private runMachines(dt: number) {
+    const level = this.built;
+    if (!level) return;
+    const { platforms, saws, springs, buttons, gates, sea } = this.machines;
+    const game = this.room.state.minigame;
+    const { clock } = this.sim;
+    level.platforms.forEach((p, i) => {
+      const at = climbMoverAt(p, clock);
+      const image = platforms[i];
+      const moved = image.x !== MINIGAME.x + at.x || image.y !== MINIGAME.y + at.y;
+      image.setPosition(MINIGAME.x + at.x, MINIGAME.y + at.y);
+      if (moved) image.setFrame(platformFrame(p.width, Math.floor(this.clock * WHEEL_FPS) % FRAMES));
+    });
+    level.saws.forEach((s, i) => {
+      const at = climbMoverAt(s, clock);
+      saws[i].setPosition(MINIGAME.x + at.x, MINIGAME.y + at.y).setFrame(`saw${Math.floor(this.clock * SAW_FPS) % FRAMES}`);
+    });
+    for (const spring of springs) {
+      if (spring.since < 0) continue;
+      const frame = Math.floor(spring.since * SPRING_FPS);
+      spring.since = frame < FRAMES ? spring.since + dt : -1;
+      spring.image.setFrame(frame < FRAMES ? `spring${frame}` : "spring");
+    }
+    const people = this.pair();
+    buttons.forEach((image, i) => {
+      const frame = people.some((p) => p && isOnClimbButton(level, i, p)) ? "button-down" : "button";
+      if (image.frame.name !== frame) image.setFrame(frame);
+    });
+    level.gates.forEach((g, i) => {
+      const gate = gates[i];
+      const wanted = isClimbGateOpen(game.gates, i) ? 1 : 0;
+      if (gate.open === wanted) return;
+      // Straight there when the level has just been put up.
+      gate.open = gate.open < 0 || Math.abs(wanted - gate.open) < 0.01 ? wanted : gate.open + (wanted - gate.open) * (1 - Math.exp(-GATE_PACE * dt));
+      if (g.kind === "door") gate.images.forEach((image, n) => image.setY(MINIGAME.y + g.y + n * DOOR_PIECE + gate.open * g.height));
+      else for (const image of gate.images) image.setAlpha(BRIDGE_AWAY + (1 - BRIDGE_AWAY) * gate.open).setY(MINIGAME.y + g.y + (1 - gate.open) * 10);
+    });
+    const wave = `water${Math.floor(this.clock * 2) % 2}`;
+    for (const water of sea) if (water.frame.name !== wave) water.setFrame(wave);
+
+    if (!game.finished) this.cheering = -1;
+    else if (this.cheering < 0) this.cheer(level);
+    if (this.cheering >= 0) {
+      this.cheering += dt;
+      const frame = Math.floor(this.cheering * CUP_FPS);
+      this.cup?.setFrame(frame < FRAMES * 3 ? `cup${frame % FRAMES}` : "cup");
+    }
+  }
+
+  /** Both are at the cup. */
+  private cheer({ flag }: ClimbLevel) {
+    this.cheering = 0;
+    for (const dx of [-150, 0, 150]) this.confetti?.explode(40, MINIGAME.x + flag.x + dx, MINIGAME.y + flag.y - 90);
+  }
+
   private pointToFriend() {
     const { sessionId, state } = this.room;
     const number = 3 - this.numberOf(sessionId);
@@ -455,28 +573,134 @@ export class MiniGameView {
 
   // ---------------------------------------------------------------- The course
 
-  /** Puts up the course, as soon as its pictures are there. */
+  /** Puts up the level being played, as soon as its pictures are there. */
   private build() {
-    if (this.built || !ensureCourseArt(this.scene)) return;
-    this.built = true;
-    this.loading.destroy();
-    this.shown.splice(this.shown.indexOf(this.loading), 1);
-    this.buildScenery();
-    for (const [name, x, y, scale] of DECOR) this.picture(coursePicture(name), x, y, DECOR_DEPTH, scale).setOrigin(0.5, 1);
-    CLIMB_LEVEL.solids.forEach((s, i) => {
-      if (isGround(s)) return void this.picture(groundPicture(i), s.x, s.y, GROUND_DEPTH);
-      for (let x = s.x; x < s.x + s.width; x += s.height) this.picture(coursePicture("box"), x, s.y, GROUND_DEPTH).setDisplaySize(s.height, s.height);
+    const { level } = this;
+    const following = this.room.state.minigame.finished ? nextClimbLevel(level.id) : undefined;
+    if (following) ensureCourseArt(this.scene, following.theme); // no waiting after "Màn tiếp theo"
+    if (this.built === level) return;
+    if (this.built) this.takeDown();
+    const ready = ensureCourseArt(this.scene, level.theme);
+    this.loading.setVisible(!ready);
+    if (!ready) return;
+    this.built = level;
+    const theme = (name: string) => themePicture(level.theme, name);
+    this.buildScenery(level.theme);
+    for (const [name, x, y, scale] of decorOf(level)) this.picture(theme(name), x, y, DECOR_DEPTH, scale).setOrigin(0.5, 1);
+    buildGround(this.scene, level);
+    level.solids.forEach((s, i) => {
+      if (isGround(s)) return void this.picture(groundPicture(level, i), s.x, s.y, GROUND_DEPTH);
+      if (s.height === BOX) {
+        for (let x = s.x; x < s.x + s.width; x += BOX) this.picture(coursePicture("box"), x, s.y, GROUND_DEPTH).setDisplaySize(BOX, BOX);
+        return;
+      }
+      const end = s.x + s.width - LEDGE;
+      for (let x = s.x + LEDGE; x < end; x += LEDGE) this.picture(theme("ledge1"), Math.min(x, end - LEDGE), s.y, GROUND_DEPTH);
+      this.picture(theme("ledge0"), s.x, s.y, GROUND_DEPTH);
+      this.picture(theme("ledge2"), end, s.y, GROUND_DEPTH);
     });
-    for (const r of CLIMB_LEVEL.spikes) {
+    for (const r of level.spikes) {
       const count = Math.floor((r.width + 2) / SPIKE.width);
       const left = r.x + Math.round((r.width - count * SPIKE.width) / 2);
       for (let i = 0; i < count; i++) this.picture(coursePicture("spike"), left + i * SPIKE.width, r.y + r.height - SPIKE.height, SPIKES_DEPTH);
+      if (level.theme === "beach") this.machines.sea.push(this.addSea(r.x, r.width));
     }
-    for (const { x, y } of CLIMB_LEVEL.checkpoints) this.flags.push(this.picture(coursePicture("post"), x - POLE_X, y, GROUND_DEPTH + 1).setOrigin(0, 1));
-    const { flag } = CLIMB_LEVEL;
-    this.picture(coursePicture("cup"), flag.x, flag.y, GROUND_DEPTH + 1).setOrigin(0.5, 1);
+    for (const { x, y } of level.checkpoints) this.flags.push(this.picture(coursePicture("post"), x - POLE_X, y, GROUND_DEPTH + 1).setOrigin(0, 1));
+    this.picture(coursePicture("start"), level.spawn.x - 74, level.spawn.y, GROUND_DEPTH + 1).setOrigin(0, 1);
+    const { flag } = level;
+    this.cup = this.picture(coursePicture("cup"), flag.x, flag.y, GROUND_DEPTH + 1).setOrigin(0.5, 1);
     for (const [x, y] of CUP_SPARKLES) this.sparkles.push(this.picture(extraPicture("sparkle"), flag.x + x, flag.y + y, LIGHTS_DEPTH, 1).setOrigin(0.5).setAlpha(0));
-    for (const [x, y] of FIREFLIES) this.fireflies.push(this.picture(extraPicture("glow"), x, y, LIGHTS_DEPTH, 0.7).setOrigin(0.5));
+    if (level.theme === "meadow") for (const [x, y] of FIREFLIES) this.fireflies.push(this.picture(extraPicture("glow"), x, y, LIGHTS_DEPTH, 0.7).setOrigin(0.5));
+    this.buildMachines(level);
+    this.buildParticles(level.theme);
+    for (const sign of level.signs) this.addSign(sign);
+  }
+
+  /** The level is over, or the players have left. */
+  private takeDown() {
+    for (const o of this.shown.splice(this.lasting)) o.destroy();
+    const { machines } = this;
+    for (const list of [this.flags, this.fireflies, this.sparkles, this.signs, ...Object.values(machines)]) list.length = 0;
+    this.cup = this.dust = this.confetti = undefined;
+    this.cheering = -1;
+    this.checkpoint = -1;
+    if (this.built) removeGround(this.scene, this.built);
+    this.built = undefined;
+  }
+
+  private buildMachines(level: ClimbLevel) {
+    const { platforms, saws, springs, buttons, gates } = this.machines;
+    for (const p of level.platforms) {
+      const length = Math.hypot(p.to.x - p.from.x, p.to.y - p.from.y);
+      const links = Math.round(length / TRACK_STEP);
+      for (let i = 0; i <= links; i++) {
+        const k = i / links;
+        this.picture(coursePicture("chain"), p.from.x + (p.to.x - p.from.x) * k + p.width / 2, p.from.y + (p.to.y - p.from.y) * k + 8, DECOR_DEPTH + 1).setOrigin(0.5);
+      }
+      platforms.push(this.picture(["climb-course", platformFrame(p.width, 0)], p.from.x, p.from.y, GROUND_DEPTH + 2));
+    }
+    for (const s of level.saws) {
+      // One that hangs over a pit stands on a chain.
+      if (!s.travel) for (let y = s.from.y; y < MINIGAME.height; y += 12) this.picture(coursePicture("chain"), s.from.x, y, MACHINE_DEPTH - 1).setOrigin(0.5);
+      saws.push(this.picture(coursePicture("saw0"), s.from.x, s.from.y, MACHINE_DEPTH, 1).setOrigin(0.5).setDisplaySize(s.radius * 2 + 8, s.radius * 2 + 8));
+    }
+    for (const s of level.springs) springs.push({ image: this.picture(coursePicture("spring"), s.x + s.width / 2, s.y, GROUND_DEPTH + 1).setOrigin(0.5, 1), since: -1 });
+    for (const b of level.buttons) buttons.push(this.picture(coursePicture("button"), b.x, b.y, GROUND_DEPTH + 1, 3).setOrigin(0.5, 1));
+    for (const g of level.gates) {
+      const images =
+        g.kind === "bridge"
+          ? [this.picture(coursePicture("bridge"), g.x, g.y, GROUND_DEPTH + 1)]
+          : // The last piece reaches into the ground.
+            Array.from({ length: Math.ceil(g.height / DOOR_PIECE) }, (_, n) => this.picture(coursePicture("door"), g.x, g.y + n * DOOR_PIECE, MACHINE_DEPTH));
+      gates.push({ images, open: -1 });
+    }
+  }
+
+  private addSea(x: number, width: number): Phaser.GameObjects.TileSprite {
+    const water = this.scene.add
+      .tileSprite(MINIGAME.x + x, MINIGAME.y + MINIGAME.height - SEA.height, width, SEA.height, ...themePicture("beach", "water0"))
+      .setOrigin(0)
+      .setTileScale(COURSE_SCALE)
+      .setDepth(SEA.depth)
+      .setAlpha(SEA.alpha)
+      .setVisible(this.visible);
+    this.shown.push(water);
+    return water;
+  }
+
+  private buildParticles(theme: ClimbTheme) {
+    const [key] = coursePicture("dust");
+    const emitter = (config: Phaser.Types.GameObjects.Particles.ParticleEmitterConfig, depth: number) => {
+      const made = this.scene.add.particles(0, 0, key, config).setDepth(depth).setVisible(this.visible);
+      this.shown.push(made);
+      return made;
+    };
+    this.dust = emitter({ frame: "dust", emitting: false, lifespan: 380, speedX: { min: -70, max: 70 }, speedY: { min: -45, max: -5 }, scale: { start: 1, end: 0.2 }, alpha: { start: 0.75, end: 0 } }, PEOPLE_DEPTH - 1);
+    const colours = Array.from({ length: 6 }, (_, i) => `confetti${i}`);
+    this.confetti = emitter(
+      { frame: colours, emitting: false, lifespan: { min: 2200, max: 3800 }, speed: { min: 140, max: 430 }, angle: { min: 225, max: 315 }, gravityY: 260, rotate: { min: 0, max: 720 }, scale: { min: 1.5, max: 2.6 } },
+      ROPE_DEPTH + 10,
+    );
+    const air = AIR[theme];
+    if (!air) return;
+    const [slow, fast] = air.fall;
+    const lifespan = (MINIGAME.height / slow) * 1000;
+    emitter(
+      {
+        frame: air.frames,
+        x: { min: 0, max: WORLD_WIDTH + 200 },
+        y: -10,
+        speedX: { min: air.drift[0], max: air.drift[1] },
+        speedY: { min: slow, max: fast },
+        scale: { min: air.scale[0], max: air.scale[1] },
+        rotate: { min: 0, max: 360 },
+        alpha: 0.85,
+        lifespan,
+        frequency: air.every,
+        advance: lifespan,
+      },
+      LIGHTS_DEPTH,
+    ).setScrollFactor(0);
   }
 
   /** Its top-left corner at (x, y) of the course. */
@@ -490,16 +714,16 @@ export class MiniGameView {
    * Fixed to the screen, what is further away moving slower. Each strip ends where the one in front covers everything,
    * so hardly a pixel is painted twice: that is what weak phones pay for.
    */
-  private buildScenery() {
-    // Rows of the 288x208 background, whose last row is at the bottom of the view.
-    const strips = [["sky", 8, 0.1], ["hills", 139, 0.25], ["foreground", 152, 0.5]] as const;
-    strips.forEach(([name, row, factor], i) => {
-      const y = MINIGAME.height - (208 - row) * SCENERY_SCALE;
-      this.picture(coursePicture(name), 0, y, SKY_DEPTH + i, SCENERY_SCALE).setScrollFactor(factor, 1).setX(MINIGAME.x * factor);
+  private buildScenery(theme: ClimbTheme) {
+    themeStrips(theme).forEach(([name, row], i) => {
+      const factor = SCENERY_PACE[name];
+      // Rows of the 288x208 background, whose last row is at the bottom of the view; "top" hangs from its upper edge.
+      const y = name === "top" ? 0 : MINIGAME.height - (208 - row) * SCENERY_SCALE;
+      this.picture(themePicture(theme, name), 0, y, SKY_DEPTH + i, SCENERY_SCALE).setScrollFactor(factor, 1).setX(MINIGAME.x * factor);
     });
   }
 
-  private addSign(sign: Sign) {
+  private addSign(sign: ClimbSign) {
     const label = this.scene.add
       .text(MINIGAME.x + sign.x, MINIGAME.y + sign.y, sign.text, {
         fontFamily: "sans-serif",
@@ -510,7 +734,7 @@ export class MiniGameView {
         padding: { x: 6, y: 3 },
       })
       .setOrigin(0.5)
-      .setDepth(GROUND_DEPTH + 2)
+      .setDepth(SIGN_DEPTH)
       .setAlpha(0);
     this.sized(13, label);
     this.shown.push(label);

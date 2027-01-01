@@ -16,7 +16,7 @@ import {
   BURNT_ITEM,
   OUTDOOR,
   PROCESSES,
-  HOUSE_EXIT_ZONE,
+  HOUSE,
   HOUSE_ZOOM,
   RESTAURANT,
   ServerEvents,
@@ -25,6 +25,12 @@ import {
   directionFromInput,
   areaOf,
   hasMiniGames,
+  houseRoomAt,
+  houseList,
+  housesOf,
+  samePlace,
+  SMALL_HOUSE_ROOM,
+  type HouseRoom,
   miniGameGateViewShift,
   isRaining,
   doorAt,
@@ -70,6 +76,8 @@ import {
   type Direction,
   type Rect,
   type StationDef,
+  formatMoney,
+  formatMoneyFull,
 } from "@boba/shared";
 import { isTestMode, type CanvasUiInfo, type FrameStats, type MapFrameStats, type PlayerRenderInfo } from "../testHook";
 import { isPageRotated, layoutRect } from "../forceLandscape";
@@ -77,6 +85,8 @@ import { KeyboardState } from "../input/KeyboardState";
 import { SCREEN_UI, TouchControls, isTouchDevice } from "../input/TouchControls";
 import { DECOR_ROTATE, PALETTE_DRAG_START, type PaletteDragStart } from "../ui/DecorPanel";
 import { BUILD_ROTATE } from "../ui/BuildPanel";
+import { HOUSE_WALL_TOOL, pickHouseWallTool } from "../ui/houseWallTool";
+import { MONEY_FULL_MS } from "../ui/money";
 import { CupView, foodTextureKey, preloadCupTextures } from "./CupView";
 import {
   DecorController,
@@ -109,11 +119,14 @@ import { RestaurantView, addExitMat } from "./RestaurantView";
 import { addSceneArt, cutSceneArt, isSceneArt, preloadSceneArt } from "./sceneArt";
 import { STATION_ART_RISE, counterArt, tableArt, type StationBodyInfo } from "./stationArt";
 import { BuildController } from "./BuildController";
-import { HOUSE_VIEW_BOX, HouseView, ZoomedView, worldToScreen, type HouseRenderInfo } from "./HouseView";
+import { HouseView, ZoomedView, houseViewBox, sameHouseRoom, worldToScreen, type HouseRenderInfo } from "./HouseView";
+import { HouseWallBuilder } from "./HouseWallBuilder";
+import { HouseWallView } from "./HouseWallView";
 import { cullOffscreen } from "./offscreen";
 import { MiniGameView, type MiniGameRenderInfo } from "./MiniGameView";
 import { REMOTE_INTERP_DELAY_MS, positionAt, pushSample, type PositionSample } from "./remoteMotion";
 import { NoelView } from "../noel/NoelView";
+import { TetView } from "../tet/TetView";
 import { GiftBoxes } from "../noel/GiftBoxes";
 import { CHARACTER_BODY_PX, FEET_Y, WALK_GRACE_S } from "./characterArt";
 
@@ -356,6 +369,8 @@ export class ShopScene extends Phaser.Scene {
   private exitMats: { mat: Phaser.GameObjects.Image; width: number; label: Phaser.GameObjects.Text; bottom: number }[] = [];
   /** "Ra sân" in the house. */
   private houseExit?: Phaser.GameObjects.Text;
+  /** The house's room we are in, or were in last: its "Ra sân" lies there. */
+  private houseRoom = SMALL_HOUSE_ROOM;
   /** The house's room is seen closer than the other places. */
   private zoomed?: ZoomedView;
   /** Texts sized with `fs` (design size in `px`), resized with the canvas; `bottom` = lowest world y they may reach. */
@@ -364,6 +379,9 @@ export class ShopScene extends Phaser.Scene {
   private customers?: CustomerController;
   private yard?: YardView;
   private houseView?: HouseView;
+  /** Partition walls in the house we are in, and drawing them. */
+  private houseWalls?: HouseWallView;
+  private wallBuilder?: HouseWallBuilder;
   private petCare?: PetCare;
   /** True from create() until the background load of the rest of the decor catalog has finished (T146). */
   private decorLoadPending = false;
@@ -398,12 +416,16 @@ export class ShopScene extends Phaser.Scene {
   /** Build mode on (🔨 button). Phones also pick between building and walking (buildWalking) with buildToggle. */
   private building = false;
   private buildWalking = false;
+  /** Decorate mode on: the same button, in a house's large room. */
+  private decorating = false;
   private buildToggle?: Phaser.GameObjects.Text;
 
   private keys!: KeyboardState;
   private touch?: TouchControls;
   private actionHint!: Phaser.GameObjects.Text;
   private lastActionKey = "";
+  /** Takes the hint away in a mini game, where it covers part of the course. */
+  private hintFade?: Phaser.Tweens.Tween;
   private readonly spotsTick = new Ticker();
   private beds: ReturnType<typeof bedSpots> = [];
   private seats: ReturnType<typeof seatSpots> = [];
@@ -414,6 +436,12 @@ export class ShopScene extends Phaser.Scene {
   private localDirection: Direction = "down";
 
   private moneyText!: Phaser.GameObjects.Text;
+  private money = 0;
+  /** The mouse is on the money / it was just tapped: every digit is shown. */
+  private moneyHover = false;
+  private moneyTap?: Phaser.Time.TimerEvent;
+  /** Where the shortened money lies: written in full it may move, and the mouse must not lose it by that. */
+  private readonly moneyZone = new Phaser.Geom.Rectangle();
   /** Left edge of the restaurant's view (see updateRestaurantView). */
   private restaurantViewX = Number.NaN;
   private shiftText!: Phaser.GameObjects.Text;
@@ -468,7 +496,8 @@ export class ShopScene extends Phaser.Scene {
     this.drawRoom();
     this.exitMats = [];
     this.drawExit(SHOP_EXIT_ZONE);
-    this.houseExit = this.drawExit(HOUSE_EXIT_ZONE);
+    this.houseRoom = SMALL_HOUSE_ROOM;
+    this.houseExit = this.drawExit(this.houseRoom.exit);
     // It creates its texts through this callback, in order: pair them up so they follow the canvas size too.
     const restaurantPx: number[] = [];
     const drawnBefore = this.children.length;
@@ -514,17 +543,30 @@ export class ShopScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => clearTimeout(this.statusTimer));
 
     // Decorate mode is toggled from the DOM (🪑 button); catalog drags start in the DOM panel.
-    const onDecorateMode = (enabled: boolean) => {
-      this.decor?.setEnabled(enabled);
-      this.touch?.setEnabled(!enabled); // joystick would fight with dragging furniture
+    // `areaChanged`: the button stays on and only the panel changes (into a house, out to the yard): whoever walked goes on.
+    const onDecorateMode = (enabled: boolean, areaChanged = false) => {
+      this.decorating = enabled;
+      if (!areaChanged) this.buildWalking = false;
+      if (!enabled && this.wallBuilder?.picked) pickHouseWallTool(""); // nothing is picked the next time
+      this.applyBuildInput();
     };
-    const onPaletteDrag = (e: PaletteDragStart) => this.decor?.startPaletteDrag(e);
+    const onPaletteDrag = (e: PaletteDragStart) => {
+      this.buildNow();
+      if (this.wallBuilder?.picked) pickHouseWallTool(""); // the piece takes over
+      this.decor?.startPaletteDrag(e);
+    };
+    /** A wall, the door or the eraser was picked (or dropped) for the inside of the house. */
+    const onHouseWallTool = (e: Event) => {
+      this.wallBuilder?.setTool((e as CustomEvent<string>).detail);
+      if (this.wallBuilder?.picked) this.buildWalking = false; // on a phone it means "build now"
+      this.applyBuildInput();
+    };
     const onRotate = () => this.decor?.rotate();
     const onBuildRotate = () => this.build?.rotate();
-    const onBuildMode = (enabled: boolean) => {
+    const onBuildMode = (enabled: boolean, areaChanged = false) => {
       this.building = enabled;
       this.yard?.setBuilding(enabled);
-      this.buildWalking = false;
+      if (!areaChanged) this.buildWalking = false;
       this.applyBuildInput();
     };
     const onBuildTool = (tool: string) => {
@@ -533,10 +575,7 @@ export class ShopScene extends Phaser.Scene {
       const decorKind = getBuildTile(tool)?.decor;
       if (decorKind) ensureDecorTextures(this, decorKind, () => this.yard?.refreshProps());
       // Picking a material on a phone means "build now".
-      if (this.building && this.buildWalking) {
-        this.buildWalking = false;
-        this.applyBuildInput();
-      }
+      if (this.building) this.buildNow();
     };
     this.game.events.on(DECORATE_MODE_EVENT, onDecorateMode);
     this.game.events.on(PALETTE_DRAG_START, onPaletteDrag);
@@ -544,6 +583,7 @@ export class ShopScene extends Phaser.Scene {
     this.game.events.on(BUILD_ROTATE, onBuildRotate);
     this.game.events.on(BUILD_MODE_EVENT, onBuildMode);
     this.game.events.on(BUILD_TOOL_EVENT, onBuildTool);
+    window.addEventListener(HOUSE_WALL_TOOL, onHouseWallTool);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.game.events.off(DECORATE_MODE_EVENT, onDecorateMode);
       this.game.events.off(PALETTE_DRAG_START, onPaletteDrag);
@@ -551,6 +591,9 @@ export class ShopScene extends Phaser.Scene {
       this.game.events.off(BUILD_ROTATE, onBuildRotate);
       this.game.events.off(BUILD_MODE_EVENT, onBuildMode);
       this.game.events.off(BUILD_TOOL_EVENT, onBuildTool);
+      window.removeEventListener(HOUSE_WALL_TOOL, onHouseWallTool);
+      this.wallBuilder?.destroy();
+      this.houseWalls?.destroy();
       this.decor?.destroy();
       this.lightView?.destroy();
       this.lightView = undefined;
@@ -573,12 +616,22 @@ export class ShopScene extends Phaser.Scene {
   private bindRoom(room: Room<BobaShopState>) {
     this.updateStatus();
     const $ = Callbacks.get(room);
+    // The room outlives the scene: it goes on sending until the server has closed it, and drawing on destroyed texts
+    // throws. Everything listened to here is let go with the scene; by what it belongs to, dropped when that goes.
+    const listening = new Map<string, (() => void)[]>();
+    const keep = (of: string, ...offs: (() => void)[]) => void listening.set(of, [...(listening.get(of) ?? []), ...offs]);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      for (const offs of listening.values()) for (const off of offs) off();
+      listening.clear();
+    });
 
     // The yard outside the shop and building on it.
     this.yard = new YardView(this, room, (px, text) => this.sized(px / FONT_SCALE, text));
     this.houseView = new HouseView(this, room, (px, text) => this.sized(px / FONT_SCALE, text));
+    this.houseWalls = new HouseWallView(this, room);
+    this.wallBuilder = new HouseWallBuilder(this, room, (px, text) => this.sized(px / FONT_SCALE, text));
     this.build = new BuildController(this, room);
-    // Noel gift boxes in the yard (self-contained, see client/src/noel/GiftBoxes.ts).
+    // Noel gift boxes and Tet envelopes in the yard (self-contained, see client/src/noel/GiftBoxes.ts).
     new GiftBoxes(this, room, (text, color) => this.toast(text, color, 2500));
     // The fishing pond's interior (fish + hook lines), drawn from the synced state; the rod and
     // line follow each player's rendered position so they don't lag a patch behind the walking angler.
@@ -608,13 +661,15 @@ export class ShopScene extends Phaser.Scene {
     // Night glow of lamps (visual only): Decorate pieces (DecorController) plus Build lamp props (YardView).
     // Only the lamps of the area on screen: the others are hidden with their furniture.
     this.lightView = new LightView(this, () =>
-      [...(this.decor?.lightSources() ?? []), ...(this.yard?.lightSources() ?? []), ...(this.livestockView?.lightSources() ?? [])].filter((l) => !this.area || areaOf(l) === this.area),
+      [...(this.decor?.lightSources() ?? []), ...(this.yard?.lightSources() ?? []), ...(this.livestockView?.lightSources() ?? [])].filter((l) => this.isHere(l)),
     );
 
     // Noel decorations over every area while the event is on (self-contained, see client/src/noel).
     new NoelView(this, room);
+    // The same for Tet (client/src/tet).
+    new TetView(this, room);
 
-    $.onAdd("players", (player, sessionId) => {
+    keep("room", $.onAdd("players", (player, sessionId) => {
       const view = this.createPlayerView(player, sessionId === room.sessionId, sessionId);
       this.players.set(sessionId, view);
       this.fitCloseTexts();
@@ -622,45 +677,46 @@ export class ShopScene extends Phaser.Scene {
       if (view.isLocal) this.cameras.main.startFollow(view.container, true);
       this.updateStatus();
 
-      $.onChange(player, () => this.onPlayerChanged(view, player));
-      $.listen(player, "direction", (dir) => {
-        if (!view.isLocal) view.direction = dir;
-      });
-      $.listen(player, "heldItem", (item) => this.applyHeldItem(view, item));
-      $.listen(player, "name", () => this.applyName(view, player));
-      $.listen(player, "online", () => this.applyName(view, player));
+      keep(
+        sessionId,
+        $.onChange(player, () => this.onPlayerChanged(view, player)),
+        $.listen(player, "direction", (dir) => {
+          if (!view.isLocal) view.direction = dir;
+        }),
+        $.listen(player, "heldItem", (item) => this.applyHeldItem(view, item)),
+        $.listen(player, "name", () => this.applyName(view, player)),
+        $.listen(player, "online", () => this.applyName(view, player)),
+      );
       if (view.isLocal) {
         // The first call only tells what we came with.
-        $.listen(player, "xp", (xp, before) => {
+        keep(sessionId, $.listen(player, "xp", (xp, before) => {
           const { level } = levelFromExp(xp);
           if (before !== undefined && level > levelFromExp(before).level) this.toast(`🎉 Lên cấp ${level}!`, "#2a9d8f", 3000);
-        });
+        }));
       }
       // HUD: my own wallet (shift earnings are split between players when the shift ends).
-      if (view.isLocal) $.listen(player, "money", (money) => {
-        this.moneyText.setText(`💰 $${money}`);
-        this.placeMoney();
-      });
-    });
+      if (view.isLocal) keep(sessionId, $.listen(player, "money", (money) => {
+        this.money = money;
+        this.showMoney();
+      }));
+    }));
 
-    $.onRemove("players", (_player, sessionId) => {
+    keep("room", $.onRemove("players", (_player, sessionId) => {
+      listening.delete(sessionId);
       this.players.get(sessionId)?.container.destroy(); // the body goes with its sprite
       this.players.delete(sessionId);
       this.updateStatus();
-    });
+    }));
 
-    $.onAdd("stations", (station, id) => {
+    keep("room", $.onAdd("stations", (station, id) => {
       const view = this.stations.get(id);
       if (!view) return;
       const apply = () => this.applyStationItem(view, station.item, station.progress, station.overflow);
-      $.listen(station, "item", apply);
-      $.listen(station, "progress", apply);
-      $.listen(station, "overflow", apply);
-    });
+      keep(id, $.listen(station, "item", apply), $.listen(station, "progress", apply), $.listen(station, "overflow", apply));
+    }));
 
-    $.listen("phase", () => this.updateShiftText(room.state));
-    $.listen("shiftTimeLeft", () => this.updateShiftText(room.state));
-    $.listen("combo", () => this.updateShiftText(room.state));
+    const showShift = () => this.updateShiftText(room.state);
+    keep("room", $.listen("phase", showShift), $.listen("shiftTimeLeft", showShift), $.listen("combo", showShift));
 
     const decor = new DecorController(this, room, fs);
     this.decor = decor;
@@ -668,26 +724,35 @@ export class ShopScene extends Phaser.Scene {
       this,
       room,
       () => [...(this.yard?.petSpots() ?? []), ...decor.petSpots()],
-      () => !this.building && !decor.isEnabled,
+      () => !this.building && !this.decorating,
     );
-    $.onAdd("decorations", (deco) => {
+    keep("room", $.onAdd("decorations", (deco) => {
       decor.add(deco);
-      $.listen(deco, "x", () => decor.syncPosition(deco.id));
-      $.listen(deco, "y", () => decor.syncPosition(deco.id));
-      $.listen(deco, "rotation", () => decor.syncRotation(deco.id));
-    });
-    $.onRemove("decorations", (deco) => decor.remove(deco.id));
+      keep(
+        deco.id,
+        $.listen(deco, "x", () => decor.syncPosition(deco.id)),
+        $.listen(deco, "y", () => decor.syncPosition(deco.id)),
+        $.listen(deco, "rotation", () => decor.syncRotation(deco.id)),
+      );
+    }));
+    keep("room", $.onRemove("decorations", (deco) => {
+      listening.delete(deco.id);
+      decor.remove(deco.id);
+    }));
 
     // Customers sitting at the tables (take-away orders are only shown in the orders panel).
     const customers = new CustomerController(this, room);
     this.customers = customers;
-    $.onAdd("orders", (order) => {
+    keep("room", $.onAdd("orders", (order) => {
       customers.addOrder(order);
-      $.listen(order, "servedMask", () => customers.syncServed(order.id));
-    });
-    $.onRemove("orders", (order) => customers.removeOrder(order.id));
+      keep(order.id, $.listen(order, "servedMask", () => customers.syncServed(order.id)));
+    }));
+    keep("room", $.onRemove("orders", (order) => {
+      listening.delete(order.id);
+      customers.removeOrder(order.id);
+    }));
 
-    room.onMessage(ServerEvents.Delivered, (msg: DeliveredEvent) => {
+    keep("room", room.onMessage(ServerEvents.Delivered, (msg: DeliveredEvent) => {
       // Arrives before the order's removal: the last servedMask change of a removed order isn't synced.
       if (msg.served >= msg.total) this.customers?.markServed(msg.orderId);
       const who =
@@ -697,27 +762,26 @@ export class ShopScene extends Phaser.Scene {
         return;
       }
       const notes = msg.notes.length ? ` (${msg.notes.join(", ")})` : "";
-      this.toast(`${who} giao ${msg.drinkName}! +$${msg.amount}${notes}`, "#2a9d8f");
-    });
-    room.onMessage(ServerEvents.OrderExpired, (msg: OrderExpiredEvent) => {
-      this.toast(`Khách bỏ về (${msg.label}) −$${msg.penalty} · mất combo`, "#e76f51");
-    });
-    room.onMessage(ServerEvents.MachineOverflow, (msg: MachineOverflowEvent) => {
+      this.toast(`${who} giao ${msg.drinkName}! +${formatMoney(msg.amount)}${notes}`, "#2a9d8f");
+    }));
+    keep("room", room.onMessage(ServerEvents.OrderExpired, (msg: OrderExpiredEvent) => {
+      this.toast(`Khách bỏ về (${msg.label}) −${formatMoney(msg.penalty)} · mất combo`, "#e76f51");
+    }));
+    keep("room", room.onMessage(ServerEvents.MachineOverflow, (msg: MachineOverflowEvent) => {
       this.toast(msg.burnt ? `${msg.machine}: đồ ăn bị cháy! Bỏ vào thùng rác` : `Máy ${msg.machine} bị tràn, mất ly!`, "#e63946");
-    });
-    room.onMessage(ServerEvents.InteractFailed, (msg: { reason: string }) => {
+    }));
+    keep("room", room.onMessage(ServerEvents.InteractFailed, (msg: { reason: string }) => {
       this.toast(msg.reason, "#e63946");
-    });
-    room.onMessage(ServerEvents.MiniGameNews, (msg: MiniGameNews) => this.toast(msg.text, msg.type === "refused" ? "#e63946" : "#457b9d", 2500));
-    room.onMessage(ServerEvents.Notice, (msg: NoticeEvent) => this.toast(msg.text, "#2a9d8f"));
+    }));
+    keep("room", room.onMessage(ServerEvents.MiniGameNews, (msg: MiniGameNews) => this.toast(msg.text, msg.type === "refused" ? "#e63946" : "#457b9d", 2500)));
+    keep("room", room.onMessage(ServerEvents.Notice, (msg: NoticeEvent) => this.toast(msg.text, "#2a9d8f")));
     // A successful tending action briefly shows the matching tool on the doer's hand, for
     // everyone in the room (the server broadcasts it, sender included). Refused actions,
     // panel transactions and automated work never send this event.
-    const offFarmTool = room.onMessage(ServerEvents.FarmToolUsed, (msg: FarmToolUsedEvent) => {
+    keep("room", room.onMessage(ServerEvents.FarmToolUsed, (msg: FarmToolUsedEvent) => {
       const view = this.players.get(msg.sessionId);
       if (view) this.showFarmTool(view, msg.action);
-    });
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => offFarmTool());
+    }));
     this.game.events.emit(SCENE_READY_EVENT);
     // The rest of the catalog's artwork loads now; pieces already shown as placeholders are redrawn as it lands.
     this.decorLoadPending = true;
@@ -733,15 +797,27 @@ export class ShopScene extends Phaser.Scene {
    * (joystick off) or the joystick walks (building off), switched with buildToggle.
    */
   private applyBuildInput() {
-    const walking = this.building && !!this.touch && this.buildWalking;
+    // Decorating needs no walking in rooms that fit the screen.
+    const canWalk = this.building || (this.decorating && this.area === "house" && this.houseRoom.width > HOUSE.width);
+    const walking = canWalk && !!this.touch && this.buildWalking;
     this.build?.setEnabled(this.building && !walking, this.building);
-    this.touch?.setEnabled(!this.building || walking);
+    const walls = this.decorating && this.area === "house" && !!this.wallBuilder?.picked;
+    this.decor?.setEnabled(this.decorating && !walking && !walls, this.decorating, this.decorating && !walls);
+    this.wallBuilder?.setEnabled(walls && !walking, walls);
+    this.touch?.setEnabled((!this.building && !this.decorating) || walking);
     if (this.buildToggle) {
       this.buildToggle
-        .setVisible(this.building)
-        .setText(walking ? "🔨 Xây tiếp" : "🚶 Đi lại")
+        .setVisible(canWalk)
+        .setText(!walking ? "🚶 Đi lại" : this.building ? "🔨 Xây tiếp" : "🪑 Xếp đồ tiếp")
         .setBackgroundColor(walking ? "#e76f51" : "#457b9d");
     }
+  }
+
+  /** Phones: something was picked in the panel, which means "build now". */
+  private buildNow() {
+    if (!this.buildWalking) return;
+    this.buildWalking = false;
+    this.applyBuildInput();
   }
 
   // ---------------------------------------------------------------- Game loop
@@ -795,7 +871,10 @@ export class ShopScene extends Phaser.Scene {
       this.yard?.update(Date.now(), people);
       this.petCare?.update();
     }
-    this.houseView?.update(dt, [...this.players.values()].map((v) => v.container));
+    const people = [...this.players.values()].map((v) => v.container);
+    this.houseView?.update(dt, people, this.room && this.players.get(this.room.sessionId)?.container);
+    const lying = [...this.players.values()].filter((v) => (v.sleeping || v.tantrum) && !v.moving).map((v) => v.container);
+    this.houseWalls?.update(dt, people, lying);
     this.customers?.update(dt);
     this.staffView?.update(dt);
     this.chefView?.update(dt);
@@ -853,7 +932,7 @@ export class ShopScene extends Phaser.Scene {
     } else if (local) {
       const moving = dx !== 0 || dy !== 0;
       if (moving) {
-        const next = stepMovement(local.container, dx, dy, dt, this.tiles, this.room.state.house, this.livestockView?.enabled, hasMiniGames(this.room.state.minigame));
+        const next = stepMovement(local.container, dx, dy, dt, this.tiles, housesOf(this.room.state), this.livestockView?.enabled, hasMiniGames(this.room.state.minigame));
         local.container.setPosition(next.x, next.y);
         this.localDirection = directionFromInput(dx, dy, this.localDirection);
         local.direction = this.localDirection;
@@ -862,7 +941,8 @@ export class ShopScene extends Phaser.Scene {
       this.checkDoor(local);
     }
     this.checkMiniGameGate(local);
-    if (local && this.area === "yard") {
+    // While a spot for a house is being picked, HousePlacer decides where the camera looks.
+    if (local && this.area === "yard" && !this.build?.housePlacing()) {
       this.cameras.main.setFollowOffset(0, hasMiniGames(this.room.state.minigame) ? miniGameGateViewShift(local.container, WORLD_HEIGHT) : 0);
     }
 
@@ -913,7 +993,7 @@ export class ShopScene extends Phaser.Scene {
   /** Standing on a doormat (outside) or at an exit (inside): ask the server to go through the door. */
   private checkDoor(local: PlayerView) {
     const now = performance.now();
-    if (!doorAt(local.container, 0, doorsWith(this.room!.state.house, this.livestockView?.enabled)) || now - this.lastDoorAt < DOOR_RESEND_MS) return;
+    if (!doorAt(local.container, 0, doorsWith(housesOf(this.room!.state), this.livestockView?.enabled)) || now - this.lastDoorAt < DOOR_RESEND_MS) return;
     this.lastDoorAt = now;
     this.room!.send(Messages.UseDoor);
   }
@@ -958,12 +1038,20 @@ export class ShopScene extends Phaser.Scene {
     const local = this.room ? this.players.get(this.room.sessionId) : undefined;
     if (!local) return false;
     const area = areaOf(local.container);
-    if (area === this.area) return false;
+    const houses = housesOf(this.room!.state);
+    let inside = area === "house" ? houseRoomAt(local.container, houses) : undefined;
+    // Sold: the room stays as it was for the moment until the server puts us in the yard.
+    if (inside?.slot === this.houseRoom.slot && !houseList(houses)[inside.slot] && this.area === "house") inside = this.houseRoom;
+    // Another house's room counts as another place: so does the same one when a swap or somebody's older game changes its size.
+    if (area === this.area && (!inside || sameHouseRoom(inside, this.houseRoom))) return false;
+    if (inside) this.moveHouseExit(inside);
     const throughHouseDoor = !!this.area && (area === "house" || this.area === "house");
     this.area = area;
-    this.decor?.setArea(area);
+    this.decor?.setArea(area, inside);
     this.yard?.setArea(area);
-    this.houseView?.setArea(area);
+    this.houseView?.setArea(area, inside);
+    this.houseWalls?.setRoom(inside);
+    this.wallBuilder?.setRoom(inside);
     this.weatherView?.setOutdoor(area !== "shop" && area !== "restaurant" && area !== "house" && area !== "minigame", area !== "minigame");
     if (area !== "farm") this.farmView?.hideBird();
     this.miniGame?.setShown(area === "minigame");
@@ -984,8 +1072,8 @@ export class ShopScene extends Phaser.Scene {
             ? POND
             : area === "farm"
               ? FARM
-              : area === "house"
-                ? HOUSE_VIEW_BOX
+              : inside
+                ? houseViewBox(inside)
                 : area === "livestock"
                 ? LIVESTOCK
                 : area === "minigame"
@@ -1000,7 +1088,10 @@ export class ShopScene extends Phaser.Scene {
     if (area === "minigame") cam.stopFollow().setRoundPixels(false);
     else cam.startFollow(local.container, true);
     this.lastActionKey = ""; // refresh the action hint
+    this.hintFade?.remove();
+    this.actionHint?.setAlpha(1); // not there yet on the first call
     if (this.shiftText && this.room) this.updateShiftText(this.room.state);
+    if (this.building || this.decorating) this.applyBuildInput(); // a large room has "Đi lại" on phones
     this.game.events.emit(AREA_EVENT, area);
     this.placeMoney(); // the profile chip has another place at the pond
     return true;
@@ -1032,6 +1123,28 @@ export class ShopScene extends Phaser.Scene {
     this.sized(11, label, z.bottom);
     this.exitMats.push({ mat, width: mat.displayWidth, label, bottom: z.bottom });
     return label;
+  }
+
+  /** Lay the house's "Ra sân" at the door of `room`. */
+  private moveHouseExit(room: HouseRoom) {
+    const label = this.houseExit;
+    const exit = this.exitMats.find((e) => e.label === label);
+    const text = label && this.sizedTexts.get(label);
+    const dx = room.entry.x - this.houseRoom.entry.x;
+    const dy = room.exit.bottom - this.houseRoom.exit.bottom;
+    this.houseRoom = room;
+    if (!label || !exit || !text) return;
+    exit.mat.setPosition(exit.mat.x + dx, exit.mat.y + dy);
+    label.setPosition(label.x + dx, label.y + dy);
+    exit.bottom += dy;
+    text.y += dy;
+    if (text.bottom !== undefined) text.bottom += dy;
+  }
+
+  /** In the place we are in now (for houses: the same house). */
+  private isHere(p: { x: number; y: number }) {
+    if (!this.area) return true;
+    return areaOf(p) === this.area && (this.area !== "house" || samePlace(p, this.houseRoom.entry));
   }
 
   /** Phones: the enlarged "Ra sân" is bigger than the doormat, so the mat grows around it. */
@@ -1345,6 +1458,20 @@ export class ShopScene extends Phaser.Scene {
     return this.clientPoint(view.container.x, view.container.y + FEET_Y - CHARACTER_BODY_PX / 2);
   }
 
+  /** Middle of the top of what stands over a player's head (name, held drink), in layout px (see layoutRect); null = not here. */
+  headPoint(sessionId: string): { x: number; y: number } | null {
+    const own = this.players.get(sessionId);
+    // Carried: the carrier's picture shows both, and has the names.
+    const view = own && !own.container.visible ? this.players.get(own.carriedBy) : own;
+    if (!view) return null;
+    const label = view.heldLabel.visible ? view.heldLabel : view.nameLabel;
+    const { x, y } = view.container;
+    const at = worldToScreen(this.cameras.main, x, y + label.y - label.displayHeight / 2);
+    const rect = layoutRect(this.game.canvas);
+    const scale = rect.width / this.scale.width;
+    return { x: rect.left + at.x * scale, y: rect.top + at.y * scale };
+  }
+
   /** World position -> client pixels, also while the page is turned with CSS (see forceLandscape.ts). */
   private clientPoint(x: number, y: number): { x: number; y: number } {
     const cam = this.cameras.main;
@@ -1379,7 +1506,7 @@ export class ShopScene extends Phaser.Scene {
 
   /** The player's house as drawn, and the spot being picked for it (e2e). */
   houseRenderInfo(): HouseRenderInfo | null {
-    return this.houseView ? { ...this.houseView.info(), placing: this.build?.housePlacing() ?? null } : null;
+    return this.houseView ? { ...this.houseView.info(), placing: this.build?.housePlacing() ?? null, walls: this.houseWalls?.drawn() ?? [], wallTool: this.wallBuilder?.picked ?? "", wallPreview: this.wallBuilder?.previewText ?? "" } : null;
   }
 
   /** What the last frame cost and the graphics level in use (test hook). */
@@ -1507,6 +1634,8 @@ export class ShopScene extends Phaser.Scene {
     this.sized(22 / FONT_SCALE, this.moneyText);
     this.sized(22 / FONT_SCALE, this.shiftText);
 
+    this.watchMoneyPointer();
+
     // The profile chip lies over the canvas' corner on some screens, and changes width with the name and level.
     const chips = new ResizeObserver(() => this.placeMoney());
     for (const el of document.querySelectorAll("#game-wrap, .profile-button, .weather-hud")) chips.observe(el);
@@ -1525,13 +1654,53 @@ export class ShopScene extends Phaser.Scene {
 
   /**
    * The money sits in the corner, right of the profile chip where that would cover it, or under the chip when a long
-   * amount would reach the weather (or the restaurant's sign) from there. (Phones leave room for it in the HUD row.)
+   * amount would reach the weather (or the restaurant's sign) from there. (Phones leave room for a short one in the HUD row; one written out in full goes under the chip.)
    */
   private placeMoney() {
+    this.layMoney();
+    if (!this.moneyHover && !this.moneyTap) this.moneyText.getBounds(this.moneyZone);
+  }
+
+  /** The wallet, shortened when long; in full while the mouse is on it and for a moment after a tap. */
+  private showMoney() {
+    this.moneyText.setText(`💰 ${(this.moneyHover || this.moneyTap ? formatMoneyFull : formatMoney)(this.money)}`);
+    this.placeMoney();
+  }
+
+  /** Only listens to where the pointer is: an interactive text would keep presses from what lies under it. */
+  private watchMoneyPointer() {
+    const { Events } = Phaser.Input;
+    const onMoney = ({ x, y }: Phaser.Input.Pointer) =>
+      this.moneyText.visible && (this.moneyZone.contains(x, y) || this.moneyText.getBounds().contains(x, y));
+    const hover = (on: boolean) => {
+      if (on === this.moneyHover) return;
+      this.moneyHover = on;
+      this.showMoney();
+    };
+    const move = (pointer: Phaser.Input.Pointer) => hover(!pointer.wasTouch && !pointer.isDown && onMoney(pointer));
+    const out = () => hover(false);
+    const down = (pointer: Phaser.Input.Pointer) => {
+      if (!onMoney(pointer)) return;
+      this.moneyTap?.remove();
+      this.moneyTap = this.time.delayedCall(MONEY_FULL_MS, () => {
+        this.moneyTap = undefined;
+        this.showMoney();
+      });
+      this.showMoney();
+    };
+    this.input.on(Events.POINTER_MOVE, move).on(Events.POINTER_DOWN, down).on(Events.GAME_OUT, out);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.input.off(Events.POINTER_MOVE, move).off(Events.POINTER_DOWN, down).off(Events.GAME_OUT, out);
+    });
+  }
+
+  private layMoney() {
     const { width, height } = this.moneyText;
     const inRow = (box: { top: number; bottom: number }) => box.bottom > MONEY_Y && box.top < MONEY_Y + height;
-    const chip = COMPACT.matches ? undefined : this.domBox(".profile-button");
-    if (!chip || !inRow(chip) || chip.right <= MONEY_X) return void this.moneyText.setPosition(MONEY_X, MONEY_Y);
+    const chip = this.domBox(".profile-button");
+    // Phones: the chip stands right of the money, so only an amount too long for the gap has to give way.
+    if (!chip || !inRow(chip) || chip.right <= MONEY_X || (COMPACT.matches && MONEY_X + width <= chip.left)) return void this.moneyText.setPosition(MONEY_X, MONEY_Y);
+    if (COMPACT.matches) return void this.moneyText.setPosition(MONEY_X, Math.ceil(chip.bottom) + 4);
     const x = Math.ceil(chip.right) + 8;
     const weather = this.domBox(".weather-hud");
     const end = Math.min(weather && inRow(weather) ? weather.left : WORLD_WIDTH, this.area === "restaurant" ? RESTAURANT_SIGN_LEFT : WORLD_WIDTH);
@@ -1629,7 +1798,7 @@ export class ShopScene extends Phaser.Scene {
       );
       if (container.input) container.input.cursor = "pointer";
       container.on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, () => {
-        if (this.building || this.decor?.isEnabled || this.area === "minigame") return;
+        if (this.building || this.decorating || this.area === "minigame") return;
         this.game.events.emit(PLAYER_PROFILE_EVENT, sessionId);
       });
     }
@@ -1987,7 +2156,9 @@ export class ShopScene extends Phaser.Scene {
       if (key === this.lastActionKey) return;
       this.lastActionKey = key;
       this.touch?.setAction("⤴ Nhảy");
-      this.actionHint.setText(`[Space] Nhảy · [E] ${label}${near ? "" : " (lại gần nhau)"}`).setColor("#2a9d8f").setVisible(!this.touch);
+      this.actionHint.setText(`[Space] Nhảy · [E] ${label}${near ? "" : " (lại gần nhau)"}`).setColor("#2a9d8f").setAlpha(1).setVisible(!this.touch);
+      this.hintFade?.remove();
+      this.hintFade = this.tweens.add({ targets: this.actionHint, alpha: 0, delay: 4000, duration: 600 });
       return;
     }
 

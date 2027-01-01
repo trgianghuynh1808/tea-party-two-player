@@ -600,8 +600,9 @@ test("rotate-badge T1: only items with rotationCount > 1 carry the ⟳ badge in 
   await page.evaluate(() =>
     document.querySelectorAll<HTMLDetailsElement>("#decor-panel details.decor-section").forEach((s) => (s.open = true)),
   );
+  // Partition walls (".house-walls") are not catalog decorations, so their cards are left out.
   const domItems = await page.evaluate(() =>
-    [...document.querySelectorAll("#decor-panel .decor-item")].map((el) => ({
+    [...document.querySelectorAll("#decor-panel .decor-section:not(.house-walls) .decor-item")].map((el) => ({
       label: el.querySelector(".name")?.textContent ?? "",
       badge: el.querySelector(".rotate-badge")?.textContent ?? "",
     })),

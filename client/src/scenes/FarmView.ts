@@ -23,6 +23,7 @@ import {
   farmPhaseSeconds,
   isFarmToolAction,
   type FarmCropPhase,
+  formatPrice,
 } from "@boba/shared";
 import type { BobaShopState, FarmBird, FarmPlot, FarmWorker } from "@boba/shared/schema";
 import { isTouchDevice } from "../input/TouchControls";
@@ -602,7 +603,7 @@ export class FarmView {
     const v = this.lands[land];
     const owned = !!first?.owned;
     if (!this.showSceneArt(v, landArt(land, owned))) v.fallback[0].setFillStyle(owned ? 0x9c7457 : 0x3f7a35);
-    v.state.setText(owned ? "Đã mua" : `— $${FARM_LAND_PRICES[land] ?? "?"}`);
+    v.state.setText(owned ? "Đã mua" : `— ${formatPrice(FARM_LAND_PRICES[land])}`);
     setTextColorIfChanged(v.state, owned ? "#3d2c29" : "#5d4a45");
   }
 

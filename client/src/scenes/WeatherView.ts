@@ -13,6 +13,7 @@ import {
 } from "@boba/shared";
 import { gfx, particleCount } from "../graphics";
 import { noelHidesParticles } from "../noel/noelRules";
+import { tetHidesParticles } from "../tet/tetRules";
 import { snowShare } from "../noel/pondSurface";
 import { ParticleLayer } from "./ParticleLayer";
 
@@ -209,7 +210,7 @@ export class WeatherView {
   private drawParticles(dt: number): void {
     const look = this.look;
     const g = this.layer;
-    const shown = look && this.outdoor && look.particle !== "none" && !noelHidesParticles(look.particle);
+    const shown = look && this.outdoor && look.particle !== "none" && !noelHidesParticles(look.particle) && !tetHidesParticles(look.particle);
     const wanted = !shown ? 0 : look.particle === "sun" ? Math.min(look.density, gfx().sunBeams) : particleCount(look.density, gfx());
     const count = Math.min(wanted, this.pool.length);
     this.drawn = count;

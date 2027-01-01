@@ -55,7 +55,7 @@ test("the garden warns only about crops an owned animal eats", () => {
 
 test("the workers' news", () => {
   const work = { ...emptyLivestockWork(), collected: { egg: 12, wool: 3 }, value: 1585, exp: 120, milled: { corn: 30 }, grownOld: { chicken: 1 } };
-  assert.deepEqual(workLines(work, true), ["🧺 Thu 12 trứng gà, 3 len, đáng $1.585", "✨ +120 EXP", "⚙️ Xay cám từ 30 bắp", "👵 Đã già: 1 gà"]);
+  assert.deepEqual(workLines(work, true), ["🧺 Thu 12 trứng gà, 3 len, đáng $1,585", "✨ +120 EXP", "⚙️ Xay cám từ 30 bắp", "👵 Đã già: 1 gà"]);
   assert.match(workLines(work, false)[1], /cho chủ trại/);
   assert.equal(workLine({ ...emptyLivestockWork(), milled: { corn: 10 } }, true), "Vừa xay 10 bắp");
   assert.match(workLine(work, true), /^\+120 EXP · thu 12 trứng gà/);

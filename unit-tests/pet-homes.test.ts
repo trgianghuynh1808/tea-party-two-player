@@ -34,7 +34,7 @@ test("every pet of an old save stays exactly where it was", async () => {
   const shop = new SharedShop("unit-pet-homes");
   await shop.load();
   const spot = ({ kind, x, y }: { kind: string; x: number; y: number }) => `${kind} ${x},${y}`;
-  assert.deepEqual([...shop.pieces].map(spot), PIECES.map(spot));
+  assert.deepEqual(shop.snapshot().decorations.map(spot), PIECES.map(spot));
   shop.discard();
 });
 

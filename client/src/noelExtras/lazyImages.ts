@@ -1,4 +1,5 @@
 import type Phaser from "phaser";
+import { loadPicture } from "../tet/tetPictures";
 
 /** Pauses before trying again after a failure; when they are used up the pictures are given up on. */
 export const IMAGE_RETRY_MS = [4_000, 15_000, 60_000];
@@ -8,14 +9,7 @@ export const IMAGE_RETRY_MS = [4_000, 15_000, 60_000];
  * hand them over once all are there. Nothing happens any more once the scene is gone; the pauses run on its clock.
  */
 export function loadImages(scene: Phaser.Scene, urls: string[], onReady: (images: HTMLImageElement[]) => void, attempt = 0) {
-  const load = (url: string) =>
-    new Promise<HTMLImageElement>((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error(url));
-      img.src = url;
-    });
-  void Promise.all(urls.map(load)).then(
+  void Promise.all(urls.map(loadPicture)).then(
     (images) => {
       if (scene.sys?.isActive()) onReady(images);
     },

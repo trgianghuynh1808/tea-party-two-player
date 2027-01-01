@@ -5,13 +5,17 @@ import {
   CLIMB_BODY_HEIGHT,
   CLIMB_NO_INPUT,
   CLIMB_TICK_RATE,
+  CLIMB_LEVEL,
   MINIGAME,
   climbDirection,
+  climbMoverAt,
   climberAt,
+  getClimbLevel,
   isClimberLost,
   stepClimber,
   type ClimbFriend,
   type ClimbInput,
+  type ClimbLevel,
   type ClimbPlayer,
   type ClimbPoint,
   type ClimbReport,
@@ -26,10 +30,14 @@ const MAX_FRAME_MS = 150;
 /** The friend is shown this far off and glides back when they would jump: they left our head, or the network stalled. */
 const JUMP_PX = 40;
 const GLIDE = 0.85;
+/** Our copy of the run's clock: judged by the news of this long, and this far off it leaps instead of hurrying. */
+const CLOCK_WINDOW_MS = 5000;
+const CLOCK_LEAP_MS = 500;
+const [CLOCK_SLOWEST, CLOCK_FASTEST] = [0.85, 1.15];
 
 /** The part of the room's state this reads. */
 export interface ClimbRoomState {
-  minigame: { game: string; first: string; second: string; rope: boolean; finished: boolean; paused: boolean };
+  minigame: { game: string; first: string; second: string; rope: boolean; finished: boolean; paused: boolean; level: string; clock: number; gates: number };
   players: { get(sessionId: string): { x: number; y: number; direction: string; teleportSeq: number } | undefined };
 }
 
@@ -40,6 +48,46 @@ export interface ClimbDrawn extends ClimbPoint {
   onHead: boolean;
 }
 
+/**
+ * The run's clock here, which platforms and saws go by. The server tells its own now and then; what came through fastest
+ * lately counts, so it runs as far behind as the network is slow, evenly.
+ */
+class CourseClock {
+  now = 0;
+  /** A step ago. */
+  before = 0;
+  private told = -1;
+  /** Our time minus the server's clock, of the latest news. */
+  private news: { at: number; offset: number }[] = [];
+
+  hear(clock: number, now: number) {
+    if (clock === this.told) return;
+    const first = this.told < 0 || clock < this.told; // or a new run
+    this.told = clock;
+    const offset = now - clock;
+    // Much later than before: the game stood still meanwhile.
+    if (first || offset > this.quickest() + CLOCK_LEAP_MS) this.news = [];
+    this.news.push({ at: now, offset });
+    while (this.news[0].at < now - CLOCK_WINDOW_MS) this.news.shift();
+    if (first) this.now = this.before = clock;
+  }
+
+  private quickest(): number {
+    return Math.min(...this.news.map((n) => n.offset));
+  }
+
+  /** The game stands still, so does the server's clock: what was told before no longer says what it will be. */
+  rest() {
+    this.news = [];
+  }
+
+  step(now: number) {
+    this.before = this.now;
+    const behind = this.news.length ? now - this.quickest() - this.now - STEP_MS : 0;
+    this.now += Math.abs(behind) > CLOCK_LEAP_MS ? behind + STEP_MS : STEP_MS * Math.min(CLOCK_FASTEST, Math.max(CLOCK_SLOWEST, 1 + behind / CLOCK_LEAP_MS));
+  }
+}
+
 /** The other player as seen here. */
 class Friend implements ClimbFriend {
   x = 0;
@@ -48,6 +96,7 @@ class Friend implements ClimbFriend {
   before: ClimbPoint = { x: 0, y: 0 };
   grounded = true;
   onHead = false;
+  ride = -1;
   ledge = false;
   dir = 0;
   facing: "left" | "right" = "right";
@@ -68,7 +117,7 @@ class Friend implements ClimbFriend {
   /** The server put them there, or a first report from there came. */
   place(at: ClimbPoint, epoch: number) {
     const { x, y } = at;
-    Object.assign(this, { x, y, before: { x, y }, grounded: true, onHead: false, ledge: false, dir: 0, onUs: false, epoch, target: undefined, off: { x: 0, y: 0 } });
+    Object.assign(this, { x, y, before: { x, y }, grounded: true, onHead: false, ride: -1, ledge: false, dir: 0, onUs: false, epoch, target: undefined, off: { x: 0, y: 0 } });
     this.buffer = new TickBuffer();
   }
 
@@ -78,8 +127,8 @@ class Friend implements ClimbFriend {
     this.buffer.push(report, now);
   }
 
-  /** One step on. `us` = where our player is after this step. */
-  step(now: number, us: ClimbPlayer, index: 0 | 1) {
+  /** One step on. `us` = where our player is after this step, `clock` = the run's here. */
+  step(now: number, us: ClimbPlayer, index: 0 | 1, level: ClimbLevel, clock: number) {
     this.before = { x: this.x, y: this.y };
     const at = this.buffer.next(now);
     if (!at) return;
@@ -94,14 +143,24 @@ class Friend implements ClimbFriend {
     // Both on each other's head: player 1 is the one who stays up (stepClimber).
     const onUs = from.onHead && !(us.onHead && index === 0);
     const mix = (a: number, b: number) => a + (b - a) * k;
+    // On a platform they are shown where it is here, which is not where it was when they stood there.
+    const platform = level.platforms[from.ride];
+    const shift = (then: number) => {
+      if (!platform) return { x: 0, y: 0 };
+      const [was, is] = [climbMoverAt(platform, then), climbMoverAt(platform, clock)];
+      return { x: is.x - was.x, y: is.y - was.y };
+    };
+    const [a, b] = [shift(from.clock), shift(to.clock)];
+    const ride = platform && !onUs ? from.ride : -1;
     const target = onUs
       ? { x: us.x + (to.onHead ? mix(from.headX, to.headX) : from.headX), y: us.y - CLIMB_BODY_HEIGHT }
-      : { x: mix(from.x, to.x), y: mix(from.y, to.y) };
-    if (this.target && (onUs !== this.onUs || Math.hypot(target.x - this.target.x, target.y - this.target.y) > JUMP_PX)) {
+      : { x: mix(from.x + a.x, to.x + b.x), y: mix(from.y + a.y, to.y + b.y) };
+    if (this.target && (onUs !== this.onUs || ride !== this.ride || Math.hypot(target.x - this.target.x, target.y - this.target.y) > JUMP_PX)) {
       this.off = { x: this.x - target.x, y: this.y - target.y };
     }
     this.off = Math.hypot(this.off.x, this.off.y) < 0.2 ? { x: 0, y: 0 } : { x: this.off.x * GLIDE, y: this.off.y * GLIDE };
     this.onUs = onUs;
+    this.ride = ride;
     this.target = target;
     this.x = target.x + this.off.x;
     this.y = target.y + this.off.y;
@@ -117,6 +176,9 @@ export class ClimbSim {
   private before: ClimbPoint = { x: 0, y: 0 };
   /** On spikes: nothing moves until the server puts us back. */
   private lost = false;
+  private level: ClimbLevel = CLIMB_LEVEL;
+  private readonly course = new CourseClock();
+  private gates = 0;
   private tick = 0;
   /** Our last step with a key held that leads away from the friend. */
   private pulled = -1;
@@ -148,15 +210,19 @@ export class ClimbSim {
   update(now: number, state: ClimbRoomState, connected = true) {
     const elapsed = Math.min(MAX_FRAME_MS, Math.max(0, now - this.at));
     this.at = now;
-    const { game, first, second, rope, finished, paused } = state.minigame;
+    const { game, first, second, rope, finished, paused, level, clock, gates } = state.minigame;
     const me = state.players.get(this.sessionId);
     if (!game || !me || (this.sessionId !== first && this.sessionId !== second)) {
       this.self = this.friend = undefined;
       return;
     }
     this.index = this.sessionId === first ? 0 : 1;
+    this.level = getClimbLevel(level) ?? CLIMB_LEVEL;
+    this.gates = gates;
+    this.course.hear(clock, now);
     if (!this.self || me.teleportSeq !== this.epoch) this.place(me);
     this.syncFriend(this.index === 0 ? second : first, state);
+    if (paused) this.course.rest();
     if (paused || !connected) return;
 
     this.due += elapsed;
@@ -188,28 +254,31 @@ export class ClimbSim {
     const self = this.self!;
     const friend = this.friend!;
     this.tick++;
+    this.course.step(now);
+    const { now: clock, before } = this.course;
     this.before = { x: self.x, y: self.y };
     const still = finished || this.lost;
     // Whoever is stood on moves first.
     const ridden = friend.onUs;
-    if (!ridden) friend.step(now, self, this.index);
+    if (!ridden) friend.step(now, self, this.index, this.level, clock);
     if (!still) {
       const input = this.tapped ? { ...this.input, jump: true } : this.input;
       this.tapped = false;
       friend.unaware = friend.seen <= this.pulled;
-      stepClimber(self, input, friend, ridden ? friend : friend.before, this.index, rope);
+      stepClimber(self, input, friend, ridden ? friend : friend.before, this.index, rope, this.level, { clock, before, gates: this.gates });
       if (self.pulling) this.pulled = this.tick;
-      this.lost = isClimberLost(self);
+      this.lost = isClimberLost(self, this.level, clock);
     }
-    if (ridden) friend.step(now, self, this.index);
+    if (ridden) friend.step(now, self, this.index, this.level, clock);
   }
 
   private send() {
-    const { x, y, vx, vy, facing, grounded, onHead, ledge } = this.self!;
+    const { x, y, vx, vy, facing, grounded, onHead, ride, ledge } = this.self!;
     this.reported = this.tick;
     this.report({
       tick: this.tick,
       epoch: this.epoch,
+      clock: this.course.now,
       x,
       y,
       vx,
@@ -217,11 +286,18 @@ export class ClimbSim {
       facing,
       grounded,
       onHead,
+      ride,
       ledge: !!ledge,
       dir: climbDirection(this.input),
       headX: onHead ? x - this.friend!.x : 0,
       seen: this.friend!.shown,
     });
+  }
+
+  /** The run's clock between the last two steps: draw platforms and saws by it (climbMoverAt). */
+  get clock(): number {
+    const { now, before } = this.course;
+    return before + (now - before) * (this.due / STEP_MS);
   }
 
   /** Somebody between the last two steps; undefined = not in the game. */

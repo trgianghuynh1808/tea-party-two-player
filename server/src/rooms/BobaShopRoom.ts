@@ -115,6 +115,20 @@ import {
   doorsWith,
   houseDoor,
   housePaid,
+  houseRoom,
+  houseSlotAt,
+  canStayInRoom,
+  houseWayOut,
+  HOUSE_WALLS_OFF,
+  type BuildHouseWallsMessage,
+  samePlace,
+  fromSmallRoom,
+  toSmallRoom,
+  normalizeRotation,
+  snapToGrid,
+  canPlaceDecoration,
+  SMALL_HOUSE_ROOM,
+  MAX_HOUSES,
   parseHouseAction,
   isProcess,
   makeFood,
@@ -157,6 +171,8 @@ import {
   type StartShiftMessage,
   type Venue,
   type HouseResultEvent,
+  type DoorDef,
+  type HousesLike,
   type PlacedHouse,
   type MachineOverflowEvent,
   type OrderExpiredEvent,
@@ -177,6 +193,9 @@ import {
   NOEL_ALL_PARTS,
   NOEL_REFRESH_SECONDS,
   type DebugNoelMessage,
+  TET_ALL_PARTS,
+  TET_SPECIAL_MENU,
+  type DebugTetMessage,
   type DebugGiftBoxMessage,
   DEBUG_GIFT_BOX,
   GIFT_BOX_DAILY_LIMIT,
@@ -190,18 +209,19 @@ import {
   parseLivestockAction,
   type LivestockResultEvent,
   type LivestockSceneEvent,
+  formatMoney,
 } from "@boba/shared";
 import { MiniGames } from "../minigame/MiniGames.js";
 import { LivestockLimits } from "../livestock/limits.js";
 import { mirrorLivestock, syncCounts } from "../livestock/mirror.js";
 import { handleFashionMessage } from "../fashion/actions.js";
 import { legacyCharacterFor } from "../fashion/players.js";
-import { noelParts } from "../noelExtras/eventState.js";
+import { noelParts, tetParts } from "../noelExtras/eventState.js";
 import { GiftBoxField } from "../noelExtras/giftBoxes.js";
 import { eventSaleClosed } from "../noelExtras/furnitureSale.js";
 import { StaffBot } from "../shop/StaffBot.js";
 import { ChefBot } from "../shop/ChefBot.js";
-import { BobaShopState, Decoration, FarmBird, FarmPlot, FarmWorker, Fish, GiftBox, Order, Player, Station } from "@boba/shared/schema";
+import { BobaShopState, Decoration, FarmBird, FarmPlot, FarmWorker, Fish, GiftBox, HouseState, Order, Player, Station } from "@boba/shared/schema";
 import { eventConfig, isEventRunning } from "../events/EventStore.js";
 import { openShop, shopOf, type Piece, type SharedShop, type ShopEvent } from "../shop/SharedShop.js";
 import { loadUser } from "../persistence/ShopStore.js";
@@ -299,8 +319,14 @@ interface JoinAuth {
   eventGifts: boolean;
   /** The client knows the livestock farm (JoinOptions.livestock). */
   livestock: boolean;
+  /** The client knows several houses (JoinOptions.houses). */
+  houses: boolean;
+  /** The client knows partition walls in them (JoinOptions.houseWalls). */
+  houseWalls: boolean;
   /** The client knows the mini games (MINIGAME_PROTOCOL in JoinOptions.minigame). */
   minigame: boolean;
+  /** The client knows the Tet menu (JoinOptions.tet). */
+  tet: boolean;
   /** The invite spent to get here: handed back if the last seat goes to someone else before onJoin. */
   invite?: Invite;
 }
@@ -376,11 +402,13 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private touchedShops = new Set<SharedShop>();
   /** Seconds until the next sparse garden tick (see update / tickFarm). */
   private farmTickLeft = FARM_TICK_SECONDS;
-  /** Seconds until the Noel event state is read again. */
+  /** Seconds until the Noel and Tet event states are read again. */
   private noelRefreshLeft = 0;
   /** Test-only (debug_noel, DEBUG_WARP=1): forced Noel bits; null = follow the event. */
   private noelOverride: number | null = null;
-  /** The Noel gift boxes in the yard (synced as state.giftBoxes). Whoever takes one is paid into their own wallet. */
+  /** Test-only (debug_tet, DEBUG_WARP=1): the same for Tet. */
+  private tetOverride: number | null = null;
+  /** The Noel gift boxes and Tet envelopes in the yard (synced as state.giftBoxes). Whoever takes one is paid into their own wallet. */
   private giftBoxes?: GiftBoxField;
   /** Seconds left before the workers' work waiting in the host's shop (SharedShop.farmWork) is reported. */
   private farmWorkDueIn = FARM_WORK_NOTICE_SECONDS;
@@ -389,12 +417,19 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   /** Sessions whose client knows the livestock farm: only they see its gate, go in and get its messages. */
   private livestockSessions = new Set<string>();
   private livestockLimits = new LivestockLimits();
+  /** Sessions whose client knows several houses and their full-size rooms (see updateHouseRooms). */
+  private houseSessions = new Set<string>();
+  /** Sessions whose client knows partition walls in the houses (see syncHouseWalls). */
+  private wallSessions = new Set<string>();
+  /** Sessions whose client knows the Tet menu. */
+  private tetSessions = new Set<string>();
   /** The mini game: its invite and the running game. */
   private miniGames = new MiniGames({
     state: this.state,
     tell: (sessionId, news) => this.clients.getById(sessionId)?.send(ServerEvents.MiniGameNews, news),
     forward: (sessionId, report) => this.clients.getById(sessionId)?.send(ServerEvents.MiniGameFriend, report),
     place: (sessionId, player, at) => this.placeForMiniGame(sessionId, player, at),
+    record: (level, ms) => this.hostShop?.recordClimb(level, ms) ?? false,
   });
   /** The tea shop's staff NPC (mirrored into state.staff by syncStaff). */
   private staff = new StaffBot();
@@ -557,6 +592,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       if (this.isInMiniGame(client)) return;
       this.handleHouseAction(client, payload);
     },
+    build_house_walls: (client: Client, payload: BuildHouseWallsMessage) => {
+      if (this.isInMiniGame(client)) return;
+      this.handleBuildHouseWalls(client, payload);
+    },
     farm_action: (client: Client, payload: unknown) => {
       this.handleFarmAction(client, payload);
     },
@@ -597,6 +636,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
             this.noelOverride = typeof payload?.parts === "number" ? payload.parts & NOEL_ALL_PARTS : null;
             this.updateNoel(NOEL_REFRESH_SECONDS);
           },
+          debug_tet: (_client: Client, payload: DebugTetMessage) => {
+            this.tetOverride = typeof payload?.parts === "number" ? payload.parts & TET_ALL_PARTS : null;
+            this.updateNoel(NOEL_REFRESH_SECONDS);
+          },
           [DEBUG_GIFT_BOX]: (_client: Client, payload?: DebugGiftBoxMessage) => {
             const { x, y } = payload ?? {};
             this.giftBoxes?.drop(typeof x === "number" && typeof y === "number" ? { x, y } : undefined);
@@ -620,6 +663,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     hostShop.tickFarm();
     this.mirrorFarm(hostShop.farm);
     mirrorLivestock(this.state.livestock, hostShop.livestock);
+    this.miniGames.showBest(hostShop.climbBest);
     // All done before this room.
     if (hostShop.farmWork) hostShop.farmWork.away = true;
     if (hostShop.livestockWork) hostShop.livestockWork.away = true;
@@ -634,9 +678,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
         return key ? shopOf(key).openGiftBox(amount) : undefined;
       },
       taken: (event) => this.broadcast(GIFT_BOX_TAKEN, event),
-      refused: (sessionId) =>
+      refused: (sessionId, event) =>
         this.clients.getById(sessionId)?.send(ServerEvents.Notice, {
-          text: `Bạn đã mở đủ ${GIFT_BOX_DAILY_LIMIT} hộp quà hôm nay, mai quay lại nhé!`,
+          text: `Bạn đã mở đủ ${GIFT_BOX_DAILY_LIMIT} ${event === "tet" ? "bao lì xì" : "hộp quà"} hôm nay, mai quay lại nhé!`,
         }),
     });
     this.state.hostName = host;
@@ -689,7 +733,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       // The player's own wallet: their share of each shift goes there.
       const character = await this.requireCharacter(key);
       await this.openShop(name, key);
-      return { name, key, deviceId, character, invite, eventGifts: options.eventGifts === true, livestock: options.livestock === true, minigame: options.minigame === MINIGAME_PROTOCOL };
+      return { name, key, deviceId, character, invite, eventGifts: options.eventGifts === true, livestock: options.livestock === true, houses: options.houses === true, houseWalls: options.houses === true && options.houseWalls === true, minigame: options.minigame === MINIGAME_PROTOCOL, tet: options.tet === true };
     } catch (err) {
       this.returnInvite(key, invite);
       throw err;
@@ -702,7 +746,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   onJoin(client: Client) {
-    const { name, key, deviceId, character, invite, eventGifts, livestock, minigame } = client.auth as JoinAuth;
+    const { name, key, deviceId, character, invite, eventGifts, livestock, houses, houseWalls, minigame, tet } = client.auth as JoinAuth;
     // onAuth awaited storage since its check: another guest may have taken the last seat meanwhile. Nothing
     // below awaits, so this check and taking the seat can't be interleaved with another join.
     if (this.isFullFor(key)) {
@@ -721,6 +765,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       player = this.createPlayer();
     }
     if (minigame) this.miniGames.add(client.sessionId);
+    if (houses) this.houseSessions.add(client.sessionId);
+    if (houseWalls) this.wallSessions.add(client.sessionId);
+    if (tet) this.tetSessions.add(client.sessionId);
     if (livestock) this.livestockSessions.add(client.sessionId);
     else if (areaOf(player) === "livestock") {
       // Came back with a client that can't show the farm they were in: wait in front of its gate.
@@ -747,6 +794,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     seats.set(key, { room: this, sessionId: client.sessionId, deviceId, online: true });
     if (eventGifts) this.giftDueIn.set(client.sessionId, 0);
     this.resetMoveBudget(client.sessionId);
+    this.updateHouseRooms();
     this.closeJoinRequest(key); // in already, nothing left to ask
     // A host coming back (page refreshed) lost the popups: show the requests still waiting again.
     if (player.host) for (const request of this.joinRequests.values()) this.showJoinRequest(client, request);
@@ -784,6 +832,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.giftDueIn.delete(sessionId);
     this.lastPats.delete(sessionId);
     this.livestockSessions.delete(sessionId);
+    this.houseSessions.delete(sessionId);
+    this.wallSessions.delete(sessionId);
+    this.tetSessions.delete(sessionId);
     this.livestockLimits.forget(sessionId);
     this.miniGames.leave(sessionId);
     if (this.replaced.delete(sessionId)) return; // the player lives on under another session (or room)
@@ -802,6 +853,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     // The debug reel flag outlives clearHook (it must survive hook resets between casts); drop it here.
     this.reelReal.delete(sessionId);
     this.biteNever.delete(sessionId);
+    this.updateHouseRooms();
     if (key) this.unwatchWallet(key);
     if (key === this.hostKey) this.refuseAllJoinRequests("Chủ phòng đã rời phòng");
     this.updateListing();
@@ -832,6 +884,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       this.sessionNames.delete(sessionId);
       this.disconnectSession(sessionId);
     }
+    this.updateHouseRooms();
     this.unwatchWallet(key);
     if (key === this.hostKey) this.refuseAllJoinRequests("Chủ phòng đã rời phòng");
     this.updateListing();
@@ -1126,13 +1179,15 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
   /** Copy the host's furniture into this room's synced state. */
   private mirrorShop() {
+    this.updateHouseRooms();
     this.state.decorations.clear();
-    for (const piece of this.hostShop?.pieces ?? []) this.state.decorations.push(this.toDecoration(piece));
+    for (const piece of this.hostShop?.pieces ?? []) this.showPiece(piece, -1);
     this.state.tiles.clear();
     for (const [key, kind] of this.hostShop?.tiles ?? []) this.state.tiles.set(key, kind);
     this.state.tileRotations.clear();
     for (const [key, rot] of this.hostShop?.tileRotations ?? []) this.state.tileRotations.set(key, rot);
-    this.mirrorHouse(this.hostShop?.house);
+    this.mirrorHouses(this.hostShop?.houses ?? []);
+    this.syncHouseWalls();
   }
 
   /** Copy the host's garden into this room's synced state (FarmState mirrors FarmSave). */
@@ -1235,16 +1290,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       case "progress":
         return; // progression is mirrored per player (watchWallet)
       case "added":
-        list.push(this.toDecoration(event.piece));
+      case "moved":
+        this.showPiece(event.piece);
         return;
-      case "moved": {
-        const deco = list.find((d) => d.id === event.piece.id);
-        if (!deco) return;
-        deco.x = event.piece.x;
-        deco.y = event.piece.y;
-        deco.rotation = event.piece.rotation;
-        return;
-      }
       case "removed": {
         const index = list.findIndex((d) => d.id === event.id);
         if (index >= 0) list.splice(index, 1);
@@ -1262,8 +1310,12 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
           else this.state.tileRotations.set(key, rot);
         }
         return;
-      case "house":
-        this.mirrorHouse(event.house);
+      case "houses":
+        this.mirrorHouses(event.houses);
+        this.freeShutIn(); // another house in the slot has its way out somewhere else
+        return;
+      case "houseWalls":
+        this.syncHouseWalls();
         return;
       case "farm":
         this.mirrorFarm(event.farm);
@@ -1271,44 +1323,165 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       case "livestock":
         mirrorLivestock(this.state.livestock, event.livestock);
         return;
+      case "climbBest":
+        this.miniGames.showBest(event.best);
+        return;
     }
   }
 
-  /** Show the shop's house. When it's gone, whoever was inside comes out where its door was. */
-  private mirrorHouse(house: PlacedHouse | undefined) {
-    const mirror = this.state.house;
-    const oldDoor = houseDoor(mirror);
-    mirror.enabled = true;
-    mirror.kind = house?.kind ?? "";
-    mirror.cx = house?.cx ?? 0;
-    mirror.cy = house?.cy ?? 0;
-    mirror.paid = housePaid(house);
-    if (house || !oldDoor) return;
-    const spot = resolveCollisions(oldDoor.outsideSpawn, this.state.tiles, mirror);
+  /** Show the shop's houses. When one is gone, whoever was inside comes out where its door was. */
+  private mirrorHouses(houses: readonly (PlacedHouse | undefined)[]) {
+    const { list } = this.state.houses;
+    this.state.house.enabled = this.state.houses.enabled = true;
+    while (list.length < MAX_HOUSES) list.push(new HouseState());
+    const before = [...list].map((row) => ({ kind: row.kind, door: houseDoor(row) }));
+    [this.state.house, ...list].forEach((row, i) => {
+      const house = houses[Math.max(0, i - 1)]; // state.house and the first row are both the first house
+      row.kind = house?.kind ?? "";
+      row.cx = house?.cx ?? 0;
+      row.cy = house?.cy ?? 0;
+      row.paid = housePaid(house);
+    });
     this.state.players.forEach((player, sessionId) => {
-      if (areaOf(player) !== "house" || player.carriedBy) return; // a carried player comes along with their carrier
-      this.stopEmotes(player);
-      this.releaseEmbrace(sessionId);
-      player.bedId = "";
-      player.seatId = "";
-      player.seatSlot = 0;
+      const slot = houseSlotAt(player);
+      if (slot === undefined || player.carriedBy) return; // a carried player comes along with their carrier
+      const { kind, door } = before[slot];
+      const house = houses[slot];
+      if (!house) {
+        if (door) this.putPlayer(sessionId, player, this.inFrontOf(door));
+        return;
+      }
+      if (house.kind === kind || !this.state.houses.rooms) return;
+      const room = houseRoom(slot, house.kind);
+      if (!canStayInRoom(player, room)) this.putPlayer(sessionId, player, room.entry);
+    });
+  }
+
+  private inFrontOf(door: DoorDef) {
+    return resolveCollisions(door.outsideSpawn, this.state.tiles, this.state.houses);
+  }
+
+  /** Take a player (and whoever they carry) somewhere else, on their feet. */
+  private putPlayer(sessionId: string, player: Player, spot: { x: number; y: number }) {
+    this.stopEmotes(player);
+    this.releaseEmbrace(sessionId);
+    player.bedId = "";
+    player.seatId = "";
+    player.seatSlot = 0;
+    player.x = spot.x;
+    player.y = spot.y;
+    player.direction = "down";
+    player.teleportSeq++;
+    this.resetMoveBudget(sessionId);
+    this.syncCarried(player, true);
+  }
+
+  /** The houses as this player's client knows them: all, or only the first. */
+  private housesFor(sessionId: string): HousesLike {
+    return this.houseSessions.has(sessionId) ? this.state.houses : this.state.house;
+  }
+
+  /**
+   * The full-size rooms are in use while every player's client knows them. With an older one around, the first house is
+   * shown in the small room (furniture beyond it is hidden, not lost) and the others stay shut. Call when players change.
+   */
+  private updateHouseRooms() {
+    const rooms = [...this.state.players.keys()].every((id) => this.houseSessions.has(id));
+    if (rooms === this.state.houses.rooms) return this.syncHouseWalls();
+    this.state.houses.rooms = rooms;
+    // The walls first: people are moved around the ones that stand now.
+    this.showHouseWalls();
+    for (const piece of this.hostShop?.pieces ?? []) this.showPiece(piece);
+    this.state.players.forEach((player, sessionId) => {
+      const slot = houseSlotAt(player);
+      if (slot === undefined || player.carriedBy) return;
+      const door = houseDoor(this.state.houses.list[slot]);
+      if (slot > 0 && !rooms) {
+        if (door) this.putPlayer(sessionId, player, this.inFrontOf(door));
+        return;
+      }
+      const at = { x: player.x, y: player.y };
+      const moved = rooms ? fromSmallRoom(at) : toSmallRoom(at);
+      // Deeper in the big room than the small one reaches: that spot belongs to another area (livestock farm, mini games, yard).
+      if (!rooms && !canStayInRoom(moved, SMALL_HOUSE_ROOM)) return this.putPlayer(sessionId, player, SMALL_HOUSE_ROOM.entry);
+      const spot = resolveCollisions(moved, this.state.tiles, this.state.houses);
+      // Still in their bed or on their seat: updateSleepers / updateSitters put them exactly there.
       player.x = spot.x;
       player.y = spot.y;
-      player.direction = "down";
       player.teleportSeq++;
       this.resetMoveBudget(sessionId);
       this.syncCarried(player, true);
     });
+    this.freeShutIn();
   }
 
-  private toDecoration(piece: Piece): Decoration {
-    const deco = new Decoration();
+  /**
+   * Bring the synced partition walls up to date: the host's, or none (hidden, not lost) while somebody's client doesn't know
+   * them and would walk through.
+   */
+  private syncHouseWalls() {
+    this.showHouseWalls();
+    this.freeShutIn();
+  }
+
+  private showHouseWalls() {
+    const { houses } = this.state;
+    houses.wallsOn = houses.rooms && [...this.state.players.keys()].every((id) => this.wallSessions.has(id));
+    const shown = houses.wallsOn ? this.hostShop?.houseWalls : undefined;
+    for (const key of [...houses.walls.keys()]) if (!shown?.has(key)) houses.walls.delete(key);
+    for (const [key, kind] of shown ?? []) if (houses.walls.get(key) !== kind) houses.walls.set(key, kind);
+  }
+
+  /** Nobody stays inside a wall or shut in by walls (after they came back, a restored save, another house in the slot). */
+  private freeShutIn() {
+    if (!this.state.houses.walls.size) return;
+    this.state.players.forEach((player, sessionId) => {
+      // Whoever lies or sits is let out when they get up.
+      if (houseSlotAt(player) === undefined || player.carriedBy || player.bedId || player.seatId) return;
+      const spot = this.wayOutFrom(this.resolveFor(sessionId, player));
+      if (Math.hypot(spot.x - player.x, spot.y - player.y) > 0.5) this.putPlayer(sessionId, player, spot);
+    });
+  }
+
+  /** `at`, or the nearest spot with a way out when walls shut it in (getting up from a bed behind them, being put down). */
+  private wayOutFrom(at: { x: number; y: number }): { x: number; y: number } {
+    return houseWayOut(at, this.state.houses, PLAYER_RADIUS) ?? at;
+  }
+
+  /** Where a piece is shown: in houses it depends on the rooms in use. undefined = hidden. */
+  private shownSpot(piece: Piece): { x: number; y: number } | undefined {
+    const slot = houseSlotAt(piece);
+    const at = { x: piece.x, y: piece.y };
+    if (slot === undefined || this.state.houses.rooms) return at;
+    if (slot > 0) return undefined;
+    const small = toSmallRoom(at);
+    return canPlaceDecoration(piece.kind, small.x, small.y, [], undefined, piece.rotation, true) ? small : undefined;
+  }
+
+  /** Bring a piece's synced decoration up to date: added, moved, or taken out while it is hidden. */
+  private showPiece(piece: Piece, index = this.state.decorations.findIndex((d) => d.id === piece.id)) {
+    const list = this.state.decorations;
+    const spot = this.shownSpot(piece);
+    if (!spot) {
+      if (index >= 0) list.splice(index, 1);
+      return;
+    }
+    const deco = index >= 0 ? list[index] : new Decoration();
     deco.id = piece.id;
     deco.kind = piece.kind;
-    deco.x = piece.x;
-    deco.y = piece.y;
+    deco.x = spot.x;
+    deco.y = spot.y;
     deco.rotation = piece.rotation;
-    return deco;
+    if (index < 0) list.push(deco);
+  }
+
+  /** Can a piece be put there with the rooms in use? The shop itself only knows the full-size ones. */
+  private isInShownRoom(kind: unknown, x: unknown, y: unknown, rotation: unknown): boolean {
+    const spot = { x: snapToGrid(Number(x)), y: snapToGrid(Number(y)) };
+    if (this.state.houses.rooms || houseSlotAt(spot) === undefined) return true;
+    if (spot.x > SMALL_HOUSE_ROOM.x + SMALL_HOUSE_ROOM.width) return false;
+    const def = getDecorationDef(String(kind));
+    return !def || canPlaceDecoration(def.kind, spot.x, spot.y, [], undefined, normalizeRotation(def, rotation));
   }
 
   private update(dt: number) {
@@ -1649,7 +1822,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   /** A new customer (or group) walks in; undefined when there is no free seat for them. */
   private createOrder(progress: number): Order | undefined {
     let kind = pickCustomerKind(progress);
-    const menu = venueMenu(this.state.venue, progress, this.state.noelParts);
+    const menu = venueMenu(this.state.venue, progress, this.state.noelParts, this.state.tetParts);
     const randomDrink = () => menu[Math.floor(Math.random() * menu.length)].id;
     let count = kind === CustomerKind.Group ? (progress >= 0.6 && Math.random() < 0.5 ? 3 : 2) : 1;
 
@@ -2279,9 +2452,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   /** Test-only (server env DEBUG_WARP=1): put the player anywhere, e.g. onto the pond's doormat. */
   private handleDebugWarp(client: Client, payload: DebugWarpMessage) {
     const player = this.state.players.get(client.sessionId);
-    const x = Number(payload?.x);
-    const y = Number(payload?.y);
+    let x = Number(payload?.x);
+    let y = Number(payload?.y);
     if (!player || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (this.state.houses.rooms) ({ x, y } = fromSmallRoom({ x, y })); // nobody can be in the small room now
     if (this.miniGames.warp(client.sessionId, x, y)) return;
     this.releaseEmbrace(client.sessionId);
     player.x = x;
@@ -2336,13 +2510,21 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (this.state.weatherSecondsLeft !== secondsLeft) this.state.weatherSecondsLeft = secondsLeft;
   }
 
-  /** Mirror the running parts of the Noel event into the schema, re-read every NOEL_REFRESH_SECONDS. */
+  /** Mirror the running parts of the Noel and Tet events into the schema, re-read every NOEL_REFRESH_SECONDS. */
   private updateNoel(dt: number) {
     this.noelRefreshLeft -= dt;
     if (dt < NOEL_REFRESH_SECONDS && this.noelRefreshLeft > 0) return;
     this.noelRefreshLeft = NOEL_REFRESH_SECONDS;
     const parts = this.noelOverride ?? noelParts(Date.now());
     if (this.state.noelParts !== parts) this.state.noelParts = parts;
+    const tet = this.tetOverride ?? this.liveTetParts();
+    if (this.state.tetParts !== tet) this.state.tetParts = tet;
+  }
+
+  /** Without the menu while somebody here has a client that would not show its orders. */
+  private liveTetParts(): number {
+    const everyoneKnowsMenu = [...this.state.players.keys()].every((id) => this.tetSessions.has(id));
+    return tetParts(Date.now()) & (everyoneKnowsMenu ? TET_ALL_PARTS : ~TET_SPECIAL_MENU);
   }
 
   /** Test-only: make the weather clock show the given slot. */
@@ -2374,7 +2556,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
 
   /** resolveCollisions for this player: the livestock and mini game gates only stand in the way of clients that show them. */
   private resolveFor(sessionId: string, pos: { x: number; y: number }): { x: number; y: number } {
-    return resolveCollisions(pos, this.state.tiles, this.state.house, this.livestockSessions.has(sessionId), this.miniGames.knows(sessionId));
+    return resolveCollisions(pos, this.state.tiles, this.housesFor(sessionId), this.livestockSessions.has(sessionId), this.miniGames.knows(sessionId));
   }
 
   /** Nothing but the game itself can be done there. */
@@ -2433,7 +2615,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     move.budget -= dist;
 
     // Positions only change area through a door (server teleport), never by walking.
-    if (areaOf({ x, y }) !== areaOf(player)) {
+    if (!samePlace({ x, y }, player)) {
       player.teleportSeq++;
       return;
     }
@@ -2470,7 +2652,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const bed = this.findBed(player.bedId);
     player.bedId = "";
     if (bed) {
-      const p = bedExitPoint(bed, this.state.tiles, this.state.house);
+      const p = this.wayOutFrom(bedExitPoint(bed, this.state.tiles, this.housesFor(sessionId)));
       player.x = p.x;
       player.y = p.y;
     }
@@ -2518,7 +2700,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.seatId = "";
     player.seatSlot = 0;
     if (seat) {
-      const p = seatExitPoint(seat, this.state.tiles, this.state.house);
+      const p = this.wayOutFrom(seatExitPoint(seat, this.state.tiles, this.housesFor(sessionId)));
       player.x = p.x;
       player.y = p.y;
     }
@@ -2683,7 +2865,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (carrier) carrier.carryArms = false;
     if (!carrier || !rider) return;
     let at = this.resolveFor(riderId, { x: carrier.x + 28, y: carrier.y });
-    if (areaOf(at) !== areaOf(carrier)) at = { x: carrier.x, y: carrier.y };
+    if (!samePlace(at, carrier)) at = { x: carrier.x, y: carrier.y };
+    at = this.wayOutFrom(at);
     rider.x = at.x;
     rider.y = at.y;
     rider.direction = carrier.direction;
@@ -2844,7 +3027,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const player = this.state.players.get(client.sessionId);
     if (!player) return;
     // A little slack: the client reports positions every 50 ms.
-    const at = doorAt(player, 24, doorsWith(this.state.house, this.livestockSessions.has(client.sessionId)));
+    const at = doorAt(player, 24, doorsWith(this.housesFor(client.sessionId), this.livestockSessions.has(client.sessionId)));
     if (!at) return;
     if (player.carriedBy) return; // the carrier decides where they go
     // Whoever they carry stays outside when that player's client can't show the livestock farm.
@@ -2887,7 +3070,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private handleBuildTiles(client: Client, payload: BuildTilesMessage) {
     const key = this.sessionNames.get(client.sessionId);
     if (!this.hostShop || !key) return;
-    const closed = eventSaleClosed(payload?.tool, this.state.noelParts);
+    const closed = eventSaleClosed(payload?.tool, this.state.noelParts, this.state.tetParts);
     if (closed) return client.send(ServerEvents.InteractFailed, { reason: closed });
     const payer = shopOf(key);
     const error = this.hostShop.build(
@@ -2920,24 +3103,46 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (error) client.send(ServerEvents.InteractFailed, { reason: error });
   }
 
-  /** The host buys, moves, swaps or sells the house; the sender always gets a HouseResult. Allowed during shifts, like building. */
+  /** Where everybody in the room stands; lying or sitting, what matters is the spot where they will get up. */
+  private standingSpots(): { x: number; y: number }[] {
+    const people: { x: number; y: number }[] = [];
+    this.state.players.forEach((player) => {
+      const bed = player.bedId ? this.findBed(player.bedId) : undefined;
+      const seat = player.seatId ? this.findSeat(player.seatId) : undefined;
+      if (bed) people.push(bedExitPoint(bed, this.state.tiles, this.state.houses));
+      else if (seat) people.push(seatExitPoint(seat, this.state.tiles, this.state.houses));
+      else people.push({ x: player.x, y: player.y });
+    });
+    return people;
+  }
+
+  /** Partition walls in the house the sender stands in: like decorating (between shifts), with the yard's rules for guests. */
+  private handleBuildHouseWalls(client: Client, payload: BuildHouseWallsMessage) {
+    const fail = (reason: string) => client.send(ServerEvents.InteractFailed, { reason });
+    const blocked = this.decorateBlockedReason(client);
+    if (blocked) return fail(blocked);
+    const key = this.sessionNames.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    if (!key || !player) return;
+    if (!this.state.houses.wallsOn) return fail(HOUSE_WALLS_OFF);
+    const slot = houseSlotAt(player);
+    if (slot === undefined || slot !== payload?.slot) return fail("Hãy vào nhà trước khi xây tường");
+    const error = this.hostShop!.buildHouseWalls(slot, payload.tool, payload.x0, payload.y0, payload.x1, payload.y1, this.standingSpots(), shopOf(key));
+    if (error) fail(error);
+  }
+
+  /** The host buys, moves, swaps or sells a house; the sender always gets a HouseResult. Allowed during shifts, like building. */
   private handleHouseAction(client: Client, payload: unknown) {
     const action = parseHouseAction(payload);
     const key = this.sessionNames.get(client.sessionId);
     if (!action || !key || !this.hostShop) return;
-    const people: { x: number; y: number }[] = [];
-    this.state.players.forEach((player) => {
-      // Lying or sitting: what matters is the spot where they will get up.
-      const bed = player.bedId ? this.findBed(player.bedId) : undefined;
-      const seat = player.seatId ? this.findSeat(player.seatId) : undefined;
-      if (bed) people.push(bedExitPoint(bed, this.state.tiles, this.state.house));
-      else if (seat) people.push(seatExitPoint(seat, this.state.tiles, this.state.house));
-      else people.push({ x: player.x, y: player.y });
-    });
-    const plan = this.hostShop.runHouseAction(action, key === this.hostKey, people);
+    const plan = this.hostShop.runHouseAction(action, key === this.hostKey, this.standingSpots());
+    const at = action.slot === undefined ? {} : { slot: action.slot };
     const result: HouseResultEvent = plan.ok
-      ? { action: action.action, ok: true, amount: plan.amount }
-      : { action: action.action, ok: false, reason: plan.reason, amount: 0 };
+      ? { action: action.action, ok: true, amount: plan.amount, ...at }
+      : { action: action.action, ok: false, reason: plan.reason, amount: 0, ...at };
+    if (plan.ok && plan.walls.keys.length) result.walls = { count: plan.walls.keys.length, refund: plan.walls.refund };
+    if (plan.ok && plan.furniture.ids.length) result.furniture = { count: plan.furniture.ids.length, refund: plan.furniture.refund };
     client.send(ServerEvents.HouseResult, result);
   }
 
@@ -3113,7 +3318,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       case CustomerKind.Picky:
         if (fast) {
           amount += PICKY_FAST_BONUS;
-          notes.push(`khách khó tính hài lòng +$${PICKY_FAST_BONUS}`);
+          notes.push(`khách khó tính hài lòng +${formatMoney(PICKY_FAST_BONUS)}`);
         } else {
           amount = Math.ceil(base / 2);
           notes.push("giao chậm, khách khó tính trả nửa giá");
@@ -3123,7 +3328,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (fast && order.kind !== CustomerKind.Picky) {
       const tip = FAST_SERVICE_TIP * drinks.length;
       amount += tip;
-      notes.push(`tip nhanh +$${tip}`);
+      notes.push(`tip nhanh +${formatMoney(tip)}`);
     }
 
     this.state.combo++;
@@ -3131,7 +3336,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const comboBonus = Math.round(amount * comboBonusRate(this.state.combo));
     if (comboBonus > 0) {
       amount += comboBonus;
-      notes.push(`combo x${this.state.combo} +$${comboBonus}`);
+      notes.push(`combo x${this.state.combo} +${formatMoney(comboBonus)}`);
     }
 
     // Paid out to the players when the shift ends (see splitEarnings).
@@ -3156,15 +3361,22 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (blocked) return client.send(ServerEvents.InteractFailed, { reason: blocked });
     const key = this.sessionNames.get(client.sessionId);
     if (!key) return;
-    const closed = eventSaleClosed(payload?.kind, this.state.noelParts);
+    const closed = eventSaleClosed(payload?.kind, this.state.noelParts, this.state.tetParts);
     if (closed) return client.send(ServerEvents.InteractFailed, { reason: closed });
+    if (!this.isInShownRoom(payload?.kind, payload?.x, payload?.y, payload?.rotation)) return client.send(ServerEvents.InteractFailed, { reason: "Không đặt được ở đây" });
     const error = this.hostShop!.buy(payload?.kind, payload?.x, payload?.y, payload?.rotation, shopOf(key));
     if (error) client.send(ServerEvents.InteractFailed, { reason: error });
   }
 
   /** Move and/or turn a placed piece (rotation omitted = keep the current one). Open to everyone in the room. */
   private handleMoveDecoration(client: Client, payload: { id: string; x: number; y: number; rotation?: number }) {
-    const error = this.decorateBlockedReason(client) ?? this.hostShop!.move(payload?.id, payload?.x, payload?.y, payload?.rotation);
+    const blocked = this.decorateBlockedReason(client);
+    if (blocked) return client.send(ServerEvents.InteractFailed, { reason: blocked });
+    const piece = this.hostShop!.pieces.find((p) => p.id === payload?.id);
+    if (piece && !this.isInShownRoom(piece.kind, payload?.x, payload?.y, payload?.rotation ?? piece.rotation)) {
+      return client.send(ServerEvents.InteractFailed, { reason: "Không đặt được ở đây" });
+    }
+    const error = this.hostShop!.move(payload?.id, payload?.x, payload?.y, payload?.rotation);
     if (error) client.send(ServerEvents.InteractFailed, { reason: error });
   }
 
@@ -3184,7 +3396,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const kind = cell ? getBuildTile(this.state.tiles.get(tileKey(cell.cx, cell.cy, "structure")))?.decor : piece?.kind;
     if (!kind || !getDecorationDef(kind)?.pet) return;
     const r = cell && cellRect(cell.cx, cell.cy);
-    if (areaOf(player) !== areaOf(r ? { x: r.left, y: r.top } : piece!)) return;
+    if (!samePlace(player, r ? { x: r.left, y: r.top } : piece!)) return;
     this.broadcast(ServerEvents.PetPatted, { id } satisfies PetPattedEvent, { except: client });
   }
 

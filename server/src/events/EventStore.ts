@@ -4,7 +4,7 @@ import {
   EVENT_IDS,
   isEventActive,
   sanitizeEventConfig,
-  sanitizeEvents,
+  upgradeSavedEvents,
   type EventConfig,
   type EventId,
   type EventsConfig,
@@ -26,12 +26,6 @@ const LOAD_ATTEMPTS = 4;
 /** Latest time a JavaScript Date can show. */
 const MAX_TIME = 8.64e15;
 
-/**
- * Parts of an event this server has: the portal only shows the switches of these. The config may hold more (a
- * feature still to come); add its name here together with the feature.
- */
-export const EVENT_PARTS: readonly (keyof EventConfig)[] = ["theme", "snow", "specialMenu", "giftBoxes"];
-
 let events: EventsConfig = defaultEvents();
 /** Counts changes; storage is up to date when `savedRevision` equals it. */
 let revision = 0;
@@ -43,10 +37,14 @@ let writes: Promise<void> = Promise.resolve();
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const retryDelay = () => Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** Math.max(0, failures - 1));
 
+function startsOff(): boolean {
+  return process.env.EVENTS_DEFAULT === "off";
+}
+
 /** Config while nothing is saved. EVENTS_DEFAULT=off starts with every event off (used by the e2e server). */
 function defaultEvents(): EventsConfig {
   const config = structuredClone(DEFAULT_EVENTS);
-  if (process.env.EVENTS_DEFAULT === "off") for (const id of EVENT_IDS) config[id].enabled = false;
+  if (startsOff()) for (const id of EVENT_IDS) config[id].enabled = false;
   return config;
 }
 
@@ -55,7 +53,7 @@ export async function loadEvents(): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
       const raw = await loadEventsRecord();
-      events = raw === undefined ? defaultEvents() : sanitizeEvents(raw);
+      events = raw === undefined ? defaultEvents() : upgradeSavedEvents(raw, !startsOff());
       return;
     } catch (err) {
       if (attempt >= LOAD_ATTEMPTS) throw err;
@@ -108,8 +106,8 @@ export async function flushEventsWithin(timeoutMs: number): Promise<void> {
   }
 }
 
-async function commit(id: EventId, config: EventConfig): Promise<EventConfig> {
-  events = { ...events, [id]: config };
+async function commit(id: EventId, config: EventConfig, others?: Partial<EventsConfig>): Promise<EventConfig> {
+  events = { ...events, ...others, [id]: config };
   revision++;
   await flushEvents();
   return config;
@@ -128,6 +126,8 @@ function changedTime(raw: unknown, current: number | undefined): number | undefi
  * Apply a partial change from the admin portal: missing or invalid fields keep their current value, and
  * `gift.round` is ignored (only `replayGift` raises it, so a stale page cannot lower it).
  * Returns undefined, changing nothing, when the event would end before it starts.
+ *
+ * Switching Tet on switches Noel off. The admin may switch Noel on again next to it (the portal warns about both).
  */
 export async function updateEvent(id: EventId, change: Record<string, unknown>): Promise<EventConfig | undefined> {
   const current = events[id];
@@ -142,7 +142,8 @@ export async function updateEvent(id: EventId, change: Record<string, unknown>):
     current,
   );
   if (next.startAt !== undefined && next.endAt !== undefined && next.endAt <= next.startAt) return undefined;
-  return commit(id, next);
+  const tetStarts = id === "tet" && next.enabled && !current.enabled;
+  return commit(id, next, tetStarts ? { noel: { ...events.noel, enabled: false } } : undefined);
 }
 
 /**

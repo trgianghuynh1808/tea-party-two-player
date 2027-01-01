@@ -54,6 +54,11 @@
   .ev-status strong { font-size: 18px; }
   .ev-status.on { background: #dff2dd; color: #256b2a; }
   .ev-status.waiting { background: #fbeecb; color: #7a5200; }
+  .ev-tabs { display: flex; gap: 8px; margin: 12px 0; }
+  .ev-tabs button { flex: 1 1 0; min-height: 48px; max-width: 240px; border: 1px solid #d8cbbb; background: #fff; color: #5b5047; }
+  .ev-tabs button[aria-pressed="true"] { border-color: #8a2f24; background: #8a2f24; color: #fff; }
+  .ev-tabs small { display: block; font-weight: 400; }
+  .ev-both { margin-bottom: 12px; padding: 12px 14px; border-radius: 8px; background: #fbeecb; color: #7a5200; }
   .ev-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 8px 0; border-bottom: 1px solid #e7ddd0; cursor: pointer; }
   .ev-switch.main { font-size: 17px; font-weight: 600; }
   .ev-switch input { flex: none; width: 26px; height: 26px; accent-color: #256b2a; cursor: pointer; }
@@ -137,10 +142,10 @@
       <h2>Sửa tiền và level</h2>
       <div>Tiền hiện tại: <span id="detailMoney" class="money"></span></div>
       <div class="row">
-        <input id="setMoneyInput" type="number" min="0" step="1" placeholder="Số tiền mới">
+        <input id="setMoneyInput" type="text" inputmode="numeric" autocomplete="off" placeholder="Số tiền mới">
         <button id="setMoneyBtn" class="ghost">Đặt lại</button>
         <span style="width: 24px"></span>
-        <input id="deltaMoneyInput" type="number" step="1" placeholder="Cộng/trừ (vd -50)">
+        <input id="deltaMoneyInput" type="text" autocomplete="off" placeholder="Cộng/trừ (vd -50)">
         <button id="deltaMoneyBtn" class="ghost">Cộng/trừ</button>
       </div>
       <div style="margin-top: 16px">Level hiện tại: <strong id="detailLevel"></strong></div>
@@ -201,27 +206,31 @@
   <section id="eventsView" hidden>
     <div class="row">
       <button id="eventsBackBtn" class="ghost">← Danh sách</button>
-      <h2 style="margin: 0">Event Noel</h2>
+      <h2 id="evHeading" style="margin: 0">Event</h2>
     </div>
+    <div id="evTabs" class="ev-tabs" role="group" aria-label="Chọn event"></div>
+    <div id="evBoth" class="ev-both" role="status" hidden>Tết và Noel đang cùng bật: trang trí, món và quà của hai event sẽ hiện chung. Nên tắt bớt một event.</div>
 
     <div class="card ev-card">
       <div id="evStatus" class="ev-status" role="status"><strong id="evStatusTitle"></strong><span id="evStatusNote"></span></div>
       <p id="evUnsaved" class="muted" hidden>Thay đổi đã áp dụng nhưng chưa ghi được vào bộ lưu trữ, server đang tự thử lại.</p>
-      <label class="ev-switch main"><span>Bật event Noel</span><input type="checkbox" data-event-field="enabled"></label>
-      <label class="ev-switch"><span>Trang trí</span><input type="checkbox" data-event-field="theme"></label>
-      <label class="ev-switch"><span>Tuyết rơi</span><input type="checkbox" data-event-field="snow"></label>
-      <label class="ev-switch"><span>Menu Noel</span><input type="checkbox" data-event-field="specialMenu"></label>
-      <label class="ev-switch"><span>Hộp quà ngoài sân</span><input type="checkbox" data-event-field="giftBoxes"></label>
+      <label class="ev-switch main"><span data-event-label="enabled"></span><input type="checkbox" data-event-field="enabled"></label>
+      <label class="ev-switch"><span data-event-label="theme"></span><input type="checkbox" data-event-field="theme"></label>
+      <label class="ev-switch"><span data-event-label="snow"></span><input type="checkbox" data-event-field="snow"></label>
+      <label class="ev-switch"><span data-event-label="fireworks"></span><input type="checkbox" data-event-field="fireworks"></label>
+      <label class="ev-switch"><span data-event-label="specialMenu"></span><input type="checkbox" data-event-field="specialMenu"></label>
+      <label class="ev-switch"><span data-event-label="furniture"></span><input type="checkbox" data-event-field="furniture"></label>
+      <label class="ev-switch"><span data-event-label="giftBoxes"></span><input type="checkbox" data-event-field="giftBoxes"></label>
       <p class="muted">Công tắc áp dụng ngay, người đang chơi thấy đổi sau vài giây.</p>
     </div>
 
     <div class="card ev-card">
       <h2>Quà tặng</h2>
-      <label class="ev-switch"><span>Phát quà cho người chơi</span><input type="checkbox" data-event-field="gift"></label>
+      <label class="ev-switch"><span data-event-label="gift"></span><input type="checkbox" data-event-field="gift"></label>
       <p><strong id="evClaimed"></strong> <span id="evRound" class="muted"></span></p>
       <div class="ev-field">
         <label for="evGiftAmount">Số tiền mỗi người (<span id="evGiftMax"></span>)</label>
-        <input id="evGiftAmount" type="number" inputmode="numeric" min="0" step="1">
+        <input id="evGiftAmount" type="text" inputmode="numeric" autocomplete="off">
       </div>
       <div class="ev-field">
         <label for="evGiftMessage">Lời nhắn</label>
@@ -327,7 +336,98 @@ function resetZone() {
 
 // ------------------------------------------------------------ users list
 
-function fmtMoney(n) { return "$" + n; }
+/* money:start — a copy of shared/src/money.ts (this page has no build step to import it).
+   unit-tests/portal-money.test.ts runs these lines and compares them with the shared ones. */
+const groupDigits = (digits) => digits.replace(/\B(?=(\d{3})+$)/g, ",");
+
+/** "$1,234,567", "-$12,500": every digit. For what is given, taken or refunded, and for limits. */
+function fmtMoneyFull(n) {
+  const whole = Number.isFinite(n) ? Math.floor(Math.abs(n)) : 0;
+  return (n < 0 && whole ? "-" : "") + "$" + groupDigits(String(whole));
+}
+
+/** "$9,999", "$12.5K", "$1.25M", "$2.4B": short from 10,000 on, rounded down. */
+function fmtMoney(n) {
+  const whole = Number.isFinite(n) ? Math.floor(Math.abs(n)) : 0;
+  const unit = whole >= 10_000 && [[1e9, 2, "B"], [1e6, 2, "M"], [1e3, 1, "K"]].find(([size]) => whole >= size);
+  if (!unit) return fmtMoneyFull(n);
+  const [size, places, suffix] = unit;
+  const rest = whole % size;
+  const step = size / 10 ** places;
+  const decimals = String((rest - (rest % step)) / step).padStart(places, "0").replace(/0+$/, "");
+  return (n < 0 ? "-" : "") + "$" + groupDigits(String((whole - rest) / size)) + (decimals && "." + decimals) + suffix;
+}
+
+/** What is typed or pasted in a money field, as "-1250000"; null when it is not a whole number ("", "1.5", "12a").
+ *  "$", spaces, commas and dots between groups of three ("1.250.000") are only separators. */
+function moneyDigits(text) {
+  let raw = text.replace(/[\s$,]/g, "").replace(/^\u2212/, "-").replace(/^\+(?=\d)/, "");
+  if (/^-?\d{1,3}(\.\d{3})+$/.test(raw)) raw = raw.replaceAll(".", "");
+  return /^-?\d+$/.test(raw) ? raw : null;
+}
+
+/** The number in a money field, NaN when there is none. */
+function parseMoney(text) {
+  const n = Number(moneyDigits(text) ?? NaN);
+  return Number.isSafeInteger(n) ? n : NaN;
+}
+
+/**
+ * A money field after an edit: commas in place, the caret behind the same digits. `before` is the text before the edit
+ * and `inputType` the edit: deleting only a comma takes the digit next to it, or the key would seem to do nothing.
+ * What is not a whole number is left as typed: it is refused on saving instead of turning into another amount.
+ */
+function maskMoney(text, caret, before = "", inputType = "") {
+  let digits = moneyDigits(text);
+  if (digits === null) return { text, caret };
+  // Digits (and the minus) in front of the caret: the separators move.
+  let kept = text.slice(0, caret).replace(/\u2212/g, "-").replace(/[^\d-]/g, "").length;
+  if (text !== before && text.length === before.length - 1 && moneyDigits(before) === digits) {
+    if (inputType === "deleteContentBackward" && kept > 0) {
+      digits = digits.slice(0, kept - 1) + digits.slice(kept);
+      kept--;
+    } else if (inputType === "deleteContentForward") digits = digits.slice(0, kept) + digits.slice(kept + 1);
+  }
+  const masked = groupDigits(digits);
+  let at = 0;
+  while (kept > 0 && at < masked.length) if (masked[at++] !== ",") kept--;
+  return { text: masked, caret: at };
+}
+/* money:end */
+
+/** An amount on the page: when it is shortened, hovering shows every digit. */
+function setMoney(el, n) {
+  el.textContent = fmtMoney(n);
+  el.title = moneyTitle(n);
+}
+
+const moneyTitle = (n) => (fmtMoney(n) === fmtMoneyFull(n) ? "" : fmtMoneyFull(n));
+
+/** A table cell with a text or, given as { money }, an amount. */
+function cell(value) {
+  const td = document.createElement("td");
+  if (typeof value?.money === "number") setMoney(td, value.money);
+  else td.textContent = value;
+  return td;
+}
+
+// Phones have no hover: a tap writes the wallet out.
+$("detailMoney").addEventListener("click", (event) => { event.target.textContent = event.target.title || event.target.textContent; });
+
+for (const id of ["setMoneyInput", "deltaMoneyInput", "evGiftAmount"]) {
+  const input = $(id);
+  let before = "";
+  const mask = (inputType) => {
+    const next = maskMoney(input.value, input.selectionStart ?? input.value.length, before, inputType);
+    if (next.text === input.value) return;
+    input.value = next.text;
+    input.setSelectionRange(next.caret, next.caret);
+  };
+  input.addEventListener("beforeinput", () => { before = input.value; });
+  // Some keyboards compose the text first: rewriting it half way would double what is typed.
+  input.addEventListener("input", (event) => { if (!event.isComposing) mask(event.inputType); });
+  input.addEventListener("compositionend", () => mask(""));
+}
 
 /** One line about a user's livestock farm ("—" from a server that doesn't have it yet). */
 function livestockText(farm) {
@@ -356,10 +456,8 @@ function renderUsers() {
     if (term && !u.name.toLowerCase().includes(term)) continue;
     const tr = document.createElement("tr");
     tr.className = "clickable";
-    for (const text of [u.name, fmtMoney(u.money), String(u.level), String(u.counts.shop), String(u.counts.restaurant), String(u.counts.tiles ?? 0), u.house ? u.house.label : "—", String(u.counts.house ?? 0), fmtDate(u.lastSeenAt)]) {
-      const td = document.createElement("td");
-      td.textContent = text;
-      tr.append(td);
+    for (const text of [u.name, { money: u.money }, String(u.level), String(u.counts.shop), String(u.counts.restaurant), String(u.counts.tiles ?? 0), u.house ? u.house.label : "—", String(u.counts.house ?? 0), fmtDate(u.lastSeenAt)]) {
+      tr.append(cell(text));
     }
     const actionTd = document.createElement("td");
     const deleteBtn = document.createElement("button");
@@ -389,7 +487,7 @@ async function deleteUser(u) {
   const house = u.house ? ", nhà \"" + u.house.label + "\"" : "";
   const farm = u.livestock && u.livestock.animals ? ", " + u.livestock.animals + " con vật trong trại" : "";
   const confirmed = window.confirm(
-    "Xoá user " + u.name + "? Sẽ mất " + fmtMoney(u.money) + house + farm + " và " + pieces + " món trang trí. Không hoàn tác được.",
+    "Xoá user " + u.name + "? Sẽ mất " + fmtMoneyFull(u.money) + house + farm + " và " + pieces + " món trang trí. Không hoàn tác được.",
   );
   if (!confirmed) return;
   try {
@@ -397,7 +495,7 @@ async function deleteUser(u) {
       method: "DELETE",
       body: JSON.stringify({ confirm: true }),
     });
-    setMsg("Đã xoá user " + u.name + " (mất " + fmtMoney(u.money) + house + " và " + pieces + " món trang trí).", "success");
+    setMsg("Đã xoá user " + u.name + " (mất " + fmtMoneyFull(u.money) + house + " và " + pieces + " món trang trí).", "success");
     await loadUsers();
   } catch (err) {
     if (err && err.status === 409) setMsg("User đang trong phòng, thử lại sau", "error");
@@ -419,12 +517,10 @@ function pieceRow(piece) {
   box.type = "checkbox";
   box.dataset.id = piece.id;
   checkTd.append(box);
-  const cells = [piece.label, fmtMoney(piece.price), "(" + piece.x + ", " + piece.y + ")"];
+  const cells = [piece.label, { money: piece.price }, "(" + piece.x + ", " + piece.y + ")"];
   tr.append(checkTd);
   for (const text of cells) {
-    const td = document.createElement("td");
-    td.textContent = text;
-    tr.append(td);
+    tr.append(cell(text));
   }
   return tr;
 }
@@ -460,10 +556,8 @@ function renderTiles(tiles) {
   body.replaceChildren();
   for (const tile of tiles) {
     const tr = document.createElement("tr");
-    for (const text of [tile.label, SHAPE_LABELS[tile.shape] ?? tile.shape, fmtMoney(tile.price), String(tile.count)]) {
-      const td = document.createElement("td");
-      td.textContent = text;
-      tr.append(td);
+    for (const text of [tile.label, SHAPE_LABELS[tile.shape] ?? tile.shape, { money: tile.price }, String(tile.count)]) {
+      tr.append(cell(text));
     }
     const actionTd = document.createElement("td");
     const removeBtn = document.createElement("button");
@@ -491,7 +585,7 @@ async function loadDetail(name) {
   ]);
   detailName = name;
   $("detailTitle").textContent = "User: " + name;
-  $("detailMoney").textContent = fmtMoney(data.money);
+  setMoney($("detailMoney"), data.money);
   $("detailLevel").textContent = data.level + " (" + data.into + "/" + data.needed + " EXP)";
   detailMaxLevel = data.maxLevel;
   $("setLevelInput").max = String(detailMaxLevel);
@@ -502,10 +596,12 @@ async function loadDetail(name) {
   $("restaurantCount").textContent = "(" + restaurant.length + " món)";
   $("houseCount").textContent = "(" + inHouse.length + " món)";
   $("houseKind").textContent = data.house ? data.house.label + " (" + fmtMoney(data.house.price) + ")" : "chưa có";
+  $("houseKind").title = data.house ? moneyTitle(data.house.price) : "";
   renderPieces("shopPiecesBody", shop);
   renderPieces("restaurantPiecesBody", restaurant);
   renderPieces("housePiecesBody", inHouse);
   $("livestockInfo").textContent = livestockText(data.livestock);
+  $("livestockInfo").title = data.livestock ? moneyTitle(data.livestock.productsValue) : "";
   renderTiles(tileData.tiles);
 }
 
@@ -534,7 +630,7 @@ async function removePieces(body) {
 async function removeTileKind(tile) {
   const refund = tile.price * tile.count;
   const confirmed = window.confirm(
-    "Xoá " + tile.count + " ô \"" + tile.label + "\" của " + detailName + "? Hoàn lại " + fmtMoney(refund) + " vào ví. Không hoàn tác được.",
+    "Xoá " + tile.count + " ô \"" + tile.label + "\" của " + detailName + "? Hoàn lại " + fmtMoneyFull(refund) + " vào ví. Không hoàn tác được.",
   );
   if (!confirmed) return;
   try {
@@ -542,7 +638,7 @@ async function removeTileKind(tile) {
       method: "DELETE",
       body: JSON.stringify({ kinds: [tile.kind] }),
     });
-    setMsg("Đã xoá " + data.removed + " ô \"" + tile.label + "\", hoàn " + fmtMoney(data.refunded) + " cho " + detailName + ".", "success");
+    setMsg("Đã xoá " + data.removed + " ô \"" + tile.label + "\", hoàn " + fmtMoneyFull(data.refunded) + " cho " + detailName + ".", "success");
     await loadDetail(detailName);
   } catch (err) { handleError(err); }
 }
@@ -553,6 +649,7 @@ async function removeTileKind(tile) {
 // it); tests/custom-decor.spec.ts fails when the two differ.
 const CD_CATEGORIES = [
   { id: "plants", title: "🌿 Cây cảnh" },
+  { id: "tet", title: "🧧 Tết" },
   { id: "noel", title: "🎄 Noel" },
   { id: "seating", title: "🪑 Bàn ghế" },
   { id: "living", title: "🛋️ Phòng khách" },
@@ -867,10 +964,8 @@ async function loadCustomItems() {
     img.alt = "";
     imgTd.append(img);
     tr.append(imgTd);
-    for (const text of [item.label, item.kind, fmtMoney(item.price), item.category ? (CD_CATEGORY_TITLE[item.category] ?? item.category) : "—"]) {
-      const td = document.createElement("td");
-      td.textContent = text;
-      tr.append(td);
+    for (const text of [item.label, item.kind, { money: item.price }, item.category ? (CD_CATEGORY_TITLE[item.category] ?? item.category) : "—"]) {
+      tr.append(cell(text));
     }
     const actionTd = document.createElement("td");
     const deleteBtn = document.createElement("button");
@@ -1002,23 +1097,21 @@ $("backBtn").addEventListener("click", () => {
 });
 
 $("setMoneyBtn").addEventListener("click", async () => {
-  const raw = $("setMoneyInput").value;
-  const value = Number(raw);
-  // Number("") is 0: without the empty check a second click on the cleared field would wipe the wallet.
-  if (raw === "" || !Number.isInteger(value) || value < 0) return setMsg("Số tiền đặt lại phải là số nguyên ≥ 0.", "error");
+  const value = parseMoney($("setMoneyInput").value); // NaN when empty: a second click must not wipe the wallet
+  if (!Number.isInteger(value) || value < 0) return setMsg("Số tiền đặt lại phải là số nguyên ≥ 0.", "error");
   try {
     const data = await api("/admin/users/" + encodeURIComponent(detailName) + "/money", {
       method: "PATCH",
       body: JSON.stringify({ set: value }),
     });
     $("setMoneyInput").value = "";
-    setMsg("Đã đặt lại tiền của " + detailName + ": " + fmtMoney(data.money) + " (đã ghi vào " + data.storage + ", shop " + data.shopId + ")", "success");
+    setMsg("Đã đặt lại tiền của " + detailName + ": " + fmtMoneyFull(data.money) + " (đã ghi vào " + data.storage + ", shop " + data.shopId + ")", "success");
     await loadDetail(detailName);
   } catch (err) { handleError(err); }
 });
 
 $("deltaMoneyBtn").addEventListener("click", async () => {
-  const value = Number($("deltaMoneyInput").value);
+  const value = parseMoney($("deltaMoneyInput").value);
   if (!Number.isInteger(value)) return setMsg("Cộng/trừ phải là số nguyên (vd -50).", "error");
   try {
     const data = await api("/admin/users/" + encodeURIComponent(detailName) + "/money", {
@@ -1026,7 +1119,7 @@ $("deltaMoneyBtn").addEventListener("click", async () => {
       body: JSON.stringify({ delta: value }),
     });
     $("deltaMoneyInput").value = "";
-    setMsg("Đã cộng/trừ " + value + " cho " + detailName + ": còn " + fmtMoney(data.money) + " (đã ghi vào " + data.storage + ", shop " + data.shopId + ")", "success");
+    setMsg("Đã cộng/trừ " + fmtMoneyFull(value) + " cho " + detailName + ": còn " + fmtMoneyFull(data.money) + " (đã ghi vào " + data.storage + ", shop " + data.shopId + ")", "success");
     await loadDetail(detailName);
   } catch (err) { handleError(err); }
 });
@@ -1049,8 +1142,26 @@ $("setLevelBtn").addEventListener("click", async () => {
 
 // ------------------------------------------------------------ events
 
-const EVENT_URL = "/admin/events/noel";
-const EVENT_SWITCHES = { enabled: "event Noel", theme: "trang trí", snow: "tuyết rơi", specialMenu: "menu Noel", giftBoxes: "hộp quà ngoài sân", gift: "phát quà" };
+/** The events, in tab order (the first opens by default), with the label of each switch. */
+const EVENTS = {
+  tet: {
+    title: "🧧 Tết",
+    labels: {
+      enabled: "Bật event Tết", theme: "Trang trí đường phố và trong tiệm", fireworks: "Pháo hoa và hoa rơi", specialMenu: "Món Tết",
+      furniture: "Bán nội thất Tết", giftBoxes: "Lì xì rơi ngoài sân", gift: "Lì xì cho người chơi (một lần)",
+    },
+  },
+  noel: {
+    title: "🎄 Noel",
+    labels: {
+      enabled: "Bật event Noel", theme: "Trang trí", snow: "Tuyết rơi", specialMenu: "Menu Noel", giftBoxes: "Hộp quà ngoài sân",
+      gift: "Phát quà cho người chơi",
+    },
+  },
+};
+/** The event whose settings are on screen. */
+let eventId = Object.keys(EVENTS)[0];
+const eventUrl = () => "/admin/events/" + eventId;
 /** How often the open Event section refreshes its status, switches and claim count. */
 const EVENT_REFRESH_MS = 10000;
 /** Last answer of the server. */
@@ -1079,7 +1190,14 @@ function eventStatus(config, running, now) {
 /** Status, switches and claim count. The text fields are left alone: they may be half typed. */
 function renderEvent(data) {
   eventData = data;
-  const { config, running, claimed } = data.events.noel;
+  const { config, running, claimed, parts } = data.events[eventId];
+  $("evHeading").textContent = "Event " + EVENTS[eventId].title;
+  for (const tab of document.querySelectorAll("[data-event-tab]")) {
+    const id = tab.dataset.eventTab;
+    tab.setAttribute("aria-pressed", String(id === eventId));
+    tab.querySelector("small").textContent = eventStatus(data.events[id].config, data.events[id].running, data.now)[1];
+  }
+  $("evBoth").hidden = !(data.events.tet.config.enabled && data.events.noel.config.enabled);
   const [kind, title, note] = eventStatus(config, running, data.now);
   $("evStatus").className = "ev-status " + kind;
   $("evStatusTitle").textContent = title;
@@ -1087,37 +1205,38 @@ function renderEvent(data) {
   $("evUnsaved").hidden = data.saved;
   for (const box of document.querySelectorAll("[data-event-field]")) {
     const field = box.dataset.eventField;
-    // Only what this server has: the others' saved values are left alone (every change sends its own field only).
-    box.closest(".ev-switch").hidden = field !== "enabled" && field !== "gift" && !data.parts.includes(field);
-    box.checked = field === "gift" ? config.gift.enabled : config[field];
+    // Only what this event has.
+    box.closest(".ev-switch").hidden = field !== "enabled" && field !== "gift" && !parts.includes(field);
+    box.checked = field === "gift" ? config.gift.enabled : config[field] === true;
+    document.querySelector(`[data-event-label="${field}"]`).textContent = EVENTS[eventId].labels[field] ?? "";
   }
   $("evClaimed").textContent = claimed === null ? "Chưa đếm được số người đã nhận quà" : claimed + " người đã nhận quà";
   $("evRound").textContent = "(đợt " + config.gift.round + ")";
-  $("evGiftMax").textContent = "tối đa " + fmtMoney(data.maxGiftAmount);
-  $("evGiftAmount").max = String(data.maxGiftAmount);
+  $("evGiftMax").textContent = "tối đa " + fmtMoneyFull(data.maxGiftAmount);
   $("evGiftMessage").maxLength = data.maxGiftMessageLength;
 }
 
 function fillGiftFields() {
-  const { gift } = eventData.events.noel.config;
-  $("evGiftAmount").value = String(gift.amount);
+  const { gift } = eventData.events[eventId].config;
+  $("evGiftAmount").value = groupDigits(String(gift.amount));
   $("evGiftMessage").value = gift.message;
 }
 
 function fillDateFields() {
-  const { startAt, endAt } = eventData.events.noel.config;
+  const { startAt, endAt } = eventData.events[eventId].config;
   $("evStartAt").value = toLocalInput(startAt);
   $("evEndAt").value = toLocalInput(endAt);
 }
 
-/** Send a change and show the answer; false (with the error on screen) when it failed. */
+/** Send a change of the event on screen and show the answer; false when it failed (with the error on screen) or another event is shown by then. */
 async function sendEvent(path, method, body, message) {
   const seq = ++eventSeq;
+  const id = eventId;
   try {
     const data = await api(path, { method, body: JSON.stringify(body) });
     if (seq === eventSeq) renderEvent(data);
     setMsg(message, "success");
-    return true;
+    return id === eventId;
   } catch (err) {
     // Put the switches back to what the server last said.
     if (seq === eventSeq) renderEvent(eventData);
@@ -1130,6 +1249,22 @@ async function refreshEvent() {
   const seq = eventSeq;
   const data = await api("/admin/events");
   if (seq === eventSeq) renderEvent(data);
+}
+
+for (const [id, { title }] of Object.entries(EVENTS)) {
+  const tab = document.createElement("button");
+  tab.type = "button";
+  tab.dataset.eventTab = id;
+  tab.append(title, document.createElement("small"));
+  tab.addEventListener("click", () => {
+    if (id === eventId) return;
+    eventId = id;
+    setMsg("", "success");
+    renderEvent(eventData);
+    fillGiftFields();
+    fillDateFields();
+  });
+  $("evTabs").append(tab);
 }
 
 $("openEventsBtn").addEventListener("click", async () => {
@@ -1157,29 +1292,37 @@ setInterval(() => {
 for (const box of document.querySelectorAll("[data-event-field]")) {
   box.addEventListener("change", () => {
     const field = box.dataset.eventField;
+    const isOn = (id) => eventData.events[id].config.enabled;
+    const bothOn = field === "enabled" && box.checked && eventId === "noel" && isOn("tet");
+    if (bothOn && !window.confirm("Event Tết đang bật. Bật thêm Noel thì trang trí, món và quà của cả hai sẽ hiện chung. Vẫn bật Noel?")) {
+      box.checked = false;
+      return;
+    }
+    // The server does this on its own (updateEvent).
+    const noelStops = field === "enabled" && box.checked && eventId === "tet" && isOn("noel");
     const body = field === "gift" ? { gift: { enabled: box.checked } } : { [field]: box.checked };
-    void sendEvent(EVENT_URL, "PUT", body, (box.checked ? "Đã bật " : "Đã tắt ") + EVENT_SWITCHES[field] + ".");
+    const name = field === "enabled" ? "event " + EVENTS[eventId].title : "\"" + EVENTS[eventId].labels[field] + "\"";
+    void sendEvent(eventUrl(), "PUT", body, (box.checked ? "Đã bật " : "Đã tắt ") + name + "." + (noelStops ? " Event Noel đã tự tắt." : ""));
   });
 }
 
 $("evSaveGiftBtn").addEventListener("click", async () => {
-  const raw = $("evGiftAmount").value;
-  const amount = Number(raw);
-  if (raw === "" || !Number.isInteger(amount) || amount < 0 || amount > eventData.maxGiftAmount) {
-    return setMsg("Số tiền quà phải là số nguyên từ 0 đến " + eventData.maxGiftAmount + ".", "error");
+  const amount = parseMoney($("evGiftAmount").value);
+  if (!Number.isInteger(amount) || amount < 0 || amount > eventData.maxGiftAmount) {
+    return setMsg("Số tiền quà phải là số nguyên từ 0 đến " + groupDigits(String(eventData.maxGiftAmount)) + ".", "error");
   }
   const gift = { amount, message: $("evGiftMessage").value };
-  if (await sendEvent(EVENT_URL, "PUT", { gift }, "Đã lưu quà: " + fmtMoney(amount) + " mỗi người.")) fillGiftFields();
+  if (await sendEvent(eventUrl(), "PUT", { gift }, "Đã lưu quà: " + fmtMoneyFull(amount) + " mỗi người.")) fillGiftFields();
 });
 
 $("evReplayBtn").addEventListener("click", () => {
-  const { config, running, claimed } = eventData.events.noel;
+  const { config, running, claimed } = eventData.events[eventId];
   const off = running && config.gift.enabled ? "" : " Hiện quà chưa phát vì event hoặc quà đang tắt, bật lên thì mọi người mới nhận được.";
   const confirmed = window.confirm(
-    "Phát lại quà? Tất cả người chơi, kể cả " + (claimed ?? "những") + " người đã nhận, sẽ nhận thêm " + fmtMoney(config.gift.amount) + "." + off + " Không hoàn tác được.",
+    "Phát lại quà? Tất cả người chơi, kể cả " + (claimed ?? "những") + " người đã nhận, sẽ nhận thêm " + fmtMoneyFull(config.gift.amount) + "." + off + " Không hoàn tác được.",
   );
   if (!confirmed) return;
-  void sendEvent(EVENT_URL + "/replay-gift", "POST", { round: config.gift.round }, "Đã phát lại quà.");
+  void sendEvent(eventUrl() + "/replay-gift", "POST", { round: config.gift.round }, "Đã phát lại quà.");
 });
 
 for (const btn of document.querySelectorAll("[data-clear]")) {
@@ -1193,7 +1336,7 @@ $("evSaveDatesBtn").addEventListener("click", async () => {
   const startAt = at("evStartAt");
   const endAt = at("evEndAt");
   if (startAt !== null && endAt !== null && endAt <= startAt) return setMsg("Ngày kết thúc phải sau ngày bắt đầu.", "error");
-  if (await sendEvent(EVENT_URL, "PUT", { startAt, endAt }, "Đã lưu thời gian.")) fillDateFields();
+  if (await sendEvent(eventUrl(), "PUT", { startAt, endAt }, "Đã lưu thời gian.")) fillDateFields();
 });
 
 $("removeSelectedBtn").addEventListener("click", async () => {
@@ -1201,7 +1344,7 @@ $("removeSelectedBtn").addEventListener("click", async () => {
   if (!ids.length) return setMsg("Chưa chọn món nào.", "error");
   try {
     const data = await removePieces({ ids });
-    setMsg("Đã xoá " + data.removed + " món, hoàn " + fmtMoney(data.refunded) + " cho " + detailName + ".", "success");
+    setMsg("Đã xoá " + data.removed + " món, hoàn " + fmtMoneyFull(data.refunded) + " cho " + detailName + ".", "success");
     await loadDetail(detailName);
   } catch (err) { handleError(err); }
 });
@@ -1209,7 +1352,7 @@ $("removeSelectedBtn").addEventListener("click", async () => {
 $("removeRestaurantBtn").addEventListener("click", async () => {
   try {
     const data = await removePieces({ venue: "restaurant" });
-    setMsg("Đã xoá " + data.removed + " món nhà hàng của " + detailName + ", hoàn " + fmtMoney(data.refunded) + ".", "success");
+    setMsg("Đã xoá " + data.removed + " món nhà hàng của " + detailName + ", hoàn " + fmtMoneyFull(data.refunded) + ".", "success");
     await loadDetail(detailName);
   } catch (err) { handleError(err); }
 });
@@ -1218,7 +1361,7 @@ $("removeTilesBtn").addEventListener("click", async () => {
   const count = currentTiles.reduce((sum, tile) => sum + tile.count, 0);
   const refund = currentTiles.reduce((sum, tile) => sum + tile.price * tile.count, 0);
   const confirmed = window.confirm(
-    "Xoá toàn bộ " + count + " ô xây của " + detailName + "? Hoàn lại " + fmtMoney(refund) + " vào ví. Không hoàn tác được.",
+    "Xoá toàn bộ " + count + " ô xây của " + detailName + "? Hoàn lại " + fmtMoneyFull(refund) + " vào ví. Không hoàn tác được.",
   );
   if (!confirmed) return;
   try {
@@ -1226,7 +1369,7 @@ $("removeTilesBtn").addEventListener("click", async () => {
       method: "DELETE",
       body: JSON.stringify({ all: true }),
     });
-    setMsg("Đã xoá " + data.removed + " ô xây của " + detailName + ", hoàn " + fmtMoney(data.refunded) + ".", "success");
+    setMsg("Đã xoá " + data.removed + " ô xây của " + detailName + ", hoàn " + fmtMoneyFull(data.refunded) + ".", "success");
     await loadDetail(detailName);
   } catch (err) { handleError(err); }
 });
@@ -1240,7 +1383,7 @@ $("previewBtn").addEventListener("click", async () => {
     $("previewOut").textContent =
       data.pieces === 0
         ? "Không có món nhà hàng nào để xoá."
-        : "Sẽ xoá " + data.pieces + " món nhà hàng của " + data.users + " user, hoàn " + fmtMoney(data.refund) + ".";
+        : "Sẽ xoá " + data.pieces + " món nhà hàng của " + data.users + " user, hoàn " + fmtMoneyFull(data.refund) + ".";
     $("confirmInput").value = "";
     $("confirmInput").hidden = false;
     $("confirmLabel").hidden = false;
@@ -1260,7 +1403,7 @@ $("resetBtn").addEventListener("click", async () => {
       body: JSON.stringify({ venue: "restaurant", refund: "full" }),
     });
     setMsg(
-      "Đã dọn nhà hàng: " + data.users + " user, " + data.removed + " món, hoàn " + fmtMoney(data.refunded) + ".",
+      "Đã dọn nhà hàng: " + data.users + " user, " + data.removed + " món, hoàn " + fmtMoneyFull(data.refunded) + ".",
       "success",
     );
     resetZone();

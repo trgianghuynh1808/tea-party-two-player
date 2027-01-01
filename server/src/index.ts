@@ -11,6 +11,7 @@ import {
   normalizeUsername,
   usernameKey,
   type PlayerCharacterResponse,
+  EVENT_IDS,
   PRESENCE_ROOM_NAME,
   ROOMS_PATH,
   ROOM_NAME,
@@ -23,6 +24,8 @@ import { PresenceRoom } from "./rooms/PresenceRoom.js";
 import { registerAdminRoutes } from "./admin.js";
 import { setFashionEventSource } from "./fashion/events.js";
 import { registerFashionRoutes } from "./fashion/players.js";
+import { chat } from "./chat/service.js";
+import { registerSocialRoutes } from "./social/routes.js";
 import { flushEventsWithin, isEventRunning, loadEvents, registerEventRoutes } from "./events/EventStore.js";
 import { flushAllShops } from "./shop/SharedShop.js";
 import { loadCustomCatalog, registerCustomDecorRoutes } from "./customDecor.js";
@@ -110,6 +113,7 @@ const server = defineServer({
       }
     });
     registerFashionRoutes(app);
+    registerSocialRoutes(app);
     registerAdminRoutes(app);
     registerEventRoutes(app);
     // Public custom-furniture catalog + artwork PNGs (fetched by the client on page load).
@@ -142,9 +146,9 @@ await loadEvents();
 // Christmas clothes are on sale only while the event runs.
 setFashionEventSource((id) => isEventRunning(id));
 
-// Runs once every room is closed: shops still waiting for storage (or changed by the admin API) get a last chance.
+// Runs once every room is closed: shops and private messages still waiting for storage (or changed by the admin API) get a last chance.
 server.onShutdown(async () => {
-  await Promise.all([flushAllShops(SHUTDOWN_FLUSH_MS), flushEventsWithin(SHUTDOWN_FLUSH_MS)]);
+  await Promise.all([flushAllShops(SHUTDOWN_FLUSH_MS), flushEventsWithin(SHUTDOWN_FLUSH_MS), chat.store.flushWithin(SHUTDOWN_FLUSH_MS)]);
 });
 
 server.listen(port);
@@ -152,5 +156,5 @@ console.log(`[BobaShop] Colyseus server listening on ws://localhost:${port}`);
 console.log(`[BobaShop] Saving users + shops to ${storageName}`);
 console.log(`[BobaShop] Admin API ${ADMIN_TOKEN ? "enabled" : "disabled (set ADMIN_TOKEN to enable)"}`);
 console.log(`[BobaShop] Custom furniture from the portal: ${customDecors} piece(s)`);
-console.log(`[BobaShop] Noel event: ${isEventRunning("noel") ? "running" : "off"}`);
+console.log(`[BobaShop] Events running: ${EVENT_IDS.filter((id) => isEventRunning(id)).join(", ") || "none"}`);
 if (serveClient) console.log(`[BobaShop] Serving client from ${clientDist} → http://localhost:${port}`);

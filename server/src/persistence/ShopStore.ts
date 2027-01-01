@@ -1,30 +1,37 @@
 import { createHash } from "node:crypto";
-import { encodeLivestockSave, getLegacyCharacter, parseLivestockSave, sanitizeGiftBoxDay, sanitizeWardrobe } from "@boba/shared";
+import { encodeLivestockSave, getLegacyCharacter, mergeClimbBest, sanitizeClimbBest, parseLivestockSave, sanitizeGiftBoxDay, sanitizeWardrobe } from "@boba/shared";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canBuildCell, getHouse, parseHousePaid, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_CELLS_PER_LAND, FARM_PLOT_COUNT, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type PlacedHouse, type ShopSave, sanitizeGiftClaims, type EventGiftClaim, type EventGiftClaims, type EventId, type EventsConfig } from "@boba/shared";
+import { getHouseWall, parseHouseWallKey, canBuildCell, houseSlotAt, MAX_HOUSES, type SavedHouse, getHouse, parseHousePaid, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_CELLS_PER_LAND, FARM_PLOT_COUNT, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type PlacedHouse, type ShopSave, sanitizeGiftClaims, type EventGiftClaim, type EventGiftClaims, type EventId, type EventsConfig } from "@boba/shared";
 
 /**
- * The game's database: four collections.
+ * The game's database: six collections.
  * - users: one record per username (display name, timestamps, and the id of the user's shop).
  * - shops: money + furniture, linked from the user record by shopId.
  * - decor: portal-added custom furniture (definition + cut-out PNG), one record per kind.
  * - events: one record, the seasonal-event config set in the admin portal.
+ * - social: friends and friend requests, one record per username (same id as in users); missing = none.
+ * - chats: the last private messages between two friends, one record per pair; missing = none.
  *
  * Two backends:
  * - Upstash Redis (REST API) when UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN are set
- *   (keys boba:user:<id>, boba:shop:<shopId>, boba:decor:<kind> and boba:events:config). Use this on hosts with an
+ *   (keys boba:user:<id>, boba:shop:<shopId>, boba:decor:<kind>, boba:events:config, boba:social:<id> and boba:chat:<id>). Use this on hosts with an
  *   ephemeral disk (Render free wipes it on every restart/sleep/deploy).
  * - Otherwise JSON files: <DATA_DIR>/users/<id>.json, <DATA_DIR>/shops/<shopId>.json,
- *   <DATA_DIR>/decor/<kind>.json and <DATA_DIR>/events/config.json (DATA_DIR defaults to server/data).
+ *   <DATA_DIR>/decor/<kind>.json, <DATA_DIR>/events/config.json, <DATA_DIR>/social/<id>.json and
+ *   <DATA_DIR>/chats/<id>.json (DATA_DIR defaults to server/data).
  */
-type Collection = "users" | "shops" | "decor" | "events";
+type Collection = "users" | "shops" | "decor" | "events" | "social" | "chats";
 
 interface Backend {
   name: string;
   read(collection: Collection, id: string): Promise<string | undefined>;
   write(collection: Collection, id: string, json: string): Promise<void>;
+  /** Several records at once (one Redis command), in the order of `ids`. */
+  readMany(collection: Collection, ids: string[]): Promise<(string | undefined)[]>;
+  /** Several records together: on Redis one command that stores all of them or none. */
+  writeMany(collection: Collection, records: [id: string, json: string][]): Promise<void>;
   /** All record ids currently stored in a collection. */
   list(collection: Collection): Promise<string[]>;
   /** Remove one record; a record that isn't there is not an error. */
@@ -56,6 +63,12 @@ const fileBackend: Backend = {
     await writeFile(tmp, json, "utf8");
     await rename(tmp, file);
   },
+  readMany(collection, ids) {
+    return Promise.all(ids.map((id) => fileBackend.read(collection, id)));
+  },
+  async writeMany(collection, records) {
+    for (const [id, json] of records) await fileBackend.write(collection, id, json);
+  },
   async list(collection) {
     try {
       const files = await readdir(path.join(DATA_DIR, collection));
@@ -78,7 +91,7 @@ const fileBackend: Backend = {
 // ---------------------------------------------------------------- Upstash Redis backend (cloud)
 
 const REDIS_TIMEOUT_MS = 10_000;
-const REDIS_PREFIX: Record<Collection, string> = { users: "boba:user:", shops: "boba:shop:", decor: "boba:decor:", events: "boba:events:" };
+const REDIS_PREFIX: Record<Collection, string> = { users: "boba:user:", shops: "boba:shop:", decor: "boba:decor:", events: "boba:events:", social: "boba:social:", chats: "boba:chat:" };
 
 function upstashBackend(url: string, token: string): Backend {
   /** Run one Redis command through the Upstash REST API: POST ["CMD", ...args]. */
@@ -102,12 +115,21 @@ function upstashBackend(url: string, token: string): Backend {
     async write(collection, id, json) {
       await command(["SET", REDIS_PREFIX[collection] + id, json]);
     },
+    async readMany(collection, ids) {
+      if (!ids.length) return [];
+      const result = await command(["MGET", ...ids.map((id) => REDIS_PREFIX[collection] + id)]);
+      if (!Array.isArray(result) || result.length !== ids.length) throw new Error("Upstash MGET gave an unexpected answer");
+      return result.map((json) => (typeof json === "string" ? json : undefined));
+    },
+    async writeMany(collection, records) {
+      if (records.length) await command(["MSET", ...records.flatMap(([id, json]) => [REDIS_PREFIX[collection] + id, json])]);
+    },
     async list(collection) {
       const prefix = REDIS_PREFIX[collection];
       const ids: string[] = [];
       let cursor = "0";
       do {
-        const result = await command(["SCAN", cursor, "MATCH", `${prefix}*`, "COUNT", "200"]);
+        const result = await command(["SCAN", cursor, "MATCH", `${prefix}*`, "COUNT", "1000"]);
         const [next, keys] = Array.isArray(result) ? (result as [unknown, unknown]) : ["0", []];
         cursor = String(next);
         for (const key of Array.isArray(keys) ? keys : []) ids.push(String(key).slice(prefix.length));
@@ -148,6 +170,18 @@ export interface UserRecord {
   lastSeenAt: string;
 }
 
+/** Told about every user and shop as it is in storage now (see server/src/social/PlayerIndex.ts). Must not throw. */
+export interface RecordWatcher {
+  user(user: UserRecord): void;
+  /** Saved, or just read. */
+  shop(shopId: string, save: ShopSave): void;
+  deleted(user: UserRecord): void;
+}
+let watcher: RecordWatcher | undefined;
+export function watchRecords(next: RecordWatcher): void {
+  watcher = next;
+}
+
 /** Record id of a username key: a hash, since names may contain any letter (ids must be filename-safe). */
 export const userIdOf = (usernameKey: string) => `u_${createHash("sha256").update(usernameKey).digest("hex").slice(0, 32)}`;
 
@@ -163,6 +197,7 @@ export async function loadUser(usernameKey: string): Promise<UserRecord | undefi
 
 export async function saveUser(user: UserRecord): Promise<void> {
   await backend.write("users", userIdOf(user.key), JSON.stringify(user, null, 2));
+  watcher?.user(user);
 }
 
 /**
@@ -174,6 +209,7 @@ export async function deleteUserRecords(user: UserRecord): Promise<void> {
   checkId(user.shopId);
   await backend.delete("shops", user.shopId);
   await backend.delete("users", userIdOf(user.key));
+  watcher?.deleted(user);
 }
 
 /** Cap a skipped-record reason so it stays readable on one log line. */
@@ -325,7 +361,10 @@ export function parseShopSave(data: unknown): ShopSave {
     progress: parseProgressSave(save.progress),
     // Old saves have no house. Whether it still fits the yard is checked when the shop loads (SharedShop.apply).
     house: parseHouse(save.house) ?? null,
+    houses: parseMoreHouses(save.houses),
+    houseWalls: parseHouseWalls(save.houseWalls),
     eventGifts: sanitizeGiftClaims(save.eventGifts),
+    climbBest: sanitizeClimbBest(save.climbBest),
   };
 }
 
@@ -349,6 +388,20 @@ function parseHouse(data: unknown): PlacedHouse | undefined {
   return { kind, cx: known ? (cx as number) : 0, cy: known ? (cy as number) : 0, ...(paid === undefined ? {} : { paid }) };
 }
 
+/** The houses beyond the first. One without a readable slot of its own takes a free one, so it isn't lost. */
+function parseMoreHouses(data: unknown): SavedHouse[] {
+  const bySlot = new Map<number, SavedHouse>();
+  for (const entry of Array.isArray(data) ? data : []) {
+    const house = parseHouse(entry);
+    if (!house) continue;
+    const free = (slot: unknown): slot is number => Number.isInteger(slot) && (slot as number) > 0 && (slot as number) < MAX_HOUSES && !bySlot.has(slot as number);
+    const slot = [(entry as Record<string, unknown>).slot, ...Array.from({ length: MAX_HOUSES }, (_, i) => i)].find(free);
+    if (slot === undefined) console.warn(`[ShopStore] dropped house ${house.kind}: a save holds more than ${MAX_HOUSES}`);
+    else bySlot.set(slot, { slot, ...house });
+  }
+  return [...bySlot.values()].sort((a, b) => a.slot - b.slot);
+}
+
 /**
  * An uploaded save on top of the shop's current one (admin restore): parts that are missing or have the
  * wrong type keep their current value, so a body with only money never resets EXP, the rod or the garden.
@@ -360,8 +413,15 @@ export function mergeShopSave(data: unknown, current: ShopSave): ShopSave {
   for (const field of ["money", "rodLevel"]) if (Number.isFinite(given[field])) merged[field] = given[field];
   // A backup from before the character was created keeps the current one (and its gift stays taken).
   if (isRecord(given.wardrobe) && given.wardrobe.created === true) merged.wardrobe = given.wardrobe;
-  if (Array.isArray(given.decorations)) merged.decorations = given.decorations;
+  if (Array.isArray(given.houses)) merged.houses = given.houses;
+  if (Array.isArray(given.decorations)) {
+    // A backup from before several houses keeps the current other houses, so what stands in them stays too.
+    const inOthers = Array.isArray(given.houses) ? [] : current.decorations.filter((d) => (houseSlotAt(d) ?? 0) > 0);
+    merged.decorations = [...given.decorations, ...inOthers];
+  }
   if (isRecord(given.tiles)) merged.tileRotations = {};
+  // A backup from before partition walls keeps the current ones where the furniture leaves room for them.
+  if (isRecord(given.houseWalls)) merged.houseWalls = given.houseWalls;
   for (const field of ["tiles", "tileRotations", "caught", "farm"]) if (isRecord(given[field])) merged[field] = given[field];
   // A backup from before the livestock farm (or with an unreadable one) keeps the current farm.
   if (isRecord(given.livestock) && !Array.isArray(given.livestock)) merged.livestock = given.livestock;
@@ -378,6 +438,7 @@ export function mergeShopSave(data: unknown, current: ShopSave): ShopSave {
     if (claim.round > (gifts[id]?.round ?? 0)) gifts[id] = claim;
   }
   merged.eventGifts = gifts;
+  merged.climbBest = mergeClimbBest(sanitizeClimbBest(current.climbBest), sanitizeClimbBest(given.climbBest));
   return parseShopSave(merged);
 }
 
@@ -570,6 +631,19 @@ function parseCaughtLog(data: unknown): Record<string, number> {
   return caught;
 }
 
+/** Partition walls from a save: only known kinds on readable cells. Whether they still fit is checked in SharedShop.apply. */
+function parseHouseWalls(data: unknown): Record<string, string> {
+  const walls: Record<string, string> = {};
+  if (!data || typeof data !== "object") return walls;
+  let dropped = 0;
+  for (const [key, kind] of Object.entries(data)) {
+    if (parseHouseWallKey(key) && typeof kind === "string" && getHouseWall(kind)) walls[key] = kind;
+    else dropped++;
+  }
+  if (dropped) console.warn(`[ShopStore] dropped ${dropped} unreadable partition wall(s) from a save`);
+  return walls;
+}
+
 /** Prop facings from a save: only structure keys with an integer index are kept (missing in old saves). */
 function parseTileRotations(data: unknown): Record<string, number> {
   const rotations: Record<string, number> = {};
@@ -613,12 +687,17 @@ function parseTiles(data: unknown): Record<string, string> {
 export async function loadShop(shopId: string): Promise<ShopSave | undefined> {
   checkId(shopId);
   const raw = await backend.read("shops", shopId);
-  return raw === undefined ? undefined : parseShopSave(JSON.parse(raw));
+  if (raw === undefined) return undefined;
+  const save = parseShopSave(JSON.parse(raw));
+  watcher?.shop(shopId, save);
+  return save;
 }
 
 export async function saveShop(shopId: string, save: ShopSave): Promise<void> {
   checkId(shopId);
-  await backend.write("shops", shopId, JSON.stringify(save, null, 2));
+  const json = JSON.stringify(save, null, 2);
+  await backend.write("shops", shopId, json);
+  watcher?.shop(shopId, save);
 }
 
 /** The event gifts taken in every saved shop, by shop id. Unreadable saves are skipped. */
@@ -634,6 +713,83 @@ export async function loadAllGiftClaims(): Promise<[string, EventGiftClaims][]> 
       }
     }),
   );
+}
+
+// ---------------------------------------------------------------- All players in short, friends
+
+const SCAN_USERS = 100;
+/** Shop saves are some 5 to 50 KB each. */
+const SCAN_SHOPS = 25;
+
+const parseJson = (raw: string | undefined): unknown => {
+  try {
+    return raw === undefined ? undefined : JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Every user with their shop save as stored (not validated), in batches: few commands and little memory. Unreadable
+ * users are skipped, an unreadable shop is undefined; only storage errors reject.
+ */
+export async function* scanPlayers(): AsyncGenerator<{ user: UserRecord; shop: unknown }[]> {
+  const ids = [...new Set(await backend.list("users"))]; // SCAN may repeat a key
+  for (let i = 0; i < ids.length; i += SCAN_USERS) {
+    const batch = ids.slice(i, i + SCAN_USERS);
+    const raw = await backend.readMany("users", batch);
+    const users = raw.flatMap((json, n) => {
+      const user = parseJson(json) as Partial<UserRecord> | null | undefined;
+      const valid = typeof user?.name === "string" && typeof user.key === "string" && userIdOf(user.key) === batch[n] && isValidShopId(user.shopId);
+      return valid ? [user as UserRecord] : [];
+    });
+    for (let j = 0; j < users.length; j += SCAN_SHOPS) {
+      const owners = users.slice(j, j + SCAN_SHOPS);
+      const shops = await backend.readMany("shops", owners.map((user) => user.shopId));
+      yield owners.map((user, n) => ({ user, shop: parseJson(shops[n]) }));
+    }
+  }
+}
+
+/** The saved friends of these username keys, not validated (see parseSocial); undefined = none saved. */
+export async function readSocial(keys: string[]): Promise<unknown[]> {
+  const raw = await backend.readMany("social", keys.map(userIdOf));
+  return raw.map((json, i) => {
+    const data = parseJson(json);
+    if (json !== undefined && data === undefined) console.warn(`[ShopStore] ignored a corrupt friends record of ${keys[i]}`);
+    return data;
+  });
+}
+
+export async function writeSocial(records: { key: string }[]): Promise<void> {
+  await backend.writeMany("social", records.map((record) => [userIdOf(record.key), JSON.stringify(record)]));
+}
+
+export async function deleteSocial(key: string): Promise<void> {
+  await backend.delete("social", userIdOf(key));
+}
+
+// ---------------------------------------------------------------- Private messages
+
+/** Record id of two username keys (sorted). Names never contain a line break, so no two pairs share one. */
+const chatIdOf = (players: readonly [string, string]) => `c_${createHash("sha256").update(players.join("\n")).digest("hex").slice(0, 32)}`;
+
+/** The saved conversations of these pairs, not validated (see parseConversation); undefined = none saved. */
+export async function readChats(pairs: (readonly [string, string])[]): Promise<unknown[]> {
+  const raw = await backend.readMany("chats", pairs.map(chatIdOf));
+  return raw.map((json, i) => {
+    const data = parseJson(json);
+    if (json !== undefined && data === undefined) console.warn(`[ShopStore] ignored a corrupt chat record ${chatIdOf(pairs[i])}`);
+    return data;
+  });
+}
+
+export async function writeChats(records: { players: readonly [string, string] }[]): Promise<void> {
+  await backend.writeMany("chats", records.map((record) => [chatIdOf(record.players), JSON.stringify(record)]));
+}
+
+export async function deleteChat(players: readonly [string, string]): Promise<void> {
+  await backend.delete("chats", chatIdOf(players));
 }
 
 // ---------------------------------------------------------------- Custom furniture (admin portal)

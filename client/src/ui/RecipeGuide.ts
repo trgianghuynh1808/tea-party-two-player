@@ -12,7 +12,9 @@ import {
   type ContainerId,
   type DishDef,
   type DrinkDef,
+  formatMoney,
 } from "@boba/shared";
+import { showPicture } from "../tet/tetPictures";
 
 // Step-by-step cooking guide of one menu item, opened with the "?" on an order card.
 
@@ -23,7 +25,7 @@ const CONTAINER_ICONS: Record<ContainerId, string> = { plate: "🍽️", bowl: "
 
 function image(url: string, className: string): HTMLImageElement {
   const img = el("img", className);
-  img.src = `${import.meta.env.BASE_URL}${url}`;
+  showPicture(img, `${import.meta.env.BASE_URL}${url}`);
   img.alt = "";
   img.draggable = false;
   return img;
@@ -53,7 +55,7 @@ function header(title: string, price: number, picture: HTMLElement | undefined, 
   const head = el("div", "guide-head");
   if (picture) head.append(picture);
   const text = el("div", "guide-title");
-  text.append(el("strong", "", title), el("span", "guide-price", `$${price}`), el("span", "guide-sub", sub));
+  text.append(el("strong", "", title), el("span", "guide-price", formatMoney(price)), el("span", "guide-sub", sub));
   head.append(text);
   return head;
 }

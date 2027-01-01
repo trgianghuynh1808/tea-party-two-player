@@ -1,9 +1,12 @@
 import {
   EVENTS_POLL_MS,
+  EVENT_IDS,
   SERVER_PORT,
   isEventActive,
   sanitizeEvents,
   type EventConfig,
+  type EventId,
+  type EventsConfig,
   type EventsPayload,
 } from "@boba/shared";
 
@@ -23,10 +26,17 @@ let started = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let loading = false;
 let retryMs = EVENTS_POLL_MS;
-let noel: EventConfig | undefined;
-let active = false;
-let shownKey = "";
-const listeners = new Set<() => void>();
+/** What is known of one event, and who wants to hear when that changes. */
+interface Known {
+  config?: EventConfig;
+  active: boolean;
+  key: string;
+  listeners: Set<() => void>;
+}
+const known: Record<EventId, Known> = {
+  noel: { active: false, key: "", listeners: new Set() },
+  tet: { active: false, key: "", listeners: new Set() },
+};
 
 /** Start asking the server (safe to call many times). */
 export function startEventStore(): void {
@@ -39,32 +49,38 @@ export function startEventStore(): void {
   void poll();
 }
 
-/** The Noel settings, or undefined while unknown or when the server has no events. */
-export function getNoel(): EventConfig | undefined {
-  return noel;
-}
+/** An event's settings, or undefined while unknown or when the server has no events. */
+export const getEvent = (id: EventId): EventConfig | undefined => known[id].config;
 
-/** Noel is running, by the server's clock. */
-export function isNoelActive(): boolean {
-  return active;
-}
+/** The event is running, by the server's clock. */
+export const isEventOn = (id: EventId): boolean => known[id].active;
 
-/** Called whenever getNoel() or isNoelActive() changes; returns the unsubscribe function. */
-export function onNoelChange(cb: () => void): () => void {
+/** Called whenever getEvent(id) or isEventOn(id) changes; returns the unsubscribe function. */
+export function onEventChange(id: EventId, cb: () => void): () => void {
+  const { listeners } = known[id];
   listeners.add(cb);
   return () => {
     listeners.delete(cb);
   };
 }
 
-function apply(next: EventConfig | undefined, now: number): void {
-  const nextActive = next !== undefined && isEventActive(next, now);
-  const key = next ? JSON.stringify([next, nextActive]) : "";
-  if (key === shownKey) return;
-  shownKey = key;
-  noel = next;
-  active = nextActive;
-  for (const cb of [...listeners]) cb();
+export const getNoel = () => getEvent("noel");
+export const isNoelActive = () => isEventOn("noel");
+export const onNoelChange = (cb: () => void) => onEventChange("noel", cb);
+
+/** `events` undefined = this server has none. */
+function apply(events: EventsConfig | undefined, now: number): void {
+  const changed = EVENT_IDS.filter((id) => {
+    const it = known[id];
+    const config = events?.[id];
+    const active = config !== undefined && isEventActive(config, now);
+    const key = config ? JSON.stringify([config, active]) : "";
+    if (key === it.key) return false;
+    Object.assign(it, { config, active, key });
+    return true;
+  });
+  // Told once all are up to date: one event's pictures may depend on the other's.
+  for (const id of changed) for (const cb of [...known[id].listeners]) cb();
 }
 
 async function poll(): Promise<void> {
@@ -79,7 +95,7 @@ async function poll(): Promise<void> {
       const body = (await res.json()) as Partial<EventsPayload> | null;
       if (body?.events && typeof body.now === "number") {
         retryMs = EVENTS_POLL_MS;
-        apply(sanitizeEvents(body.events).noel, body.now);
+        apply(sanitizeEvents(body.events), body.now);
       }
     } else if (res.ok || res.status === 404) {
       // An older server: 404, or the page itself from its catch-all route.
@@ -98,7 +114,7 @@ async function poll(): Promise<void> {
 }
 
 function backOff(): number {
-  if (noel) return EVENTS_POLL_MS;
+  if (known.noel.config) return EVENTS_POLL_MS;
   retryMs = Math.min(MAX_RETRY_MS, retryMs * 2);
   return retryMs;
 }

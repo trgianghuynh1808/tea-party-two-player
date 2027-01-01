@@ -15,6 +15,7 @@ import {
   type LivestockAnimal,
   type LivestockSave,
   type LivestockSpecies,
+  formatPrice,
 } from "@boba/shared";
 import { MILL } from "../client/src/scenes/livestockMotion";
 import { joinAsGuest, joinAsHost, shopFile, userFile, writeShopSave } from "./helpers";
@@ -283,7 +284,7 @@ for (const size of SIZES) {
         await expect(card(5).locator(".ls-status")).toHaveText("Đói, chờ cám");
         await expect(card(6)).toContainText("112 kg");
         await expect(card(6).locator(".ls-hint")).toContainText("đúng tầm");
-        await expect(card(6).locator(".ls-sell")).toHaveText("Bán $2.240");
+        await expect(card(6).locator(".ls-sell")).toHaveText("Bán $2,240");
         await expect(card(8).locator(".ls-hint")).toContainText("Đã già");
         expect(await card(3).locator(".ls-bar i").evaluate((el) => parseFloat(el.style.width))).toBeGreaterThanOrEqual(50);
         await shot(page, "animals");
@@ -406,7 +407,7 @@ for (const size of SIZES) {
         await shot(page, "feed");
 
         const sellAll = page.locator("#livestock-sell-all");
-        await expect(sellAll).toHaveText(/\+\$[\d.]+/);
+        await expect(sellAll).toHaveText(/\+\$[\d,.]+[KM]?/);
         const total = Number((await sellAll.textContent())!.replace(/\D/g, ""));
         expect(total).toBeGreaterThanOrEqual(866);
         const { money } = await farm(page);
@@ -425,7 +426,7 @@ for (const size of SIZES) {
           await enter(page);
           await expect(page.locator("#livestock-guest")).toContainText(`mua bán là của ${hostName}`);
           await expect(page.locator(".ls-card")).toHaveCount(8);
-          await expect(page.locator('.ls-card[data-id="6"]')).toContainText("giá $2.240");
+          await expect(page.locator('.ls-card[data-id="6"]')).toContainText("giá $2,240");
           await expect(page.locator(".ls-sell:visible, .ls-confirm:visible")).toHaveCount(0);
           await shot(page, "guest");
           await checkLayout(page, "guest animals");
@@ -461,7 +462,7 @@ for (const size of SIZES) {
         await page.waitForTimeout(1000);
         await enter(page);
         await expect(news).toBeVisible();
-        await expect(news).toContainText(/Thu \d+ trứng gà, đáng \$[\d.]+/);
+        await expect(news).toContainText(/Thu \d+ trứng gà, đáng \$[\d,.]+[KM]?/);
         await expect(news).toContainText("Xay cám từ 10 bắp");
         await expect(news).toContainText("Hết cám: gà");
         const xp = await page.evaluate(() => {
@@ -546,7 +547,7 @@ for (const size of SIZES) {
 
     test("T10: the mill is found, bought once and explains itself", async ({ browser }) => {
       test.setTimeout(180_000);
-      const price = `$${LIVESTOCK_MILL_PRICE.toLocaleString("vi-VN")}`;
+      const price = formatPrice(LIVESTOCK_MILL_PRICE);
       const ready: Partial<LivestockSave> = { barns: ["coop"], nextId: 2, animals: [animal("chicken", 1)], workers: [{ look: "braids", freeAt: 0 }] };
       const picture = (page: Page, name: string) => page.screenshot({ path: `.claude/screenshots/t45-${tag}-${name}.png` });
       const box = (page: Page) => page.locator('.ls-alert[data-step="feed"]');

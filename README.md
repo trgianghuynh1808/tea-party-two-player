@@ -50,6 +50,30 @@ Open http://localhost:5173:
    while playing elsewhere — and **Đồng ý** joins that room; **Từ chối** closes it. They only leave the room they
    were in (and its running shift) once they got into the new one; if it is full, **Thử lại** tries again.
 
+**🏆 Xếp hạng** and **👥 Bạn bè** open from the lobby and in a room (on phones from **☰ Menu**):
+
+- Leaderboard: one tab for the overall score and one each for level, money in hand, money earned, tea shop shifts,
+  restaurant shifts, fish and harvests. It shows the top 50 and your own place; the chosen player's character stands
+  beside the list. The overall score is the average of the other boards, each worth 0–100 by rank.
+- Friends: **Người chơi** lists everyone (search by name, who is online), **Bạn bè** your friends, **Lời mời** the
+  requests you got and sent. Someone online hears about a request at once (at most once per 10 minutes from the same
+  player); otherwise it waits for them, with a number on the button. Two players who ask each other become friends straight away. Friends are saved per username.
+
+**💬 Chat** opens from the lobby and in a room (or press **Enter**). It is a window beside the game, which goes on meanwhile:
+
+- **Chung** is for everyone online; it keeps the last 50 messages until the server restarts. Below it are your friends, for
+  private messages: only friends can write to each other. The last 50 messages with each friend are saved, so someone offline
+  reads them when they come back.
+- Numbers count what you haven't read: on the chat button, on the friend's name in the window and on **💬** in the friends list.
+  In the lobby, or while no shift, fishing or mini game is on, a private message also shows as a short notice; tap it to answer.
+- What a player in your room writes also shows for a few seconds over their head, or below or beside them where that would cover someone or the HUD. **🔒** marks a private message: only the two of you see it.
+- A message has at most 200 characters. After 5 in a row you can send one every 2 seconds.
+- What you typed and didn't send stays when the window closes, until you reload the page or change your name.
+- In a mini game the window is lower and at the top left, clear of the climbers. On small screens it closes when the game starts.
+- Ending a friendship deletes the messages of the two, and so does deleting a player in the portal. Private messages are not
+  part of the admin backup of a player.
+- The game has no passwords: whoever knows a name can sign in with it and read its private messages (the window says so above them). Don't write secrets.
+
 Rooms & usernames (`shared/src/lobby.ts`, `server/src/rooms/BobaShopRoom.ts`, `server/src/rooms/PresenceRoom.ts`):
 
 - A room holds at most 2 players. Each username has its own shop save (wallet + furniture). A room shows the
@@ -75,6 +99,9 @@ To play from another machine on the same LAN, open the **Network** URL printed b
 - The shop starts closed: walk around and practice, then press **Bắt đầu ca** to open a 4-minute shift.
 - At the end of the shift you get 1–3 stars based on shift earnings ($120 / $260 / $420), plus served/missed stats. The shift's earnings (minus penalties) are split equally between the players in the room
   and added to each player's wallet; leftover dollars go one each to the first players, and no wallet goes below $0.
+- Money from $10,000 on is shortened and rounded down (`$12.5K`, `$1.25M`, `$2.4B`); hover or tap your wallet to see every
+  digit. Listed prices and buy buttons are short too (`$50K`), but only when no digit gets lost (`$12,550` stays whole).
+  Questions to confirm, what is missing and what you get back always show the full amount (`$12,500`).
   Leaving mid-shift forfeits your share. Wallets carry over between shifts and rooms.
 - When the shift ends, everyone's hands are emptied in both the tea shop and the restaurant; items already on counters, machines or shelves stay where they are.
 - **Thời tiết** (chung cho mọi phòng, chỉ để xem): cứ 10 phút đổi một lần, xen kẽ ban ngày và ban đêm; mỗi mùa gồm 1 buổi
@@ -147,10 +174,15 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   egg + brewed coffee on a plate) in the restaurant. The staff member and the chef can make them. When it is switched off,
   nobody orders them any more, and orders already taken can still be made and served.
 
+- Tet menu: while the Tet event's special menu is on, customers also order **Trà sen Tết** ($32, Trà xanh → Kem cheese) and
+  **Hạt dưa đỏ** ($30, Dưa hấu → Trân châu) in the tea shop, and **Bánh chưng** ($57), **Hộp mứt Tết** ($54) and **Mâm ngũ quả** ($25) in the
+  restaurant, with the same rules as the Noel menu.
+
 - Noel gift boxes: while the Noel event's gift boxes are on, a box falls in the yard every 2-4 minutes (the first after
   20 seconds, at most 3 at once), on open ground, never inside a house or a fenced-in place. Walk onto it to open it:
   $15-$40 for whoever gets there first, up to 8 boxes per player per day (Vietnam time). A pointer at the edge of the
   screen shows the way to the nearest box. A box nobody takes disappears after 10 minutes.
+  During Tet lucky money envelopes (**bao lì xì**) fall by the same rules and count towards the same 8 a day.
 
 Add or change drinks, ingredients and machines in `shared/src/menu.ts`; shift length, pace and star thresholds per venue in `shared/src/venues.ts`.
 
@@ -205,13 +237,13 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   drifts back and forth and jerks to a new spot every few seconds; rarer fish get a narrower, faster zone with
   more jerks, while a better rod widens it a little. Stay outside too long and the fish escapes. A landed fish
   is sold straight into your own wallet; fishing money is never split.
-- **Nàng tiên cá** (VIP, sells for $2500) is a rare mermaid who swims into the pond for about 40 seconds every
+- **Nàng tiên cá** (VIP, sells for $2,500) is a rare mermaid who swims into the pond for about 40 seconds every
   50–100 seconds, then dives away. Her bite is never missed: a cast that touches her takes the hook. Instead of
   the green zone, she starts a beat-matching duet: 6 beats, 1.1 s apart; the glow ring shrinks onto the target
   ring, and you press Space (or the **🎵 NHỊP!** button) when it lines up. Four hits within the window land her;
   three misses make her swim away. She is listed in the fish guide under **VIP**, and a toast announces when she
   appears.
-- **Chàng tiên cá** (VIP, sells for $3000) is the second VIP and works exactly like her: each scheduled
+- **Chàng tiên cá** (VIP, sells for $3,000) is the second VIP and works exactly like her: each scheduled
   appearance is either the mermaid or the merman (random), only one VIP is in the pond at a time, same beat-matching
   duet, listed under **VIP** in the fish guide, and the toast uses the right name.
 - There are 15 random fish in 5 rarities (plus the 2 VIPs) and 5 rods. A better rod makes rare fish bite more often and reels faster, and
@@ -257,7 +289,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - Outside, the street's right end (opposite the fishing gate) has the **🌱 Vườn rau** gate; its doormat leads into
   a garden next to the pond.
 - The garden has four lands (ô đất), each with six plots (a 3×2 grid of plots): 24 plots in all. Lands are bought
-  one by one, in order, at $400, $600, $900 and $1300; buying a land opens its six plots. Everything is done in the
+  one by one, in order, at $400, $600, $900 and $1,300; buying a land opens its six plots. Everything is done in the
   **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** sidebar panel while you are in the garden. The **🌱 Vườn** tab shows the
   four land cards with their plots, the workers and the birds; the workers do the tending (sới đất, gieo hạt, tưới,
   thu hoạch, bắt sâu). In the **🛒 Cửa hàng** tab, **Mua Ô** buys the next land in order. You never pick a plot.
@@ -292,10 +324,10 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   (host-only, the `sell_all` action) that sells every vegetable and every pest at once; there are no per-crop sell
   buttons and seeds are not sold. Tending (till, sow, water,
   harvest, catch pests) is done by the hired workers and birds; the panel has no tending buttons.
-- The shop's **Nhân viên** section has one hire button, **Thuê nhân viên · $1500**, and two looks to pick from,
+- The shop's **Nhân viên** section has one hire button, **Thuê nhân viên · $1,500**, and two looks to pick from,
   **Hoa hướng dương** (sunflower) or **Nấm** (mushroom). The look you pick is the one the new worker gets. The garden
   holds up to **8 workers** (the title shows `Nhân viên n/8`); the button is disabled when the garden is full or the
-  host has less than $1500.
+  host has less than $1,500.
 - Every worker does all four tasks itself. A free worker takes the first job in the order **thu hoạch → tưới nước →
   gieo hạt → sới đất** that has a plot it can work on, and skips a plot another worker is already walking to, so two
   workers never head for the same plot. A worker first checks for work 6s after being hired and checks again every
@@ -319,7 +351,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   bình tưới (tưới nước), liềm (thu hoạch) — for about 0.8s, following the character as they move or turn; both
   players in the room see it. Catching pests stays bare-handed, and refused actions or panel trades show nothing.
 - Birds are bought one at a time from **Cửa hàng**: pick a look (small bird picture + name, like the worker looks),
-  then **Mua <tên> · $9000**. The two looks are **Chim lửa** and **Chim Băng**, with the same price and catch speed;
+  then **Mua <tên> · $9,000**. The two looks are **Chim lửa** and **Chim Băng**, with the same price and catch speed;
   The garden holds at most **3 birds** (the title shows `Chim n/3`); the button is
   disabled when the garden is full or the host has less than the price. The server refuses a fourth bird.
 - The bird flies its trips on its own schedule. A bird that is due checks the garden and takes the first plot
@@ -340,7 +372,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   4-land layout: old plot i becomes plot i × 6 (the first plot of land i), and the other five plots of that land are
   owned with it. An old save from the six-plot garden may still own plots 4 and 5: they are removed when the shop
   opens and refunded to the host's wallet ($180 / $250). A save that holds more workers
-  or birds than the limits is trimmed the same way ($1500 per worker, $9000 per bird). Crops on a removed plot are
+  or birds than the limits is trimmed the same way ($1,500 per worker, $9,000 per bird). Crops on a removed plot are
   lost.
   Gardens saved before the 28-crop catalog (no `cropsV2` flag in the save) are migrated when the shop opens:
   pots are removed, every plant growing and the whole warehouse (seeds, vegetables, pests) are cleared, and nothing
@@ -362,8 +394,8 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - Like in the garden, hired workers do all the work: there is no button to feed or collect. The sidebar panel leads through
   four steps: **Chuồng → Nhân viên → Con giống → Máy xay và nông sản**. A step that lacks something says what, and a tap
   on it goes to the place that solves it. Young animals can't be bought before their barn and a worker.
-- Barns: gà vịt $1000 (10 animals), dê cừu $2500 (6), heo $3000 (4), bò $4000 (4). Workers cost $1500 once, at most 3,
-  and each looks after 8 animals. The feed mill (**Máy xay cám**) costs $1500.
+- Barns: gà vịt $1,000 (10 animals), dê cừu $2,500 (6), heo $3,000 (4), bò $4,000 (4). Workers cost $1,500 once, at most 3,
+  and each looks after 8 animals. The feed mill (**Máy xay cám**) costs $1,500.
 - The mill has its fixed place in the farm: buy it by tapping its faint picture there, the box that says it is missing, or
   its entry in **Cửa hàng** or **Kho**. It is there at once and the workers run it. Its sign in the farm says when it is
   grinding; **Kho** says what it grinds and for how long, or why it rests and what to do about it.
@@ -390,28 +422,49 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   and the side panel says to step off the mat to start a shift.
 - **🧗 Leo núi buộc dây** needs exactly 2 players. One presses the button in the list, the other gets the invite wherever
   they are and accepts or declines it (unanswered, it goes away after 60 s).
+- Pick one of 6 levels in the list; all are open, and each shows whether it has been done and the best time of the host's shop.
+  Each one brings something new: **Đồi cỏ khởi hành** (head and rope), **Đồi hoa lò xo** (springs),
+  **Cổng đá rừng thu** (one stands on a button to open a door or a bridge for the other), **Bến bè biển hè** (rafts),
+  **Xưởng cưa hẻm đỏ** (moving saws), **Đỉnh núi tuyết** (lifts, and all of it again).
 - It is a side-view climb to the golden cup on the right. A cliff is too high for one: stand on your friend's head to get up,
   tie the rope (you have to be close to each other), walk away from the edge to pull them up, and they press towards the cliff to climb over it.
-- Spikes send both back to the last checkpoint, with the rope as it was. A checkpoint counts once both have touched it, and
-  the climb is finished when both stand at the cup. Then you see your time and choose **Chơi lại** or **Thoát**.
+- Spikes and saws send both back to the last checkpoint, with the rope as it was; so does **↩ Về điểm lưu** (press it twice). A checkpoint counts once both have touched it, and
+  the climb is finished when both stand at the cup. Then you see your time and choose
+  **Màn tiếp theo**, **Chơi lại** or **Thoát**.
 - **🚪 Thoát** ends the game for both and puts them back in front of the gate. Your own character answers at once even on a slow
   connection; you see your friend a moment late. If a player loses the connection the game waits for
-  them. Starting a shift ends it. It costs and earns nothing, and times are not saved.
+  them. Starting a shift ends it. It costs and earns nothing; the best time of each level is saved with the host's shop.
 - Art: GrafxKid, Pixel Frog and Kenney (CC0); rope icon by Delapouite, game-icons.net
   ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)). Details: [CREDITS.md](CREDITS.md).
 
-### Your house
+### Your houses
 
-- The host can buy one house for the yard: **🔨 Xây** in the yard → **🏠 Nhà**. The catalog (names, prices, sizes) is
+- The host can buy up to 4 houses for the yard: **🔨 Xây** in the yard → **🏠 Nhà**. The houses you own come first, each with
+  **Dời**, **Đổi** and **Bán**, then the ones for sale. The catalog (names, prices, sizes) is
   `HOUSES` in `shared/src/houses.ts`.
-- Pick a free spot on the build grid: the house can't cover the shop's lot, other built pieces or somebody standing
-  there, and its door must stay reachable. Pieces built later can't block the way to the door either.
-- Only the host buys, moves, swaps or sells the house, from their own wallet, also during a shift. Moving is free. Selling
+- Pick a free spot on the build grid: a house can't cover the shop's lot, another house, other built pieces or somebody standing
+  there, and every door must stay reachable. Pieces built later can't block the way to a door either.
+- Only the host buys, moves, swaps or sells houses, from their own wallet, also during a shift. Moving is free. Selling
   refunds 50% of the price. Swapping pays the new price minus that refund (or gives the difference back); with too
-  little money nothing changes.
+  little money nothing changes. Furniture that does not fit into a smaller house is sold with the swap (the bar says how
+  many pieces and for how much).
+- Every house has its own room and its own furniture. The rooms are larger than the screen, the more expensive the house
+  the larger, and the camera follows you around.
 - Step on the doormat to walk in; the other player can come in too. Inside, **🔨 Xây** opens the same furniture catalog as in the tea
   shop, with the same rules for both players (locked while a shift runs; chairs and beds stay usable).
-- Furniture inside is never lost with the house: it is back when you buy another one. Anybody inside when the house is
+- To furnish the far end of a room, walk there (phones: **🚶 Đi lại**, then **🪑 Xếp đồ tiếp**) or hold the piece you are
+  dragging at the edge of the screen: the room scrolls along.
+- **Partition walls**: inside a house the catalog starts with **🧱 Tường ngăn**: cream, wooden or blue papered walls, a door and
+  (host only) the eraser, at the prices of the yard's walls. Pick one, then drag over the floor: walls draw a line or the outline
+  of a room. Pick it again or press **Esc** to put it down. A door goes on one cell of a wall that runs across; in a wall that
+  runs down the screen, leave a cell empty instead. The walls are low: you can look over them. They block the
+  way, doors open by themselves, and a wall in front of somebody lying on the floor turns see-through. Building over a wall or erasing it gives back 50%.
+- Walls can't stand on furniture, on people or right at the way out, can't form a solid block, and never shut anybody in.
+  They are saved with the house; those that don't fit into a smaller house are sold with the swap.
+- Right after an update, while the other player still has the old version open, only your first house opens, in a small
+  room; a note above the other doors (when you stand near one) says so. Partition walls are hidden and can't be built, which
+  the **🧱 Tường ngăn** group says too. Once they reload the game everything is back.
+- Furniture inside is never lost with a sold house: it is back when you buy another one in its place. Anybody inside when the house is
   sold is put in the yard.
 
 ### Noel event
@@ -421,11 +474,22 @@ wreaths, Santa hats on customers, staff and garden workers) and snow falls outdo
 decorations step aside for furniture placed over them, and the season and day/night clock carry on.
 
 Each player also gets a gift: a box opens at the top of the game with a message and the money, which is already in their own
-wallet ($2000 by default, not multiplied by `PRICE_SCALE`). While the "Sẵn sàng mở quán?" board is open the box waits, or
+wallet ($2,000 by default, not multiplied by `PRICE_SCALE`). While the "Sẵn sàng mở quán?" board is open the box waits, or
 sits below the board if there is room; in a mini game it waits until you are out. It is paid once per username and gift round, whatever the
 player does with the page; the box comes back on the next visit until it is closed with **Cảm ơn!**.
 
-The event is on by default and never ends by itself; an admin switches it (see [Events via the portal](#events-via-the-portal)).
+The event is off by default and never ends by itself; an admin switches it (see [Events via the portal](#events-via-the-portal)).
+
+### Tet event
+
+While the Tet event runs, the lobby and every area are dressed for the Lunar New Year: apricot and peach blossom trees,
+kumquats, lantern strings, firecrackers, a drum and a lion head, couplets and "Chúc Mừng Năm Mới" over the doors, a Tet
+flower market across from the restaurant. The players' houses (front and room), the gates and the mini game gate are
+dressed too, the screen gets a red and gold frame, customers wear áo dài and khăn vấn, and garden workers wear a leaf
+hat. Outdoors apricot and peach blossoms fall and fireworks go off. Like at Noel, nothing blocks walking or building, and everything is gone when the event
+is switched off. Each player gets lucky money once (a red envelope, $2,000 by default) by the same rules as the Noel gift.
+
+Tet is on by default. Switching it on in the portal switches Noel off.
 Players in the game see a change within a few seconds, without reloading. Art credits: [CREDITS.md](CREDITS.md).
 
 ## Mobile
@@ -437,14 +501,19 @@ Phones always play in landscape (`client/src/forceLandscape.ts`):
   (`body.force-landscape`), so turning the phone sideways shows the game the right way up. Phaser input and the
   furniture drag use `toLayout` / `layoutRect` to read touches through the turn.
 
+Computers are never turned. In an upright browser window there (taller than wide, `body.stacked` in
+`client/src/stacked.css`) the game takes the whole width on top, and the buttons, orders and build panels are below it
+and scroll. Up to 820px wide, the avatar chip and the weather stand above the canvas, and ☰, 💃 and ☀️ open below their buttons.
+
 The game area scales to fit the screen; the side panel shows the orders, and cooking guides (**?**) open as pop-ups.
 Small screens (height up to 560px or width up to 820px) get a compact layout:
-- The top of the side panel stays in view with four buttons: **☰ Menu** (invite, graphics, full screen, leave, room name),
+- The top of the side panel stays in view with four buttons: **☰ Menu** (invite, clothes, leaderboard, friends, graphics, full screen, leave, room name; at the pond, in a mini game and in narrow windows the chat too),
   **🔨 Xây**, **💃 Cảm xúc** (a pop-up grid with Múa, Ăn vạ, Ngủ, Cõng, Bế, Ôm, Hôn; the last four only show when the
   other player is close enough) and **☀️ Mở ca** (opens and closes the shift card). While one of those actions runs, a
   red stop button sits above the action button.
-- On the canvas: money, the avatar chip (tap for the profile), the weather and the shift clock in one row at the top,
+- On the canvas: money, the avatar chip (tap for the profile), the chat button, the weather and the shift clock in one row at the top,
   the joystick on the left half and the action button at the bottom right.
+- The chat takes most of the screen and shrinks to what the on-screen keyboard leaves free. The keyboard opens when you tap the input.
 - Texts and the action button on the canvas are sized for the screen (at least 11px, 14px on the button), so long
   names are shortened: the action button may show only **Lấy**, a machine **T.châu**.
 - Restaurant orders show pictures only (ingredient ➜ cooker); **?** spells the recipe out.
@@ -454,6 +523,7 @@ and is remembered on the device. Lighter levels only drop effects (rain, snow, l
 anything needed to play. When the game stays slow, one small line suggests the menu; it never changes the level itself.
 In build mode one finger either builds or steers: the **🚶 Đi lại / 🔨 Xây tiếp** button (top right of the game)
 switches between dragging to build and the joystick. Picking a material switches back to building.
+Inside your houses, whose rooms are larger than the screen, decorating has the same button (**🚶 Đi lại / 🪑 Xếp đồ tiếp**).
 At the pond, the action button casts / pulls the hook back (it does not reel). To reel a biting fish, press and
 hold the control bar with the green safe zone or the **🤜 GIỮ để kéo** button, and keep the pointer inside the zone.
 In the garden the sidebar panel is the only input: tap the **🌱 Vườn / 🛒 Cửa hàng / 🏚️ Nhà kho** tabs and the
@@ -485,8 +555,8 @@ WebSocket from the same origin. Then either:
 - `FISH_SECONDS=20 npm run dev` — shorter fishing sessions for testing (server only; default 600).
 - `WEATHER_SLOT_SECONDS=60 npm run dev` — shorter weather slots (default 600 = 10 minutes; server only; the season/day cycle is 8 slots).
 - `FISH_TEST=1 npm run dev` — test fishing mode: every fish is a Cá rô that always bites; the VIPs never appear on their own (summon one with `debug_spawn_mermaid`) (server only).
-- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid`, `debug_order`, `debug_noel` and `debug_gift_box` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add an ordinary fish with its species id; `debug_reel_mode` with `miss: true` makes every ordinary fish dodge your hook, or add a take-away order `{ drinks: [...] }` during a shift, or set the weather slot with `debug_weather { slot }`; server only; used by e2e).
-- `EVENTS_DEFAULT=off npm run dev` — seasonal events start switched off while no event config is saved (server only; unset = Noel on). A saved config always wins.
+- `DEBUG_WARP=1 npm run dev` — enables the test-only `debug_warp`, `debug_reel_mode`, `debug_spawn_mermaid`, `debug_order`, `debug_noel`, `debug_tet` and `debug_gift_box` messages (teleport, real reel judging, summon the mermaid under the hook, or the merman with payload `{ species: "chang_tien_ca" }`, or add an ordinary fish with its species id; `debug_reel_mode` with `miss: true` makes every ordinary fish dodge your hook, or add a take-away order `{ drinks: [...] }` during a shift, or set the weather slot with `debug_weather { slot }`; server only; used by e2e).
+- `EVENTS_DEFAULT=off npm run dev` — seasonal events start switched off while no event config is saved (server only; unset = Tet on, Noel off). A saved config always wins.
 - `EVENTS_RECORD=<name>` — keep the event config in a record of its own instead of `config` (server only; the e2e server uses `e2e`).
 - `PRICE_SCALE=<n>` (server) / `VITE_PRICE_SCALE=<n>` (client) — multiplier for everything the player buys (furniture, build tiles, rods, garden land, workers, birds, barns, feed mill, young animals); default 10, so `$40` shows as `$400`. Earnings (drinks, tips, fish, crop sales) are not scaled. Playwright sets both to 1.
 - `VITE_SERVER_URL=http://host:2567` — point the client at another game server.
@@ -515,8 +585,8 @@ WebSocket from the same origin. Then either:
 - The **⟳** badge on a catalog card means the piece has artwork for all four sides and can be turned: press **R**
   (or the **⟳ Xoay** button) to rotate the piece you're placing or have selected. Pieces with a single image (rugs,
   most beds/chairs/cabinets, outdoor props, custom furniture from the portal) can't be turned and carry no badge.
-- **🐱 Thú cưng** (tab in the catalog, prices at the default price scale): **Chó Corgi** ($4000), **Thỏ trắng** ($3000),
-  **Gấu trúc đỏ** ($6000), **Capybara** ($5000), **Chim cánh cụt** ($4500), **Tuần lộc** ($5000) and **Vịt con** ($2500).
+- **🐱 Thú cưng** (tab in the catalog, prices at the default price scale): **Chó Corgi** ($4,000), **Thỏ trắng** ($3,000),
+  **Gấu trúc đỏ** ($6,000), **Capybara** ($5,000), **Chim cánh cụt** ($4,500), **Tuần lộc** ($5,000) and **Vịt con** ($2,500).
   Each one comes with its own little home, included in the price; the two are one piece to move or sell, and pets
   bought earlier have a home now too. They live in the tea shop, the restaurant, the yard or the garden: while anybody
   is in the same room or garden (in the yard: about as far as the screen shows), a pet strolls around its home (within
@@ -533,11 +603,13 @@ WebSocket from the same origin. Then either:
 - Christmas furniture (group **🎄 Noel**: two trees, fireplace, snowman, gift pile, reindeer chair, wreath, stockings,
   light string, rug) is only sold while the Noel event runs; the group appears and disappears live. Pieces you
   own stay when the event ends and can still be moved and sold.
+- Tet furniture (14 pieces: blossom trees, kumquat, bonsai, lantern post, offering table, drum, lion head, wall hangings...) is
+  sold the same way while the Tet event's **Bán nội thất Tết** switch is on.
 - **🔨 Xây** in the yard or the garden (build mode) uses the same gestures as decorating for the one-cell pieces (trees,
   outdoor props, furniture): with no material picked, click a placed piece to select it, drag it to move it
   (green cell = fits, red = can't; let go over the panel and it stays where it was), drop it on **🗑** or press **Delete** to sell it back for 50%, **R** /
   **⟳ Xoay** to turn it (only pieces with all four side artworks can turn), and **Esc** or a click on an empty cell
-  to deselect. Both players can select / move /
+  to deselect. With a material picked, **Esc** gives up the drag, or else puts the material down. Both players can select / move /
   turn / sell; guests can still only build new pieces on empty cells (no replacing, no eraser). The panel starts
   with no material picked. Furniture cards (every one-cell piece, including pets) are dragged straight from
   the panel onto an empty yard cell (**R** turns the ghost, **Esc** or dropping off the grid cancels; a cell that already holds something is refused with a
@@ -558,12 +630,15 @@ WebSocket from the same origin. Then either:
 - Database (`server/src/persistence/ShopStore.ts`): a **users** collection (name, createdAt, lastSeenAt, `shopId`)
   and a **shops** collection (money + furniture + house + garden + livestock farm + progression). A user record is created the first time a
   name joins, and links to that user's shop by `shopId`. Redis keys: `boba:user:<id>`, `boba:shop:<shopId>`; files: `data/users/`,
-  `data/shops/`. The event config is one more record (`boba:events:config`, `data/events/config.json`). The garden's absolute deadlines are replayed on restore (`SharedShop.tickFarm` → `advanceFarmAndLivestock`), so
+  `data/shops/`. Private messages have a record per pair of friends (`boba:chat:<id>`, `data/chats/`), saved up to 15 s after a message. The event config is one more record (`boba:events:config`, `data/events/config.json`). The garden's absolute deadlines are replayed on restore (`SharedShop.tickFarm` → `advanceFarmAndLivestock`), so
   crops, workers and birds catch up while the shop was closed without processing the same span twice
   (`farm.processedAt`). The garden catches up to now before it accepts any action, so new seeds always need their full
   grow time; while it is still behind, actions are refused with "Vườn đang cập nhật, thử lại sau giây lát".
 - Admin API for backups / restores, enabled when `ADMIN_TOKEN` is set (header `Authorization: Bearer <token>`):
   - `GET /admin/users/<name>`: user record + shop (money + furniture + house + progression).
+    `shop.social` holds their friends and friend requests: restoring it links both sides again, with players that still
+    exist and only while this player has no friends or requests. Backups without it leave friends alone.
+    Private messages are not in it: they are gone for good when the player or the friendship is deleted.
   - `PUT /admin/users/<name>/shop` with a shop save as JSON body (`{"money": 100, "decorations": [...]}`): replaces
     those parts of that user's shop, live (open rooms update right away). Fields missing from the body keep their
     current value, so a body with only `money` leaves the furniture, EXP, rod, garden and livestock farm alone. The answer has
@@ -592,18 +667,25 @@ pieces and can delete them, unless a shop still owns one.
 In production the portal runs on the game server at `https://tea-party-two-player.onrender.com/portal`; `/portal` on the
 game domain redirects there (`redirects` in `vercel.json`).
 
+### Money in the portal
+
+Amounts are written like in the game (`$12.5K`, hover for every digit; tap the wallet in a user's detail). The fields for
+setting or adding money and for the event gift put commas in while you type (`1,250,000`); pasted amounts such as
+`1.250.000` work too, and anything that is not a whole number is refused. **Cộng/trừ** takes a negative amount (`-12,500`).
+
 ### Events via the portal
 
-**🎄 Event** in the admin portal (works on a phone) shows whether the Noel event is running and how many players took the
+**🎄 Event** in the admin portal (works on a phone) shows for each event (Tết, Noel) whether it is running and how many players took the
 current gift.
 
 - Switches apply at once: the whole event, **Trang trí**, **Tuyết rơi**, **Menu Noel**, **Hộp quà ngoài sân** and the gift.
-  Noel furniture is on sale while the event as a whole runs.
-- Gift: amount (up to $100000) and message. **Phát lại quà** starts a new round, so everyone can take the gift once more.
+  Noel furniture is on sale while the event as a whole runs. Tet has its own switches: decorations, fireworks and falling
+  blossoms, menu, furniture, envelopes in the yard and the gift.
+- Gift: amount (up to $100,000) and message. **Phát lại quà** starts a new round, so everyone can take the gift once more.
 - Optional start and end dates; with no end the event runs until it is switched off.
 - API: `GET /events` (public) gives the config and the server time. With the admin token: `GET /admin/events`,
-  `PUT /admin/events/noel` with any part of the config (`{"enabled": false}`, `{"gift": {"amount": 500}}`, `{"endAt": null}`)
-  and `POST /admin/events/noel/replay-gift` with `{"round": <current round>}`.
+  `PUT /admin/events/<noel or tet>` with any part of the config (`{"enabled": false}`, `{"gift": {"amount": 500}}`, `{"endAt": null}`)
+  and `POST /admin/events/<noel or tet>/replay-gift` with `{"round": <current round>}`.
 - Rolling the server back to a version without gifts loses the "already taken" marks of every shop it saves meanwhile:
   those players get the current gift again after the next deploy.
 
@@ -632,8 +714,10 @@ current gift.
   barn opens the panel, a tap on the mill opens it where the mill is bought, or on what the mill is doing. Everything else is in the panel: **Con vật**, **Cửa hàng**, **Kho**.
 - In **Leo núi buộc dây**: A / D or ← / → run, Space, W or ↑ jumps (hold it to jump higher), E ties or unties the rope.
 - **🔨 Xây** (yard, garden, tea shop, restaurant, house): **R** (or **⟳ Xoay**) turns the piece being placed or selected (only pieces with all four
-  side artworks can turn), **Delete** sells the selected piece, **Esc** (or a click on an empty cell) deselects.
+  side artworks can turn), **Delete** sells the selected piece, **Esc** (or a click on an empty cell) deselects. In the yard and in a house
+  **Esc** also gives up what is being drawn, or else puts down the picked material, wall, door or eraser.
 - Actions below: on phones the buttons are in the **💃 Cảm xúc** grid of the side panel instead of the bottom-left bar, and a red button above the action button stops the running one. An action that is running always keeps its stop button, also at the pond during a fishing session; actions you can't start while holding, hugging or kissing the other player are hidden. You can't cast while holding someone, being held or sleeping, and starting a shift ends every action.
 - Buttons **💃 Múa**, **😭 Ăn vạ**, **😴 Ngủ**, **🫂 Cõng**, **🤲 Bế**, **🤗 Ôm**, **😘 Hôn** (bottom-left of the game box) start and stop an action. They are hidden while lying or sitting and while fishing at the pond; the last four also need the other player close by.
+- Chat: **Enter** opens it and sends, **Esc** closes it. While you type, no key reaches the game; click the game to walk on with the window open.
 - Wardrobe: **👗 Thời trang** in the side panel; drag the figure sideways to turn it, also in both profile popups.
 - Touch devices: touch anywhere on the left half for a floating joystick (8 directions); the round button on the right is the action button and shows what it will do. Add `?touch=1` to the URL to force touch controls on desktop.

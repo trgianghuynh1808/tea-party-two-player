@@ -14,6 +14,7 @@ export class KeyboardState {
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
     window.addEventListener("blur", this.onBlur);
+    window.addEventListener("focusin", this.onFocusIn);
   }
 
   /** True while any of the given physical keys is held. */
@@ -32,6 +33,7 @@ export class KeyboardState {
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);
     window.removeEventListener("blur", this.onBlur);
+    window.removeEventListener("focusin", this.onFocusIn);
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -48,5 +50,10 @@ export class KeyboardState {
   private onBlur = () => {
     this.down.clear();
     this.pressed.clear();
+  };
+
+  // Typing starts with a key still held (walking, then Enter for the chat): stand still.
+  private onFocusIn = (e: FocusEvent) => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) this.onBlur();
   };
 }

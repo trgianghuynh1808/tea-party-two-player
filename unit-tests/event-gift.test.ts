@@ -73,6 +73,22 @@ test("one round pays once, exactly the configured amount; the card stays due unt
   await shop.discard();
 });
 
+test("the Tet and Noel gifts are each paid once, also after a restart", async () => {
+  const shop = await open();
+  const { gift: tet } = DEFAULT_EVENTS.tet;
+  assert.equal(shop.claimEventGift("noel", gift(1, 10))?.amount, 10);
+  for (let i = 0; i < 3; i++) assert.equal(shop.claimEventGift("tet", tet)?.amount, tet.amount);
+  shop.markEventGiftSeen("tet", 1);
+  assert.equal(shop.claimEventGift("tet", tet), undefined);
+  assert.equal(shop.claimEventGift("noel", gift(1, 10))?.seen, false, "closing one card leaves the other");
+  assert.equal(shop.money, 10 + tet.amount);
+  await shop.flush();
+  const again = await open(shop.shopId);
+  assert.equal(again.claimEventGift("tet", tet), undefined);
+  assert.equal(again.money, 10 + tet.amount);
+  await Promise.all([shop.discard(), again.discard()]);
+});
+
 test("money and claim are in the same save, also after a failed write; a restart pays nothing more", async () => {
   const shop = await open();
   const error = console.error;
@@ -102,7 +118,7 @@ test("restoring an older backup keeps the claim; unreadable claims are dropped",
   await shop.replace({ money: 60 });
   assert.equal(shop.claimEventGift("noel", gift(3)), undefined);
   await shop.discard();
-  assert.deepEqual(sanitizeGiftClaims({ noel: { round: "1" }, tet: { round: 1 } }), {});
+  assert.deepEqual(sanitizeGiftClaims({ noel: { round: "1" }, trung_thu: { round: 1 } }), {});
   assert.deepEqual(sanitizeGiftClaims({ noel: { round: 2.7, amount: 1e9, seen: 1 } }), { noel: { round: 2, amount: MAX_GIFT_AMOUNT, seen: false } });
   assert.deepEqual(sanitizeGiftClaims([]), {});
 });

@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { BUILD_TILES, HOUSE, emptyFarmSave, YARD_COLS, YARD_ROWS, canBuildCell, getBuildTile, getDecorationDef, housesForSale, minExpForLevel, tileKey, DEFAULT_EVENTS, MAX_GIFT_AMOUNT, type EventConfig } from "@boba/shared";
+import { formatMoney, BUILD_TILES, HOUSE, emptyFarmSave, YARD_COLS, YARD_ROWS, canBuildCell, getBuildTile, getDecorationDef, housesForSale, minExpForLevel, tileKey, DEFAULT_EVENTS, MAX_GIFT_AMOUNT, type EventConfig } from "@boba/shared";
 import { joinAsHost, shopFile, shopIdOf, submitPlayerName, writeShopSave } from "./helpers";
 import { startOwnServer } from "./ownServer";
 import { TEST_SERVER_URL } from "./ports";
@@ -21,6 +21,7 @@ import { TEST_SERVER_URL } from "./ports";
  *   change reaching a player in a room. T15/T16 run their own server: the shared one would hand out gifts and snow
  *   to the players of spec files running at the same time.
  * - T18 covers the house: its kind, the furniture inside as its own group, and PUT / GET keeping it.
+ * - T19 covers how money is written and typed: short amounts, commas while typing, whole numbers sent.
  * playwright.config.ts starts the server with ADMIN_TOKEN set, so these tests need a server
  * started by Playwright: a dev server without the token would answer 404 instead of 401.
  */
@@ -156,12 +157,12 @@ test("T2: portal page — a wrong token shows the error, the user row lists thei
 
   // Detail view: deleting the user's restaurant pieces refunds the full price into the wallet.
   await row.click();
-  await expect(page.locator("#detailMoney")).toHaveText(`$${1000 - PLANT_PRICE}`);
+  await expect(page.locator("#detailMoney")).toHaveText(formatMoney(1000 - PLANT_PRICE));
   await expect(page.locator("#restaurantCount")).toHaveText("(1 món)");
 
   await page.click("#removeRestaurantBtn");
   await expect(page.locator("#restaurantCount")).toHaveText("(0 món)");
-  await expect(page.locator("#detailMoney")).toHaveText("$1000");
+  await expect(page.locator("#detailMoney")).toHaveText("$1,000");
 });
 
 test("T4: delete user API — no token is 401, missing confirm is 400, with confirm the user is gone, /admin/storage is 404, a user in a room is 409", async ({ page, request }) => {
@@ -322,7 +323,7 @@ test("T7: portal tiles — the users list shows the tile count, the detail card 
   page.once("dialog", (dialog) => void dialog.accept());
   await page.click("#removeTilesBtn");
   await expect(page.locator("#tilesBody")).toContainText("Chưa có ô xây nào");
-  await expect(page.locator("#detailMoney")).toHaveText(`$${100 + 2 * FLOOR_TILE.price + PROP_TILE.price}`);
+  await expect(page.locator("#detailMoney")).toHaveText(formatMoney(100 + 2 * FLOOR_TILE.price + PROP_TILE.price));
 });
 
 test("T8: portal favicon — the icon link points at a loadable svg", async ({ page }) => {
@@ -691,30 +692,42 @@ test("T14: portal inputs — a saved field is cleared, a refused value stays, an
 
 // ---------------------------------------------------------------- Seasonal events
 
-const publicNoel = async (url: string) =>
-  ((await (await fetch(`${url}/events`)).json()) as { events: { noel: EventConfig } }).events.noel;
+const publicEvents = async (url: string) =>
+  ((await (await fetch(`${url}/events`)).json()) as { events: Record<"noel" | "tet", EventConfig> }).events;
+const publicNoel = async (url: string) => (await publicEvents(url)).noel;
 
 test("T15: events API — public read, writes need the token, bad data is cleaned, everything survives a restart", async ({ request }) => {
   test.setTimeout(120_000);
   const dataDir = await mkdtemp(path.join(tmpdir(), "boba-events-"));
   let server: Awaited<ReturnType<typeof startOwnServer>> | undefined;
   try {
-    server = await startOwnServer(dataDir);
+    server = await startOwnServer(dataDir, undefined, { productionEvents: true });
     const res = await request.get(`${server.url}/events`);
     expect(res.headers()["access-control-allow-origin"]).toBe("*");
     expect(res.headers()["cache-control"]).toBe("no-store");
-    // Nothing saved yet: on, with no end.
-    expect(await publicNoel(server.url)).toEqual(DEFAULT_EVENTS.noel);
+    // Nothing saved yet: Tet is on, with no end, and Noel is off.
+    expect(await publicEvents(server.url)).toEqual(DEFAULT_EVENTS);
 
     const url = `${server.url}/admin/events`;
     for (const headers of [undefined, { Authorization: "Bearer wrong" }]) {
       expect((await request.get(url, { headers })).status()).toBe(401);
-      expect((await request.put(`${url}/noel`, { headers, data: { enabled: false } })).status()).toBe(401);
+      expect((await request.put(`${url}/noel`, { headers, data: { enabled: true } })).status()).toBe(401);
       expect((await request.post(`${url}/noel/replay-gift`, { headers, data: { round: 1 } })).status()).toBe(401);
     }
-    expect((await publicNoel(server.url)).enabled).toBe(true);
+    expect((await publicNoel(server.url)).enabled).toBe(false);
 
-    expect((await request.put(`${url}/tet`, { headers: AUTH, data: {} })).status()).toBe(404);
+    // Noel can be switched on next to Tet; switching Tet on again ends it.
+    const setEnabled = async (id: string, enabled: boolean) => {
+      expect((await request.put(`${url}/${id}`, { headers: AUTH, data: { enabled } })).status()).toBe(200);
+      const events = await publicEvents(server!.url);
+      return [events.tet.enabled, events.noel.enabled];
+    };
+    expect(await setEnabled("noel", true)).toEqual([true, true]);
+    expect(await setEnabled("tet", false)).toEqual([false, true]);
+    expect(await setEnabled("tet", true)).toEqual([true, false]);
+    expect(await setEnabled("noel", true)).toEqual([true, true]);
+
+    expect((await request.put(`${url}/trung_thu`, { headers: AUTH, data: {} })).status()).toBe(404);
     expect((await request.put(`${url}/noel`, { headers: AUTH, data: [] })).status()).toBe(400);
     expect((await request.put(`${url}/noel`, { headers: AUTH, data: { startAt: 2000, endAt: 1000 } })).status()).toBe(400);
     expect((await request.post(`${url}/noel/replay-gift`, { headers: AUTH, data: {} })).status()).toBe(400);
@@ -727,6 +740,7 @@ test("T15: events API — public read, writes need the token, bad data is cleane
     expect(await put.json()).toMatchObject({ saved: true, events: { noel: { running: true, claimed: 0 } } });
     expect(await publicNoel(server.url)).toEqual({
       ...DEFAULT_EVENTS.noel,
+      enabled: true,
       snow: false,
       gift: { enabled: true, amount: MAX_GIFT_AMOUNT, message: "Hi", round: 1 },
     });
@@ -738,7 +752,7 @@ test("T15: events API — public read, writes need the token, bad data is cleane
     expect(before).toMatchObject({ enabled: false, snow: false, gift: { round: 2 } });
 
     await server.stop();
-    server = await startOwnServer(dataDir);
+    server = await startOwnServer(dataDir, undefined, { productionEvents: true });
     expect(await publicNoel(server.url)).toEqual(before);
   } finally {
     await server?.stop();
@@ -749,7 +763,7 @@ test("T15: events API — public read, writes need the token, bad data is cleane
 test("T16: portal events on a phone — switches apply at once, gift and dates are checked, replay asks first, no sideways scroll", async ({ browser }) => {
   test.setTimeout(120_000);
   const dataDir = await mkdtemp(path.join(tmpdir(), "boba-events-"));
-  const server = await startOwnServer(dataDir);
+  const server = await startOwnServer(dataDir, undefined, { productionEvents: true });
   const context = await browser.newContext({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true });
   try {
     const page = await context.newPage();
@@ -760,6 +774,57 @@ test("T16: portal events on a phone — switches apply at once, gift and dates a
     const status = page.locator("#evStatus");
     const msg = page.locator("#msg");
     const noel = () => publicNoel(server.url);
+    const tet = async () => (await publicEvents(server.url)).tet;
+    const both = page.locator("#evBoth");
+
+    // Tet comes first: it is the one running.
+    await expect(page.locator("#evHeading")).toContainText("Tết");
+    await expect(status).toContainText("Đang chạy");
+    await expect(page.locator(".ev-switch:visible")).toHaveCount(7);
+    for (const [label, field] of [
+      ["Trang trí đường phố và trong tiệm", "theme"],
+      ["Pháo hoa và hoa rơi", "fireworks"],
+      ["Món Tết", "specialMenu"],
+      ["Bán nội thất Tết", "furniture"],
+      ["Lì xì rơi ngoài sân", "giftBoxes"],
+    ] as const) {
+      await page.getByLabel(label).uncheck();
+      await expect.poll(async () => (await tet())[field]).toBe(false);
+      await page.getByLabel(label).check();
+      await expect.poll(async () => (await tet())[field]).toBe(true);
+    }
+    await page.fill("#evGiftAmount", "6868");
+    await page.fill("#evGiftMessage", "Năm mới vui vẻ");
+    await page.click("#evSaveGiftBtn");
+    await expect(msg).toHaveText("Đã lưu quà: $6,868 mỗi người.");
+    expect((await tet()).gift).toMatchObject({ enabled: true, amount: 6868, message: "Năm mới vui vẻ", round: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: "test-results/portal-events-tet-phone.png", fullPage: true });
+
+    // Noel next to it: asked first, then a warning stays until one is off. Tet switched on again ends Noel.
+    await page.locator("[data-event-tab=noel]").click();
+    await expect(status).toContainText("Đang tắt");
+    await expect(page.locator("#evGiftAmount")).toHaveValue("2,000");
+    page.once("dialog", (dialog) => void dialog.dismiss());
+    await page.getByLabel("Bật event Noel").click();
+    await expect(page.getByLabel("Bật event Noel")).not.toBeChecked();
+    expect((await noel()).enabled).toBe(false);
+    await expect(both).toBeHidden();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByLabel("Bật event Noel").click();
+    await expect(both).toBeVisible();
+    await page.locator("[data-event-tab=tet]").click();
+    await page.getByLabel("Bật event Tết").uncheck();
+    await expect(both).toBeHidden();
+    expect([(await tet()).enabled, (await noel()).enabled]).toEqual([false, true]);
+    await page.getByLabel("Bật event Tết").check();
+    await expect(msg).toContainText("Noel đã tự tắt");
+    expect([(await tet()).enabled, (await noel()).enabled]).toEqual([true, false]);
+    await page.getByLabel("Bật event Tết").uncheck();
+    await expect(status).toContainText("Đang tắt");
+    await page.locator("[data-event-tab=noel]").click();
+    await page.getByLabel("Bật event Noel").check();
     await expect(status).toContainText("Đang chạy");
     await expect(status).toContainText("Chạy tới khi bạn tắt");
     await expect(page.locator("#evClaimed")).toHaveText("0 người đã nhận quà");
@@ -777,8 +842,8 @@ test("T16: portal events on a phone — switches apply at once, gift and dates a
       ["Menu Noel", "specialMenu"],
       ["Hộp quà ngoài sân", "giftBoxes"],
     ] as const) {
-      await expect(page.getByLabel(label)).toBeChecked();
-      await page.getByLabel(label).uncheck();
+      await expect(page.getByLabel(label, { exact: true })).toBeChecked();
+      await page.getByLabel(label, { exact: true }).uncheck();
       await expect.poll(async () => (await noel())[field]).toBe(false);
     }
     await page.getByLabel("Phát quà cho người chơi").uncheck();
@@ -798,6 +863,13 @@ test("T16: portal events on a phone — switches apply at once, gift and dates a
       await page.click("#evSaveGiftBtn");
       await expect(msg).toContainText("Số tiền quà phải là số nguyên");
     }
+    await page.fill("#evGiftAmount", "");
+    await page.locator("#evGiftAmount").pressSequentially("12500");
+    await expect(page.locator("#evGiftAmount")).toHaveValue("12,500");
+    await page.click("#evSaveGiftBtn");
+    await expect(msg).toHaveText("Đã lưu quà: $12,500 mỗi người.");
+    await expect(page.locator("#evGiftAmount")).toHaveValue("12,500");
+    expect((await noel()).gift.amount).toBe(12_500);
     await page.fill("#evGiftAmount", "500");
     await page.fill("#evGiftMessage", "Chúc vui");
     await page.click("#evSaveGiftBtn");
@@ -855,6 +927,7 @@ test("T17: switching the event on and off in the portal reaches a player in a ro
     await admin.fill("#tokenInput", ADMIN_TOKEN);
     await admin.click("#loginBtn");
     await admin.click("#openEventsBtn");
+    await admin.locator("[data-event-tab=noel]").click();
     await admin.getByLabel("Bật event Noel").check();
     await expect(admin.locator("#evStatus")).toContainText("Đang chạy");
     expect(await seenByGame()).toBe(true);
@@ -927,4 +1000,100 @@ test("T18: house — the API and the portal show its kind and count the furnitur
   const after = await listed();
   expect(after?.house).toBeNull();
   expect((await decorationsOf(request, user)).money).toBe(200 + 2 * PLANT_PRICE);
+});
+
+test("T19: portal money — short amounts with every digit on hover, commas while typing, whole numbers sent", async ({ browser, request }) => {
+  const user = uniqueUser();
+  const put = await request.put(`${SERVER}/admin/users/${encodeURIComponent(user)}/shop`, { headers: AUTH, data: { money: 12_599, decorations: [] } });
+  expect(put.status()).toBe(200);
+
+  const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
+  try {
+    const page = await context.newPage();
+    const sent: unknown[] = [];
+    page.on("request", (req) => { if (req.method() === "PATCH") sent.push(req.postDataJSON()); });
+    await page.goto(`${SERVER}/portal`);
+    await page.fill("#tokenInput", ADMIN_TOKEN);
+    await page.click("#loginBtn");
+    const row = page.locator("#usersBody tr", { hasText: user });
+    await expect(row.locator("td").nth(1)).toHaveText("$12.5K");
+    await expect(row.locator("td").nth(1)).toHaveAttribute("title", "$12,599");
+    await row.click();
+
+    const money = page.locator("#detailMoney");
+    const set = page.locator("#setMoneyInput");
+    const delta = page.locator("#deltaMoneyInput");
+    const caret = (at?: number) => set.evaluate((el: HTMLInputElement, to) => {
+      if (to !== undefined) el.setSelectionRange(to, to);
+      return el.selectionStart;
+    }, at);
+    await expect(money).toHaveText("$12.5K");
+    await money.click();
+    await expect(money).toHaveText("$12,599");
+
+    await set.pressSequentially("1250000");
+    await expect(set).toHaveValue("1,250,000");
+    // In the middle: the caret stays with its digit, and both delete keys get past a comma.
+    await caret(3);
+    await page.keyboard.type("9");
+    await expect(set).toHaveValue("12,950,000");
+    expect(await caret()).toBe(4);
+    await page.keyboard.press("Backspace");
+    await expect(set).toHaveValue("1,250,000");
+    expect(await caret()).toBe(3);
+    await caret(2);
+    await page.keyboard.press("Backspace");
+    await expect(set).toHaveValue("250,000");
+    expect(await caret()).toBe(0);
+    await page.keyboard.type("1");
+    await expect(set).toHaveValue("1,250,000");
+    await caret(5);
+    await page.keyboard.press("Delete");
+    await expect(set).toHaveValue("125,000");
+    expect(await caret()).toBe(5);
+    await page.keyboard.type("0");
+    await expect(set).toHaveValue("1,250,000");
+    await page.screenshot({ path: "test-results/portal-money-phone.png" });
+    await page.click("#setMoneyBtn");
+    await expect(page.locator("#msg")).toContainText(`${user}: $1,250,000 (`);
+    await expect(money).toHaveText("$1.25M");
+    await expect(money).toHaveAttribute("title", "$1,250,000");
+    await expect(set).toHaveValue("");
+    expect((await decorationsOf(request, user)).money).toBe(1_250_000);
+
+    await delta.pressSequentially("-12500");
+    await expect(delta).toHaveValue("-12,500");
+    await page.click("#deltaMoneyBtn");
+    await expect(page.locator("#msg")).toContainText(`Đã cộng/trừ -$12,500 cho ${user}: còn $1,237,500`);
+    await delta.pressSequentially("2500");
+    await page.click("#deltaMoneyBtn");
+    await expect(page.locator("#msg")).toContainText("còn $1,240,000");
+    expect((await decorationsOf(request, user)).money).toBe(1_240_000);
+    expect(sent).toEqual([{ set: 1_250_000 }, { delta: -12_500 }, { delta: 2500 }]);
+
+    // Pasted amounts lose their separators; what is no whole number stays as it is and is not sent.
+    const paste = (text: string) => set.evaluate((el: HTMLInputElement, t) => {
+      el.focus();
+      el.select();
+      document.execCommand("insertText", false, t);
+    }, text);
+    for (const [text, shown] of [["$1,250,000", "1,250,000"], ["1.250.000", "1,250,000"], [" 1250000 ", "1,250,000"]]) {
+      await paste(text);
+      await expect(set).toHaveValue(shown);
+    }
+    for (const bad of ["1.5", "12a", "-5", "99999999999999999999"]) {
+      await paste(bad);
+      await page.click("#setMoneyBtn");
+      await expect(page.locator("#msg")).toContainText("Số tiền đặt lại phải là");
+      await page.click("#backBtn");
+      await row.click();
+    }
+    await page.click("#deltaMoneyBtn");
+    await expect(page.locator("#msg")).toContainText("Cộng/trừ phải là số nguyên");
+    expect(sent).toHaveLength(3);
+    expect((await decorationsOf(request, user)).money).toBe(1_240_000);
+  } finally {
+    await context.close();
+    await request.delete(`${SERVER}/admin/users/${encodeURIComponent(user)}`, { headers: AUTH, data: { confirm: true } });
+  }
 });
