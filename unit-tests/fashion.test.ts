@@ -44,14 +44,19 @@ const EXPECTED: Record<Slot, string> = {
   bo:
     "cong_chua cong_chua_xanh hau_gai dam_xoe dam_dau dam_huong_duong ao_dai_trang ao_dai_do ba_ba yem_jean yem_hong vest " +
     "vest_trang gau tho_hong kimono barista phu_thuy the_thao ao_mua ao_tu_than ao_dai_cach_tan ao_ngu dam_da_hoi " +
-    "phi_hanh_gia bo_ong_gia_noel vay_ba_noel bo_tuan_loc dp_phuc_vu dp_dau_bep",
-  giay: "sneaker sneaker_do bup_be tat_cao boot ung giay_tay dep_tho dep guoc_moc sandal cao_got bot_long",
+    "phi_hanh_gia bo_ong_gia_noel vay_ba_noel bo_tuan_loc" +
+    " ao_dai_gam_vang ao_dai_gam_do ao_dai_gam_tim ao_dai_hoa_mai ao_dai_hoa_dao ao_tac_do ao_tac_lam ao_nhat_binh ba_ba_hoa ba_ba_mai bo_lan ao_than_tai dp_phuc_vu dp_dau_bep",
+  giay: "sneaker sneaker_do bup_be tat_cao boot ung giay_tay dep_tho dep guoc_moc sandal cao_got bot_long" +
+    " hai_gam hai_ngoc guoc_son",
   mu:
     "non_la beret luoi_trai mu_len mu_rom mu_phu_thuy vuong_mien mu_bep tai_meo tai_tho tai_gau no_toc hoa_toc tai_nghe " +
-    "khan_van mu_tai_beo mu_bao_hiem mu_tot_nghiep hao_quang non_noel sung_tuan_loc tai_che",
+    "khan_van mu_tai_beo mu_bao_hiem mu_tot_nghiep hao_quang non_noel sung_tuan_loc tai_che" +
+    " khan_dong_do khan_dong_lam man_hoa_mai non_quai_thao non_la_mai dau_lan mu_canh_chuon cai_hoa_mai cai_hoa_dao",
   kinh: "kinh_tron kinh_vuong kinh_ram kinh_tim kinh_sao kinh_gong_vang",
-  co: "khan vong_co khan_ran ca_vat chuoi_ngoc khan_noel",
-  lung: "canh_thien canh_doi canh_buom ba_lo ba_lo_meo canh_rong canh_tien ao_choang_do dan_guitar",
+  co: "khan vong_co khan_ran ca_vat chuoi_ngoc khan_noel" +
+    " li_xi_deo kieng_vang khan_lua_dao",
+  lung: "canh_thien canh_doi canh_buom ba_lo ba_lo_meo canh_rong canh_tien ao_choang_do dan_guitar" +
+    " canh_hoa_dao canh_hoa_mai ba_lo_banh_chung long_den",
   duoi: "duoi_meo duoi_tho duoi_cao duoi_rong",
 };
 const FREE = ["ba_lo_trang", "ao_thun_tron", "quan_dui", "toc_dai_thang", "toc_bob", "toc_ngan_roi", "toc_re_ngoi"];
@@ -60,6 +65,7 @@ const NOEL =
   "non_noel sung_tuan_loc tai_che ao_len_noel bo_ong_gia_noel vay_ba_noel bo_tuan_loc khan_noel bot_long".split(" ");
 
 const all = Object.values(FASHION_ITEMS);
+const TET = all.filter((i) => i.event === "tet").map((i) => i.id);
 const forSale = all.filter((i) => !i.free && !i.npcOnly);
 
 const newPlayer = (base: Look["base"] = "mai"): Wardrobe => {
@@ -164,8 +170,8 @@ test("buying: price, not enough money, already owned, unknown, not for sale", ()
   const w = newPlayer();
   for (const item of forSale) {
     const cost = scaled(item.price);
-    assert.deepEqual(checkPurchase(w, cost, "item", item.id, ["noel"]), { ok: true, cost });
-    assert.deepEqual(checkPurchase(w, cost - 1, "item", item.id, ["noel"]), { ok: false, error: "money" });
+    assert.deepEqual(checkPurchase(w, cost, "item", item.id, ["noel", "tet"]), { ok: true, cost });
+    assert.deepEqual(checkPurchase(w, cost - 1, "item", item.id, ["noel", "tet"]), { ok: false, error: "money" });
   }
   assert.deepEqual(checkPurchase(w, NaN, "item", "ao_tim"), { ok: false, error: "money" });
   assert.deepEqual(checkPurchase(w, 1e9, "item", "quan_dui"), { ok: false, error: "owned" });
@@ -190,13 +196,15 @@ test("buying: price, not enough money, already owned, unknown, not for sale", ()
 });
 
 test("event items are sold only during their event, then kept and worn as usual", () => {
-  assert.deepEqual(all.filter((i) => i.event).map((i) => i.id).sort(), [...NOEL].sort());
+  assert.deepEqual(all.filter((i) => i.event).map((i) => i.id).sort(), [...NOEL, ...TET].sort());
+  assert.ok(TET.length > 0);
   assert.ok(GIFT_OUTFITS.every((id) => !FASHION_ITEMS[id].event));
   const w = newPlayer();
-  for (const id of NOEL) {
-    assert.equal(FASHION_ITEMS[id].event, "noel");
+  for (const id of [...NOEL, ...TET]) {
+    const event = NOEL.includes(id) ? "noel" : "tet";
+    assert.equal(FASHION_ITEMS[id].event, event);
     const cost = scaled(FASHION_ITEMS[id].price);
-    for (const events of [undefined, [], ["tet"]]) {
+    for (const events of [undefined, [], [event === "tet" ? "noel" : "tet"]]) {
       assert.deepEqual(checkPurchase(w, 1e9, "item", id, events), { ok: false, error: "not_for_sale" }, id);
     }
     assert.deepEqual(checkPurchase(w, cost, "item", id, ["tet", "noel"]), { ok: true, cost });

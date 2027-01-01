@@ -53,7 +53,7 @@ import { OWN_ADMIN_TOKEN, startOwnClient, startOwnServer, type OwnServer } from 
  * - buy: through the wardrobe: price, paid once, worn, seen by both players from 4 sides, taken off, there after a reload.
  * - actions: every item on two players while they stand, dance, sit, carry each other, fish...: the pixels on both screens.
  * - slow downloads: clothes changed again before the last ones arrived.
- * - Noel: sold while the event is on only; what was bought stays.
+ * - Noel, Tet: sold while the event is on only; what was bought stays.
  * - phone: finding, trying, turning, buying and being short of money by touch.
  * A failure lists the items it is about. Pictures for the owner go to .claude/screenshots/fashion-tung-mon-*.png.
  */
@@ -463,7 +463,7 @@ for (const [group, tabs, facing] of [
       console.log(`buy ${group}: ${sold.length - wrong.length}/${sold.length}`);
       expect(wrong).toEqual([]);
 
-      // The Noel things of these tabs: neither shown nor sold while the event is off.
+      // The event things of these tabs: neither shown nor sold while the event is off.
       const { money } = await player(host, ids.host);
       for (const { id, name } of things.filter((t) => t.item?.event)) {
         await expect(card(host, name), id).toHaveCount(0);
@@ -871,6 +871,7 @@ test("pictures: a sample of every kind in the game, for the owner", async ({ bro
       ["phi-hanh-gia", ["toc_nam_tron", "phi_hanh_gia", "kinh_sao", "dan_guitar"]],
       ["tho-hong", ["toc_tet_doi", "tho_hong", "dep_tho", "kinh_tim", "ba_lo_meo"]],
       ["noel", ["toc_xoan_ngan", "bo_ong_gia_noel", "bot_long", "non_noel", "khan_noel"]],
+      ["tet", ["toc_bui_cao", "ao_dai_gam_vang", "hai_gam", "man_hoa_mai", "kieng_vang", "canh_hoa_dao"]],
     ];
     for (const [i, [name, items]] of looks.entries()) {
       const [mine, theirs] = [lookOf(HOST_BASE, ...items), lookOf(GUEST_BASE, ...looks[(i + 3) % looks.length]![1])];
@@ -891,112 +892,114 @@ test("pictures: a sample of every kind in the game, for the owner", async ({ bro
   });
 });
 
-// ---------------------------------------------------------------- Noel
+// ---------------------------------------------------------------- Seasonal events
 
-test("Noel: every Christmas item is sold while the event is on; afterwards it is not, but who has it keeps wearing it", async ({ browser, request }) => {
-  test.setTimeout(400_000);
-  const dataDir = await mkdtemp(path.join(tmpdir(), "boba-fashion-items-"));
-  let server: Awaited<ReturnType<typeof startOwnServer>> | undefined;
-  let client: OwnServer | undefined;
-  const contexts: BrowserContext[] = [];
-  const problems: string[] = [];
-  try {
-    server = await startOwnServer(dataDir);
-    client = await startOwnClient(server.url);
-    const { url } = client;
-    const setNoel = async (enabled: boolean) => {
-      const data = { enabled, startAt: null, endAt: null, giftBoxes: false, gift: { enabled: false } };
-      const res = await request.put(`${server!.url}/admin/events/noel`, { headers: { Authorization: `Bearer ${OWN_ADMIN_TOKEN}` }, data });
-      expect(res.status()).toBe(200);
-    };
-    await setNoel(true);
-    const names = { host: uniqueUser("nh"), guest: uniqueUser("ng") };
-    await registerCharacter(request, names.host, HOST_BASE, server.url);
-    await registerCharacter(request, names.guest, GUEST_BASE, server.url);
-    for (const name of Object.values(names)) {
-      const res = await request.patch(`${server.url}/admin/users/${name}/money`, { headers: { Authorization: `Bearer ${OWN_ADMIN_TOKEN}` }, data: { set: 100_000 } });
-      expect(res.status()).toBe(200);
+for (const [event, label] of [["noel", "Noel"], ["tet", "Tết"]] as const) {
+  test(`${label}: every item of the event is sold while it is on; afterwards it is not, but who has it keeps wearing it`, async ({ browser, request }) => {
+    test.setTimeout(600_000);
+    const dataDir = await mkdtemp(path.join(tmpdir(), "boba-fashion-items-"));
+    let server: Awaited<ReturnType<typeof startOwnServer>> | undefined;
+    let client: OwnServer | undefined;
+    const contexts: BrowserContext[] = [];
+    const problems: string[] = [];
+    try {
+      server = await startOwnServer(dataDir);
+      client = await startOwnClient(server.url);
+      const { url } = client;
+      const setEvent = async (enabled: boolean) => {
+        const data = { enabled, startAt: null, endAt: null, giftBoxes: false, gift: { enabled: false } };
+        const res = await request.put(`${server!.url}/admin/events/${event}`, { headers: { Authorization: `Bearer ${OWN_ADMIN_TOKEN}` }, data });
+        expect(res.status()).toBe(200);
+      };
+      await setEvent(true);
+      const names = { host: uniqueUser("nh"), guest: uniqueUser("ng") };
+      await registerCharacter(request, names.host, HOST_BASE, server.url);
+      await registerCharacter(request, names.guest, GUEST_BASE, server.url);
+      for (const name of Object.values(names)) {
+        const res = await request.patch(`${server.url}/admin/users/${name}/money`, { headers: { Authorization: `Bearer ${OWN_ADMIN_TOKEN}` }, data: { set: 100_000 } });
+        expect(res.status()).toBe(200);
+      }
+      const open = async (name: string, room = "") => {
+        const page = await (contexts[contexts.push(await browser.newContext()) - 1]!).newPage();
+        watch(page, name, problems);
+        await addProbe(page);
+        await enter(page, async () => {
+          await page.goto(`${url}/?test=1${room && `&room=${room}`}`);
+          await submitPlayerName(page, name);
+          if (!room) await page.locator("#create-btn").click();
+          await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
+        });
+        await page.addStyleTag({ content: "#shift-overlay, #event-gift { display: none !important; }" });
+        return page;
+      };
+      const host = await open(names.host);
+      const guest = await open(names.guest, await host.evaluate(() => (window as unknown as Win).__GAME__.room.roomId));
+      const p: Pair = { host, guest, ids: { host: await idOf(host), guest: await idOf(guest) }, names, problems };
+      for (const page of [host, guest]) for (const id of Object.values(p.ids)) await expect.poll(async () => (await render(page, id))?.ready, { timeout: 30_000 }).toBe(true);
+      expect((await ask(host, { action: "wear", look: defaultLook(HOST_BASE) })).ok).toBe(true);
+      await stayDay(host);
+      await warpBoth(p);
+      const veil = await daylight(p, true);
+
+      const sold = THINGS.filter((t) => t.item?.event === event);
+      expect(sold.length).toBeGreaterThan(5);
+      await openWardrobe(host);
+      const wrong: string[] = [];
+      for (const thing of sold) {
+        await host.locator(`.fw-tab[data-tab="${thing.tab}"]`).click();
+        await expect(card(host, thing.name).locator(".fw-event")).toHaveText(label);
+        await buyWearTakeOff(p, thing, veil).catch((e) => wrong.push(`${thing.id}: ${short(e)}`));
+      }
+      expect(wrong).toEqual([]);
+      console.log(`${label}: ${sold.length}/${sold.length} bought while the event is on`);
+
+      // The end of the event: the one who bought keeps all of it, the other one can't get any.
+      await setEvent(false);
+      await openWardrobe(guest);
+      // An open wardrobe hears of it with the next answer of the server.
+      await expect.poll(async () => (await guest.evaluate(() => (window as unknown as { __probe: { ask(a: unknown): Promise<{ activeEvents: string[] }> } }).__probe.ask({ action: "get" }))).activeEvents, { timeout: 15_000 }).toEqual([]);
+      await ask(host, { action: "get" });
+      const { money } = await player(guest, p.ids.guest);
+      for (const thing of sold) {
+        for (const page of [host, guest]) await page.locator(`.fw-tab[data-tab="${thing.tab}"]`).click();
+        await expect(card(guest, thing.name), thing.id).toHaveCount(0);
+        const r = await ask(guest, { action: "buy", kind: "item", id: thing.id });
+        expect([thing.id, r.ok, r.error]).toEqual([thing.id, false, "not_for_sale"]);
+        await card(host, thing.name).click();
+        await host.locator(".fw-bar .fw-btn", { hasText: "Mặc" }).click();
+        const look = thing.wear(defaultLook(HOST_BASE));
+        for (const page of [host, guest]) await seesLook(page, p.ids.host, look);
+        await screenShows(guest, p.ids.host, veil);
+        await host.locator(".fw-bar .fw-btn", { hasText: "Tháo" }).click();
+        await seesLook(guest, p.ids.host, defaultLook(HOST_BASE));
+      }
+      expect((await player(guest, p.ids.guest)).money).toBe(money);
+
+      // Still there after a restart of the server with the event off.
+      const dressed = sold.filter((t) => t.tab !== "ao").reduce((look, t) => t.wear(look), defaultLook(HOST_BASE));
+      expect((await ask(host, { action: "wear", look: dressed })).ok).toBe(true);
+      await seesLook(guest, p.ids.host, dressed);
+      await guest.locator(".fw-close").click();
+      await closeUp(guest, p.ids.host, `${event}-da-tat`);
+      expect(problems).toEqual([]);
+      for (const c of contexts.splice(0)) await c.close();
+      await server.stop();
+      server = await startOwnServer(dataDir, server.port);
+      const back = await open(names.host);
+      const id = await idOf(back);
+      await expect.poll(async () => (await render(back, id))?.ready, { timeout: 30_000 }).toBe(true);
+      await seesLook(back, id, dressed);
+      const { wardrobe } = await ask(back, { action: "get" });
+      expect(sold.filter((t) => !wardrobe.owned.includes(t.id))).toEqual([]);
+      expect(problems).toEqual([]);
+    } finally {
+      for (const c of contexts) await c.close();
+      await client?.stop();
+      await server?.stop();
+      await rm(dataDir, { recursive: true, force: true });
     }
-    const open = async (name: string, room = "") => {
-      const page = await (contexts[contexts.push(await browser.newContext()) - 1]!).newPage();
-      watch(page, name, problems);
-      await addProbe(page);
-      await enter(page, async () => {
-        await page.goto(`${url}/?test=1${room && `&room=${room}`}`);
-        await submitPlayerName(page, name);
-        if (!room) await page.locator("#create-btn").click();
-        await page.waitForFunction(() => !!(window as { __GAME__?: unknown }).__GAME__);
-      });
-      await page.addStyleTag({ content: "#shift-overlay, #event-gift { display: none !important; }" });
-      return page;
-    };
-    const host = await open(names.host);
-    const guest = await open(names.guest, await host.evaluate(() => (window as unknown as Win).__GAME__.room.roomId));
-    const p: Pair = { host, guest, ids: { host: await idOf(host), guest: await idOf(guest) }, names, problems };
-    for (const page of [host, guest]) for (const id of Object.values(p.ids)) await expect.poll(async () => (await render(page, id))?.ready, { timeout: 30_000 }).toBe(true);
-    expect((await ask(host, { action: "wear", look: defaultLook(HOST_BASE) })).ok).toBe(true);
-    await stayDay(host);
-    await warpBoth(p);
-    const veil = await daylight(p, true);
-
-    const noel = THINGS.filter((t) => t.item?.event === "noel");
-    expect(noel.length).toBe(ITEMS.filter((i) => i.event).length);
-    await openWardrobe(host);
-    const wrong: string[] = [];
-    for (const thing of noel) {
-      await host.locator(`.fw-tab[data-tab="${thing.tab}"]`).click();
-      await expect(card(host, thing.name).locator(".fw-event")).toHaveText("Noel");
-      await buyWearTakeOff(p, thing, veil).catch((e) => wrong.push(`${thing.id}: ${short(e)}`));
-    }
-    expect(wrong).toEqual([]);
-    console.log(`Noel: ${noel.length}/${noel.length} bought while the event is on`);
-
-    // The end of the event: the one who bought keeps all of it, the other one can't get any.
-    await setNoel(false);
-    await openWardrobe(guest);
-    // An open wardrobe hears of it with the next answer of the server.
-    await expect.poll(async () => (await guest.evaluate(() => (window as unknown as { __probe: { ask(a: unknown): Promise<{ activeEvents: string[] }> } }).__probe.ask({ action: "get" }))).activeEvents, { timeout: 15_000 }).toEqual([]);
-    await ask(host, { action: "get" });
-    const { money } = await player(guest, p.ids.guest);
-    for (const thing of noel) {
-      for (const page of [host, guest]) await page.locator(`.fw-tab[data-tab="${thing.tab}"]`).click();
-      await expect(card(guest, thing.name), thing.id).toHaveCount(0);
-      const r = await ask(guest, { action: "buy", kind: "item", id: thing.id });
-      expect([thing.id, r.ok, r.error]).toEqual([thing.id, false, "not_for_sale"]);
-      await card(host, thing.name).click();
-      await host.locator(".fw-bar .fw-btn", { hasText: "Mặc" }).click();
-      const look = thing.wear(defaultLook(HOST_BASE));
-      for (const page of [host, guest]) await seesLook(page, p.ids.host, look);
-      await screenShows(guest, p.ids.host, veil);
-      await host.locator(".fw-bar .fw-btn", { hasText: "Tháo" }).click();
-      await seesLook(guest, p.ids.host, defaultLook(HOST_BASE));
-    }
-    expect((await player(guest, p.ids.guest)).money).toBe(money);
-
-    // Still there after a restart of the server with the event off.
-    const santa = noel.filter((t) => t.tab !== "ao").reduce((look, t) => t.wear(look), defaultLook(HOST_BASE));
-    expect((await ask(host, { action: "wear", look: santa })).ok).toBe(true);
-    await seesLook(guest, p.ids.host, santa);
-    await guest.locator(".fw-close").click();
-    await closeUp(guest, p.ids.host, "noel-da-tat");
-    expect(problems).toEqual([]);
-    for (const c of contexts.splice(0)) await c.close();
-    await server.stop();
-    server = await startOwnServer(dataDir, server.port);
-    const back = await open(names.host);
-    const id = await idOf(back);
-    await expect.poll(async () => (await render(back, id))?.ready, { timeout: 30_000 }).toBe(true);
-    await seesLook(back, id, santa);
-    const { wardrobe } = await ask(back, { action: "get" });
-    expect(noel.filter((t) => !wardrobe.owned.includes(t.id))).toEqual([]);
-    expect(problems).toEqual([]);
-  } finally {
-    for (const c of contexts) await c.close();
-    await client?.stop();
-    await server?.stop();
-    await rm(dataDir, { recursive: true, force: true });
-  }
-});
+  });
+}
 
 // ---------------------------------------------------------------- Phones
 

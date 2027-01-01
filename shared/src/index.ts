@@ -133,6 +133,8 @@ export const Messages = {
   HouseAction: "house_action",
   /** Build or erase partition walls in a house: BuildHouseWallsMessage. Only while `state.houses.wallsOn`. */
   BuildHouseWalls: "build_house_walls",
+  /** Go to a place picked on the map: MapTravelMessage, always answered with ServerEvents.MapTravelResult. Only while `state.mapTravel`. */
+  MapTravel: "map_travel",
   /** Invite to, answer, leave or restart a mini game, or tie the rope: MiniGameMessage. Only when `hasMiniGames(state.minigame)`. */
   MiniGame: "minigame",
   /** Where the sender's own player is in a mini game and what they do, some 30 times a second: ClimbReport. */
@@ -281,6 +283,8 @@ export const ServerEvents = {
   FarmStaffWork: "farm_staff_work",
   /** Game room -> whoever sent a HouseAction: done, or why not. Payload HouseResultEvent. */
   HouseResult: "house_result",
+  /** Game room -> whoever sent a MapTravelMessage: done, or why not. Payload MapTravelResultEvent. */
+  MapTravelResult: "map_travel_result",
 } as const;
 
 export interface PetPattedEvent {
@@ -927,6 +931,8 @@ export function findInteractTarget(
 }
 
 export * from "./interaction";
+/** The map: its places and going there. */
+export * from "./mapPlaces";
 /** Seasonal events (Noel, Tet) switched from the admin portal. */
 export * from "./events";
 /** Noel menu, furniture and gift boxes: the synced event bits. */

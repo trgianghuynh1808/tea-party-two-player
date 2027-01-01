@@ -16,13 +16,14 @@ def exported(fem, hair, hc, ec, skin_, items):
     return {'female': fem, 'colors': {'skin': skin_, 'hair': hc, 'eye': ec}, 'items': full(L)}, L
 def contract_ids():
     t = open(HERE+'/../CONTRACT.md', encoding='utf8').read(); ids = {}
-    two = t[t.index('## 2.'):t.index('## 3.')]; six = t[t.index('## 6.'):] if '## 6.' in t else ''
+    two = t[t.index('## 2.'):t.index('## 3.')]; events = re.split(r'\n## [67]\.', t)[1:]
     slot = None
     for l in two.splitlines():
         m = re.match(r'- (\w+)\b', l); slot = m.group(1) if m else slot
         if not slot: continue
         for i in re.findall(r'`([a-z_]+)`', re.sub(r'\([^()]*\)|Đầu bếp dùng.*|như trong.*', '', l)): ids[i] = slot
-    for i, s in re.findall(r'`([a-z_]+)`[^;(]*\((\w+)', six[:six.find('\n- ')] if '\n- ' in six else six): ids[i] = s
+    for sec in events:
+        for i, s in re.findall(r'`([a-z_]+)`[^;(]*\((\w+)', sec.split('\n- ')[0]): ids[i] = s
     return ids
 def direct_pair(name, a, b, f):
     """Two people drawn directly in one go, each item list moved by the offsets of its pass."""

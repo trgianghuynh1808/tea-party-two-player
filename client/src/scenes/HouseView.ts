@@ -35,7 +35,7 @@ import {
 import type { BobaShopState } from "@boba/shared/schema";
 import { loadImages } from "../noelExtras/lazyImages";
 import { FEET_Y } from "./characterArt";
-import { floorParts, wallParts } from "./houseRoomArt";
+import { floorPieces, roomImages, wallPieces } from "./houseRoomArt";
 import { addSceneArt } from "./sceneArt";
 import type { DrawnHouseWall } from "./HouseWallView";
 import { TET_HOUSE_HINT_RISE } from "../tet/tetLayout";
@@ -417,13 +417,13 @@ export class HouseView {
     const floorArt = !floor
       ? [scene.add.rectangle(x, floorTop, width, height - HOUSE_WALL_BOTTOM, look.floor).setOrigin(0)]
       : large
-        ? floorParts(scene, floor, room)
+        ? roomImages(scene, floor, floorPieces(room))
         : [scene.add.image(x, floorTop, floor).setOrigin(0).setDisplaySize(width, height - HOUSE_WALL_BOTTOM)];
     const wall = look.wallImage && ensureImage(scene, look.wallImage, redraw);
     const wallArt = !wall
       ? [scene.add.rectangle(x, y, width, HOUSE_WALL_BOTTOM, look.wall).setOrigin(0)]
       : large
-        ? wallParts(scene, wall, room, /wall-(wood|plaster)/.test(look.wallImage!))
+        ? roomImages(scene, wall, wallPieces(room, look.wallImage!))
         : [scene.add.image(x, y, wall).setOrigin(0).setDisplaySize(width, HOUSE_WALL_BOTTOM)];
     for (const o of floorArt) o.setDepth(FLOOR_DEPTH);
     for (const o of wallArt) o.setDepth(WALL_DEPTH);

@@ -290,6 +290,8 @@ test("pigs sell by weight, the others by age, young ones give half back", () => 
   assert.deepEqual([sale.money - RICH.money, sale.earned, sale.sold!.kg], [2640, 2640, 150]);
   assert.equal(live.animals.length, 0);
   assert.equal(live.products.truffle!.count, products);
+  live.products.truffle!.value = 12_345;
+  assert.equal(act(live, { action: "sell_products" }).message, "Đã bán hết sản phẩm: +$12,345");
   const chick = ranch(NOW, 1, [["chicken", 1]]);
   const back = act(chick, { action: "sell_animal", id: 1 });
   assert.deepEqual([back.money - RICH.money, back.earned], [getLivestockAnimal("chicken")!.price / 2, undefined]);

@@ -40,6 +40,9 @@ export function wallThumbBox(kind: string) {
   return { ...box, y: box.y + above, height: 54 - above };
 }
 
+/** The piece of the sheet of a wall, or of a closed door in a wall of this look (`mask` undefined). */
+export const wallPieceBox = (look: string, mask?: number) => (mask === undefined ? doorBox(LOOKS.indexOf(look), false) : wallBox(LOOKS.indexOf(look), mask));
+
 const waiting = new WeakMap<Phaser.Scene, (() => void)[]>();
 
 /** Texture key of the sheet, or undefined while it loads (then `onReady` runs once it is there). */

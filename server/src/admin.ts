@@ -28,7 +28,7 @@ import {
 } from "@boba/shared";
 import { deleteCustomDecor, deleteUserRecords, listUsers, loadUser, saveCustomDecor, storageName, type CustomDecorRecord } from "./persistence/ShopStore.js";
 import { forgetShop, openShop, type Piece, type RefundMode, type SharedShop } from "./shop/SharedShop.js";
-import { eventConfig, hasUnsavedEvents, isEventRunning, replayGift, updateEvent } from "./events/EventStore.js";
+import { eventConfig, hasUnsavedEvents, isEventRunning, replayGift, selectEvent, updateEvent } from "./events/EventStore.js";
 import { countGiftClaims } from "./events/giftClaims.js";
 import { chat } from "./chat/service.js";
 import { forgetFriendsOf, friendKeys, friendsBackup, restoreFriends } from "./social/service.js";
@@ -73,11 +73,12 @@ import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from
  * - GET    /admin/events                    -> { events: { <id>: { config, running, claimed, parts } }, now, saved, storage,
  *   maxGiftAmount, maxGiftMessageLength }; `claimed` = players who took the current gift round
  *   (null = could not be counted right now), `parts` = the switches this event has (EVENT_PARTS)
+ * - PUT    /admin/events                    -> body { on: <id> | null }: the one event switched on, null = all off
  * - PUT    /admin/events/:id                -> body = any part of an EventConfig; missing or invalid fields keep their
  *   value, numbers are clamped, startAt / endAt: null clears the date, gift.round is ignored. 400 if it would end
- *   before it starts. Switching tet on switches noel off. Applies at once; `saved: false` = the storage write failed and is being retried.
+ *   before it starts. Switching an event on switches the others off. Applies at once; `saved: false` = the storage write failed and is being retried.
  * - POST   /admin/events/:id/replay-gift    -> body { round } (the current one): starts the next gift round; 409 if it moved on
- *   (both answer like GET)
+ *   (all three answer like GET)
  */
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN ?? "";
 const JSON_BODY = express.json({ limit: "100kb" });
@@ -536,6 +537,20 @@ export function registerAdminRoutes(app: Application): void {
       res.json(await eventsAnswer());
     } catch (err) {
       console.error("[admin] read events failed", err);
+      res.status(500).json({ error: String(err) });
+    }
+  });
+
+  app.put("/admin/events", JSON_BODY, async (req, res) => {
+    const { on } = (req.body ?? {}) as { on?: unknown };
+    const id = on === null ? null : eventIdOf(on);
+    if (id === undefined) return void res.status(400).json({ error: "body must be { on } (an event id, or null for none)" });
+    try {
+      await selectEvent(id);
+      console.log(`[admin] event on: ${id ?? "none"}`);
+      res.json(await eventsAnswer());
+    } catch (err) {
+      console.error("[admin] event choice failed", err);
       res.status(500).json({ error: String(err) });
     }
   });

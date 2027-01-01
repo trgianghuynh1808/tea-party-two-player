@@ -26,6 +26,7 @@ import {
   usernameKey,
   type InvitePayload,
   type JoinRequestEvent,
+  type MapTravelResultEvent,
   type JoinRequestGoneEvent,
   type JoinRequestResultEvent,
   type JoinOptions,
@@ -83,6 +84,9 @@ import { ChatPanel, countText } from "./ui/ChatPanel";
 import { ChatBubbles, type Figure } from "./ui/ChatBubbles";
 import { CHARACTER_BODY_PX, FEET_Y } from "./scenes/characterArt";
 import { hideSocialToast, isSocialToastShown, showSocialToast } from "./ui/socialToast";
+import { MapArt } from "./ui/map/mapArt";
+import { MapPanel } from "./ui/map/MapPanel";
+import { MiniMap } from "./ui/map/MiniMap";
 import { WeatherHud } from "./ui/WeatherHud";
 import { BASES, defaultLook, type Look } from "@boba/shared";
 import { CharacterCreator } from "./ui/CharacterCreator";
@@ -193,6 +197,8 @@ let buildTool = "";
 let invitePanel: InvitePanel | undefined;
 /** The local player's profile HUD (corner button + popup), shown while in a room. */
 let profilePanel: ProfilePanel | undefined;
+let miniMap: MiniMap | undefined;
+let mapPanel: MapPanel | undefined;
 let weatherHud: WeatherHud | undefined;
 /** The wardrobe ("👗 Thời trang"), while in a room. */
 let wardrobe: WardrobeLink | undefined;
@@ -730,6 +736,19 @@ function startGame(room: Room<BobaShopState>) {
   weatherHud = new WeatherHud(room);
   wardrobe = new WardrobeLink(room);
   hudRow.append(weatherHud.node);
+  // The little map under the buttons of the side panel, and the big one it opens.
+  const mapArt = new MapArt(() => room.state);
+  const drawnAt = (sessionId: string) => (game?.scene.getScene("ShopScene") as ShopScene | undefined)?.playerRenderInfo(sessionId) ?? undefined;
+  miniMap = new MiniMap(room, mapArt, drawnAt, () => {
+    closeMap();
+    closeMenu();
+    closeEmotes();
+    mapPanel = new MapPanel(room, mapArt, drawnAt, closeMap);
+    gameScreen.append(mapPanel.node);
+    mapPanel.start();
+  });
+  $("menu-btn").closest(".panel-header")!.after(miniMap.node);
+  room.onMessage(ServerEvents.MapTravelResult, (e: MapTravelResultEvent) => mapPanel?.arrived(e));
   // Gift card of a running event (Noel, Tet); waits for the loading overlay to go.
   eventGift = new EventGift(gameWrap, room);
   decorPanel = new DecorPanel(
@@ -896,7 +915,16 @@ function drawnFigures(room: Room<BobaShopState>): Map<string, Figure> {
   return figures;
 }
 
+/** The big map goes away; the little one keeps the sheet it shows. */
+function closeMap() {
+  mapPanel?.destroy();
+  mapPanel = undefined;
+}
+
 function stopGame() {
+  closeMap();
+  miniMap?.destroy();
+  miniMap = undefined;
   chatBubbles?.destroy();
   chatBubbles = undefined;
   otherProfile?.popup.destroy();
@@ -1337,6 +1365,7 @@ function setBuilding(on: boolean, areaChanged = false) {
  */
 function setBuildMode(on: boolean) {
   buildOn = on;
+  if (miniMap) miniMap.building = on;
   buildBtn.classList.toggle("active", on);
   buildBtn.querySelector("span")!.textContent = on ? "Xong" : "Xây";
   syncBuildSub();

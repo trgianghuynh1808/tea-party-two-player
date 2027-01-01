@@ -31,7 +31,7 @@ export type FashionResult = { ok: true } | { ok: false; error: BuyError | "faile
 export interface WardrobeData {
   wardrobe: Wardrobe;
   money: number;
-  /** Seasonal events that are on ("noel"): their items are only listed then, or once owned. */
+  /** Seasonal events that are on ("noel", "tet"): their items are only listed then, or once owned. */
   activeEvents?: readonly string[];
 }
 export interface WardrobeCallbacks {
@@ -52,7 +52,7 @@ const TABS: readonly { id: Tab; name: string }[] = [
   { id: "phoi", name: "Bộ phối" },
 ];
 const RARITY = { thuong: "", dep: "Đẹp", hiem: "Hiếm" } as const;
-const EVENTS: Record<string, string> = { noel: "Noel" };
+const EVENTS: Record<string, string> = { noel: "Noel", tet: "Tết" };
 const ERRORS: Record<BuyError | "failed", string> = {
   unknown: "Không tìm thấy món này.",
   owned: "Bạn đã có món này rồi.",

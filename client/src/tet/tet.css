@@ -120,15 +120,24 @@ body.tet-theme.in-game .game-wrap {
   background: var(--tet-string, none) center top / auto 38px repeat-x;
 }
 
+body.tet-theme .map-overlay {
+  background: var(--tet-string, none) center top / auto 38px repeat-x, rgba(51, 16, 28, 0.72);
+}
+
 /* Where the screen fills the height (phones) the strip would only peek out beside it. */
 @media (pointer: coarse) {
   body.tet-theme.in-game .game-wrap {
     background: none;
   }
+
+  body.tet-theme .map-overlay {
+    background: rgba(51, 16, 28, 0.72);
+  }
 }
 
 body.tet-theme #game canvas,
 body.tet-theme .side-panel,
+body.tet-theme .map-card,
 body.tet-theme .modal-card {
   box-shadow:
     0 0 0 2px #ffd166,

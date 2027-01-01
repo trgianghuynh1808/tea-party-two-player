@@ -58,9 +58,14 @@
   .ev-tabs button { flex: 1 1 0; min-height: 48px; max-width: 240px; border: 1px solid #d8cbbb; background: #fff; color: #5b5047; }
   .ev-tabs button[aria-pressed="true"] { border-color: #8a2f24; background: #8a2f24; color: #fff; }
   .ev-tabs small { display: block; font-weight: 400; }
-  .ev-both { margin-bottom: 12px; padding: 12px 14px; border-radius: 8px; background: #fbeecb; color: #7a5200; }
+  .ev-pick { margin: 12px 0 20px; border: 0; }
+  /* Floated, or the browser draws it across the top edge of the card. */
+  .ev-pick legend { float: left; width: 100%; padding: 0; font-size: 17px; font-weight: 600; }
+  .ev-pick p { clear: both; margin: 0; padding-top: 6px; }
+  .ev-pick label { display: flex; align-items: center; gap: 12px; min-height: 48px; border-bottom: 1px solid #e7ddd0; cursor: pointer; }
+  .ev-pick label:last-child { border-bottom: 0; }
+  .ev-pick input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: #256b2a; cursor: pointer; }
   .ev-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 8px 0; border-bottom: 1px solid #e7ddd0; cursor: pointer; }
-  .ev-switch.main { font-size: 17px; font-weight: 600; }
   .ev-switch input { flex: none; width: 26px; height: 26px; accent-color: #256b2a; cursor: pointer; }
   .ev-field { display: flex; flex-direction: column; gap: 4px; margin: 12px 0; }
   .ev-field input, .ev-field textarea { width: 100%; max-width: 480px; }
@@ -208,13 +213,17 @@
       <button id="eventsBackBtn" class="ghost">← Danh sách</button>
       <h2 id="evHeading" style="margin: 0">Event</h2>
     </div>
-    <div id="evTabs" class="ev-tabs" role="group" aria-label="Chọn event"></div>
-    <div id="evBoth" class="ev-both" role="status" hidden>Tết và Noel đang cùng bật: trang trí, món và quà của hai event sẽ hiện chung. Nên tắt bớt một event.</div>
+    <fieldset id="evPick" class="card ev-pick">
+      <legend>Sự kiện đang bật</legend>
+      <p class="muted">Mỗi lúc chỉ một sự kiện. Chọn là áp dụng ngay, người đang chơi thấy đổi sau vài giây.</p>
+    </fieldset>
+
+    <h2>Cài đặt từng sự kiện</h2>
+    <div id="evTabs" class="ev-tabs" role="group" aria-label="Xem cài đặt của sự kiện"></div>
 
     <div class="card ev-card">
       <div id="evStatus" class="ev-status" role="status"><strong id="evStatusTitle"></strong><span id="evStatusNote"></span></div>
       <p id="evUnsaved" class="muted" hidden>Thay đổi đã áp dụng nhưng chưa ghi được vào bộ lưu trữ, server đang tự thử lại.</p>
-      <label class="ev-switch main"><span data-event-label="enabled"></span><input type="checkbox" data-event-field="enabled"></label>
       <label class="ev-switch"><span data-event-label="theme"></span><input type="checkbox" data-event-field="theme"></label>
       <label class="ev-switch"><span data-event-label="snow"></span><input type="checkbox" data-event-field="snow"></label>
       <label class="ev-switch"><span data-event-label="fireworks"></span><input type="checkbox" data-event-field="fireworks"></label>
@@ -1147,14 +1156,14 @@ const EVENTS = {
   tet: {
     title: "🧧 Tết",
     labels: {
-      enabled: "Bật event Tết", theme: "Trang trí đường phố và trong tiệm", fireworks: "Pháo hoa và hoa rơi", specialMenu: "Món Tết",
+      theme: "Trang trí đường phố và trong tiệm", fireworks: "Pháo hoa và hoa rơi", specialMenu: "Món Tết",
       furniture: "Bán nội thất Tết", giftBoxes: "Lì xì rơi ngoài sân", gift: "Lì xì cho người chơi (một lần)",
     },
   },
   noel: {
     title: "🎄 Noel",
     labels: {
-      enabled: "Bật event Noel", theme: "Trang trí", snow: "Tuyết rơi", specialMenu: "Menu Noel", giftBoxes: "Hộp quà ngoài sân",
+      theme: "Trang trí", snow: "Tuyết rơi", specialMenu: "Menu Noel", giftBoxes: "Hộp quà ngoài sân",
       gift: "Phát quà cho người chơi",
     },
   },
@@ -1166,6 +1175,8 @@ const eventUrl = () => "/admin/events/" + eventId;
 const EVENT_REFRESH_MS = 10000;
 /** Last answer of the server. */
 let eventData = null;
+/** The event switched on, if any. */
+const eventOn = () => Object.keys(EVENTS).find((id) => eventData.events[id].config.enabled);
 /** Raised by every change sent: an answer requested before it is out of date and must not be shown. */
 let eventSeq = 0;
 
@@ -1191,13 +1202,13 @@ function eventStatus(config, running, now) {
 function renderEvent(data) {
   eventData = data;
   const { config, running, claimed, parts } = data.events[eventId];
-  $("evHeading").textContent = "Event " + EVENTS[eventId].title;
+  const on = eventOn();
+  for (const radio of document.querySelectorAll("[name=evOn]")) radio.checked = radio.value === (on ?? "");
   for (const tab of document.querySelectorAll("[data-event-tab]")) {
     const id = tab.dataset.eventTab;
     tab.setAttribute("aria-pressed", String(id === eventId));
     tab.querySelector("small").textContent = eventStatus(data.events[id].config, data.events[id].running, data.now)[1];
   }
-  $("evBoth").hidden = !(data.events.tet.config.enabled && data.events.noel.config.enabled);
   const [kind, title, note] = eventStatus(config, running, data.now);
   $("evStatus").className = "ev-status " + kind;
   $("evStatusTitle").textContent = title;
@@ -1206,7 +1217,7 @@ function renderEvent(data) {
   for (const box of document.querySelectorAll("[data-event-field]")) {
     const field = box.dataset.eventField;
     // Only what this event has.
-    box.closest(".ev-switch").hidden = field !== "enabled" && field !== "gift" && !parts.includes(field);
+    box.closest(".ev-switch").hidden = field !== "gift" && !parts.includes(field);
     box.checked = field === "gift" ? config.gift.enabled : config[field] === true;
     document.querySelector(`[data-event-label="${field}"]`).textContent = EVENTS[eventId].labels[field] ?? "";
   }
@@ -1226,6 +1237,15 @@ function fillDateFields() {
   const { startAt, endAt } = eventData.events[eventId].config;
   $("evStartAt").value = toLocalInput(startAt);
   $("evEndAt").value = toLocalInput(endAt);
+}
+
+/** Show the settings of another event. */
+function showEvent(id) {
+  if (id === eventId) return;
+  eventId = id;
+  renderEvent(eventData);
+  fillGiftFields();
+  fillDateFields();
 }
 
 /** Send a change of the event on screen and show the answer; false when it failed (with the error on screen) or another event is shown by then. */
@@ -1258,19 +1278,32 @@ for (const [id, { title }] of Object.entries(EVENTS)) {
   tab.append(title, document.createElement("small"));
   tab.addEventListener("click", () => {
     if (id === eventId) return;
-    eventId = id;
     setMsg("", "success");
-    renderEvent(eventData);
-    fillGiftFields();
-    fillDateFields();
+    showEvent(id);
   });
   $("evTabs").append(tab);
+}
+
+for (const [id, title] of [...Object.entries(EVENTS).map(([id, { title }]) => [id, title]), [null, "Tắt sự kiện"]]) {
+  const label = document.createElement("label");
+  const radio = document.createElement("input");
+  radio.type = "radio";
+  radio.name = "evOn";
+  radio.value = id ?? "";
+  radio.addEventListener("change", async () => {
+    await sendEvent("/admin/events", "PUT", { on: id }, id ? "Đã bật sự kiện " + title + ", các sự kiện khác tắt." : "Đã tắt sự kiện.");
+    // Its settings and status follow the choice, unless it failed or a newer one was made meanwhile.
+    if (id && eventOn() === id) showEvent(id);
+  });
+  label.append(radio, title);
+  $("evPick").append(label);
 }
 
 $("openEventsBtn").addEventListener("click", async () => {
   try {
     setMsg("", "success");
     await refreshEvent();
+    showEvent(eventOn() ?? eventId);
     fillGiftFields();
     fillDateFields();
     showView("eventsView");
@@ -1292,17 +1325,8 @@ setInterval(() => {
 for (const box of document.querySelectorAll("[data-event-field]")) {
   box.addEventListener("change", () => {
     const field = box.dataset.eventField;
-    const isOn = (id) => eventData.events[id].config.enabled;
-    const bothOn = field === "enabled" && box.checked && eventId === "noel" && isOn("tet");
-    if (bothOn && !window.confirm("Event Tết đang bật. Bật thêm Noel thì trang trí, món và quà của cả hai sẽ hiện chung. Vẫn bật Noel?")) {
-      box.checked = false;
-      return;
-    }
-    // The server does this on its own (updateEvent).
-    const noelStops = field === "enabled" && box.checked && eventId === "tet" && isOn("noel");
     const body = field === "gift" ? { gift: { enabled: box.checked } } : { [field]: box.checked };
-    const name = field === "enabled" ? "event " + EVENTS[eventId].title : "\"" + EVENTS[eventId].labels[field] + "\"";
-    void sendEvent(eventUrl(), "PUT", body, (box.checked ? "Đã bật " : "Đã tắt ") + name + "." + (noelStops ? " Event Noel đã tự tắt." : ""));
+    void sendEvent(eventUrl(), "PUT", body, (box.checked ? "Đã bật " : "Đã tắt ") + "\"" + EVENTS[eventId].labels[field] + "\".");
   });
 }
 

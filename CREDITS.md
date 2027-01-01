@@ -121,6 +121,7 @@ The mermaid and the merman do not come from these packs.
 
 Every picture in `client/public/assets/fashion/` (characters, hair, clothes, shoes, hats and accessories) is drawn from
 scratch by this project's own scripts in `client/assets-src/fashion/tools/`. No third-party art is used or read.
+That includes the Christmas clothes and the Tet clothes (`clothes_tet.py`).
 The Santa hat that customers, staff and the chef wear comes from there too.
 
 ## Player houses
@@ -357,3 +358,10 @@ The pictures in `client/public/assets/minigame/` are **modified** (cut out, comb
   pack art.
 
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+## Map
+
+The pictures in `client/public/assets/map/` are pictures of the game's own areas (made by
+`client/assets-src/map/capture.ts`): **modified** copies of the art listed above and in `client/public/assets/minigame/LICENSE.txt`,
+under the same licences and with the same authors. The houses, furniture and walls on the map are drawn from the game's
+own files.

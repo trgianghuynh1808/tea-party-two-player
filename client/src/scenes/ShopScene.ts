@@ -762,7 +762,7 @@ export class ShopScene extends Phaser.Scene {
         return;
       }
       const notes = msg.notes.length ? ` (${msg.notes.join(", ")})` : "";
-      this.toast(`${who} giao ${msg.drinkName}! +${formatMoney(msg.amount)}${notes}`, "#2a9d8f");
+      this.toast(`${who} giao ${msg.drinkName}! +${formatMoneyFull(msg.amount)}${notes}`, "#2a9d8f");
     }));
     keep("room", room.onMessage(ServerEvents.OrderExpired, (msg: OrderExpiredEvent) => {
       this.toast(`Khách bỏ về (${msg.label}) −${formatMoney(msg.penalty)} · mất combo`, "#e76f51");

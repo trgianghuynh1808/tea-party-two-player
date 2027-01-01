@@ -209,9 +209,16 @@ import {
   parseLivestockAction,
   type LivestockResultEvent,
   type LivestockSceneEvent,
-  formatMoney,
+  formatMoneyFull,
+  mapWorldOf,
+  planTravel,
+  travelBlockedReason,
+  type MapTravelMessage,
+  type MapTravelResultEvent,
+  type MapWorld,
 } from "@boba/shared";
 import { MiniGames } from "../minigame/MiniGames.js";
+import { RateLimit } from "../minigame/RateLimit.js";
 import { LivestockLimits } from "../livestock/limits.js";
 import { mirrorLivestock, syncCounts } from "../livestock/mirror.js";
 import { handleFashionMessage } from "../fashion/actions.js";
@@ -417,6 +424,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   /** Sessions whose client knows the livestock farm: only they see its gate, go in and get its messages. */
   private livestockSessions = new Set<string>();
   private livestockLimits = new LivestockLimits();
+  /** Each trip over the map checks where one can walk: a few ms. */
+  private travelLimit = new RateLimit(5, 2);
   /** Sessions whose client knows several houses and their full-size rooms (see updateHouseRooms). */
   private houseSessions = new Set<string>();
   /** Sessions whose client knows partition walls in the houses (see syncHouseWalls). */
@@ -507,6 +516,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     use_door: (client: Client) => {
       if (this.isInMiniGame(client)) return;
       this.handleUseDoor(client);
+    },
+    [Messages.MapTravel]: (client: Client, payload?: Partial<MapTravelMessage>) => {
+      this.handleMapTravel(client, payload);
     },
     dance: (client: Client) => {
       if (this.isInMiniGame(client)) return;
@@ -669,6 +681,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (hostShop.livestockWork) hostShop.livestockWork.away = true;
     this.unsubscribeShop = hostShop.subscribe((event) => this.onShopEvent(event));
 
+    this.state.mapTravel = true;
     this.updateWeather();
     this.updateNoel(NOEL_REFRESH_SECONDS);
     this.giftBoxes = new GiftBoxField(this.state, {
@@ -836,6 +849,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.wallSessions.delete(sessionId);
     this.tetSessions.delete(sessionId);
     this.livestockLimits.forget(sessionId);
+    this.travelLimit.forget(sessionId);
     this.miniGames.leave(sessionId);
     if (this.replaced.delete(sessionId)) return; // the player lives on under another session (or room)
 
@@ -1362,7 +1376,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   /** Take a player (and whoever they carry) somewhere else, on their feet. */
-  private putPlayer(sessionId: string, player: Player, spot: { x: number; y: number }) {
+  private putPlayer(sessionId: string, player: Player, spot: { x: number; y: number; direction?: string }) {
     this.stopEmotes(player);
     this.releaseEmbrace(sessionId);
     player.bedId = "";
@@ -1370,7 +1384,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.seatSlot = 0;
     player.x = spot.x;
     player.y = spot.y;
-    player.direction = "down";
+    player.direction = spot.direction ?? "down";
     player.teleportSeq++;
     this.resetMoveBudget(sessionId);
     this.syncCarried(player, true);
@@ -3052,6 +3066,44 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.syncCarried(player, true);
   }
 
+  /** The map's places for this player: what their client can't show is not there. */
+  private mapWorldFor(sessionId: string): MapWorld {
+    const world = mapWorldOf(this.state);
+    return {
+      ...world,
+      houses: this.housesFor(sessionId),
+      livestock: this.livestockSessions.has(sessionId) ? world.livestock : undefined,
+      minigame: this.miniGames.knows(sessionId),
+    };
+  }
+
+  /**
+   * To a place picked on the map. What happens on the way is what a door does (handleUseDoor): held items stay in hand,
+   * whoever is carried comes along, hugs and emotes end, and people get up from beds and seats. Unlike doors it is shut
+   * during shifts and with the hook out (travelBlockedReason).
+   */
+  private handleMapTravel(client: Client, payload?: Partial<MapTravelMessage>) {
+    const { sessionId } = client;
+    const player = this.state.players.get(sessionId);
+    if (!player) return;
+    const id = typeof payload?.id === "string" ? payload.id.slice(0, 64) : "";
+    const answer = (reason?: string) => {
+      const event: MapTravelResultEvent = reason === undefined ? { id, ok: true } : { id, ok: false, reason };
+      client.send(ServerEvents.MapTravelResult, event);
+    };
+    const blocked = travelBlockedReason(this.state.phase, player);
+    if (blocked) return answer(blocked);
+    if (!this.travelLimit.take(sessionId, Date.now())) return answer("Thao tác nhanh quá, chờ một chút nhé");
+    const plan = planTravel(id, this.mapWorldFor(sessionId));
+    if (!plan.ok) return answer(plan.reason);
+    if (plan.place.area === "livestock" && player.carrying && !this.livestockSessions.has(player.carrying)) {
+      this.releaseCarry(sessionId);
+      client.send(ServerEvents.Notice, { text: "Bạn của bạn cần tải lại trang mới vào trại được" });
+    }
+    this.putPlayer(sessionId, player, plan.landing);
+    answer();
+  }
+
   /** No solid tile on top of someone standing in the yard or garden (shared by build and move_tile). */
   private blockedCell() {
     return (cx: number, cy: number) => {
@@ -3318,7 +3370,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       case CustomerKind.Picky:
         if (fast) {
           amount += PICKY_FAST_BONUS;
-          notes.push(`khách khó tính hài lòng +${formatMoney(PICKY_FAST_BONUS)}`);
+          notes.push(`khách khó tính hài lòng +${formatMoneyFull(PICKY_FAST_BONUS)}`);
         } else {
           amount = Math.ceil(base / 2);
           notes.push("giao chậm, khách khó tính trả nửa giá");
@@ -3328,7 +3380,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (fast && order.kind !== CustomerKind.Picky) {
       const tip = FAST_SERVICE_TIP * drinks.length;
       amount += tip;
-      notes.push(`tip nhanh +${formatMoney(tip)}`);
+      notes.push(`tip nhanh +${formatMoneyFull(tip)}`);
     }
 
     this.state.combo++;
@@ -3336,7 +3388,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const comboBonus = Math.round(amount * comboBonusRate(this.state.combo));
     if (comboBonus > 0) {
       amount += comboBonus;
-      notes.push(`combo x${this.state.combo} +${formatMoney(comboBonus)}`);
+      notes.push(`combo x${this.state.combo} +${formatMoneyFull(comboBonus)}`);
     }
 
     // Paid out to the players when the shift ends (see splitEarnings).

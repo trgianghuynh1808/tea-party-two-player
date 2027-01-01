@@ -716,16 +716,26 @@ test("T15: events API — public read, writes need the token, bad data is cleane
     }
     expect((await publicNoel(server.url)).enabled).toBe(false);
 
-    // Noel can be switched on next to Tet; switching Tet on again ends it.
+    // One event at a time: switching one on ends the other, by either route.
     const setEnabled = async (id: string, enabled: boolean) => {
       expect((await request.put(`${url}/${id}`, { headers: AUTH, data: { enabled } })).status()).toBe(200);
       const events = await publicEvents(server!.url);
       return [events.tet.enabled, events.noel.enabled];
     };
-    expect(await setEnabled("noel", true)).toEqual([true, true]);
+    const choose = async (on: unknown) => {
+      expect((await request.put(url, { headers: AUTH, data: { on } })).status()).toBe(200);
+      const events = await publicEvents(server!.url);
+      return [events.tet.enabled, events.noel.enabled];
+    };
+    expect(await setEnabled("noel", true)).toEqual([false, true]);
     expect(await setEnabled("tet", false)).toEqual([false, true]);
     expect(await setEnabled("tet", true)).toEqual([true, false]);
-    expect(await setEnabled("noel", true)).toEqual([true, true]);
+    expect(await choose("noel")).toEqual([false, true]);
+    expect(await choose(null)).toEqual([false, false]);
+    expect(await choose("tet")).toEqual([true, false]);
+    expect((await request.put(url, { data: { on: null } })).status()).toBe(401);
+    for (const data of [{}, { on: "trung_thu" }, { on: true }]) expect((await request.put(url, { headers: AUTH, data })).status()).toBe(400);
+    expect(await setEnabled("noel", true)).toEqual([false, true]);
 
     expect((await request.put(`${url}/trung_thu`, { headers: AUTH, data: {} })).status()).toBe(404);
     expect((await request.put(`${url}/noel`, { headers: AUTH, data: [] })).status()).toBe(400);
@@ -775,12 +785,15 @@ test("T16: portal events on a phone — switches apply at once, gift and dates a
     const msg = page.locator("#msg");
     const noel = () => publicNoel(server.url);
     const tet = async () => (await publicEvents(server.url)).tet;
-    const both = page.locator("#evBoth");
+    const pick = (name: string) => page.locator("#evPick").getByLabel(name);
+    const tab = (id: string) => page.locator(`[data-event-tab=${id}]`);
+    const enabled = async () => [(await tet()).enabled, (await noel()).enabled];
 
     // Tet comes first: it is the one running.
-    await expect(page.locator("#evHeading")).toContainText("Tết");
+    await expect(pick("Tết")).toBeChecked();
+    await expect(tab("tet")).toHaveAttribute("aria-pressed", "true");
     await expect(status).toContainText("Đang chạy");
-    await expect(page.locator(".ev-switch:visible")).toHaveCount(7);
+    await expect(page.locator(".ev-switch:visible")).toHaveCount(6);
     for (const [label, field] of [
       ["Trang trí đường phố và trong tiệm", "theme"],
       ["Pháo hoa và hoa rơi", "fireworks"],
@@ -802,38 +815,41 @@ test("T16: portal events on a phone — switches apply at once, gift and dates a
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: "test-results/portal-events-tet-phone.png", fullPage: true });
 
-    // Noel next to it: asked first, then a warning stays until one is off. Tet switched on again ends Noel.
-    await page.locator("[data-event-tab=noel]").click();
+    // Looking at Noel's settings changes nothing; choosing it ends Tet and the other way round.
+    await tab("noel").click();
     await expect(status).toContainText("Đang tắt");
     await expect(page.locator("#evGiftAmount")).toHaveValue("2,000");
-    page.once("dialog", (dialog) => void dialog.dismiss());
-    await page.getByLabel("Bật event Noel").click();
-    await expect(page.getByLabel("Bật event Noel")).not.toBeChecked();
-    expect((await noel()).enabled).toBe(false);
-    await expect(both).toBeHidden();
-    page.once("dialog", (dialog) => void dialog.accept());
-    await page.getByLabel("Bật event Noel").click();
-    await expect(both).toBeVisible();
-    await page.locator("[data-event-tab=tet]").click();
-    await page.getByLabel("Bật event Tết").uncheck();
-    await expect(both).toBeHidden();
-    expect([(await tet()).enabled, (await noel()).enabled]).toEqual([false, true]);
-    await page.getByLabel("Bật event Tết").check();
-    await expect(msg).toContainText("Noel đã tự tắt");
-    expect([(await tet()).enabled, (await noel()).enabled]).toEqual([true, false]);
-    await page.getByLabel("Bật event Tết").uncheck();
+    await expect(pick("Tết")).toBeChecked();
+    expect(await enabled()).toEqual([true, false]);
+    await tab("tet").click();
+    await pick("Noel").check();
+    await expect(msg).toContainText("Đã bật sự kiện 🎄 Noel");
+    await expect(tab("noel")).toHaveAttribute("aria-pressed", "true");
+    await expect(pick("Tết")).not.toBeChecked();
+    expect(await enabled()).toEqual([false, true]);
+    await pick("Tết").check();
+    await expect(tab("tet")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#evGiftAmount")).toHaveValue("6,868");
+    expect(await enabled()).toEqual([true, false]);
+    await pick("Tắt sự kiện").check();
     await expect(status).toContainText("Đang tắt");
-    await page.locator("[data-event-tab=noel]").click();
-    await page.getByLabel("Bật event Noel").check();
+    expect(await enabled()).toEqual([false, false]);
+    // A refused choice goes back to what the server has.
+    await page.route("**/admin/events", (route) => route.fulfill({ status: 500, json: { error: "boom" } }));
+    await pick("Tết").click();
+    await expect(msg).toHaveText("Lỗi: boom");
+    await expect(pick("Tắt sự kiện")).toBeChecked();
+    await page.unroute("**/admin/events");
+    await pick("Noel").check();
     await expect(status).toContainText("Đang chạy");
     await expect(status).toContainText("Chạy tới khi bạn tắt");
     await expect(page.locator("#evClaimed")).toHaveText("0 người đã nhận quà");
-    await expect(page.locator(".ev-switch:visible")).toHaveCount(6);
+    await expect(page.locator(".ev-switch:visible")).toHaveCount(5);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(await page.evaluate(() => window.innerWidth)).toBe(360);
 
     // Every switch reaches GET /events.
-    await page.getByLabel("Bật event Noel").uncheck();
+    await pick("Tắt sự kiện").check();
     await expect(status).toContainText("Đang tắt");
     expect((await noel()).enabled).toBe(false);
     for (const [label, field] of [
@@ -848,7 +864,7 @@ test("T16: portal events on a phone — switches apply at once, gift and dates a
     }
     await page.getByLabel("Phát quà cho người chơi").uncheck();
     await expect.poll(async () => (await noel()).gift.enabled).toBe(false);
-    await page.getByLabel("Bật event Noel").check();
+    await pick("Noel").check();
     await expect(status).toContainText("Đang chạy");
 
     // A refused change puts the switch back.
@@ -928,10 +944,10 @@ test("T17: switching the event on and off in the portal reaches a player in a ro
     await admin.click("#loginBtn");
     await admin.click("#openEventsBtn");
     await admin.locator("[data-event-tab=noel]").click();
-    await admin.getByLabel("Bật event Noel").check();
+    await admin.locator("#evPick").getByLabel("Noel").check();
     await expect(admin.locator("#evStatus")).toContainText("Đang chạy");
     expect(await seenByGame()).toBe(true);
-    await admin.getByLabel("Bật event Noel").uncheck();
+    await admin.locator("#evPick").getByLabel("Tắt sự kiện").check();
     await expect(admin.locator("#evStatus")).toContainText("Đang tắt");
     expect(await seenByGame()).toBe(false);
   } finally {

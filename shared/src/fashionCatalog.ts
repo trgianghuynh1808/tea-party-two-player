@@ -40,7 +40,7 @@ export const BASES: readonly BaseDef[] = [
 export type Rarity = "thuong" | "dep" | "hiem";
 
 /** Seasonal events that open extra items. */
-export type FashionEvent = "noel";
+export type FashionEvent = "noel" | "tet";
 
 export interface FashionItem {
   id: string;
@@ -257,6 +257,49 @@ const EVENT_ITEMS: Record<FashionEvent, Partial<Record<Slot, Row[]>>> = {
       ["tai_che", "Tai che lông", 200],
     ],
     co: [["khan_noel", "Khăn quàng Noel", 200]],
+  },
+  tet: {
+    bo: [
+      ["ao_dai_gam_vang", "Áo dài gấm vàng", 2500],
+      ["ao_dai_gam_do", "Áo dài gấm đỏ", 2500],
+      ["ao_dai_gam_tim", "Áo dài gấm tím", 2500],
+      ["ao_dai_hoa_mai", "Áo dài hoa mai", 2800],
+      ["ao_dai_hoa_dao", "Áo dài hoa đào", 2800],
+      ["ao_tac_do", "Áo tấc đỏ", 3000],
+      ["ao_tac_lam", "Áo tấc lam", 3000],
+      ["ao_nhat_binh", "Áo Nhật Bình", 4500],
+      ["ba_ba_hoa", "Áo bà ba hoa đào", 500],
+      ["ba_ba_mai", "Áo bà ba hoa mai", 500],
+      ["bo_lan", "Bộ múa lân", 2200],
+      ["ao_than_tai", "Áo Thần Tài", 5000],
+    ],
+    giay: [
+      ["hai_gam", "Hài gấm đỏ", 350],
+      ["hai_ngoc", "Hài gấm xanh ngọc", 350],
+      ["guoc_son", "Guốc sơn hoa đào", 250],
+    ],
+    mu: [
+      ["khan_dong_do", "Khăn đóng gấm đỏ", 450],
+      ["khan_dong_lam", "Khăn đóng gấm lam", 450],
+      ["man_hoa_mai", "Mấn hoa mai", 1200],
+      ["non_quai_thao", "Nón quai thao", 500],
+      ["non_la_mai", "Nón lá hoa mai", 300],
+      ["dau_lan", "Mũ đầu lân", 1500],
+      ["mu_canh_chuon", "Mũ cánh chuồn", 1500],
+      ["cai_hoa_mai", "Cài tóc hoa mai", 250],
+      ["cai_hoa_dao", "Cài tóc hoa đào", 250],
+    ],
+    co: [
+      ["li_xi_deo", "Lì xì đeo cổ", 200],
+      ["kieng_vang", "Kiềng vàng", 1800],
+      ["khan_lua_dao", "Khăn lụa hoa đào", 250],
+    ],
+    lung: [
+      ["canh_hoa_dao", "Cành hoa đào", 2500],
+      ["canh_hoa_mai", "Cành hoa mai", 2500],
+      ["ba_lo_banh_chung", "Ba lô bánh chưng", 500],
+      ["long_den", "Lồng đèn đỏ", 1200],
+    ],
   },
 };
 

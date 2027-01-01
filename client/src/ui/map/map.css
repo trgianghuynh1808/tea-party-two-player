@@ -1,0 +1,641 @@
+/* The little map at the top of the side panel and the big one over the game (client/src/ui/map/). */
+
+.mini-map {
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  flex: none;
+  width: 100%;
+  height: 128px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid #3d2c29;
+  border-radius: 10px;
+  background: #84ba5a;
+  color: #3d2c29;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.mini-map[hidden] {
+  display: none;
+}
+
+.mini-map > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.mini-map:hover {
+  border-color: #e76f51;
+}
+
+.mini-map-title,
+.mini-map-friend,
+.mini-map-open {
+  position: absolute;
+  max-width: calc(100% - 8px);
+  padding: 1px 7px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #fdf6ece6;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mini-map-title {
+  top: 4px;
+  left: 4px;
+}
+
+.mini-map-open {
+  right: 4px;
+  bottom: 4px;
+  background: #3d2c29e6;
+  color: #fff;
+}
+
+.mini-map-friend {
+  bottom: 4px;
+  left: 4px;
+  max-width: calc(100% - 96px);
+  box-sizing: border-box;
+  color: #b4472c;
+}
+
+.mini-map-friend[hidden] {
+  display: none;
+}
+
+.map-faces {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.map-face {
+  --face: 34px;
+  display: block;
+  position: relative;
+  box-sizing: border-box;
+  flex: none;
+  width: var(--face);
+  height: var(--face);
+  border: 2px solid #e76f51;
+  border-radius: 50%;
+  background: #fdf6ec;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.map-face.mine {
+  border-color: #2a9d8f;
+}
+
+.map-face[hidden] {
+  display: none;
+}
+
+.map-face canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+
+/* On a map: the middle of the face on the player's spot. */
+.map-faces .map-face {
+  position: absolute;
+  top: calc(var(--face) / -2);
+  left: calc(var(--face) / -2);
+  will-change: transform;
+}
+
+.mini-map .map-face {
+  --face: 24px;
+}
+
+.map-face b {
+  position: absolute;
+  top: calc(100% + 1px);
+  left: 50%;
+  max-width: 110px;
+  padding: 0 5px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #e76f51;
+  color: #fff;
+  font-size: 11px;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.map-face.mine b {
+  background: #1f7a6f;
+}
+
+/* ---------------------------------------------------------------- The big map */
+
+.map-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 49; /* under the modal and the popups, over every HUD */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(30, 27, 46, 0.6);
+}
+
+.map-card {
+  display: grid;
+  grid-template-columns: 158px minmax(0, 1fr) 190px;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1400px;
+  height: 100%;
+  max-height: 800px;
+  padding: 12px;
+  border-radius: 16px;
+  background: #f6efe6;
+  color: #3d2c29;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+
+.map-left,
+.map-right {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.map-left h2 {
+  flex: none;
+  margin: 2px 0 0 4px;
+  font-size: 18px;
+}
+
+.map-tabs,
+.map-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.map-tab,
+.map-row,
+.map-person,
+.map-close {
+  box-sizing: border-box;
+  flex: none;
+  border: 2px solid #d8cbb9;
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.map-tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: left;
+}
+
+.map-tab canvas {
+  flex: none;
+  width: 58px;
+  height: 40px;
+  border-radius: 6px;
+  background: #84ba5a;
+}
+
+.map-tab span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.map-tab[aria-pressed="true"] {
+  border-color: #2a9d8f;
+  background: #e4f4f1;
+}
+
+.map-close {
+  min-height: 40px;
+  border-color: #3d2c29;
+  background: #3d2c29;
+  color: #fff;
+  font-weight: 700;
+}
+
+.map-people {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.map-person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-color: transparent;
+  background: #fff8;
+  text-align: left;
+}
+
+.map-person > span:last-child {
+  min-width: 0;
+}
+
+.map-person strong,
+.map-person small {
+  display: block;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-person small {
+  color: #6b5a56;
+  font-size: 12px;
+}
+
+.map-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 10px;
+  border-width: 1px;
+  font-size: 14px;
+  line-height: 1.2;
+  text-align: left;
+}
+
+.map-row img {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.map-row.more {
+  border-style: dashed;
+  background: none;
+  font-weight: 700;
+}
+
+.map-row:disabled {
+  cursor: default;
+}
+
+.map-middle {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.map-view {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+}
+
+.map-stage {
+  position: relative;
+  flex: none;
+  border-radius: 10px;
+  box-shadow: 0 0 0 2px #3d2c29;
+}
+
+.map-stage > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+}
+
+.map-pins {
+  position: absolute;
+  inset: 0;
+}
+
+.map-pin {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  background: none;
+  color: #3d2c29;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.map-name {
+  position: absolute;
+  box-sizing: border-box;
+  margin: -2px; /* the pin's border */
+  width: max-content;
+  max-width: 130px;
+  padding: 1px 6px;
+  border: 1px solid #3d2c2955;
+  border-radius: 7px;
+  background: #fffaf2f0;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+.map-pin.door .map-name {
+  padding: 3px 9px;
+  border-color: #3d2c29;
+  font-size: 13px;
+}
+
+.map-pin.station .map-name {
+  padding: 0 3px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.map-pin.seat .map-name,
+.map-pin.entry .map-name {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.map-name.quiet {
+  opacity: 0;
+}
+
+.map-pin:is(:focus-visible, .chosen) {
+  z-index: 2;
+  border-color: #e76f51;
+  background: #e76f5133;
+  outline: none;
+}
+
+.map-pin.chosen .map-name {
+  border-color: #e76f51;
+  background: #e76f51;
+  color: #fff;
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .map-pin:enabled:hover {
+    z-index: 2;
+    border-color: #fff;
+    background: #fff4;
+  }
+
+  .map-pin:hover .map-name {
+    opacity: 1;
+  }
+
+  .map-tab:hover,
+  .map-row:enabled:hover,
+  .map-person:hover {
+    border-color: #e76f51;
+  }
+}
+
+.map-pin:disabled {
+  cursor: default;
+}
+
+.map-pin:focus-visible .map-name {
+  opacity: 1;
+}
+
+.going :is(.map-pin, .map-row) {
+  cursor: progress;
+}
+
+.map-note {
+  flex: none;
+  align-self: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: 12px;
+  background: #3d2c29e6;
+  color: #fff;
+  font-size: 13px;
+  text-align: center;
+}
+
+.map-note:empty {
+  display: none;
+}
+
+.map-note[data-tone="wait"] {
+  background: #8a5a00f2;
+}
+
+.map-note[data-tone="bad"] {
+  background: #b3261ef2;
+  animation: map-note-shake 0.3s linear;
+}
+
+@keyframes map-note-shake {
+  25% {
+    transform: translateX(-8px);
+  }
+  75% {
+    transform: translateX(8px);
+  }
+}
+
+@media (max-height: 560px), (max-width: 820px) {
+  .mini-map {
+    /* Stays under the sticky buttons; their menus and the cards of the game open over it. */
+    position: sticky;
+    top: 50px;
+    z-index: 1;
+    height: 62px;
+    border-radius: 8px;
+  }
+
+  /* The catalog needs all of a small screen: the map is back when building is done. */
+  body:not(.stacked) .mini-map.building {
+    display: none;
+  }
+
+  /* During a shift the orders come first: two of them fit on a small phone. */
+  .mini-map.slim {
+    position: relative;
+    top: 0;
+    order: 1;
+  }
+
+  .mini-map-title,
+  .mini-map-friend,
+  .mini-map-open {
+    padding: 0 5px;
+    font-size: 11px;
+  }
+
+  .mini-map-title,
+  .mini-map-open {
+    font-size: 11px;
+  }
+
+  .mini-map-title {
+    top: 2px;
+    left: 2px;
+  }
+
+  .mini-map-open {
+    right: 2px;
+    bottom: 2px;
+  }
+
+  .mini-map-friend {
+    bottom: 2px;
+    left: 2px;
+    max-width: calc(100% - 78px);
+  }
+
+  .mini-map .map-face {
+    --face: 20px;
+  }
+
+  .map-overlay {
+    padding: 6px max(6px, env(safe-area-inset-right)) 6px max(6px, env(safe-area-inset-left));
+  }
+
+  .map-card {
+    grid-template-columns: 112px minmax(0, 1fr) 118px;
+    gap: 6px;
+    padding: 6px;
+    border-radius: 12px;
+  }
+
+  .map-left,
+  .map-middle,
+  .map-right {
+    gap: 5px;
+  }
+
+  .map-left h2 {
+    font-size: 15px;
+  }
+
+  .map-tabs,
+  .map-list {
+    gap: 4px;
+  }
+
+  .map-tab {
+    gap: 5px;
+    padding: 2px;
+    font-size: 11px;
+  }
+
+  .map-tab canvas {
+    width: 46px;
+    height: 36px;
+  }
+
+  .map-person {
+    gap: 5px;
+    padding: 1px 2px;
+  }
+
+  .map-people {
+    gap: 2px;
+  }
+
+  .map-face {
+    --face: 28px;
+  }
+
+  .map-row {
+    gap: 5px;
+    min-height: 40px;
+    padding: 2px 7px;
+    font-size: 13px;
+  }
+
+  .map-pin.door .map-name,
+  .map-name {
+    max-width: 92px;
+    padding: 1px 5px;
+    font-size: 11px;
+  }
+
+  .map-pin.station .map-name {
+    font-size: 10px;
+    line-height: 1.1;
+  }
+
+  .map-note {
+    padding: 1px 10px;
+    font-size: 12px;
+  }
+}
+
+/* Upright window on a computer: areas above the map in a row, places below it. */
+body.stacked .map-card {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 3fr) minmax(0, 2fr);
+}
+
+body.stacked .map-tabs {
+  flex-direction: row;
+  overflow: auto hidden;
+}
+
+body.stacked .map-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  align-content: start;
+}
+
+body.stacked .map-people {
+  flex-flow: row wrap;
+}
+
+/* The panel has room there. */
+body.stacked .mini-map:not(.slim) {
+  height: 140px;
+}

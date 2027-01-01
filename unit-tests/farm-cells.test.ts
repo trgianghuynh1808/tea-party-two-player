@@ -91,6 +91,12 @@ test("sell_all pays vegetables and pests, clears the warehouse, host only", () =
   assert.deepEqual(farm.storage.pests, {});
   assert.deepEqual(farm.storage.seeds, { carrot: 4 });
   assert.equal(applyFarmAction(farm, { action: "sell_all" }, NOW, host(100)).ok, false);
+  // The message shows every digit, also above $10,000.
+  farm.storage.vegetables = { carrot: 12_347 };
+  const big = applyFarmAction(farm, { action: "sell_all" }, NOW, host(0));
+  const earned = 12_347 * getFarmCrop("carrot")!.sellPrice;
+  assert.ok(earned > 10_000);
+  assert.equal(big.ok && big.message, `Đã bán hết kho: +$${earned.toLocaleString("en-US")}`);
 });
 
 test("catching a pest adds it to storage.pests[species]", () => {

@@ -2,7 +2,7 @@
 // Only a show: the animal is sold and paid for already. Several sold from one pen go together.
 
 import type Phaser from "phaser";
-import { LIVESTOCK, type LivestockBarnId, type LivestockWorkerLook, formatMoney } from "@boba/shared";
+import { LIVESTOCK, type LivestockBarnId, type LivestockWorkerLook, formatMoneyFull } from "@boba/shared";
 import { walkPose } from "../fashion/sceneFashion";
 import { WORKER_JOBS } from "./livestockFrames";
 import { WORK_SPOTS, animalFrame, animalSpots, hasPose, type AnimalPose, type AnimalSet } from "./livestockArt";
@@ -235,7 +235,7 @@ export class LivestockTruck {
   private showMoney(amount: number): void {
     this.money?.destroy();
     this.money = this.scene.add
-      .text(LIVESTOCK.x + TRUCK.x, TRUCK.y - 62, `+${formatMoney(amount)}`, { fontFamily: "sans-serif", fontSize: "18px", fontStyle: "bold", color: "#fff3c4", stroke: "#3d2c29", strokeThickness: 4 })
+      .text(LIVESTOCK.x + TRUCK.x, TRUCK.y - 62, `+${formatMoneyFull(amount)}`, { fontFamily: "sans-serif", fontSize: "18px", fontStyle: "bold", color: "#fff3c4", stroke: "#3d2c29", strokeThickness: 4 })
       .setOrigin(0.5, 1)
       .setDepth(9000);
     this.sized(18, this.money);

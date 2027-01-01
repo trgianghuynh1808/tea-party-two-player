@@ -60,7 +60,7 @@ const GROUND_DEPTH = -1000;
 const FLOOR_DEPTH = -900;
 /** Art of walls / fences / doors (client/assets-src/tools/draw_build_tiles.py) and floor thumbnails (client/assets-src/shop-art/): client/public/assets/build/. */
 const pieceKey = (name: string) => `build-${name}`;
-const pieceUrl = (name: string) => `assets/build/${name}.png`;
+export const pieceUrl = (name: string) => `assets/build/${name}.png`;
 /** Outdoor props (trees, bench...): client/public/assets/decor/yard/ (client/assets-src/tools/draw_yard_props.py). */
 export const propKey = (kind: string) => `build-prop-${kind}`;
 export const propUrl = (image: string) => `assets/decor/yard/${image}.png`;
@@ -108,7 +108,7 @@ export function preloadBuildTextures(scene: Phaser.Scene) {
 }
 
 /** Which piece art shows a structure, given its neighbours. */
-function pieceName(tiles: TileGetter, def: BuildTileDef, cx: number, cy: number): string {
+export function pieceName(tiles: TileGetter, def: BuildTileDef, cx: number, cy: number): string {
   const mask = connectMask(tiles, cx, cy);
   if (def.shape === "door") {
     const vertical = mask & (CONNECT.N | CONNECT.S) && !(mask & (CONNECT.E | CONNECT.W));
