@@ -97,10 +97,10 @@ test("only changes are sent: nothing while idle, a few bytes for one meal", { sk
 
 test("newer fields of the state come last, in the order they were added, so older clients keep reading the rest", { skip: !inChild }, async () => {
   const { BobaShopState, Metadata } = await load();
-  assert.deepEqual(Object.keys(Metadata.getFields(BobaShopState)).slice(-6), ["house", "livestock", "minigame", "houses", "tetParts", "mapTravel"]);
+  assert.deepEqual(Object.keys(Metadata.getFields(BobaShopState)).slice(-7), ["house", "livestock", "minigame", "houses", "tetParts", "mapTravel", "maxPlayers"]);
   assert.equal(new BobaShopState().livestock.enabled, false);
   assert.equal(new BobaShopState().mapTravel, false); // only a server that takes the message says so
   const { minigame } = new BobaShopState();
   assert.deepEqual([minigame.enabled, minigame.protocol], [false, 0]);
-  assert.deepEqual(Object.keys(Metadata.getFields(minigame.constructor)).slice(-7), ["protocol", "inviteLevel", "level", "clock", "gates", "best", "newBest"]);
+  assert.deepEqual(Object.keys(Metadata.getFields(minigame.constructor)).slice(-8), ["protocol", "inviteLevel", "level", "clock", "gates", "best", "newBest", "invitee"]);
 });

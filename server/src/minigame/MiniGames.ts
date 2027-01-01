@@ -107,7 +107,8 @@ export class MiniGames {
   private readonly reports = new RateLimit(90, 60);
   private run?: Run;
   private inviteLeft = 0;
-  private declinedAt = 0;
+  /** The latest "no": whoever said it is left alone for a moment. */
+  private declined = { by: "", at: 0 };
 
   constructor(private readonly deps: MiniGameDeps) {
     deps.state.minigame.protocol = MINIGAME_PROTOCOL;
@@ -134,20 +135,20 @@ export class MiniGames {
   handle(sessionId: string, payload: unknown): void {
     if (!this.sessions.has(sessionId) || !this.deps.state.players.has(sessionId)) return;
     if (!this.actions.take(sessionId, Date.now())) return;
-    const { action, game, level } = (typeof payload === "object" && payload !== null ? payload : {}) as { action?: unknown; game?: unknown; level?: unknown };
+    const { action, game, level, to } = (typeof payload === "object" && payload !== null ? payload : {}) as { action?: unknown; game?: unknown; level?: unknown; to?: unknown };
     switch (action) {
       case "invite":
-        return this.invite(sessionId, game, level);
+        return this.invite(sessionId, game, level, to);
       case "cancel":
         if (this.mirror.inviter === sessionId) this.closeInvite();
         return;
       case "accept":
         return this.accept(sessionId);
       case "decline": {
-        const { inviter } = this.mirror;
-        if (!inviter || inviter === sessionId) return;
+        const { inviter, invitee } = this.mirror;
+        if (!inviter || invitee !== sessionId) return;
         this.closeInvite();
-        this.declinedAt = Date.now();
+        this.declined = { by: sessionId, at: Date.now() };
         this.deps.tell(inviter, { type: "declined", text: `${this.nameOf(sessionId)} chưa muốn chơi lúc này` });
         return;
       }
@@ -250,7 +251,7 @@ export class MiniGames {
     this.show(run);
   }
 
-  private invite(sessionId: string, gameId: unknown, levelId: unknown) {
+  private invite(sessionId: string, gameId: unknown, levelId: unknown, to: unknown) {
     const refuse = (text: string) => this.deps.tell(sessionId, { type: "refused", text });
     const game = getMiniGame(gameId);
     if (!game) return refuse("Không có trò này");
@@ -261,26 +262,31 @@ export class MiniGames {
     const player = players.get(sessionId)!;
     if (areaOf(player) !== "yard" || !inRect(player, MINIGAME_ENTER_ZONE, GATE_REACH)) return refuse("Hãy đến cổng Mini game trước");
     if (phase === GamePhase.Playing) return refuse("Đang trong ca, chơi sau khi hết ca nhé");
-    const otherId = [...players.keys()].find((id) => id !== sessionId);
+    const others = [...players.keys()].filter((id) => id !== sessionId);
+    if (!others.length) return refuse("Cần đủ 2 người mới chơi được");
+    if (to === undefined && others.length > 1) return refuse("Chọn bạn chơi trước nhé");
+    const otherId = to === undefined ? others[0] : others.find((id) => id === to);
     const other = otherId ? players.get(otherId) : undefined;
-    if (!otherId || !other) return refuse("Cần đủ 2 người mới chơi được");
+    if (!otherId || !other) return refuse("Bạn đó không còn trong phòng");
     if (!other.online) return refuse(`${other.name} đang mất kết nối`);
     if (!this.sessions.has(otherId)) return refuse(`${other.name} cần tải lại trang mới chơi được`);
     // Both asked: that is a yes.
-    if (this.mirror.inviter === otherId && this.mirror.inviteGame === game.id && this.mirror.inviteLevel === level.id) return this.accept(sessionId);
+    if (this.mirror.inviter === otherId && this.mirror.invitee === sessionId && this.mirror.inviteGame === game.id && this.mirror.inviteLevel === level.id) return this.accept(sessionId);
     if (this.mirror.inviter) return refuse("Đang có một lời mời chờ trả lời");
-    if (Date.now() - this.declinedAt < DECLINED_PAUSE_MS) return refuse("Chờ một chút rồi mời lại nhé");
+    if (this.declined.by === otherId && Date.now() - this.declined.at < DECLINED_PAUSE_MS) return refuse("Chờ một chút rồi mời lại nhé");
     this.mirror.inviteGame = game.id;
     this.mirror.inviteLevel = level.id;
+    this.mirror.invitee = otherId;
     this.mirror.inviter = sessionId;
     this.inviteLeft = INVITE_SECONDS;
   }
 
   private accept(sessionId: string) {
-    const { inviter, inviteGame, inviteLevel } = this.mirror;
+    const { inviter, invitee, inviteGame, inviteLevel } = this.mirror;
     const refuse = (text: string) => this.deps.tell(sessionId, { type: "refused", text });
     if (!inviter) return refuse("Lời mời không còn nữa");
     if (inviter === sessionId || this.run) return;
+    if (invitee !== sessionId) return refuse("Lời mời này dành cho bạn khác");
     const { players, phase } = this.deps.state;
     if (phase === GamePhase.Playing) return refuse("Đang trong ca, chơi sau khi hết ca nhé");
     if (!players.get(inviter)?.online) return refuse("Người mời đang mất kết nối");
@@ -305,6 +311,7 @@ export class MiniGames {
   rejoin(oldId: string, newId: string, knows: boolean): void {
     if (!knows) return this.leave(oldId);
     if (this.mirror.inviter === oldId) this.mirror.inviter = newId;
+    if (this.mirror.invitee === oldId) this.mirror.invitee = newId;
     const i = this.indexOf(oldId);
     if (i < 0) return;
     this.run!.sessions[i] = newId;
@@ -314,9 +321,8 @@ export class MiniGames {
 
   /** Gone for good (or this session is): ends the invite and the game they were in. Call before the player is removed. */
   leave(sessionId: string): void {
-    const invited = this.mirror.inviter && this.deps.state.players.has(sessionId);
     if (this.mirror.inviter === sessionId) this.closeInvite();
-    else if (invited) {
+    else if (this.mirror.invitee === sessionId) {
       this.deps.tell(this.mirror.inviter, { type: "cancelled", text: `${this.nameOf(sessionId)} đã rời phòng` });
       this.closeInvite();
     }
@@ -446,6 +452,7 @@ export class MiniGames {
     this.mirror.inviteGame = "";
     this.mirror.inviteLevel = "";
     this.mirror.inviter = "";
+    this.mirror.invitee = "";
   }
 
   /** Somebody in the area without a game (it can only be a leftover): back to the gate. */

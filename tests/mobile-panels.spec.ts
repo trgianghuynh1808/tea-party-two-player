@@ -514,7 +514,7 @@ async function expectStatusGoes(page: Page, request: APIRequestContext) {
   const mate = await new Client(TEST_SERVER_URL).joinById(roomId, { username, deviceId: `device-${username}` });
   try {
     mate.onMessage("*", () => {});
-    await expect.poll(async () => (await ui(page)).status?.text).toBe("Đủ 2 người, cùng nấu ăn nào!");
+    await expect.poll(async () => (await ui(page)).status?.text).toBe("Có 2 người, cùng nấu ăn nào!");
     await expect.poll(async () => (await ui(page)).status, { timeout: 6000 }).toBeNull();
   } finally {
     await mate.leave();

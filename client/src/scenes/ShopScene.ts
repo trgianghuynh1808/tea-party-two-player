@@ -78,6 +78,7 @@ import {
   type StationDef,
   formatMoney,
   formatMoneyFull,
+  PLAYER_COLORS,
 } from "@boba/shared";
 import { isTestMode, type CanvasUiInfo, type FrameStats, type MapFrameStats, type PlayerRenderInfo } from "../testHook";
 import { isPageRotated, layoutRect } from "../forceLandscape";
@@ -129,11 +130,10 @@ import { NoelView } from "../noel/NoelView";
 import { TetView } from "../tet/TetView";
 import { GiftBoxes } from "../noel/GiftBoxes";
 import { CHARACTER_BODY_PX, FEET_Y, WALK_GRACE_S } from "./characterArt";
+import { BELOW, SHORT_NAME_WIDTH, arrangeNames, shortenName, type HudBox, type NameBox } from "./nameRows";
 
 import type { BobaShopState, Player } from "@boba/shared/schema";
 import { Ticker, countDrawing, countRedraws, gfx, graphicsStats, onGraphicsChange, type GraphicsStats } from "../graphics";
-
-const PLAYER_COLORS = [0xe76f51, 0x457b9d];
 
 /** Test mode only: running count of Phaser Text canvas redraws (see `mapFrameStats`). */
 let textRedraws = 0;
@@ -230,10 +230,14 @@ const PROFILE_HIT_WIDTH = 50;
 const PROFILE_HIT_MARGIN = 10;
 /** Top of the clickable box: the head without a hat, from the feet. */
 const PROFILE_HIT_HEIGHT = 68;
-/** A name's centre over the head (or hat), and how much further up the second name of a hugging pair goes. */
+/** A name's centre over the head (or hat). */
 const NAME_GAP = 8;
-const PAIR_NAME_LIFT = 15;
-/** The corner message ("Đủ 2 người...") goes away after this long: it lies over the restaurant's shelves. */
+/** Share of the way to its row a name goes per second (see placeNames). */
+const NAME_LIFT_SPEED = 14;
+/** Names of people standing close keep off these. They move seldom: measured again after NAME_HUD_MS. */
+const NAME_HUD = [".profile-button", ".weather-hud", ".fishing-hud", ".chat-hud-btn"];
+const NAME_HUD_MS = 500;
+/** The corner message ("Có 2 người...") goes away after this long: it lies over the restaurant's shelves. */
 const STATUS_SHOW_MS = 4000;
 /** Don't send UseDoor again while waiting for the server's teleport. */
 const DOOR_RESEND_MS = 700;
@@ -267,6 +271,13 @@ interface PlayerView {
   heldCup: CupView;
   heldLabel: Phaser.GameObjects.Text;
   nameLabel: Phaser.GameObjects.Text;
+  /** The name as it reads with enough room, and with "…" where people stand close; measured for `nameFont`. */
+  fullName: string;
+  shortName: string;
+  nameFont: string;
+  nameBox: NameBox;
+  /** How far the name is moved up right now (px, < 0: down), on its way to `nameBox.row`. */
+  nameLift: number;
   // Remote players: timestamped server positions for buffered interpolation.
   samples: PositionSample[];
   // Last Player.teleportSeq applied to this view (a change means "snap, don't interpolate").
@@ -362,6 +373,13 @@ interface StationView {
 export class ShopScene extends Phaser.Scene {
   private room?: Room<BobaShopState>;
   private players = new Map<string, PlayerView>();
+  /** Used again in every frame by placeNames. */
+  private readonly nameBoxes: NameBox[] = [];
+  private readonly viewBounds = new Phaser.Geom.Rectangle();
+  /** The HUD over the canvas where names may go, in canvas px and (every frame) in world px. */
+  private nameHud: { at: number; canvas: HudBox[]; world: HudBox[] } = { at: -Infinity, canvas: [], world: [] };
+  private readonly nameView = { top: 0, hud: this.nameHud.world };
+  private namePen?: CanvasRenderingContext2D;
   private stations = new Map<string, StationView>();
   /** Station label texts by id; counters have no label, so they never get an entry. */
   private readonly stationLabels = new Map<string, Phaser.GameObjects.Text>();
@@ -861,6 +879,7 @@ export class ShopScene extends Phaser.Scene {
       this.syncUmbrella(view);
       if (!view.inMiniGame) this.placeOverhead(view);
     }
+    this.placeNames(dt);
     {
       const people: { x: number; y: number }[] = [];
       // Empty until the first patch arrives: on a slow connection the scene is up before it.
@@ -1466,7 +1485,7 @@ export class ShopScene extends Phaser.Scene {
     if (!view) return null;
     const label = view.heldLabel.visible ? view.heldLabel : view.nameLabel;
     const { x, y } = view.container;
-    const at = worldToScreen(this.cameras.main, x, y + label.y - label.displayHeight / 2);
+    const at = worldToScreen(this.cameras.main, x, y + Math.min(label.y - label.displayHeight / 2, view.body.top)); // a name can be under the feet
     const rect = layoutRect(this.game.canvas);
     const scale = rect.width / this.scale.width;
     return { x: rect.left + at.x * scale, y: rect.top + at.y * scale };
@@ -1709,7 +1728,7 @@ export class ShopScene extends Phaser.Scene {
   }
 
   private createPlayerView(state: Player, isLocal: boolean, sessionId: string): PlayerView {
-    // Colored ring at the feet tells the two players apart (both may pick the same character).
+    // Colored ring at the feet tells the players apart (several may pick the same character).
     const color = PLAYER_COLORS[state.colorIndex % PLAYER_COLORS.length];
     const shadow = this.add
       .ellipse(0, FEET_Y, 44, 16, color, 0.45)
@@ -1757,6 +1776,11 @@ export class ShopScene extends Phaser.Scene {
       heldCup,
       heldLabel,
       nameLabel: name,
+      fullName: "",
+      shortName: "",
+      nameFont: "",
+      nameBox: { x: 0, y: 0, belowY: 0, height: 0, fullWidth: 0, shortWidth: 0, aboveWidth: 0, aboveHeight: 0, row: 0, short: false },
+      nameLift: 0,
       samples: [{ t: performance.now(), x: state.x, y: state.y }],
       teleportSeq: state.teleportSeq,
       isLocal,
@@ -1851,10 +1875,13 @@ export class ShopScene extends Phaser.Scene {
 
   /** Username over the head; a player who lost connection is faded out until they come back. */
   private applyName(view: PlayerView, state: Player) {
-    const name = state.name || (view.isLocal ? "Bạn" : "P2");
+    const name = state.name || (view.isLocal ? "Bạn" : `P${state.colorIndex + 1}`);
     // Climbers stand on each other: only their number, the side panel tells who is who.
     const label = (view.inMiniGame && this.miniGame?.numberOf(view.sessionId)) || name;
-    view.nameLabel.setText(state.online ? `${label}` : `💤 ${label}`);
+    view.fullName = state.online ? `${label}` : `💤 ${label}`;
+    view.nameFont = ""; // measure it again
+    if (view.inMiniGame) view.nameBox.row = view.nameLift = 0;
+    if (!view.nameBox.short || view.inMiniGame) view.nameLabel.setText(view.fullName); // else placeNames does it
     view.container.setAlpha(state.online ? 1 : 0.45);
   }
 
@@ -2013,18 +2040,87 @@ export class ShopScene extends Phaser.Scene {
     view.umbrella.setPosition(place.dx * side, view.body.top + place.dy);
   }
 
-  /** The name, what is held and the 💤, placed around the figure as it is drawn now. Runs every frame for every view. */
+  /** People standing close: names go up a row or are shortened so that all can be read (rules: nameRows.ts). Runs every frame. */
+  private placeNames(dt: number) {
+    const boxes = this.nameBoxes;
+    let count = 0;
+    for (const view of this.players.values()) {
+      if (view.inMiniGame || !view.container.visible) continue;
+      this.measureName(view);
+      const { nameBox, nameLabel, heldLabel, container } = view;
+      nameBox.x = container.x;
+      nameBox.y = container.y + nameLabel.y;
+      nameBox.height = nameLabel.height;
+      nameBox.belowY = container.y + FEET_Y + view.ring.height / 2 + nameLabel.height / 2;
+      nameBox.aboveWidth = heldLabel.visible ? heldLabel.width : 0;
+      nameBox.aboveHeight = heldLabel.visible ? heldLabel.height : 0;
+      boxes[count++] = nameBox;
+    }
+    boxes.length = count;
+    if (count > 1) this.updateNameHud();
+    this.nameView.top = this.cameras.main.getBounds(this.viewBounds).top;
+    arrangeNames(boxes, this.nameView);
+    let pitch = 0;
+    for (const { height } of boxes) pitch = Math.max(pitch, height);
+    for (const view of this.players.values()) {
+      if (view.inMiniGame || !view.container.visible) continue;
+      const { nameBox, nameLabel, heldLabel } = view;
+      const text = nameBox.short ? view.shortName : view.fullName;
+      if (nameLabel.text !== text) nameLabel.setText(text);
+      const baseY = nameLabel.y;
+      const left = (nameBox.row === BELOW ? nameBox.y - nameBox.belowY : nameBox.row * pitch) - view.nameLift;
+      view.nameLift += Math.abs(left) < 0.5 ? left : left * Math.min(1, dt * NAME_LIFT_SPEED);
+      nameLabel.y -= view.nameLift;
+      if (heldLabel.visible) heldLabel.y = (nameBox.row === BELOW ? baseY : nameLabel.y) - (nameLabel.height + heldLabel.height) / 2;
+    }
+  }
+
+  /** Where the HUD lies over the world now. */
+  private updateNameHud() {
+    const { canvas, world } = this.nameHud;
+    const now = performance.now();
+    if (now - this.nameHud.at > NAME_HUD_MS) {
+      this.nameHud.at = now;
+      canvas.length = world.length = 0;
+      for (const selector of NAME_HUD) {
+        const box = this.domBox(selector);
+        if (!box) continue;
+        canvas.push(box);
+        world.push({ ...box });
+      }
+    }
+    const { x, y, width } = this.cameras.main.worldView;
+    const scale = width / this.scale.gameSize.width;
+    for (let i = 0; i < canvas.length; i++) {
+      world[i].left = x + canvas[i].left * scale;
+      world[i].right = x + canvas[i].right * scale;
+      world[i].top = y + canvas[i].top * scale;
+      world[i].bottom = y + canvas[i].bottom * scale;
+    }
+  }
+
+  /** The widths of a name, whole and shortened: only after it or its size changed. */
+  private measureName(view: PlayerView) {
+    const size = String(view.nameLabel.style.fontSize);
+    if (view.nameFont === size) return;
+    view.nameFont = size;
+    const pen = (this.namePen ??= document.createElement("canvas").getContext("2d")!);
+    pen.font = `bold ${size} sans-serif`;
+    const measure = (text: string) => pen.measureText(text).width + 3; // its outline
+    view.shortName = shortenName(view.fullName, SHORT_NAME_WIDTH, measure);
+    view.nameBox.fullWidth = measure(view.fullName);
+    view.nameBox.shortWidth = measure(view.shortName);
+  }
+
+  /** The name, the cup in hand and the 💤, placed around the figure as it is drawn now. Runs every frame for every view. */
   private placeOverhead(view: PlayerView) {
-    const { body, nameLabel, heldLabel, heldCup, zzz } = view;
+    const { body, nameLabel, heldCup, zzz } = view;
     // The other half of a hug or kiss: both names go above the picture of the two (its hats, and the hearts).
     const drawnBy = view.drawnByOther ? this.players.get(view.hugWith || view.kissWith) : undefined;
     const top = drawnBy ? drawnBy.body.top + drawnBy.container.y - view.container.y : body.top;
     let y = top - NAME_GAP;
     if (view.umbrellaMode !== "") y -= UMBRELLA_PLACEMENT[view.umbrellaMode].nameLift;
-    // Hugging and kissing people stand so close that their names would cover each other.
-    if (view.drawnByOther) y -= PAIR_NAME_LIFT;
-    nameLabel.y = y;
-    if (heldLabel.visible) heldLabel.y = y - (nameLabel.height + heldLabel.height) / 2;
+    nameLabel.y = y; // placeNames moves it up where names would cover each other
     if (heldCup.visible) {
       const hand = body.hand;
       heldCup.setPosition(hand?.x ?? 0, hand ? hand.y + CUP_BELOW_HANDS : body.top + 6);
@@ -2263,7 +2359,7 @@ export class ShopScene extends Phaser.Scene {
     const count = this.players.size;
     const venue = this.room.state.venue ? getVenue(this.room.state.venue) : undefined;
     const text =
-      count >= 2 ? (venue?.id === "restaurant" ? "Đủ 2 người, cùng nấu ăn nào!" : "Đủ 2 người, cùng làm trà sữa nào!") : "";
+      count >= 2 ? `Có ${count} người, cùng ${venue?.id === "restaurant" ? "nấu ăn" : "làm trà sữa"} nào!` : "";
     if (text === this.statusText.text) return;
     this.statusText.setText(text);
     clearTimeout(this.statusTimer);

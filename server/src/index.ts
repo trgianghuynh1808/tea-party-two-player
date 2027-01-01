@@ -76,7 +76,7 @@ const server = defineServer({
               name: meta?.name ?? "Phòng",
               hostName: meta?.hostName ?? "",
               players: meta?.players ?? [],
-              maxPlayers: MAX_PLAYERS,
+              maxPlayers: meta?.maxPlayers ?? MAX_PLAYERS,
               createdAt: Number.isFinite(createdAt) ? createdAt : now,
             };
           })

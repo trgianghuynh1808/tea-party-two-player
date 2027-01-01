@@ -1,5 +1,5 @@
 import type { Room } from "@colyseus/sdk";
-import { CLIMB_LEVEL, CLIMB_LEVELS, GamePhase, MINI_GAMES, Messages, ServerEvents, getClimbLevel, getMiniGame, hasMiniGames, nextClimbLevel, type Area, type ClimbLevel, type MiniGameDef, type MiniGameMessage, type MiniGameNews } from "@boba/shared";
+import { CLIMB_LEVEL, CLIMB_LEVELS, GamePhase, MINI_GAMES, Messages, ServerEvents, getClimbLevel, getMiniGame, hasMiniGames, nextClimbLevel, type Area, type ClimbLevel, type MiniGameDef, type MiniGameInvite, type MiniGameMessage, type MiniGameNews } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { isTouchDevice } from "../input/TouchControls";
 import { levelViewsUrl } from "../scenes/miniGameArt";
@@ -20,7 +20,8 @@ type Offer = { do: "invite" | "wait" | "off"; why: string };
 
 /**
  * The mini game gate: the list of games and levels (open while the local player is at the gate, see `setAtGate`) and the popup that
- * asks the other player, wherever they are. During a game: the side panel's section (time, how to play, "Thoát"), a line
+ * asks the invited player, wherever they are. With three or more in the room the inviter picks a friend first. During a
+ * game, for the two who play: the side panel's section (time, how to play, "Thoát"), a line
  * while the friend has lost their connection, and the card at the finish. Everything follows `state.minigame`; on a server without it (or with another MINIGAME_PROTOCOL) nothing shows.
  */
 export class MiniGamePanel {
@@ -44,6 +45,11 @@ export class MiniGamePanel {
   private readonly levels = new Map<string, { tile: HTMLButtonElement; best: HTMLElement }>();
   private readonly levelText = el("p", "minigame-level-text");
   private chosen: ClimbLevel = CLIMB_LEVEL;
+  /** Whom to invite; shown from three people on. */
+  private readonly friends = el("div", "minigame-friends");
+  private readonly friendButtons = new Map<string, HTMLButtonElement>();
+  /** Session id of the friend picked there, "" = nobody yet. */
+  private friend = "";
   private readonly title = el("h2");
   private readonly back: HTMLButtonElement;
   private sureUntil = 0;
@@ -156,9 +162,9 @@ export class MiniGamePanel {
   }
 
   private reportBusy() {
-    const { minigame, phase } = this.room.state;
-    this.shiftNote.hidden = !this.atGate || !!minigame?.game || phase === GamePhase.Playing;
-    this.onBusy(this.atGate || !this.popup.hidden || !!minigame?.game);
+    const { phase } = this.room.state;
+    this.shiftNote.hidden = !this.atGate || this.inGame() || phase === GamePhase.Playing;
+    this.onBusy(this.atGate || !this.popup.hidden || this.inGame());
   }
 
   setArea(area: Area) {
@@ -197,6 +203,11 @@ export class MiniGamePanel {
     this.room.send(Messages.MiniGame, message);
   }
 
+  private invite(game: MiniGameDef) {
+    const message: MiniGameInvite = { action: "invite", game: game.id, level: this.chosen.id, to: this.partner()?.[0] };
+    this.send(message);
+  }
+
   private answer(action: "accept" | "decline") {
     for (const b of this.answers) b.disabled = true; // until the invite is gone or refused
     this.send({ action });
@@ -214,14 +225,16 @@ export class MiniGamePanel {
 
   private buildGame(game: MiniGameDef): HTMLElement {
     const row = el("section", "minigame-game");
+    this.friends.setAttribute("role", "group");
+    this.friends.setAttribute("aria-label", "Chọn bạn chơi");
     row.dataset.game = game.id;
-    const play = this.button("", "btn primary minigame-play", () => this.send({ action: "invite", game: game.id, level: this.chosen.id }));
+    const play = this.button("", "btn primary minigame-play", () => this.invite(game));
     const cancel = this.button("Huỷ mời", "btn minigame-cancel", () => this.send({ action: "cancel" }));
     const why = el("p", "minigame-why");
     why.setAttribute("role", "status");
     const buttons = el("div", "minigame-buttons");
     buttons.append(play, cancel);
-    row.append(el("h3", "", `🧗 ${game.name}`), el("p", "", `${game.description} (${game.players} người)`), this.buildLevels(), this.levelText, buttons, why);
+    row.append(el("h3", "", `🧗 ${game.name}`), el("p", "", `${game.description} (${game.players} người)`), this.buildLevels(), this.levelText, this.friends, buttons, why);
     this.rows.set(game.id, { play, cancel, why });
     return row;
   }
@@ -259,24 +272,70 @@ export class MiniGamePanel {
     setText(this.levelText, `${titleOf(this.chosen)}: ${this.chosen.idea}.`);
   }
 
-  private other() {
-    for (const [id, player] of this.room.state.players) if (id !== this.room.sessionId) return player;
-    return undefined;
+  /** The local player is one of the two in the running game. */
+  private inGame(): boolean {
+    const { minigame } = this.room.state;
+    return !!minigame?.game && [minigame.first, minigame.second].includes(this.room.sessionId);
+  }
+
+  private others() {
+    return [...this.room.state.players].filter(([id]) => id !== this.room.sessionId);
+  }
+
+  /** Who would be invited: the only other one, or the friend picked from several. */
+  private partner() {
+    const others = this.others();
+    return others.length === 1 ? others[0] : others.find(([id]) => id === this.friend);
+  }
+
+  private updateFriends(waiting: boolean) {
+    const others = this.others();
+    this.friends.hidden = others.length < 2;
+    if (this.friends.hidden) return;
+    if ([...this.friendButtons.keys()].join() !== others.map(([id]) => id).join()) {
+      this.friendButtons.clear();
+      for (const [id] of others) {
+        const button = this.button("", "minigame-friend", () => {
+          this.friend = id;
+          this.update();
+        });
+        button.dataset.player = id;
+        this.friendButtons.set(id, button);
+      }
+      this.friends.replaceChildren(el("span", "minigame-friends-title", "Chơi cùng:"), ...this.friendButtons.values());
+    }
+    for (const [id, player] of others) {
+      const button = this.friendButtons.get(id)!;
+      setText(button, player.online ? player.name : `💤 ${player.name}`);
+      button.setAttribute("aria-pressed", String(id === this.friend));
+      button.disabled = waiting;
+    }
+  }
+
+  /** An invite waits for the local player's answer. Older servers don't say who is asked: there it is the other one. */
+  private invited(): boolean {
+    const { inviter, invitee } = this.room.state.minigame;
+    return !!inviter && inviter !== this.room.sessionId && (!invitee || invitee === this.room.sessionId);
   }
 
   private offer(game: MiniGameDef): Offer {
-    const { phase, minigame } = this.room.state;
-    const other = this.other();
+    const { phase, minigame, players } = this.room.state;
+    const other = this.partner()?.[1];
     if (phase === GamePhase.Playing) return { do: "off", why: "Đang trong ca, chơi sau khi hết ca nhé" };
-    if (!other) return { do: "off", why: "Cần đủ 2 người mới chơi được. Mời một bạn vào phòng nhé" };
+    if (!this.others().length) return { do: "off", why: "Cần đủ 2 người mới chơi được. Mời một bạn vào phòng nhé" };
     if (minigame.inviter === this.room.sessionId) return minigame.inviteGame === game.id ? { do: "wait", why: "" } : { do: "off", why: "Đang chờ trả lời cho trò khác" };
+    const names = [minigame.first, minigame.second].map((id) => players.get(id)?.name ?? "");
+    if (minigame.game) return { do: "off", why: `${names.join(" và ")} đang chơi, chờ họ xong nhé` };
+    if (minigame.inviter && !this.invited()) return { do: "off", why: "Hai bạn khác đang mời nhau chơi, chờ một chút nhé" };
+    if (!other) return { do: "off", why: "Chọn bạn chơi trước nhé" };
     if (!other.online) return { do: "off", why: `${other.name} đang mất kết nối` };
     return { do: "invite", why: "" };
   }
 
   private updateGame() {
     const { players, minigame } = this.room.state;
-    const { game, first, second, finished, paused, timeMs, respawns, checkpoint } = minigame;
+    const { first, second, finished, paused, timeMs, respawns, checkpoint } = minigame;
+    const game = this.inGame(); // the others in the room go on as always
     this.section.hidden = !game;
     this.waiting.hidden = !game || !paused || finished;
     this.finish.hidden = !game || !finished;
@@ -293,7 +352,7 @@ export class MiniGamePanel {
     const panel = this.section.parentElement;
     this.more.classList.toggle("on", !!panel && panel.scrollHeight - panel.scrollTop - panel.clientHeight > 4);
     if (!this.waiting.hidden) {
-      const away = [...players.values()].find((p) => !p.online);
+      const away = [first, second].map((id) => players.get(id)).find((p) => p && !p.online);
       setText(this.waiting, `⏸ ${away?.name ?? "Bạn của bạn"} mất kết nối, đang chờ quay lại…`);
     }
     if (!finished) return;
@@ -312,7 +371,7 @@ export class MiniGamePanel {
     const { state } = this.room;
     if (!state?.players || !hasMiniGames(state.minigame)) return;
     const { inviter, inviteGame, inviteLevel } = state.minigame;
-    const from = inviter && inviter !== this.room.sessionId ? state.players.get(inviter) : undefined;
+    const from = this.invited() ? state.players.get(inviter) : undefined;
     if (this.popup.hidden === !!from) {
       this.popup.hidden = !from;
       for (const b of this.answers) b.disabled = false;
@@ -331,6 +390,7 @@ export class MiniGamePanel {
       const { play, cancel, why } = this.rows.get(game.id)!;
       const offer = this.offer(game);
       this.updateLevels(offer.do === "wait");
+      this.updateFriends(offer.do === "wait");
       play.disabled = offer.do !== "invite";
       cancel.hidden = offer.do !== "wait";
       setText(play, offer.do === "wait" ? "Đang chờ trả lời…" : "Mời chơi");

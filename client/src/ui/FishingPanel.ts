@@ -464,17 +464,28 @@ export class FishingPanel {
 
   /** Everyone's catch + earnings and each one's priciest fish (rebuilt only when the numbers change). */
   private updateSummary(state: BobaShopState) {
-    const rows: string[] = [];
+    const rows: { who: string; got: string; best: string }[] = [];
     for (const [sessionId, player] of state.players.entries()) {
       const me = sessionId === this.room.sessionId;
-      rows.push(`${me ? "🫵 Bạn" : `👤 ${player.name}`}: ${player.fishCaught} con · ${formatMoney(player.fishEarned)} · +${player.fishCaught > 0 ? FISHING_EXP : 0} EXP`);
       const best = getFish(player.bestCatch);
-      rows.push(`🏆 Cá to nhất: ${best ? `${best.name} (${formatMoney(best.price)})` : "chưa bắt được con nào"}`);
+      rows.push({
+        who: me ? "🫵 Bạn" : `👤 ${player.name}`,
+        got: `: ${player.fishCaught} con · ${formatMoney(player.fishEarned)} · +${player.fishCaught > 0 ? FISHING_EXP : 0} EXP`,
+        best: `🏆 Cá to nhất: ${best ? `${best.name} (${formatMoney(best.price)})` : "chưa bắt được con nào"}`,
+      });
     }
-    const key = rows.join("|");
+    const key = JSON.stringify(rows);
     if (key === this.summaryKey) return;
     this.summaryKey = key;
-    this.summaryList.replaceChildren(...rows.map((row) => el("li", "", row)));
+    this.summaryList.replaceChildren(
+      ...rows.map(({ who, got, best }) => {
+        const line = el("div", "share");
+        line.append(el("span", "share-who", who), el("span", "share-got", got));
+        const row = el("li");
+        row.append(line, el("div", "fish-best", best));
+        return row;
+      }),
+    );
   }
 
   private toast(text: string) {

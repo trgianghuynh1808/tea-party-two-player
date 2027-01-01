@@ -3,7 +3,7 @@ import type { Room } from "@colyseus/sdk";
 import { GamePhase, mapPlaces, mapWorldOf, type MapPlace } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { MapArt } from "./mapArt";
-import { MapFace } from "./MapFaces";
+import { MapFace, playerColor } from "./MapFaces";
 import { mapSpaces, spaceKeyAt, spaceLabel, type Box, type MapSpace } from "./mapSpaces";
 
 /** Where a player is drawn right now (smooth), or undefined while they aren't. */
@@ -23,13 +23,15 @@ export function readMap(state: BobaShopState): { places: MapPlace[]; spaces: Map
   return { places, spaces: mapSpaces(places, state) };
 }
 
-/** The little map at the top of the side panel: what is around the player, and where the friend is. Opens the big one. */
+/** The little map at the top of the side panel: what is around the player, and where the others are. Opens the big one. */
 export class MiniMap {
   readonly node = el("button", "mini-map");
   private readonly canvas = el("canvas");
   private readonly faces = el("span", "map-faces");
   private readonly title = el("span", "mini-map-title");
+  /** Who is somewhere else, a line each. */
   private readonly friend = el("span", "mini-map-friend");
+  private listed = "";
   private readonly byId = new Map<string, MapFace>();
   private readonly timer: ReturnType<typeof setInterval>;
   private spaces: MapSpace[] = [];
@@ -86,7 +88,7 @@ export class MiniMap {
     this.paint(space, view, width, height, now);
     this.title.textContent = spaceLabel(key, this.spaces);
 
-    let elsewhere = "";
+    const elsewhere: { color: string; name: string; place: string }[] = [];
     for (const [id, player] of state.players) {
       const pos = id === this.room.sessionId ? at : this.drawnAt(id) ?? player;
       const there = spaceKeyAt(pos, state);
@@ -94,7 +96,7 @@ export class MiniMap {
       face.show(player);
       face.el.hidden = there !== key;
       if (there !== key) {
-        elsewhere = `${player.name}: ${spaceLabel(there, this.spaces)}`;
+        elsewhere.push({ color: playerColor(player), name: player.name, place: spaceLabel(there, this.spaces) });
         continue;
       }
       // At the edge of the little map somebody further away on the same sheet still shows the way.
@@ -107,8 +109,23 @@ export class MiniMap {
       face.remove();
       this.byId.delete(id);
     }
-    if (this.friend.textContent !== elsewhere) this.friend.textContent = elsewhere;
-    this.friend.hidden = !elsewhere;
+    this.list(elsewhere);
+  }
+
+  private list(elsewhere: { color: string; name: string; place: string }[]) {
+    const key = JSON.stringify(elsewhere);
+    if (key === this.listed) return;
+    this.listed = key;
+    this.friend.hidden = !elsewhere.length;
+    this.node.classList.toggle("crowded", elsewhere.length > 2);
+    this.friend.replaceChildren(
+      ...elsewhere.map(({ color, name, place }) => {
+        const line = el("span", "mini-map-away");
+        line.style.setProperty("--who", color);
+        line.append(el("b", "", name), `: ${place}`);
+        return line;
+      }),
+    );
   }
 
   private face(id: string): MapFace {

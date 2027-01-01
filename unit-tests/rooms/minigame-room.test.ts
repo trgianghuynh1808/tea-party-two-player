@@ -77,7 +77,7 @@ async function player(name: string, characterId: string) {
 interface Seat { room: Room; me(): any; game(): any; news: MiniGameNews[]; failed: string[]; heard: ClimbReport[]; act(message: MiniGameMessage | object): void; keys(k: Partial<ClimbInput>): void }
 /** `minigame`: what the client says it can play; `false` = from before the mini games, `true` = the first version of them. */
 async function enter(username: string, { roomId, minigame = MINIGAME_PROTOCOL }: { roomId?: string; minigame?: number | boolean } = {}): Promise<Seat> {
-  const options = { username, deviceId: username, livestock: true, ...(minigame ? { minigame } : {}) };
+  const options = { username, deviceId: username, livestock: true, bigRoom: true, ...(minigame ? { minigame } : {}) };
   const client = new Client(base);
   const room: Room = roomId ? await client.joinById(roomId, options) : await client.create(ROOM_NAME, options);
   rooms.push(room);
@@ -139,10 +139,10 @@ const outside = (seat: Seat) => MINIGAME_YARD_SPAWNS.some((p) => p.x === seat.me
 async function clean(seat: Seat) {
   // Messages can arrive a moment before the state they tell about.
   await until("nothing going on", () => !seat.game().inviter && !seat.game().game);
-  const { enabled, inviteGame, inviter, game, first, second, rope, airborne, checkpoint, respawns, finished, timeMs, paused, protocol, level, inviteLevel, gates, clock, newBest } = seat.game();
+  const { enabled, inviteGame, inviter, game, first, second, rope, airborne, checkpoint, respawns, finished, timeMs, paused, protocol, level, inviteLevel, gates, clock, newBest, invitee } = seat.game();
   assert.deepEqual(
-    { enabled, inviteGame, inviter, game, first, second, rope, airborne, checkpoint, respawns, finished, timeMs, paused, protocol, level, inviteLevel, gates, clock, newBest },
-    { enabled: false, inviteGame: "", inviter: "", game: "", first: "", second: "", rope: false, airborne: 0, checkpoint: 0, respawns: 0, finished: false, timeMs: 0, paused: false, protocol: MINIGAME_PROTOCOL, level: "", inviteLevel: "", gates: 0, clock: 0, newBest: false },
+    { enabled, inviteGame, inviter, game, first, second, rope, airborne, checkpoint, respawns, finished, timeMs, paused, protocol, level, inviteLevel, gates, clock, newBest, invitee },
+    { enabled: false, inviteGame: "", inviter: "", game: "", first: "", second: "", rope: false, airborne: 0, checkpoint: 0, respawns: 0, finished: false, timeMs: 0, paused: false, protocol: MINIGAME_PROTOCOL, level: "", inviteLevel: "", gates: 0, clock: 0, newBest: false, invitee: "" },
   );
 }
 
@@ -286,6 +286,78 @@ test("T5: a client of the first version is refused and walks through where the g
   const y = MINIGAME_GATE.bottom - 40;
   old.room.send("position", { x: old.me().x, y, direction: "up", teleportSeq: old.me().teleportSeq });
   await until("walked through", () => old.me().y === y);
+});
+
+test("T52: with three in the room only the one asked can answer; the third goes on as before", async () => {
+  const [a, b] = await pair();
+  await player(`Ba ${seq}`, "bat_girl");
+  const c = await enter(`Ba ${seq}`, { roomId: a.room.roomId });
+  const id = (seat: Seat) => seat.room.sessionId;
+  const ask = (to: unknown) => ({ ...INVITE, to });
+  await warp(a, mat);
+  await refused(a, INVITE, /Chọn bạn/);
+  await refused(a, ask("nobody"), /không còn/);
+  await refused(a, ask(id(a)), /không còn/);
+  await refused(a, ask(7), /không còn/);
+
+  // Everybody's first choice is b: c is asked here.
+  a.act(ask(id(c)));
+  await until("the invite", () => b.game().inviter === id(a) && b.game().invitee === id(c));
+  b.act({ action: "decline" });
+  await refused(b, { action: "accept" }, /bạn khác/);
+  await warp(b, mat);
+  await refused(b, ask(id(a)), /lời mời chờ/); // no yes to an invite for somebody else
+  assert.equal(a.game().invitee, id(c));
+
+  // After a "no" from c somebody else can be asked at once.
+  c.act({ action: "decline" });
+  await until("declined", () => a.news.some((n) => n.type === "declined"));
+  await refused(a, ask(id(c)), /Chờ/);
+  a.act(ask(id(b)));
+  await until("b asked", () => b.game().invitee === id(b));
+  a.act({ action: "cancel" });
+  await clean(b);
+
+  // A page refreshed while asked is still the one asked.
+  await sleep(3100);
+  a.act(ask(id(c)));
+  await until("c asked", () => c.game().invitee === id(c));
+  const again = await enter(`Ba ${seq}`, { roomId: a.room.roomId });
+  await until("still asked", () => a.game().invitee === id(again));
+
+  const before = { x: b.me().x, y: b.me().y };
+  again.act({ action: "accept" });
+  await until("a and c play", () => inGame(a) && inGame(again) && b.game().game === "rope_climb");
+  assert.deepEqual([b.game().first, b.game().second], [id(a), id(again)]);
+  assert.deepEqual({ x: b.me().x, y: b.me().y }, before);
+  // b has no say in their game, and walks about.
+  await refused(b, ask(id(a)), /Đang chơi/);
+  for (const action of ["leave", "checkpoint", "rope", "restart"]) b.act({ action });
+  b.room.send("position", { x: before.x, y: before.y + 8, direction: "down", teleportSeq: b.me().teleportSeq });
+  await until("b walks", () => a.room.state && b.me().y === before.y + 8);
+  assert.ok(inGame(a) && inGame(again) && !a.game().rope && a.game().respawns === 0);
+  await b.room.leave();
+  await until("b is gone", () => (a.room.state as any).players.size === 2);
+  await sleep(200);
+  assert.ok(inGame(a) && inGame(again) && a.game().game === "rope_climb" && !a.game().paused);
+});
+
+test("T52: somebody else leaving keeps the invite, the one asked leaving ends it", async () => {
+  const [a, b] = await pair();
+  await player(`Ba ${seq}`, "bat_girl");
+  const c = await enter(`Ba ${seq}`, { roomId: a.room.roomId });
+  await player(`Bon ${seq}`, "bat_girl");
+  const d = await enter(`Bon ${seq}`, { roomId: a.room.roomId });
+  await warp(a, mat);
+  a.act({ ...INVITE, to: d.room.sessionId });
+  await until("the invite", () => d.game().invitee === d.room.sessionId);
+  await b.room.leave();
+  await until("b is gone", () => (a.room.state as any).players.size === 3);
+  await sleep(200);
+  assert.deepEqual([a.game().inviter, a.game().invitee, a.news.length], [a.room.sessionId, d.room.sessionId, 0]);
+  await d.room.leave();
+  await until("cancelled", () => a.news.some((n) => n.type === "cancelled"));
+  await clean(c);
 });
 
 test("T5: refused alone, during a shift and with an older client; a shift ends the game first", async () => {

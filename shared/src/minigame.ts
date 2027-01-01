@@ -17,6 +17,7 @@ import {
   isClimbGateOpen,
   isOnClimbButton,
   type ClimbLevel,
+  type ClimbLevelId,
   type ClimbPoint,
   type ClimbRect,
 } from "./minigameLevels";
@@ -48,6 +49,15 @@ export interface MiniGameDef {
   description: string;
   /** Exactly this many people play. */
   players: number;
+}
+
+/** The MiniGameMessage that invites. Older servers ignore `to`; they have rooms of two. */
+export interface MiniGameInvite {
+  action: "invite";
+  game: MiniGameId;
+  level?: ClimbLevelId;
+  /** Session id of the player asked. Needed from three people on; without it the only other one is asked. */
+  to?: string;
 }
 
 /** The games offered at the gate, in order. */
