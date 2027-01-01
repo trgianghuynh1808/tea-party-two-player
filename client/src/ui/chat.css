@@ -360,7 +360,7 @@ body.chat-off :is(#chat-btn, #chat-hud-btn, #lobby-chat-btn, .friend-chat) {
   .chat-panel,
   body.in-game .chat-panel,
   body.in-minigame .chat-panel {
-    --side: max(6px, env(safe-area-inset-left), env(safe-area-inset-right));
+    --side: max(6px, var(--safe-left), var(--safe-right));
     top: calc(var(--free-y) + 6px);
     bottom: auto;
     left: calc(var(--free-x) + max(var(--side), (var(--free-w) - 640px) / 2));
