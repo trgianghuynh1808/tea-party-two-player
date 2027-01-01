@@ -843,7 +843,10 @@ test("T10: two houses, each with its own furniture, and the far corner of the la
     await host.keyboard.up("ArrowRight");
 
     // The guest walks over to it.
-    await walkTo(guest, ["ArrowDown", "ArrowRight"], { x: room.x + room.width - PLAYER_RADIUS, y: room.y + room.height - PLAYER_RADIUS });
+    // People come in right above the way out: first to the right until it is no longer under them.
+    await guest.keyboard.down("ArrowRight");
+    await expect.poll(async () => (await meOf(guest)).x).toBeGreaterThan(room.exit.right + PLAYER_RADIUS * 2);
+    await walkTo(guest, ["ArrowRight", "ArrowDown"], { x: room.x + room.width - PLAYER_RADIUS, y: room.y + room.height - PLAYER_RADIUS });
     expect(await inView(guest, corner)).toBe(true);
   });
 });
