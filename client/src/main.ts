@@ -6,7 +6,6 @@ import {
   GamePhase,
   JOIN_REQUEST_EXPIRES_MS,
   JoinError,
-  MAX_PLAYERS,
   MINIGAME_PROTOCOL,
   Messages,
   PRESENCE_ROOM_NAME,
@@ -16,6 +15,7 @@ import {
   ROOM_NAME,
   ROOM_TITLE_MAX,
   SERVER_PORT,
+  SMALL_ROOM_PLAYERS,
   SOCIAL_PROTOCOL,
   ServerEvents,
   USERNAME_MAX,
@@ -569,7 +569,7 @@ function tryRejoinFromUrl() {
 }
 
 function joinOptions(roomName?: string): JoinOptions {
-  return { username: username!, deviceId, roomName, eventGifts: true, livestock: true, minigame: MINIGAME_PROTOCOL, houses: true, houseWalls: true, tet: true };
+  return { username: username!, deviceId, roomName, eventGifts: true, livestock: true, minigame: MINIGAME_PROTOCOL, houses: true, houseWalls: true, tet: true, bigRoom: true };
 }
 
 function describeError(err: unknown): string {
@@ -760,9 +760,10 @@ function startGame(room: Room<BobaShopState>) {
 
   const $state = Callbacks.get(room);
   $state.listen("roomName", (name) => (roomTitle.textContent = name || "Tiệm Trà Bé Ngọc Giang"));
-  const renderPlayerCount = () => (playerCountLabel.textContent = `${room.state.players.size}/${MAX_PLAYERS}`);
+  const renderPlayerCount = () => (playerCountLabel.textContent = `${room.state.players.size}/${room.state.maxPlayers || SMALL_ROOM_PLAYERS}`);
   $state.onAdd("players", renderPlayerCount);
   $state.onRemove("players", renderPlayerCount);
+  $state.listen("maxPlayers", renderPlayerCount);
 
   buildPanel = new BuildPanel(
     buildRoot,

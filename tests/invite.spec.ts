@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { Client } from "@colyseus/sdk";
-import { LEGACY_CHARACTERS, GamePhase, JoinError, PLAYER_CHARACTER_PATH, PRESENCE_ROOM_NAME, ROOM_NAME, type InvitePayload } from "@boba/shared";
+import { LEGACY_CHARACTERS, GamePhase, JoinError, MAX_PLAYERS, PLAYER_CHARACTER_PATH, PRESENCE_ROOM_NAME, ROOM_NAME, type InvitePayload, type JoinOptions } from "@boba/shared";
 import { joinAsHost, submitPlayerName } from "./helpers";
 import { TEST_SERVER_URL } from "./ports";
 
@@ -130,7 +130,9 @@ test("T2: guest declines and stays in the lobby; other rooms have no working ent
   }
 });
 
-// ---------------------------------------------------------------- Seats: at most MAX_PLAYERS, whatever the timing
+// ---------------------------------------------------------------- Seats, whatever the timing
+//
+// sdkJoin without `bigRoom` is an older client: the room takes 2 while one is in.
 
 /** Confirm a character for a new name, so an SDK client (no browser) can join with it. */
 async function confirmCharacter(request: APIRequestContext, username: string, server = TEST_SERVER_URL): Promise<void> {
@@ -139,8 +141,8 @@ async function confirmCharacter(request: APIRequestContext, username: string, se
 }
 
 /** Join over the SDK as the browser would (own deviceId per name, so the same name counts as the same browser). */
-const sdkJoin = (roomId: string, username: string) =>
-  new Client(TEST_SERVER_URL).joinById(roomId, { username, deviceId: `device-${username}` });
+const sdkJoin = (roomId: string, username: string, options: Partial<JoinOptions> = {}) =>
+  new Client(TEST_SERVER_URL).joinById(roomId, { username, deviceId: `device-${username}`, ...options });
 
 const FULL = "Phòng đã đủ người";
 
@@ -184,13 +186,18 @@ test("T4: a dropped player keeps the seat — a stranger is refused, the player 
   if (back.status === "fulfilled") await back.value.leave();
 });
 
-test("T5: two invited guests accept together — one plays, the other stays in the lobby and reads that the room is full", async ({ browser }) => {
+test("T5: two invited guests accept the last seat together — one plays, the other stays in the lobby and reads that the room is full", async ({ browser, request }) => {
   test.setTimeout(90_000);
   const hostCtx = await browser.newContext();
   const guestCtxs = [await browser.newContext(), await browser.newContext()];
   try {
     const hostPage = await hostCtx.newPage();
     await joinAsHost(hostPage, uniqueName("host"));
+    for (let i = 0; i < MAX_PLAYERS - 2; i++) {
+      const name = uniqueName("guest");
+      await confirmCharacter(request, name);
+      await sdkJoin((await roomIdOf(hostPage))!, name, { bigRoom: true });
+    }
     const guests: Page[] = [];
     await hostPage.locator("#invite-btn").click();
     for (const ctx of guestCtxs) {
@@ -207,7 +214,7 @@ test("T5: two invited guests accept together — one plays, the other stays in t
     const loser = (await hasGame(guests[0])) ? guests[1] : guests[0];
     await expect(loser.locator("#lobby-error")).toHaveText(FULL);
     expect(await entered()).toBe(1);
-    expect(await playersOf(hostPage)).toBe(2);
+    expect(await playersOf(hostPage)).toBe(MAX_PLAYERS);
   } finally {
     await hostCtx.close();
     for (const ctx of guestCtxs) await ctx.close();
@@ -497,17 +504,17 @@ test("T11: a refresh comes back into the room by its link; a stranger opening th
     await submitPlayerName(guestPage, guestName);
     await expect.poll(() => roomParam(guestPage), { timeout: 20_000 }).toBeNull();
     await expect(guestPage.locator("#lobby-main")).toBeVisible();
-    await expect(count).toHaveText("1/2");
+    await expect(count).toHaveText("1/5");
 
     // Let in by the host, they have a seat to come back to.
     await guestPage.locator(".room-item").filter({ hasText: hostName }).locator("button").click();
     await hostPage.locator("#join-request-accept").click({ timeout: 20_000 });
     await playing(guestPage);
-    await expect(count).toHaveText("2/2");
+    await expect(count).toHaveText("2/5");
     await guestPage.reload();
     await playing(guestPage);
     expect(roomParam(guestPage)).toBe(roomId);
-    await expect(count).toHaveText("2/2");
+    await expect(count).toHaveText("2/5");
     expect(await openRooms(request)).toContain(roomId);
   } finally {
     for (const ctx of ctxs) await ctx.close();

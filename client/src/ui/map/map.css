@@ -69,6 +69,29 @@
   color: #b4472c;
 }
 
+/* A line each: the dot in the color of their ring, a long name gives way to the place. */
+.mini-map-away {
+  display: flex;
+  align-items: center;
+  white-space: pre;
+}
+
+.mini-map-away::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--who);
+}
+
+.mini-map-away b {
+  min-width: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .mini-map-friend[hidden] {
   display: none;
 }
@@ -87,14 +110,14 @@
   flex: none;
   width: var(--face);
   height: var(--face);
-  border: 2px solid #e76f51;
+  border: 2px solid var(--who, #e76f51); /* the color of their ring in the game */
   border-radius: 50%;
   background: #fdf6ec;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
 }
 
 .map-face.mine {
-  border-color: #2a9d8f;
+  box-shadow: 0 0 0 2px #ffd166, 0 1px 4px rgba(0, 0, 0, 0.45);
 }
 
 .map-face[hidden] {
@@ -127,18 +150,15 @@
   max-width: 110px;
   padding: 0 5px;
   overflow: hidden;
+  border: 1.5px solid var(--who, #e76f51);
   border-radius: 6px;
-  background: #e76f51;
-  color: #fff;
+  background: #fdf6ec;
+  color: #3d2c29;
   font-size: 11px;
   line-height: 15px;
   text-overflow: ellipsis;
   white-space: nowrap;
   transform: translateX(-50%);
-}
-
-.map-face.mine b {
-  background: #1f7a6f;
 }
 
 /* ---------------------------------------------------------------- The big map */
@@ -533,6 +553,19 @@
     bottom: 2px;
     left: 2px;
     max-width: calc(100% - 78px);
+  }
+
+  /* Several lines are smaller; three or four need the whole height, so the title goes to the other corner. */
+  .mini-map-away:not(:only-child) {
+    font-size: 10px;
+    font-weight: 400;
+    line-height: 13px;
+  }
+
+  .mini-map.crowded .mini-map-title {
+    right: 2px;
+    left: auto;
+    max-width: 74px;
   }
 
   .mini-map .map-face {

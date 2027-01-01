@@ -164,6 +164,60 @@
   margin-top: 12px;
 }
 
+/* Whom to invite, from three people in the room on. */
+.minigame-friends {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.minigame-friends[hidden] {
+  display: none;
+}
+
+.minigame-friends-title {
+  color: #3d2c29;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.minigame-friend {
+  max-width: 100%;
+  min-height: 44px;
+  padding: 6px 14px;
+  overflow: hidden;
+  border: 2px solid #d8cbb9;
+  border-radius: 10px;
+  background: #fdf9f3;
+  color: #3d2c29;
+  font: inherit;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.minigame-friend:hover:enabled {
+  border-color: #b9a58c;
+}
+
+.minigame-friend[aria-pressed="true"] {
+  border-color: #e76f51;
+  background: #fff1e6;
+  box-shadow: 0 0 0 1px #e76f51;
+  font-weight: 700;
+}
+
+.minigame-friend:disabled {
+  cursor: default;
+}
+
+.minigame-friend:disabled:not([aria-pressed="true"]) {
+  opacity: 0.5;
+}
+
 .minigame-buttons {
   display: flex;
   gap: 8px;

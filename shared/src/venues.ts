@@ -56,11 +56,26 @@ export const VENUES: Record<Venue, VenueDef> = {
 };
 
 export const getVenue = (v: string): VenueDef => VENUES[isVenue(v) ? v : "shop"];
-export const venueStars = (venue: string, earnings: number) => getVenue(venue).stars.filter((t) => earnings >= t).length;
+
+/**
+ * How many times the work of two players a shift brings: 1 for one or two, 0.4 more for each further player. A bit less
+ * than one more pair of hands out of two (0.5), because the staff and the machines stay the same.
+ */
+export const crowdFactor = (players: number) => 1 + 0.4 * Math.max(0, players - 2);
+
+/** The venue as a shift of this many players finds it: customers come faster, more of them wait at once, the stars cost more. */
+export function venueFor(venue: string, players: number): VenueDef {
+  const v = getVenue(venue);
+  const more = crowdFactor(players);
+  const [one, two, three] = v.stars.map((t) => Math.round((t * more) / 10) * 10);
+  return { ...v, spawnStart: v.spawnStart / more, spawnEnd: v.spawnEnd / more, maxOrders: Math.round(v.maxOrders * more), stars: [one, two, three] };
+}
+
+export const venueStars = (venue: string, earnings: number, players: number) => venueFor(venue, players).stars.filter((t) => earnings >= t).length;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * Math.min(1, Math.max(0, t));
-export const venueSpawnInterval = (venue: string, progress: number) => {
-  const v = getVenue(venue);
+export const venueSpawnInterval = (venue: string, progress: number, players: number) => {
+  const v = venueFor(venue, players);
   return lerp(v.spawnStart, v.spawnEnd, progress);
 };
 export const venueOrderDuration = (venue: string, progress: number) => {

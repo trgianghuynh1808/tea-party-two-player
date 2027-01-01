@@ -1,5 +1,5 @@
 import type { Room } from "@colyseus/sdk";
-import { areaOf } from "@boba/shared";
+import { areaOf, isFreeToPair } from "@boba/shared";
 import type { BobaShopState, Player } from "@boba/shared/schema";
 
 /** How often the buttons re-read the local player (label, visibility). */
@@ -60,10 +60,12 @@ export abstract class ActionButton {
     this.button.classList.toggle("away", !this.stopText && !this.hasPartner(me));
   }
 
+  /** Somebody the server would take for it (findPartner). */
   private hasPartner(me: Player): boolean {
     if (!this.partnerNear) return true;
+    const fishing = this.room.state.fishPhase === "fishing";
     for (const [id, other] of this.room.state.players) {
-      if (id === this.room.sessionId || !other.online || areaOf(other) !== areaOf(me)) continue;
+      if (id === this.room.sessionId || !isFreeToPair(other, fishing) || areaOf(other) !== areaOf(me)) continue;
       if (this.partnerNear(me, other)) return true;
     }
     return false;

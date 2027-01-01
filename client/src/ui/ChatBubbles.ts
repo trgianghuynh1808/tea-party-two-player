@@ -26,6 +26,8 @@ const SHIFT_COST = 100;
 const TIP_COST = 40;
 /** A bubble moves elsewhere only when that is this much better, so it doesn't jump to and fro while they walk. */
 const MOVE_COST = 800;
+/** Most times per frame the bubbles are rearranged two by two; what is left goes on in the next frame. */
+const MAX_ROUNDS = 4;
 
 export interface Rect {
   left: number;
@@ -42,19 +44,23 @@ export interface Figure extends Rect {
 /** Where the bubble is, seen from the speaker. */
 type Side = "above" | "below" | "left" | "right";
 
-interface Spot extends Rect {
+export interface Spot extends Rect {
   id: string;
   side: Side;
   cost: number;
 }
 
-interface Bubble {
-  el: HTMLElement;
+/** What choosing a place needs to know of a bubble. */
+export interface BubbleBox {
   width: number;
   height: number;
-  until: number;
   /** Id of the spot it is in. */
   spot?: string;
+}
+
+interface Bubble extends BubbleBox {
+  el: HTMLElement;
+  until: number;
 }
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
@@ -63,6 +69,94 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
 const covered = (a: Rect, b: Rect) =>
   Math.max(0, Math.min(a.right, b.right + EDGE) - Math.max(a.left, b.left - EDGE)) *
   Math.max(0, Math.min(a.bottom, b.bottom + EDGE) - Math.max(a.top, b.top - EDGE));
+
+/** The places a bubble may take, all inside the canvas. */
+function spotsOf({ width, height, spot }: BubbleBox, figure: Figure, figures: readonly Figure[], hud: readonly Rect[], canvas: Rect): Spot[] {
+  const spots: Spot[] = [];
+  const add = (id: string, side: Side, wantedLeft: number, wantedTop: number, extra: number) => {
+    const left = clamp(wantedLeft, canvas.left + EDGE, Math.max(canvas.left + EDGE, canvas.right - EDGE - width));
+    const top = clamp(wantedTop, canvas.top + EDGE, Math.max(canvas.top + EDGE, canvas.bottom - EDGE - height));
+    const box = { left, top, right: left + width, bottom: top + height };
+    let cost = extra + (spot && spot !== id ? MOVE_COST : 0);
+    for (const other of figures) cost += covered(box, other) * FIGURE_WEIGHT;
+    for (const part of hud) cost += covered(box, part) * HUD_WEIGHT;
+    if (side === "above" || side === "below") cost += Math.abs(figure.x - clamp(figure.x, left + TIP_EDGE, box.right - TIP_EDGE)) * TIP_COST;
+    spots.push({ id, side, cost, ...box });
+  };
+  const reach = Math.max(0, width / 2 - TIP_EDGE);
+  for (const shift of [0, -0.5, 0.5, -1, 1]) {
+    const left = figure.x - width / 2 + shift * reach;
+    const extra = Math.abs(shift) * SHIFT_COST;
+    add(`above${shift}`, "above", left, figure.top - GAP - height, extra);
+    add(`below${shift}`, "below", left, figure.bottom + GAP, BELOW_COST + extra);
+  }
+  const slack = Math.max(0, height / 2 - TIP_EDGE);
+  for (const shift of [0, -1, 1]) {
+    const top = (figure.top + figure.bottom - height) / 2 + shift * slack;
+    const extra = BESIDE_COST + Math.abs(shift) * SHIFT_COST;
+    add(`left${shift}`, "left", figure.left - GAP - width, top, extra);
+    add(`right${shift}`, "right", figure.right + GAP, top, extra);
+  }
+  return spots;
+}
+
+/**
+ * A place for every bubble (same order as `speaking`), cheap enough for every frame with a full room. Each one starts
+ * where it is and takes its best place beside the others; then two at a time move together while that is better. Every
+ * move must win MOVE_COST, so the places stay put while nobody moves.
+ */
+export function placeBubbles(
+  speaking: readonly { bubble: BubbleBox; figure: Figure }[],
+  figures: readonly Figure[],
+  hud: readonly Rect[],
+  canvas: Rect,
+): Spot[] {
+  const options = speaking.map(({ bubble, figure }) => spotsOf(bubble, figure, figures, hud, canvas));
+  const chosen = options.map((spots, i) => spots.find(({ id }) => id === speaking[i].bubble.spot));
+  /** Always asked the same way round: `covered` is not quite the same both ways. */
+  const meeting = (i: number, a: Rect, j: number, b: Rect) => (i < j ? covered(b, a) : covered(a, b)) * BUBBLE_WEIGHT;
+  /** Cost of bubble `i` in `spot` beside the others; `but` is left out. */
+  const costBeside = (i: number, spot: Spot, but = -1) =>
+    chosen.reduce((sum, other, j) => (!other || j === i || j === but ? sum : sum + meeting(i, spot, j, other)), spot.cost);
+  options.forEach((spots, i) => {
+    let bestCost = Infinity;
+    for (const spot of spots) {
+      const cost = costBeside(i, spot);
+      if (cost >= bestCost) continue;
+      bestCost = cost;
+      chosen[i] = spot;
+    }
+  });
+  const placed = chosen as Spot[];
+  const cheapest = options.map((spots) => Math.min(...spots.map(({ cost }) => cost)));
+  for (let round = 0, moved = true; moved && round < MAX_ROUNDS; round++) {
+    // Nearly always: everyone has the place they like best and no two bubbles meet.
+    if (placed.every((spot, i) => costBeside(i, spot) === cheapest[i])) break;
+    moved = false;
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        const costsI = options[i].map((spot) => costBeside(i, spot, j));
+        const costsJ = options[j].map((spot) => costBeside(j, spot, i));
+        const [atI, atJ] = [options[i].indexOf(placed[i]), options[j].indexOf(placed[j])];
+        let bestCost = costsI[atI] + costsJ[atJ] + meeting(i, placed[i], j, placed[j]);
+        options[i].forEach((a, m) => {
+          if (costsI[m] >= bestCost) return;
+          options[j].forEach((b, n) => {
+            const apart = costsI[m] + costsJ[n];
+            if (apart >= bestCost) return;
+            const cost = apart + meeting(i, a, j, b);
+            if (cost >= bestCost) return;
+            bestCost = cost;
+            placed[i] = a;
+            placed[j] = b;
+            moved = true;
+          });
+        });
+      }
+    }
+  }
+  return placed;
+}
 
 /**
  * Short speech bubbles beside the players of the room: over the head, or below or next to them where that would cover
@@ -108,34 +202,18 @@ export class ChatBubbles {
       this.hud = [...document.querySelectorAll(HUD)].map(layoutRect).filter((r) => r.width && r.height);
     }
     const figures = this.figures();
-    const speaking: { bubble: Bubble; figure: Figure; spots: Spot[] }[] = [];
+    const speaking: { bubble: Bubble; figure: Figure }[] = [];
     for (const [sessionId, bubble] of this.bubbles) {
       const figure = figures.get(sessionId);
       const shown = !!figure && figure.x > canvas.left && figure.x < canvas.right && figure.bottom > canvas.top && figure.top < canvas.bottom;
       bubble.el.style.visibility = shown ? "" : "hidden";
-      if (shown) speaking.push({ bubble, figure, spots: this.spots(bubble, figure, [...figures.values()], canvas) });
+      if (shown) speaking.push({ bubble, figure });
     }
-
-    // Two people close together: their places are chosen together.
-    let best: Spot[] = [];
-    let bestCost = Infinity;
-    const choose = (chosen: Spot[], cost: number) => {
-      if (cost >= bestCost) return;
-      const next = speaking[chosen.length];
-      if (!next) {
-        best = chosen;
-        bestCost = cost;
-        return;
-      }
-      for (const spot of next.spots) {
-        choose([...chosen, spot], cost + spot.cost + chosen.reduce((sum, other) => sum + covered(spot, other) * BUBBLE_WEIGHT, 0));
-      }
-    };
-    choose([], 0);
+    const places = placeBubbles(speaking, [...figures.values()], this.hud, canvas);
 
     speaking.forEach(({ bubble, figure }, i) => {
       const { el, width, height } = bubble;
-      const { id, side, left, top } = best[i];
+      const { id, side, left, top } = places[i];
       bubble.spot = id;
       if (el.dataset.side !== side) el.dataset.side = side;
       const tip =
@@ -149,36 +227,6 @@ export class ChatBubbles {
 
   destroy() {
     for (const sessionId of [...this.bubbles.keys()]) this.remove(sessionId);
-  }
-
-  /** The places a bubble may take, all inside the canvas. */
-  private spots({ width, height, spot }: Bubble, figure: Figure, figures: Figure[], canvas: Rect): Spot[] {
-    const spots: Spot[] = [];
-    const add = (id: string, side: Side, wantedLeft: number, wantedTop: number, extra: number) => {
-      const left = clamp(wantedLeft, canvas.left + EDGE, Math.max(canvas.left + EDGE, canvas.right - EDGE - width));
-      const top = clamp(wantedTop, canvas.top + EDGE, Math.max(canvas.top + EDGE, canvas.bottom - EDGE - height));
-      const box = { left, top, right: left + width, bottom: top + height };
-      let cost = extra + (spot && spot !== id ? MOVE_COST : 0);
-      for (const other of figures) cost += covered(box, other) * FIGURE_WEIGHT;
-      for (const part of this.hud) cost += covered(box, part) * HUD_WEIGHT;
-      if (side === "above" || side === "below") cost += Math.abs(figure.x - clamp(figure.x, left + TIP_EDGE, box.right - TIP_EDGE)) * TIP_COST;
-      spots.push({ id, side, cost, ...box });
-    };
-    const reach = Math.max(0, width / 2 - TIP_EDGE);
-    for (const shift of [0, -0.5, 0.5, -1, 1]) {
-      const left = figure.x - width / 2 + shift * reach;
-      const extra = Math.abs(shift) * SHIFT_COST;
-      add(`above${shift}`, "above", left, figure.top - GAP - height, extra);
-      add(`below${shift}`, "below", left, figure.bottom + GAP, BELOW_COST + extra);
-    }
-    const slack = Math.max(0, height / 2 - TIP_EDGE);
-    for (const shift of [0, -1, 1]) {
-      const top = (figure.top + figure.bottom - height) / 2 + shift * slack;
-      const extra = BESIDE_COST + Math.abs(shift) * SHIFT_COST;
-      add(`left${shift}`, "left", figure.left - GAP - width, top, extra);
-      add(`right${shift}`, "right", figure.right + GAP, top, extra);
-    }
-    return spots;
   }
 
   private remove(sessionId: string) {

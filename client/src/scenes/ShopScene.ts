@@ -78,6 +78,7 @@ import {
   type StationDef,
   formatMoney,
   formatMoneyFull,
+  PLAYER_COLORS,
 } from "@boba/shared";
 import { isTestMode, type CanvasUiInfo, type FrameStats, type MapFrameStats, type PlayerRenderInfo } from "../testHook";
 import { isPageRotated, layoutRect } from "../forceLandscape";
@@ -132,8 +133,6 @@ import { CHARACTER_BODY_PX, FEET_Y, WALK_GRACE_S } from "./characterArt";
 
 import type { BobaShopState, Player } from "@boba/shared/schema";
 import { Ticker, countDrawing, countRedraws, gfx, graphicsStats, onGraphicsChange, type GraphicsStats } from "../graphics";
-
-const PLAYER_COLORS = [0xe76f51, 0x457b9d];
 
 /** Test mode only: running count of Phaser Text canvas redraws (see `mapFrameStats`). */
 let textRedraws = 0;
@@ -233,7 +232,7 @@ const PROFILE_HIT_HEIGHT = 68;
 /** A name's centre over the head (or hat), and how much further up the second name of a hugging pair goes. */
 const NAME_GAP = 8;
 const PAIR_NAME_LIFT = 15;
-/** The corner message ("Đủ 2 người...") goes away after this long: it lies over the restaurant's shelves. */
+/** The corner message ("Có 2 người...") goes away after this long: it lies over the restaurant's shelves. */
 const STATUS_SHOW_MS = 4000;
 /** Don't send UseDoor again while waiting for the server's teleport. */
 const DOOR_RESEND_MS = 700;
@@ -1709,7 +1708,7 @@ export class ShopScene extends Phaser.Scene {
   }
 
   private createPlayerView(state: Player, isLocal: boolean, sessionId: string): PlayerView {
-    // Colored ring at the feet tells the two players apart (both may pick the same character).
+    // Colored ring at the feet tells the players apart (several may pick the same character).
     const color = PLAYER_COLORS[state.colorIndex % PLAYER_COLORS.length];
     const shadow = this.add
       .ellipse(0, FEET_Y, 44, 16, color, 0.45)
@@ -1851,7 +1850,7 @@ export class ShopScene extends Phaser.Scene {
 
   /** Username over the head; a player who lost connection is faded out until they come back. */
   private applyName(view: PlayerView, state: Player) {
-    const name = state.name || (view.isLocal ? "Bạn" : "P2");
+    const name = state.name || (view.isLocal ? "Bạn" : `P${state.colorIndex + 1}`);
     // Climbers stand on each other: only their number, the side panel tells who is who.
     const label = (view.inMiniGame && this.miniGame?.numberOf(view.sessionId)) || name;
     view.nameLabel.setText(state.online ? `${label}` : `💤 ${label}`);
@@ -2263,7 +2262,7 @@ export class ShopScene extends Phaser.Scene {
     const count = this.players.size;
     const venue = this.room.state.venue ? getVenue(this.room.state.venue) : undefined;
     const text =
-      count >= 2 ? (venue?.id === "restaurant" ? "Đủ 2 người, cùng nấu ăn nào!" : "Đủ 2 người, cùng làm trà sữa nào!") : "";
+      count >= 2 ? `Có ${count} người, cùng ${venue?.id === "restaurant" ? "nấu ăn" : "làm trà sữa"} nào!` : "";
     if (text === this.statusText.text) return;
     this.statusText.setText(text);
     clearTimeout(this.statusTimer);

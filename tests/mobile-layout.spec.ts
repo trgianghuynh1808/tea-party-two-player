@@ -150,7 +150,7 @@ async function twoPlayers(browser: Browser, viewport: { width: number; height: n
     await guest.goto(`/?test=1&room=${encodeURIComponent(roomId)}`);
     await submitPlayerName(guest, users[1], "Khoa"); // then joins straight from the link
     await ready(guest);
-    await expect(host.locator("#player-count")).toHaveText("2/2");
+    await expect(host.locator("#player-count")).toHaveText("2/5");
     await body(host, guest, await phone.newCDPSession(host));
   } finally {
     await phone.close();

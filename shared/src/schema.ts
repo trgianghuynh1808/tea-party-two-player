@@ -356,8 +356,10 @@ export class MiniGameState extends Schema {
   @type("uint16") gates: number = 0;
   /** The host's best times by ClimbLevelId, in ms; not in there = never finished. */
   @type({ map: "number" }) best = new MapSchema<number>();
-  /** Finished faster than ever before (also the first time). New fields go after this one. */
+  /** Finished faster than ever before (also the first time). */
   @type("boolean") newBest: boolean = false;
+  /** Session id of the player the invite is for; "" = none. New fields go after this one. */
+  @type("string") invitee: string = "";
 }
 
 /** A present lying in the yard (world position of its foot); its id tells the event, see giftBoxEvent. */
@@ -437,7 +439,13 @@ export class BobaShopState extends Schema {
 
   /**
    * This server takes `map_travel`. False or missing on older ones, which disconnect whoever sends a message they don't
-   * know. Keep last: clients and servers of different versions match fields by position.
+   * know.
    */
   @type("boolean") mapTravel: boolean = false;
+
+  /**
+   * As many players as the room takes now (see JoinOptions.bigRoom). Missing on older servers: SMALL_ROOM_PLAYERS.
+   * Keep last: clients and servers of different versions match fields by position.
+   */
+  @type("uint8") maxPlayers: number = 0;
 }

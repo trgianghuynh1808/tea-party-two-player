@@ -735,7 +735,7 @@ test("T5: starting a 2-player restaurant shift spawns both players at RESTAURANT
       return { players, stations };
     });
 
-    expect(snapshot.players).toEqual(RESTAURANT_SPAWN_POINTS.map((p) => ({ x: p.x, y: p.y })));
+    expect(snapshot.players).toEqual(RESTAURANT_SPAWN_POINTS.slice(0, 2).map((p) => ({ x: p.x, y: p.y })));
     for (const def of RESTAURANT_STATIONS) {
       expect(snapshot.stations[def.id], `restaurant station ${def.id}`).toEqual({ x: def.x, y: def.y });
     }

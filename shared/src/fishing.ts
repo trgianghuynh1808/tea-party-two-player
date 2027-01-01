@@ -124,8 +124,10 @@ export const reelRate = (rodLevel: number, fish: FishDef) => (getRod(rodLevel)?.
 
 /** One fishing session, in seconds (the server env FISH_SECONDS overrides it for tests). */
 export const FISH_SECONDS = 600;
-/** Fish always swimming in the pond; a caught one is replaced right away. */
+/** Fish always swimming in the pond for one or two players; a caught one is replaced right away. */
 export const FISH_COUNT = 10;
+/** The same for this many players: 3 more for each further one (all their names must still be readable). */
+export const fishCountFor = (players: number) => FISH_COUNT + 3 * Math.max(0, players - 2);
 /** The hook falls straight down at this speed (px/s). */
 export const HOOK_SPEED = 160;
 /** A hook this close to a fish's centre always touches it, whatever its shape. */
