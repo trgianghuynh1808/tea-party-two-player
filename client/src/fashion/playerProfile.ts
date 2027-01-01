@@ -10,6 +10,7 @@ import {
   type PlayerCharacterResponse,
   type PlayerFashionResponse,
 } from "@boba/shared";
+import { pinToken } from "../ui/pin";
 
 const post = (body: unknown): RequestInit => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -36,9 +37,10 @@ export async function loadPlayerFashion(endpoint: string, username: string): Pro
   return { created: true, returning: false, oldServer: true, look: old ?? (await registerOldCharacter(endpoint, username)) };
 }
 
-/** `gift`: the outfit a returning player picked. false = refused, try again. */
-export async function createPlayerFashion(endpoint: string, username: string, look: Look, gift?: string): Promise<PlayerFashionResponse | false> {
-  const res = await fetch(new URL(PLAYER_FASHION_PATH, endpoint), post({ username, look, gift }));
+/** `gift`: the outfit a returning player picked. false = refused, try again; "pin_required" = the name needs its PIN first. */
+export async function createPlayerFashion(endpoint: string, username: string, look: Look, gift?: string): Promise<PlayerFashionResponse | false | "pin_required"> {
+  const res = await fetch(new URL(PLAYER_FASHION_PATH, endpoint), post({ username, look, gift, pinToken: pinToken(username) }));
+  if (res.status === 401) return "pin_required";
   if (!res.ok) return false;
   const body: CreateCharacterResponse = await res.json();
   return body.created && body; // also when another tab was first (error "created")
@@ -57,7 +59,7 @@ async function loadOldCharacter(endpoint: string, username: string): Promise<Loo
 
 /** An older server lets nobody in without an old character: take the first one. They create a real one once it is updated. */
 async function registerOldCharacter(endpoint: string, username: string): Promise<Look> {
-  const res = await fetch(new URL(PLAYER_CHARACTER_PATH, endpoint), post({ username, characterId: defaultLegacyCharacter("female").id }));
+  const res = await fetch(new URL(PLAYER_CHARACTER_PATH, endpoint), post({ username, characterId: defaultLegacyCharacter("female").id, pinToken: pinToken(username) }));
   if (!res.ok) throw new Error(`profile: ${res.status}`);
   return plainLook(((await res.json()) as PlayerCharacterResponse).characterId ?? "");
 }

@@ -161,6 +161,15 @@
       <div class="muted">Đặt level sẽ đưa EXP trong level về 0, kể cả khi đặt lại đúng level hiện tại. Tiền và các số liệu khác giữ nguyên.</div>
     </div>
 
+    <div class="card">
+      <h2>Mã PIN</h2>
+      <div id="pinState" role="status"></div>
+      <div class="row">
+        <button id="resetPinBtn" class="danger" disabled>Đặt lại mã PIN</button>
+      </div>
+      <div class="muted">Dùng khi người chơi quên mã: mã cũ và khoá nhập sai bị xoá, mọi máy đã đăng nhập hết hiệu lực. Ai vào tên này kế tiếp sẽ được đặt mã mới, nên hãy báo người chơi vào đặt ngay.</div>
+    </div>
+
     <div class="card pieces-card">
       <h2>Đồ trang trí — Tiệm trà <span id="shopCount" class="piece-count muted"></span></h2>
       <table>
@@ -612,6 +621,27 @@ async function loadDetail(name) {
   $("livestockInfo").textContent = livestockText(data.livestock);
   $("livestockInfo").title = data.livestock ? moneyTitle(data.livestock.productsValue) : "";
   renderTiles(tileData.tiles);
+  await loadPin();
+}
+
+const pinUrl = () => "/admin/users/" + encodeURIComponent(detailName) + "/pin";
+
+async function loadPin() {
+  const name = detailName;
+  let text;
+  let canReset = true;
+  try {
+    const pin = await api(pinUrl());
+    canReset = pin.hasPin;
+    text = pin.hasPin ? "Đã đặt lúc " + fmtDate(pin.createdAt) + "." : "Chưa đặt.";
+    if (pin.lockedMs > 0) text += " Đang khoá vì nhập sai nhiều lần, còn " + Math.ceil(pin.lockedMs / 60000) + " phút.";
+  } catch (err) {
+    if (err instanceof UnauthorizedError) throw err;
+    text = "Không đọc được mã PIN (" + err.message + "). Nếu thử lại vẫn lỗi thì đặt lại.";
+  }
+  if (name !== detailName) return;
+  $("pinState").textContent = text;
+  $("resetPinBtn").disabled = !canReset;
 }
 
 async function openDetail(name) {
@@ -1130,6 +1160,16 @@ $("deltaMoneyBtn").addEventListener("click", async () => {
     $("deltaMoneyInput").value = "";
     setMsg("Đã cộng/trừ " + fmtMoneyFull(value) + " cho " + detailName + ": còn " + fmtMoneyFull(data.money) + " (đã ghi vào " + data.storage + ", shop " + data.shopId + ")", "success");
     await loadDetail(detailName);
+  } catch (err) { handleError(err); }
+});
+
+$("resetPinBtn").addEventListener("click", async () => {
+  const name = detailName;
+  if (!window.confirm("Đặt lại mã PIN của " + name + "? Mã cũ hết hiệu lực, ai vào tên này kế tiếp sẽ đặt mã mới.")) return;
+  try {
+    await api(pinUrl(), { method: "DELETE" });
+    setMsg("Đã đặt lại mã PIN của " + name + ". Báo người chơi vào đặt mã mới nhé.", "success");
+    await loadPin();
   } catch (err) { handleError(err); }
 });
 
