@@ -7,7 +7,6 @@ import {
   DEBUG_GIFT_BOX,
   DECORATION_CATALOG,
   DECOR_ROOMS,
-  DEFAULT_EVENTS,
   FARM_ENTRY_SPAWN,
   GIFT_BOX_DAILY_LIMIT,
   HOUSE_ENTRY_SPAWN,
@@ -22,7 +21,6 @@ import {
   TET_GIFT_BOXES,
   canPlaceDecoration,
   findInteractTarget,
-  formatMoneyFull,
   getDrink,
   housesForSale,
   resolveCollisions,
@@ -35,14 +33,14 @@ import { OWN_ADMIN_TOKEN, startOwnClient, startOwnServer, type OwnServer } from 
  * Tet event e2e, on a server and a client of their own (see noel.spec):
  * - T1: decorations, falling blossoms and fireworks come and go with the switches, in every area and in the lobby.
  * - T2: a Tet drink is ordered, made and paid.
- * - T3: the lucky money is paid once; an envelope in the yard pays whoever walks onto it.
+ * - T3: there is no one-off money gift; an envelope in the yard pays whoever walks onto it.
  * - T4: Tet furniture is sold by its own switch and stays when the event is over; its pictures come out of the atlas.
  * - T5: leaving rooms leaves nothing behind.
  * - T6: pictures for the owner, .claude/screenshots/tet-*.png, on a computer and a phone.
  */
 const AUTH = { Authorization: `Bearer ${OWN_ADMIN_TOKEN}` };
 const SHOTS = ".claude/screenshots";
-const QUIET = { enabled: true, theme: true, fireworks: true, specialMenu: true, furniture: true, giftBoxes: false, gift: { enabled: false } };
+const QUIET = { enabled: true, theme: true, fireworks: true, specialMenu: true, furniture: true, giftBoxes: false };
 
 let userSeq = 0;
 const uniqueUser = () => `t-${Date.now().toString(36)}-${userSeq++}`;
@@ -257,35 +255,19 @@ test("T2: a customer orders a Tet drink; it is made, served and paid", async ({ 
   await expect(page.locator("#orders-panel .order-drink.served, #orders-panel .order-drink.done", { hasText: drink.name }).first()).toBeVisible();
 });
 
-test("T3: the lucky money is paid once, also after a reload; an envelope in the yard pays whoever walks onto it", async ({ page, request }) => {
+test("T3: no one-off money gift; an envelope in the yard pays whoever walks onto it", async ({ page, request }) => {
   test.setTimeout(150_000);
-  await setTet(request, { ...QUIET, giftBoxes: true, gift: { enabled: true } });
-  const { amount } = DEFAULT_EVENTS.tet.gift;
-  const user = uniqueUser();
-  await openRoom(page, user);
-  const card = page.locator("#event-gift");
-  await expect(card).toBeVisible({ timeout: 30_000 });
-  await expect(card).toContainText("Lì xì đầu năm");
-  await expect(card).toContainText(`+${formatMoneyFull(amount)}`);
-  await expect(card).toContainText("Chúc Mừng Năm Mới");
-  expect((await me(page)).money).toBe(amount);
-  await page.reload();
-  await inGame(page);
-  await hideBoard(page);
-  await expect(card).toBeVisible({ timeout: 30_000 });
-  expect((await me(page)).money).toBe(amount);
-  await page.locator("#event-gift-close").click();
-  await expect(card).toHaveCount(0);
-  await page.reload();
-  await inGame(page);
-  await page.waitForTimeout(4500); // longer than the server takes to repeat a gift
-  await expect(card).toHaveCount(0);
-  expect((await me(page)).money).toBe(amount);
+  await setTet(request, { ...QUIET, giftBoxes: true });
+  await openRoom(page, uniqueUser());
+  const { money } = await me(page);
+  await page.waitForTimeout(4500); // longer than the server takes to check for a gift
+  await expect(page.locator("#event-gift")).toHaveCount(0);
+  expect((await me(page)).money).toBe(money);
 
   const at = { x: 260, y: 1620 };
   await goTo(page, "yard", at);
   await send(page, DEBUG_GIFT_BOX, at);
-  await expect.poll(async () => (await me(page)).money, { timeout: 15_000 }).toBeGreaterThan(amount);
+  await expect.poll(async () => (await me(page)).money, { timeout: 15_000 }).toBeGreaterThan(money);
   expect(GIFT_BOX_DAILY_LIMIT).toBeGreaterThan(1);
 });
 
@@ -388,7 +370,7 @@ const phoneOrDesktop = (browser: Browser, width: number, height: number) =>
 
 test("T6: pictures for the owner, on a computer and a phone", async ({ browser, request }) => {
   test.setTimeout(400_000);
-  await setTet(request, { ...QUIET, giftBoxes: true, gift: { enabled: true } });
+  await setTet(request, { ...QUIET, giftBoxes: true });
   for (const [name, width, height] of [["may-tinh", 1280, 720], ["dien-thoai", 844, 390]] as const) {
     const context = await phoneOrDesktop(browser, width, height);
     try {
@@ -403,10 +385,6 @@ test("T6: pictures for the owner, on a computer and a phone", async ({ browser, 
       const user = uniqueUser();
       await openRoom(page, user);
       await daytime(0);
-      await expect(page.locator("#event-gift")).toBeVisible({ timeout: 30_000 });
-      await page.waitForTimeout(2200);
-      await shot("li-xi");
-      await page.locator("#event-gift-close").click();
       for (const [what, x, y] of [["duong-tra-nha-hang", -190, 1400], ["duong-tiem-tra", 240, 1440], ["duong-nha-hang", -620, 1440], ["duong-trai", -1070, 1440], ["duong-cau-ca", -1500, 1440]] as const) {
         await goTo(page, "yard", { x, y });
         await page.waitForTimeout(4200);

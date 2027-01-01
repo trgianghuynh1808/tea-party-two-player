@@ -1,5 +1,7 @@
 # Chuyển server game sang Singapore
 
+> **Đã chuyển xong (01/01/2027).** Server mới: https://tea-party-api.eridev.asia (Singapore). Game: https://tea-party-game.eridev.asia/. Phần dưới giữ lại làm lịch sử.
+
 Làm tay, lúc không ai đang chơi.
 
 ## Vì sao

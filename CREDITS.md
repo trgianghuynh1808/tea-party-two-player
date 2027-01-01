@@ -365,3 +365,14 @@ The pictures in `client/public/assets/map/` are pictures of the game's own areas
 `client/assets-src/map/capture.ts`): **modified** copies of the art listed above and in `client/public/assets/minigame/LICENSE.txt`,
 under the same licences and with the same authors. The houses, furniture and walls on the map are drawn from the game's
 own files.
+
+## App icon
+
+`client/public/favicon.svg` (and its copy `server/portal/favicon.svg`) and the pictures in `client/public/assets/pwa/` are
+made by `client/assets-src/pwa/build.mjs` from `client/assets-src/pwa/milk-tea.svg`.
+
+- "Milk Tea" from the "Cute Icons Set", SVG Repo
+- Source: https://www.svgrepo.com/svg/538638/milk-tea (downloaded 2027-01-01)
+- Licence: [SVG Repo License](https://www.svgrepo.com/page/licensing/#SVG%20Repo): free to use, also commercially, no
+  attribution required. The page names no author.
+- **Modified**: scaled, on a pink background; also placed in the middle of the QR code.

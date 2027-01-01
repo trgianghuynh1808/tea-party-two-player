@@ -45,7 +45,7 @@ import { AREA_EVENT, BUILD_MODE_EVENT, BUILD_TOOL_EVENT, DECORATE_MODE_EVENT, LO
 import { forgetDrawnScene } from "./scenes/drawnScene";
 import { MiniGamePanel } from "./ui/MiniGamePanel";
 import { BuildPanel, BUILD_ROTATE } from "./ui/BuildPanel";
-import { initForceLandscape, isPageRotated, layoutRect, patchPhaserForRotation, toLayout } from "./forceLandscape";
+import { initForceLandscape, isFullscreen, isPageRotated, layoutRect, patchPhaserForRotation, toLayout } from "./forceLandscape";
 import { DECOR_ROTATE, DecorPanel, PALETTE_DRAG_START } from "./ui/DecorPanel";
 import { OrdersPanel } from "./ui/OrdersPanel";
 import { buildRecipeGuide } from "./ui/RecipeGuide";
@@ -1390,7 +1390,8 @@ buildBtn.addEventListener("click", () => {
 
 // ---------------------------------------------------------------- Fullscreen (Android; iPhone Safari has no Fullscreen API)
 
-if (isTouchDevice() && document.documentElement.requestFullscreen) {
+// The installed app on Android starts in fullscreen by itself: nothing to switch.
+if (isTouchDevice() && document.documentElement.requestFullscreen && !isFullscreen()) {
   fullscreenBtn.hidden = false;
   fullscreenBtn.addEventListener("click", async () => {
     try {

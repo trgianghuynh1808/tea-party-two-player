@@ -18,6 +18,7 @@ Online co-op boba tea shop game for up to 5 players (npm workspaces monorepo).
 - [Run](#run)
 - [Gameplay](#gameplay)
 - [Mobile](#mobile)
+- [Install as an app](#install-as-an-app)
 - [Play online with a friend (free)](#play-online-with-a-friend-free)
 - [Dev options](#dev-options)
 - [Decorating and saving](#decorating--saving)
@@ -493,7 +494,8 @@ kumquats, lantern strings, firecrackers, a drum and a lion head, couplets and "C
 flower market across from the restaurant. The players' houses (front and room), the gates and the mini game gate are
 dressed too, the screen gets a red and gold frame, customers wear áo dài and khăn vấn, and garden workers wear a leaf
 hat. Outdoors apricot and peach blossoms fall and fireworks go off. Like at Noel, nothing blocks walking or building, and everything is gone when the event
-is switched off. Each player gets lucky money once (a red envelope, $2,000 by default) by the same rules as the Noel gift.
+is switched off. Tet has no one-off money gift like Noel's; the red
+envelopes that drop in the yard pay whoever picks them up.
 
 Tet is on by default. Only one event runs at a time: choosing another in the portal switches it off.
 Players in the game see a change within a few seconds, without reloading. Art credits: [CREDITS.md](CREDITS.md).
@@ -540,6 +542,26 @@ In a mini game the joystick runs, the action button jumps (hold it to jump highe
 or unties the rope; it is dim while the two of you are too far apart. **🚪 Thoát** is in the side panel.
 
 To test on a phone, open the Vite **Network** URL (e.g. `http://192.168.x.x:5173`) on the same Wi-Fi.
+
+## Install as an app
+
+The game installs as **Quán Trà Sữa** on phones and computers (a PWA: no app store). Scan the QR code, or open
+https://tea-party-game.eridev.asia/cai-dat/, and the page shows the one way that device has:
+
+- Android, and Chrome or Edge on a computer: one big **Cài đặt** button, then the browser's own question. When the browser
+  doesn't offer that within 5 seconds, or the player refuses it, the steps through its menu are shown instead.
+- iPhone and iPad: three steps (Share → **Thêm vào MH chính** → **Thêm**) with an arrow to Safari's button. Apple allows no
+  install button.
+- Inside Zalo, Messenger, Facebook...: how to open the page in Safari or Chrome, and a button that copies the link
+  (on Android also **Mở bằng Chrome**).
+- Opened from the installed app, or where the browser knows it is installed: straight to the game.
+
+On a computer the page also shows the QR code for phones. On Android the installed app starts fullscreen and sideways; on an
+iPhone held upright the game is turned like in Safari. An iPhone keeps the app's data apart from Safari's: the first time
+the player types their name again. Without installing, the game works as before.
+
+The QR code points at the production address, whatever server shows the page. After changing the address or the icon run
+`node client/assets-src/pwa/build.mjs poster.png`: it makes the icons, the QR code and a poster to print, and reads the codes back.
 
 ## Play online with a friend (free)
 
@@ -670,7 +692,7 @@ must reload the page to see them. Definitions and cut-out PNGs are stored with t
 (Upstash Redis or `server/data/`, see below) and served at `/custom-decor/<kind>.png`. The portal also lists the added
 pieces and can delete them, unless a shop still owns one.
 
-In production the portal runs on the game server at `https://tea-party-two-player.onrender.com/portal`; `/portal` on the
+In production the portal runs on the game server at `https://tea-party-api.eridev.asia/portal`; `/portal` on the
 game domain redirects there (`redirects` in `vercel.json`).
 
 ### Money in the portal
@@ -681,20 +703,20 @@ setting or adding money and for the event gift put commas in while you type (`1,
 
 ### Events via the portal
 
-**🎄 Event** in the admin portal (works on a phone) shows for each event (Tết, Noel) whether it is running and how many players took the
-current gift.
+**🎄 Event** in the admin portal (works on a phone) shows for each event (Tết, Noel) whether it is running, and for Noel how many players
+took the current gift.
 
 - **Sự kiện đang bật**: choose **Tết**, **Noel** or **Tắt sự kiện**. One event at a time, Tết by default; the choice applies at once.
   Each event keeps its own settings and gift round, so choosing it again pays nobody the same gift twice.
 - The switches of each event apply at once too: **Trang trí**, **Tuyết rơi**, **Menu Noel**, **Hộp quà ngoài sân** and the gift.
   Noel furniture is on sale while the event as a whole runs. Tet has its own switches: decorations, fireworks and falling
-  blossoms, menu, furniture, envelopes in the yard and the gift.
-- Gift: amount (up to $100,000) and message. **Phát lại quà** starts a new round, so everyone can take the gift once more.
+  blossoms, menu, furniture and envelopes in the yard.
+- Gift (Noel only): amount (up to $100,000) and message. **Phát lại quà** starts a new round, so everyone can take the gift once more.
 - Optional start and end dates; with no end the event runs until it is switched off or another one is chosen.
 - API: `GET /events` (public) gives the config and the server time. With the admin token: `GET /admin/events`,
   `PUT /admin/events` with `{"on": "tet"}` (or `"noel"`, or `null` for none),
   `PUT /admin/events/<noel or tet>` with any part of the config (`{"enabled": false}`, `{"gift": {"amount": 500}}`, `{"endAt": null}`; `{"enabled": true}` switches the other event off)
-  and `POST /admin/events/<noel or tet>/replay-gift` with `{"round": <current round>}`.
+  and `POST /admin/events/noel/replay-gift` with `{"round": <current round>}`. Tet has no money gift: its `gift` is ignored.
 - Rolling the server back to a version without gifts loses the "already taken" marks of every shop it saves meanwhile:
   those players get the current gift again after the next deploy.
 

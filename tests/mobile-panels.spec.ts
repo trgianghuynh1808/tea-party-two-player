@@ -332,7 +332,7 @@ for (const size of SIZES) {
           await page.locator(".side-panel").evaluate((el) => (el.scrollTop = 0));
           await page.screenshot({ path: `.agents/screenshots/t16-${tag}-${panel.slice(1)}.png` });
           // Xây starts with the house cards: the first two show whole, with the button that buys the first one.
-          const items = page.locator(`${panel} :is(.house-card, .decor-item)`);
+          const items = page.locator(`${panel} :is(.house-card, .decor-item):visible`); // not a switched-off event's
           const first = await items.first().evaluate((el) => ((el as HTMLElement).id ||= "t9-first"));
           const second = await items.nth(1).evaluate((el) => ((el as HTMLElement).id ||= "t9-second"));
           expect(await outOfReach(page, `${panel} #${first}, ${panel} #${second}`)).toEqual([]);

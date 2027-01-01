@@ -7,6 +7,7 @@ import {
   CUSTOM_DECOR_PREFIX,
   DECORATION_CATALOG,
   EVENT_IDS,
+  hasMoneyGift,
   EVENT_PARTS,
   MAX_GIFT_AMOUNT,
   MAX_GIFT_MESSAGE_LENGTH,
@@ -70,7 +71,7 @@ import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from
  *   a PNG, signature-checked and <= CUSTOM_DECOR_MAX_IMAGE_BYTES; 409 over CUSTOM_DECOR_MAX_ITEMS)
  * - DELETE /admin/custom-decor/:kind        -> removes the piece; 404 if unknown, 409 while any user's
  *   furniture or yard still uses it
- * - GET    /admin/events                    -> { events: { <id>: { config, running, claimed, parts } }, now, saved, storage,
+ * - GET    /admin/events                    -> { events: { <id>: { config, running, claimed, parts, moneyGift } }, now, saved, storage,
  *   maxGiftAmount, maxGiftMessageLength }; `claimed` = players who took the current gift round
  *   (null = could not be counted right now), `parts` = the switches this event has (EVENT_PARTS)
  * - PUT    /admin/events                    -> body { on: <id> | null }: the one event switched on, null = all off
@@ -519,7 +520,7 @@ export function registerAdminRoutes(app: Application): void {
         console.error("[admin] counting gift claims failed", err);
         return null;
       });
-      return [id, { config, running: isEventRunning(id), claimed, parts: EVENT_PARTS[id] }] as const;
+      return [id, { config, running: isEventRunning(id), claimed, parts: EVENT_PARTS[id], moneyGift: hasMoneyGift(id) }] as const;
     });
     return {
       events: Object.fromEntries(await Promise.all(entries)),
@@ -576,6 +577,7 @@ export function registerAdminRoutes(app: Application): void {
   app.post("/admin/events/:id/replay-gift", JSON_BODY, async (req, res) => {
     const id = eventIdOf(req.params.id);
     if (!id) return void res.status(404).json({ error: "không có event này" });
+    if (!hasMoneyGift(id)) return void res.status(404).json({ error: "event này không có quà tiền" });
     const round = ((req.body ?? {}) as { round?: unknown }).round;
     if (typeof round !== "number") return void res.status(400).json({ error: "body must be { round } (the current round)" });
     try {

@@ -1,0 +1,23 @@
+{
+  "name": "Quán Trà Sữa",
+  "short_name": "Quán Trà Sữa",
+  "description": "Mở quán trà sữa cùng bạn bè: pha trà, câu cá, làm vườn, chăn nuôi.",
+  "lang": "vi",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "landscape",
+  "theme_color": "#1e1b2e",
+  "background_color": "#1e1b2e",
+  "categories": ["games"],
+  "icons": [
+    { "src": "assets/pwa/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/pwa/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/pwa/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "assets/pwa/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "related_applications": [
+    { "platform": "webapp", "url": "https://tea-party-game.eridev.asia/manifest.webmanifest" }
+  ]
+}

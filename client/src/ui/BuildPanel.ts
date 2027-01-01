@@ -602,7 +602,8 @@ export class BuildPanel {
     root.append(title, this.moneyLabel, guestNote, help, bar.node, list);
     bar.attach();
     this.unsubscribers.push(bar.destroy);
-    this.unsubscribers.push(watchEventItems(room, eventGroups.map((g, i) => ({ ...g, tab: bar.tabs[i] }))));
+    // tabs[0] belongs to the houses group, which is not in eventGroups.
+    this.unsubscribers.push(watchEventItems(room, eventGroups.map((g, i) => ({ ...g, tab: bar.tabs[i + 1] }))));
 
     const $ = Callbacks.get(room);
     this.unsubscribers.push(
