@@ -2,6 +2,7 @@ import type { Application } from "express";
 import {
   DEFAULT_EVENTS,
   EVENT_IDS,
+  hasMoneyGift,
   isEventActive,
   onlyEvent,
   sanitizeEventConfig,
@@ -129,14 +130,15 @@ function changedTime(raw: unknown, current: number | undefined): number | undefi
 
 /**
  * Apply a partial change from the admin portal: missing or invalid fields keep their current value, and
- * `gift.round` is ignored (only `replayGift` raises it, so a stale page cannot lower it).
+ * `gift.round` is ignored (only `replayGift` raises it, so a stale page cannot lower it), as is the whole `gift` of an
+ * event without a money gift.
  * Returns undefined, changing nothing, when the event would end before it starts.
  *
  * Only one event is on at a time: switching one on switches the others off.
  */
 export async function updateEvent(id: EventId, change: Record<string, unknown>): Promise<EventConfig | undefined> {
   const current = events[id];
-  const gift = isRecord(change.gift) ? change.gift : {};
+  const gift = hasMoneyGift(id) && isRecord(change.gift) ? change.gift : {};
   const next = sanitizeEventConfig(
     {
       ...change,

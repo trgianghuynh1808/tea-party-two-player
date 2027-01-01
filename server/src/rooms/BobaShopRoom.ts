@@ -182,6 +182,7 @@ import {
   EVENT_GIFT,
   EVENT_GIFT_SEEN,
   EVENT_IDS,
+  hasMoneyGift,
   type EventGiftEvent,
   type EventGiftSeenMessage,
   PET_PAT_SERVER_MS,
@@ -1148,7 +1149,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   /**
-   * Running events hand their gift to everyone in the room, also when the admin switches it on or sends it again
+   * Running events that have a money gift (`hasMoneyGift`) hand it to everyone in the room, also when the admin switches it on or sends it again
    * mid-game. The shop pays once per round; the card is sent again until the player closed it (EVENT_GIFT_SEEN),
    * so one lost on the way or to a page reload still shows up.
    */
@@ -1165,7 +1166,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       if (!key || !this.state.players.get(client.sessionId)?.online) continue;
       for (const id of EVENT_IDS) {
         const { gift } = eventConfig(id);
-        if (!gift.enabled || !isEventRunning(id)) continue;
+        if (!hasMoneyGift(id) || !gift.enabled || !isEventRunning(id)) continue;
         const claim = shopOf(key).claimEventGift(id, gift);
         if (!claim) continue;
         const event: EventGiftEvent = { event: id, round: claim.round, amount: claim.amount, message: gift.message };
