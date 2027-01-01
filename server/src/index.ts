@@ -22,6 +22,7 @@ import {
 import { BobaShopRoom } from "./rooms/BobaShopRoom.js";
 import { PresenceRoom } from "./rooms/PresenceRoom.js";
 import { registerAdminRoutes } from "./admin.js";
+import { registerPinAdminRoutes, registerPinRoutes } from "./auth/routes.js";
 import { setFashionEventSource } from "./fashion/events.js";
 import { registerFashionRoutes } from "./fashion/players.js";
 import { chat } from "./chat/service.js";
@@ -114,7 +115,9 @@ const server = defineServer({
     });
     registerFashionRoutes(app);
     registerSocialRoutes(app);
+    registerPinRoutes(app);
     registerAdminRoutes(app);
+    registerPinAdminRoutes(app); // after registerAdminRoutes: behind its ADMIN_TOKEN check
     registerEventRoutes(app);
     // Public custom-furniture catalog + artwork PNGs (fetched by the client on page load).
     registerCustomDecorRoutes(app);

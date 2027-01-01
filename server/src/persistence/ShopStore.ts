@@ -1,33 +1,39 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { encodeLivestockSave, getLegacyCharacter, mergeClimbBest, sanitizeClimbBest, parseLivestockSave, sanitizeGiftBoxDay, sanitizeWardrobe } from "@boba/shared";
-import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getHouseWall, parseHouseWallKey, canBuildCell, houseSlotAt, MAX_HOUSES, type SavedHouse, getHouse, parseHousePaid, getBuildTile, getDecorationDef, getFarmCrop, getFish, isValidShopId, layerOf, parseTileKey, tileKey, emptyFarmSave, FARM_BIRD_MAX, FARM_BIRD_PRICE, FARM_PHASE_LABELS, FARM_CELLS_PER_LAND, FARM_PLOT_COUNT, FARM_WORKER_APPEARANCES, FARM_WORKER_HIRE_PRICE, FARM_WORKER_MAX, FARM_WORKER_TASKS, farmWorkerAppearanceFor, parseProgressSave, type DecorationDef, type FarmCropPhase, type FarmSave, type FarmWorkerAppearance, type FarmWorkerTripSave, type PlacedHouse, type ShopSave, sanitizeGiftClaims, type EventGiftClaim, type EventGiftClaims, type EventId, type EventsConfig } from "@boba/shared";
+import type { PinStorage } from "../auth/PinService.js";
 
 /**
- * The game's database: six collections.
+ * The game's database: nine collections.
  * - users: one record per username (display name, timestamps, and the id of the user's shop).
  * - shops: money + furniture, linked from the user record by shopId.
  * - decor: portal-added custom furniture (definition + cut-out PNG), one record per kind.
  * - events: one record, the seasonal-event config set in the admin portal.
  * - social: friends and friend requests, one record per username (same id as in users); missing = none.
  * - chats: the last private messages between two friends, one record per pair; missing = none.
+ * - pins: the hashed PIN of a player (server/src/auth/), one record per username (same id as in users); missing = none.
+ * - pinTries: wrong PINs for a username, only while there are some.
+ * - secrets: what this server signs and hashes PINs with, made on first use. Losing it makes every PIN and token invalid.
  *
  * Two backends:
  * - Upstash Redis (REST API) when UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN are set
- *   (keys boba:user:<id>, boba:shop:<shopId>, boba:decor:<kind>, boba:events:config, boba:social:<id> and boba:chat:<id>). Use this on hosts with an
+ *   (keys boba:user:<id>, boba:shop:<shopId>, boba:decor:<kind>, boba:events:config, boba:social:<id>, boba:chat:<id>, boba:pin:<id>, boba:pintries:<id> and boba:secret:<id>). Use this on hosts with an
  *   ephemeral disk (Render free wipes it on every restart/sleep/deploy).
  * - Otherwise JSON files: <DATA_DIR>/users/<id>.json, <DATA_DIR>/shops/<shopId>.json,
- *   <DATA_DIR>/decor/<kind>.json, <DATA_DIR>/events/config.json, <DATA_DIR>/social/<id>.json and
- *   <DATA_DIR>/chats/<id>.json (DATA_DIR defaults to server/data).
+ *   <DATA_DIR>/decor/<kind>.json, <DATA_DIR>/events/config.json, <DATA_DIR>/social/<id>.json,
+ *   <DATA_DIR>/chats/<id>.json, <DATA_DIR>/pins/<id>.json, <DATA_DIR>/pinTries/<id>.json and <DATA_DIR>/secrets/<id>.json (DATA_DIR defaults to server/data).
  */
-type Collection = "users" | "shops" | "decor" | "events" | "social" | "chats";
+type Collection = "users" | "shops" | "decor" | "events" | "social" | "chats" | "pins" | "pinTries" | "secrets";
 
 interface Backend {
   name: string;
   read(collection: Collection, id: string): Promise<string | undefined>;
   write(collection: Collection, id: string, json: string): Promise<void>;
+  /** Store a record only if there is none with this id, also against other servers. False = there is one, left as it is. */
+  create(collection: Collection, id: string, json: string): Promise<boolean>;
   /** Several records at once (one Redis command), in the order of `ids`. */
   readMany(collection: Collection, ids: string[]): Promise<(string | undefined)[]>;
   /** Several records together: on Redis one command that stores all of them or none. */
@@ -63,6 +69,23 @@ const fileBackend: Backend = {
     await writeFile(tmp, json, "utf8");
     await rename(tmp, file);
   },
+  /** A hard link fails when the name is taken, and the file appears with its whole content. */
+  async create(collection, id, json) {
+    const dir = path.join(DATA_DIR, collection);
+    const file = path.join(dir, `${id}.json`);
+    await mkdir(dir, { recursive: true });
+    const tmp = `${file}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(tmp, json, { encoding: "utf8", mode: 0o600 });
+      await link(tmp, file);
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw err;
+    } finally {
+      await unlink(tmp).catch(() => {});
+    }
+  },
   readMany(collection, ids) {
     return Promise.all(ids.map((id) => fileBackend.read(collection, id)));
   },
@@ -91,7 +114,7 @@ const fileBackend: Backend = {
 // ---------------------------------------------------------------- Upstash Redis backend (cloud)
 
 const REDIS_TIMEOUT_MS = 10_000;
-const REDIS_PREFIX: Record<Collection, string> = { users: "boba:user:", shops: "boba:shop:", decor: "boba:decor:", events: "boba:events:", social: "boba:social:", chats: "boba:chat:" };
+const REDIS_PREFIX: Record<Collection, string> = { users: "boba:user:", shops: "boba:shop:", decor: "boba:decor:", events: "boba:events:", social: "boba:social:", chats: "boba:chat:", pins: "boba:pin:", pinTries: "boba:pintries:", secrets: "boba:secret:" };
 
 function upstashBackend(url: string, token: string): Backend {
   /** Run one Redis command through the Upstash REST API: POST ["CMD", ...args]. */
@@ -103,7 +126,13 @@ function upstashBackend(url: string, token: string): Backend {
       signal: AbortSignal.timeout(REDIS_TIMEOUT_MS),
     });
     const body = (await res.json().catch(() => ({}))) as { result?: unknown; error?: string };
-    if (!res.ok || body.error) throw new Error(`Upstash ${args[0]} failed: ${res.status} ${body.error ?? ""}`.trim());
+    if (!res.ok || body.error) {
+      // Upstash repeats the command in its errors: a record (or the server's secret) must not end up in the log.
+      const reason = (body.error ?? "").replace(/,?\s*command was:.*/is, "");
+      throw new Error(`Upstash ${args[0]} failed: ${res.status} ${reason}`.trim());
+    }
+    // A record that isn't there is `result: null`. No result at all is a broken answer, not a missing record.
+    if (body.result === undefined) throw new Error(`Upstash ${args[0]} gave an unreadable answer`);
     return body.result;
   }
   return {
@@ -114,6 +143,9 @@ function upstashBackend(url: string, token: string): Backend {
     },
     async write(collection, id, json) {
       await command(["SET", REDIS_PREFIX[collection] + id, json]);
+    },
+    async create(collection, id, json) {
+      return (await command(["SET", REDIS_PREFIX[collection] + id, json, "NX"])) === "OK";
     },
     async readMany(collection, ids) {
       if (!ids.length) return [];
@@ -201,13 +233,15 @@ export async function saveUser(user: UserRecord): Promise<void> {
 }
 
 /**
- * Delete a user's whole footprint: their shop save first, then the user record. Shop first, so a
+ * Delete a user's whole footprint: their shop save first, then their PIN (the name is free again) and the user record. Shop first, so a
  * delete interrupted in between leaves a user record without a shop, and the game then recreates
  * an empty shop ($0) on the next join. Callers must first stop the shop from writing (forgetShop).
  */
 export async function deleteUserRecords(user: UserRecord): Promise<void> {
   checkId(user.shopId);
   await backend.delete("shops", user.shopId);
+  await pinStorage.deletePin(user.key);
+  await pinStorage.deleteTries(user.key);
   await backend.delete("users", userIdOf(user.key));
   watcher?.deleted(user);
 }
@@ -791,6 +825,44 @@ export async function writeChats(records: { players: readonly [string, string] }
 export async function deleteChat(players: readonly [string, string]): Promise<void> {
   await backend.delete("chats", chatIdOf(players));
 }
+
+// ---------------------------------------------------------------- Player PINs
+
+const PIN_SECRET_ID = "pin";
+
+/** Parsed record. The JSON error is replaced: it quotes the text. */
+async function readPrivate(collection: Collection, id: string): Promise<unknown> {
+  const raw = await backend.read(collection, id);
+  const data = parseJson(raw);
+  if (raw !== undefined && data === undefined) throw new Error(`Corrupt record in ${collection}`);
+  return data;
+}
+
+async function readPinSecret(): Promise<string | undefined> {
+  const data = (await readPrivate("secrets", PIN_SECRET_ID)) as { value?: unknown } | null | undefined;
+  if (data === undefined) return undefined;
+  if (typeof data?.value !== "string" || data.value.length < 32) throw new Error("Corrupt PIN secret");
+  return data.value;
+}
+
+/** See PinStorage: everything rejects when storage can't be read, nothing unreadable passes for missing. */
+export const pinStorage: PinStorage = {
+  readPin: (key) => readPrivate("pins", userIdOf(key)),
+  createPin: (key, record) => backend.create("pins", userIdOf(key), JSON.stringify(record)),
+  deletePin: (key) => backend.delete("pins", userIdOf(key)),
+  // Tries that can't be parsed count as none: they must not keep anyone out for good.
+  readTries: async (key) => parseJson(await backend.read("pinTries", userIdOf(key))),
+  writeTries: (key, tries) => backend.write("pinTries", userIdOf(key), JSON.stringify(tries)),
+  deleteTries: (key) => backend.delete("pinTries", userIdOf(key)),
+  async secret(fresh) {
+    const saved = await readPinSecret();
+    if (saved) return saved;
+    if (await backend.create("secrets", PIN_SECRET_ID, JSON.stringify({ version: 1, value: fresh }))) return fresh;
+    const first = await readPinSecret(); // another server was faster
+    if (!first) throw new Error("The PIN secret is not readable yet");
+    return first;
+  },
+};
 
 // ---------------------------------------------------------------- Custom furniture (admin portal)
 
