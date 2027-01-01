@@ -228,8 +228,10 @@ and stone walls were also toned down. The authors do not endorse this game. Lice
 
 `client/public/assets/houses/partitions.png` and its parts in `client/assets-src/houses/walls/` are **modified** versions
 of the packs below: tiles cut out, quarters put together into the 16 ways a wall joins its neighbours, the backing around
-the tops made transparent, fronts and edge columns added from the same tiles, door leaves and frames combined, everything
-packed into one picture (`client/assets-src/tools/build_house_walls.py`). The authors do not endorse this game.
+the tops made transparent, fronts and edge columns added from the same tiles, door leaves and frames combined; then the walls
+made lower (rows of the fronts and most of the tops left out, panels set between corners and doors), the door frames cut
+down to two low posts with the lower part of the leaf between them, and everything packed into one picture
+(`client/assets-src/tools/build_house_walls.py`). The authors do not endorse this game.
 
 **These modified pictures are released under the same licence,
 [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/):** you may use and change them if you credit the authors

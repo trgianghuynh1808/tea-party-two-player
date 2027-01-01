@@ -854,7 +854,8 @@ export class ShopScene extends Phaser.Scene {
     }
     const people = [...this.players.values()].map((v) => v.container);
     this.houseView?.update(dt, people, this.room && this.players.get(this.room.sessionId)?.container);
-    this.houseWalls?.update(dt, people);
+    const lying = [...this.players.values()].filter((v) => (v.sleeping || v.tantrum) && !v.moving).map((v) => v.container);
+    this.houseWalls?.update(dt, people, lying);
     this.customers?.update(dt);
     this.staffView?.update(dt);
     this.chefView?.update(dt);

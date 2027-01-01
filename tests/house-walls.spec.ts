@@ -23,7 +23,7 @@ import { TEST_CLIENT_URL, TEST_SERVER_URL } from "./ports";
 /**
  * Partition walls inside a house (rules in shared/src/houseWalls.ts, unit-tests/house-walls.test.ts):
  * - T1: the host draws a wall across the room through the panel, puts a door in it, walks through the door but not through the
- *   wall, sees somebody behind it, erases a piece, and finds the rest in a room opened later; the friend sees the same walls and draws one for the price shown.
+ *   wall, lies down behind it, erases a piece, and finds the rest in a room opened later; the friend sees the same walls and draws one for the price shown.
  * - T2: the same gestures with touches at 844x390; drawing never walks, and "Đi lại" stays on from the house to the yard.
  * - T3: in the yard Esc gives up the drag, then puts the material down, like inside.
  */
@@ -36,7 +36,7 @@ const SLOT = 0;
 const room: HouseRoom = houseRoom(SLOT, KIND);
 const price = (kind: string) => HOUSE_WALLS.find((w) => w.kind === kind)!.price;
 
-type DrawnWall = { key: string; frame: string; alpha: number; sides: string };
+type DrawnWall = { key: string; frame: string; alpha: number; ends: string };
 type GameHook = {
   room: { roomId: string; sessionId: string };
   send(type: string, payload?: unknown): void;
@@ -204,9 +204,17 @@ test("T1: a wall with a door splits the house: through the door, not through the
     await warp(page, centre(DOOR - 3, 7));
     expect((await hold(page, "ArrowDown", 1200)).y).toBeLessThan(line.top + BUILD_TILE / 2);
     expect(areaOf(await me(page))).toBe("house");
-    // Behind the wall: it goes see-through there, and only there.
-    await expect.poll(async () => (await drawn(page))[key(DOOR - 3, ROW)].alpha).toBeLessThan(0.5);
-    expect((await drawn(page))[key(DOOR + 4, ROW)].alpha).toBe(1);
+    // Standing right behind the low wall they show; lying there they don't, so it goes see-through, and only there.
+    await page.screenshot({ path: shot("behind-wall-1280x800") });
+    const alpha = async (cx: number) => (await drawn(page))[key(cx, ROW)].alpha;
+    expect(await alpha(DOOR - 3)).toBe(1);
+    await page.getByRole("button", { name: "Ngủ" }).first().click();
+    await expect.poll(() => alpha(DOOR - 3)).toBeLessThan(0.5);
+    expect(await alpha(DOOR + 4)).toBe(1);
+    await hold(page, "ArrowLeft", 300);
+    await expect.poll(() => alpha(DOOR - 3)).toBe(1);
+    expect((await drawn(page))[key(DOOR - 1, ROW)].frame).toBe("house_wall_cream-10-post2");
+    expect((await drawn(page))[key(DOOR + 1, ROW)].frame).toBe("house_wall_cream-10-post1");
 
     // The friend sees the same walls, may add to them and has no eraser.
     const guest = await other.newPage();
@@ -248,6 +256,7 @@ test("T1: a wall with a door splits the house: through the door, not through the
     await drag([DOOR - 4, 3], [DOOR - 4, ROW - 1]);
     await expect.poll(async () => (await walls(page))[key(DOOR - 4, ROW - 1)]).toBe("house_wall_blue");
     await expect.poll(async () => (await drawn(page))[key(DOOR - 4, ROW)].frame).toBe("house_wall_cream-10"); // another look: it ends at the wall
+    expect((await drawn(page))[key(DOOR - 4, ROW)].ends).toBe("||house_wall_blue|");
     const before = (await me(page)).money;
     await tool(page, "erase").click();
     await drag([DOOR - 4, 4], [DOOR - 4, 5]);

@@ -452,8 +452,8 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - **Partition walls**: inside a house the catalog starts with **🧱 Tường ngăn**: cream, wooden or blue papered walls, a door and
   (host only) the eraser, at the prices of the yard's walls. Pick one, then drag over the floor: walls draw a line or the outline
   of a room. Pick it again or press **Esc** to put it down. A door goes on one cell of a wall that runs across; in a wall that
-  runs down the screen, leave a cell empty instead. Walls block the way, doors open by themselves, and a wall that hides
-  somebody turns see-through. Building over a wall or erasing it gives back 50%.
+  runs down the screen, leave a cell empty instead. The walls are low: you can look over them. They block the
+  way, doors open by themselves, and a wall in front of somebody lying on the floor turns see-through. Building over a wall or erasing it gives back 50%.
 - Walls can't stand on furniture, on people or right at the way out, can't form a solid block, and never shut anybody in.
   They are saved with the house; those that don't fit into a smaller house are sold with the swap.
 - Right after an update, while the other player still has the old version open, only your first house opens, in a small

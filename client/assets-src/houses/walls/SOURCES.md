@@ -12,7 +12,11 @@ further changes must be shared under the same licence.
 
 What was changed: tiles cut out, quarters put together into the 16 ways a wall joins its neighbours, the dark backing
 around the tops made transparent, the front put under the top, real edge columns added on open sides, door leaves and
-frames combined. Nothing was drawn.
+frames combined. The game's picture is lower again (2027-01-01): a wall keeps an 8 px strip of its top and 28 rows of its
+front, the cream panels are set to the stretch between corners and door posts, a door is two low posts (the ends of the
+lintel as capitals on a shortened shaft) with the lower part of its leaf. Nothing was drawn.
 
 `wall_<look>_<mask>.png` 32x64 (mask N=1 E=2 S=4 W=8, like `connectMask`), `door_h_<look>_{closed,open}.png` 48x64;
-drawn at 1.25x with the bottom centre on the bottom centre of a 40 px cell. Packed by `../../tools/build_house_walls.py`.
+full height. `../../tools/build_house_walls.py` makes the low ones from `wall_<look>_10.png` (across), `wall_<look>_5.png`
+(down) and the doors, and packs them; the game draws them at 1.25x with the bottom centre on the bottom centre of a 40 px
+cell.
