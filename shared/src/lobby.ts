@@ -8,7 +8,13 @@
 // - A dropped player keeps their seat for RECONNECT_GRACE_SECONDS; a room with nobody left is removed.
 
 /** Players per room. */
-export const MAX_PLAYERS = 2;
+export const MAX_PLAYERS = 5;
+
+/** Players per room while somebody's client doesn't know bigger ones (JoinOptions.bigRoom). Also what an older server allows. */
+export const SMALL_ROOM_PLAYERS = 2;
+
+/** The ring at each player's feet, by Player.colorIndex: one each. No yellow: that is the edge of one's own ring. */
+export const PLAYER_COLORS = [0xe76f51, 0x457b9d, 0x3a9d5d, 0x7b4fc0, 0xf27ab8] as const;
 
 /** How often the lobby refreshes the room list. */
 export const ROOMS_POLL_MS = 1000;
@@ -35,6 +41,7 @@ export interface RoomInfo {
   /** Who opened the room: it stays theirs to come back to after they left ("" when unknown, missing from an older server). */
   hostName?: string;
   players: RoomPlayerInfo[];
+  /** As many as this room takes now (see JoinOptions.bigRoom). */
   maxPlayers: number;
   /** When the room was opened (ms since epoch, server clock). */
   createdAt: number;
@@ -52,6 +59,7 @@ export interface RoomMetadata {
   name: string;
   hostName: string;
   players: RoomPlayerInfo[];
+  maxPlayers: number;
 }
 
 /** Options sent with client.create() / client.joinById(). */
@@ -93,6 +101,11 @@ export interface JoinOptions {
    * could not see such an order.
    */
   tet?: boolean;
+  /**
+   * This client knows rooms of MAX_PLAYERS. While somebody in the room doesn't, it takes SMALL_ROOM_PLAYERS, and a client
+   * that doesn't is refused where that many others are already in.
+   */
+  bigRoom?: boolean;
 }
 
 /** Matchmaking errors (thrown by the room, shown in the lobby). */

@@ -7,7 +7,7 @@ import {
   SHIFT_EXP,
   ServerEvents,
   VENUES,
-  getVenue,
+  venueFor,
   levelFromExp,
   venueStars,
   type StartShiftMessage,
@@ -41,6 +41,8 @@ export class ShiftOverlay {
   private sawShiftEnd = false;
   /** Who was in the room when that shift ended: each of them got SHIFT_EXP. */
   private rewarded = new Set<string>();
+  /** How many they were: the stars and the split on the results are theirs, whoever comes or goes later. */
+  private team = 0;
   /** The level that EXP took the local player to, 0 = no level-up. */
   private levelUp = 0;
   /** Venue suggested first: where the local player is standing (the restaurant, or else the tea shop). */
@@ -59,6 +61,7 @@ export class ShiftOverlay {
         this.sawShiftEnd = phase === GamePhase.Ended && previous === GamePhase.Playing;
         this.collapsed = false;
         this.rewarded = new Set(this.sawShiftEnd ? room.state.players.keys() : []);
+        this.team = this.rewarded.size;
         // The reward arrives in the same patch as the phase.
         const xp = room.state.players.get(room.sessionId)?.xp ?? 0;
         const { level } = levelFromExp(xp);
@@ -145,14 +148,15 @@ export class ShiftOverlay {
           "Coi chừng khách 👑 VIP, 🧐 khó tính, 👨‍👩‍👧 nhóm!",
       ),
       el("p", "hint long", `Nội thất của ${state.hostName || "chủ phòng"} · doanh thu chia đều khi hết ca (rời giữa ca thì mất phần).`),
-      ...(players >= 2 ? [el("p", "ready", "✅ Đủ 2 người rồi!")] : []),
+      ...(players >= 2 ? [el("p", "ready", `✅ Có ${players} người rồi!`)] : []),
       this.actions("Bắt đầu ca"),
     );
   }
 
   private renderResults(card: HTMLElement, state: BobaShopState) {
-    const venue = getVenue(state.venue);
-    const stars = venueStars(venue.id, state.shiftEarnings);
+    const team = this.team || state.players.size;
+    const venue = venueFor(state.venue, team);
+    const stars = venueStars(venue.id, state.shiftEarnings, team);
     const starRow = el("div", "stars");
     for (let i = 0; i < 3; i++) starRow.append(el("span", i < stars ? "on" : "off", "★"));
 
@@ -172,8 +176,11 @@ export class ShiftOverlay {
       const amount = player.shiftShare >= 0 ? `+${formatMoneyFull(player.shiftShare)}` : `−${formatMoneyFull(-player.shiftShare)}`;
       const wallet = el("span");
       setMoney(wallet, player.money);
-      const row = el("li", "", `${me ? "🫵 Bạn" : `👤 ${player.name}`}: ${amount} → ví `);
-      row.append(wallet, this.rewarded.has(sessionId) ? ` · +${SHIFT_EXP} EXP` : "");
+      // One line each: a long name gives way.
+      const row = el("li", "share");
+      const got = el("span", "share-got", `: ${amount} → ví `);
+      got.append(wallet, this.rewarded.has(sessionId) ? ` · +${SHIFT_EXP} EXP` : "");
+      row.append(el("span", "share-who", me ? "🫵 Bạn" : `👤 ${player.name}`), got);
       shares.append(row);
     });
 
@@ -181,7 +188,7 @@ export class ShiftOverlay {
     card.classList.add("results");
     const lists = el("div", "shift-lists");
     const split = el("div");
-    split.append(el("p", "", `👥 Chia đều cho ${state.players.size} người:`), shares);
+    split.append(el("p", "", `👥 Chia đều cho ${team} người:`), shares);
     lists.append(stats, split);
 
     card.append(
@@ -198,7 +205,9 @@ export class ShiftOverlay {
   private actions(startLabel: string): HTMLElement {
     const row = el("div", "actions");
     const picks = el("div", "venue-picks");
-    const buttons = Object.values(VENUES).map((v) => {
+    const players = this.room.state.players.size;
+    const buttons = Object.values(VENUES).map(({ id }) => {
+      const v = venueFor(id, players);
       const start = el("button", `venue-pick${v.id === this.here ? " here" : ""}`);
       start.type = "button";
       start.title = `${startLabel}: ${v.name} (${v.shiftSeconds / 60} phút, ${goals(v)})`;

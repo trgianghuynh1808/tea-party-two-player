@@ -7,9 +7,9 @@
 ![Node.js](https://img.shields.io/badge/Node.js-339933?logo=nodedotjs&logoColor=white)
 ![Tests](https://img.shields.io/badge/tests-Playwright-2EAD33?logo=playwright&logoColor=white)
 
-2-player online co-op boba tea shop game (npm workspaces monorepo).
+Online co-op boba tea shop game for up to 5 players (npm workspaces monorepo).
 
-- `server/` — Node.js + TypeScript + Colyseus 0.18 (`BobaShopRoom`: 2 players per room; `PresenceRoom`: who is online, used for invites; `SharedShop`: money + furniture + garden + livestock farm + progression shared by all rooms)
+- `server/` — Node.js + TypeScript + Colyseus 0.18 (`BobaShopRoom`: up to 5 players per room; `PresenceRoom`: who is online, used for invites; `SharedShop`: money + furniture + garden + livestock farm + progression shared by all rooms)
 - `client/` — Vite + TypeScript + Phaser 3.90
 - `shared/` — constants, station layout, movement code and Colyseus Schema used by both sides
 
@@ -77,8 +77,8 @@ Open http://localhost:5173:
 
 Rooms & usernames (`shared/src/lobby.ts`, `server/src/rooms/BobaShopRoom.ts`, `server/src/rooms/PresenceRoom.ts`):
 
-- A room holds at most 2 players. Each username has its own shop save (wallet + furniture). A room shows the
-  furniture of whoever opened it (the host). Both players can decorate: everyone may add new pieces (paid from
+- A room holds at most 5 players (2 while somebody in it still runs an older version of the game). Each username has its own shop save (wallet + furniture). A room shows the
+  furniture of whoever opened it (the host). Everyone in the room can decorate: everyone may add new pieces (paid from
   their own wallet) and move / turn / sell placed furniture (the refund goes to the host).
 - Rooms are private: joining needs a one-time invite token (valid 2 minutes, not used up when the room turns out full) that only the host can send —
   either with **Mời** or by approving a **Xin vào** request. A player coming back to their own seat (dropped,
@@ -98,7 +98,7 @@ To play from another machine on the same LAN, open the **Network** URL printed b
 ## Gameplay
 
 - The shop starts closed: walk around and practice, then press **Bắt đầu ca** to open a 4-minute shift.
-- At the end of the shift you get 1–3 stars based on shift earnings ($120 / $260 / $420), plus served/missed stats. The shift's earnings (minus penalties) are split equally between the players in the room
+- At the end of the shift you get 1–3 stars based on shift earnings ($120 / $260 / $420 for one or two players; each further player brings more customers and raises the goals, `venueFor`), plus served/missed stats. The shift's earnings (minus penalties) are split equally between the players in the room
   and added to each player's wallet; leftover dollars go one each to the first players, and no wallet goes below $0.
 - Money from $10,000 on is shortened and rounded down (`$12.5K`, `$1.25M`, `$2.4B`); hover or tap your wallet to see every
   digit. Listed prices and buy buttons are short too (`$50K`), but only when no digit gets lost (`$12,550` stays whole).
@@ -121,19 +121,19 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   and ears, glasses, neck, back and tail. Tap a thing to try it on and drag the figure to turn it; only what you buy is paid
   for, from your own wallet, and it is yours for good (nothing can be sold back). Everything fits all four people. A whole outfit
   replaces top and bottom and the other way round; a slot without anything shows the plain default clothes. **Bộ phối** keeps
-  three outfits. The other player sees the change at once. Clothes are for looks only. The Christmas clothes are sold only while
+  three outfits. The others see the change at once. Clothes are for looks only. The Christmas clothes are sold only while
   the Noel event runs, the Tet clothes (brocade áo dài, áo tấc, lion dancer, turbans, blossom branches...) only while the Tet event
   runs; bought ones stay.
-- **🗺️ Bản đồ**: the little map in the side panel shows what is around you and where your friend is. Press it for the big map: a
+- **🗺️ Bản đồ**: the little map in the side panel shows what is around you and who is elsewhere; each face has the color of that player's ring. Press it for the big map: a
   tab for the street, every area and each house you own; press a place (a door, a machine, the dock, a plot, a barn, a bed...) on the
   picture or in the list to be there at once. Not possible during a shift, in a mini game, while fishing or while being carried: the
   map says why. Only what is bought or open is on it. On phones the little map is hidden while building or decorating and is below
   the orders during a shift.
-- The actions below work for every character, in the clothes they wear; both players see the same. The buttons are in the
+- The actions below work for every character, in the clothes they wear; everybody sees the same. The buttons are in the
   bottom-left corner of the game box (on phones: in the **💃 Cảm xúc** grid).
 - **Múa**, **Ăn vạ**, **Ngủ** (**💃 / 😭 / 😴**): dance in place, lie on the floor and kick, or lie down and sleep on the floor.
   Press the button again, or walk, sit, lie down, use a door, interact or fish, to stop. Starting one stops the others.
-- **Cõng** and **Bế** (**🫂 / 🤲**): whoever presses carries the other player on the back, or holds them in the arms. The other
+- **Cõng** and **Bế** (**🫂 / 🤲**): whoever presses carries the nearest free player on the back, or holds them in the arms. The other
   player must be close (within about 110 px, same area) and not busy (in bed, on a seat, fishing, or in another pair action).
   The carried player follows through doors and cannot walk, dance, cry, sleep or interact. The carrier presses
   **⬇ Thả xuống**, or the carried player **⬇ Xuống**, to end it. The two exclude each other.
@@ -205,7 +205,7 @@ Add or change drinks, ingredients and machines in `shared/src/menu.ts`; shift le
   carried to a container. A container matching a dish exactly is served at the table or the take-away counter.
 - Trash empties a container but keeps it. Harder dishes appear later in the shift.
 
-- The dining room starts empty: both players furnish it in decorate mode (buying with their own wallet and
+- The dining room starts empty: everybody in the room can furnish it in decorate mode (buying with their own wallet and
   moving / turning / selling pieces; everything is saved with the host's furniture).
   Customers sit on seats placed next to a table there; with no seats, everyone orders take-away at **Mang đi**.
 
@@ -218,8 +218,8 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 ### Fishing pond
 
 - Outside, walk further left past the restaurant to the **🎣 Khu câu cá** gate; its doormat leads into a pond.
-  The wooden dock at the top is where you walk, and fish swim back and forth in the water below (both players
-  see the same fish, each species with its own swimming animation). The pond is drawn as a cutaway view, with
+  The wooden dock at the top is where you walk, and fish swim back and forth in the water below (everybody
+  sees the same fish, a few more of them when more than two are in the room, each species with its own swimming animation). The pond is drawn as a cutaway view, with
   swaying weeds, rising bubbles and drifting lily pads. Every fish shows its name in a small label above it (rare
   and better add their rarity).
 - From the yard, the **🎣 Câu cá** card in the **☀️ Sẵn sàng mở quán?** picker walks you into the pond and
@@ -231,7 +231,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   hook. Space again pulls it back up (a hook that reaches the pond floor also rises); it
   climbs back at the same speed, and fish can still take it on the way up. A hook that touches any part of a
   fish's body gets one try at it per cast (the chance depends on your rod and the fish's rarity). A fish that
-  shakes it off darts away with a **Hụt!** beside the hook, which both players see. When a fish bites, ripples spread
+  shakes it off darts away with a **Hụt!** beside the hook, which everybody sees. When a fish bites, ripples spread
   around the float with a ❗ and a **Cá cắn câu!**
   toast; hold Space, the **🤜 GIỮ để kéo** button, or press-and-hold directly on the control bar to reel it in.
   The reel panel has two separate bars: **🐟 Tiến độ kéo cá (chỉ tăng trong vùng xanh)** fills as the fish gets
@@ -344,11 +344,11 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   Sowing takes the first species that still has a seed in the shared store (catalog order, cà rốt first) into the
   first owned, tilled, free plot. A worker never buys anything.
 - The **🌱 Vườn** tab lists every worker as **Nhân viên 1…n** with what it is doing: resting at home, walking to a
-  plot, working on it, or heading home. A worker on a trip is highlighted. Both players see the same list.
-- Looks are kept across trips and reloads and shared by both players. Older saves: each old per-task worker becomes
+  plot, working on it, or heading home. A worker on a trip is highlighted. Everybody sees the same list.
+- Looks are kept across trips and reloads and the same for everybody in the room. Older saves: each old per-task worker becomes
   one general worker, keeping at most 8 (the first ones in the save). An in-progress trip keeps its original schedule
   and task; free workers are saved without a task.
-- Both players see the same trip: the worker walks the grass lane around the lands, then steps onto the soil and
+- Everybody sees the same trip: the worker walks the grass lane around the lands, then steps onto the soil and
   stands just right of its plot, then retraces the route home and disappears. Its position
   follows the trip's absolute schedule (someone joining mid-trip sees the worker at the right point). At the plot
   it swings the task's tool (cuốc / xẻng / bình tưới / liềm). The tool gesture
@@ -366,11 +366,11 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   hovering above it, then 2.5s back to the nest. On arrival the bird catches one pest into the shared warehouse, but
   only if that plot still has both a crop and a pest; a bird never switches targets mid-flight.
 - Bird sprites: Chim Băng is ice-blue; Chim lửa uses the fire-bird sprite. The bird is drawn as a sprite on
-  both players' screens, from the nest in the top-right corner of the garden.
+  every player's screen, from the nest in the top-right corner of the garden.
 - The catch interval is 5s for both looks. A bird checks again once it is home and at least one interval has
   passed since it took off, so a trip never ends sooner than its interval.
 - The **🌱 Vườn** tab lists every bird with what it is doing: resting in the nest, flying to plot N, catching a pest on
-  plot N, or heading home. Both players see the same list.
+  plot N, or heading home. Everybody sees the same list.
 - Leaving the garden does not stop the workers or birds. The host's shop saves each bird and its in-progress trip,
   along with the plots, crop phases and warehouse. Absolute deadlines let the server catch up when the shop
   reopens without awarding a catch a second time. Older saves load into the two looks: in a bird list, old levels
@@ -397,7 +397,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 ### Livestock farm
 
 - The **🐄 Trại chăn nuôi** gate stands in the street between the fishing gate and the restaurant. The farm belongs to
-  the host, who alone buys, hires and sells; the other player can walk in, look at everything and pet the animals.
+  the host, who alone buys, hires and sells; the others can walk in, look at everything and pet the animals.
 - Like in the garden, hired workers do all the work: there is no button to feed or collect. The sidebar panel leads through
   four steps: **Chuồng → Nhân viên → Con giống → Máy xay và nông sản**. A step that lacks something says what, and a tap
   on it goes to the place that solves it. Young animals can't be bought before their barn and a worker.
@@ -427,7 +427,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
 - The **🎮 Mini game** gate stands in the street, south of the restaurant. Step onto its doormat for the list of games; they
   can't be started while a shift runs. The "Sẵn sàng mở quán?" board is hidden while you stand there,
   and the side panel says to step off the mat to start a shift.
-- **🧗 Leo núi buộc dây** needs exactly 2 players. One presses the button in the list, the other gets the invite wherever
+- **🧗 Leo núi buộc dây** is for exactly 2 players. One presses the button in the list (and picks whom to ask, when several others are in the room); that one gets the invite wherever
   they are and accepts or declines it (unanswered, it goes away after 60 s).
 - Pick one of 6 levels in the list; all are open, and each shows whether it has been done and the best time of the host's shop.
   Each one brings something new: **Đồi cỏ khởi hành** (head and rope), **Đồi hoa lò xo** (springs),
@@ -457,8 +457,8 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   many pieces and for how much).
 - Every house has its own room and its own furniture. The rooms are larger than the screen, the more expensive the house
   the larger, and the camera follows you around.
-- Step on the doormat to walk in; the other player can come in too. Inside, **🔨 Xây** opens the same furniture catalog as in the tea
-  shop, with the same rules for both players (locked while a shift runs; chairs and beds stay usable).
+- Step on the doormat to walk in; the others can come in too. Inside, **🔨 Xây** opens the same furniture catalog as in the tea
+  shop, with the same rules for everybody (locked while a shift runs; chairs and beds stay usable).
 - To furnish the far end of a room, walk there (phones: **🚶 Đi lại**, then **🪑 Xếp đồ tiếp**) or hold the piece you are
   dragging at the edge of the screen: the room scrolls along.
 - **Partition walls**: inside a house the catalog starts with **🧱 Tường ngăn**: cream, wooden or blue papered walls, a door and
@@ -468,7 +468,7 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   way, doors open by themselves, and a wall in front of somebody lying on the floor turns see-through. Building over a wall or erasing it gives back 50%.
 - Walls can't stand on furniture, on people or right at the way out, can't form a solid block, and never shut anybody in.
   They are saved with the house; those that don't fit into a smaller house are sold with the swap.
-- Right after an update, while the other player still has the old version open, only your first house opens, in a small
+- Right after an update, while somebody in the room still has the old version open, only your first house opens, in a small
   room; a note above the other doors (when you stand near one) says so. Partition walls are hidden and can't be built, which
   the **🧱 Tường ngăn** group says too. Once they reload the game everything is back.
 - Furniture inside is never lost with a sold house: it is back when you buy another one in its place. Anybody inside when the house is
@@ -604,10 +604,10 @@ WebSocket from the same origin. Then either:
   prop that would close the last way from the entry point to the garden's exit is refused with a message (when drawing a
   line, only the closing cells are left out); erasing and selling always work. Everyone may add new pieces (paid from their own wallet) and move, turn and sell
   placed furniture (the 50% refund goes to the host).
-- Drag furniture from the side panel into the shop to buy it (both players, paid from the buyer's wallet).
+- Drag furniture from the side panel into the shop to buy it (everybody, paid from the buyer's wallet).
   Drag placed furniture to move it, or drop it on **🗑** (or select it and press **Delete**) to sell it back for 50%.
   **Esc** or letting go over the side panel cancels a drag; **Esc** also deselects. Red outline = can't place there (machines, counters, other furniture); dropping
-  there changes nothing and shows why. If the other player sells the piece you are dragging, or a shift starts, the drag
+  there changes nothing and shows why. If somebody else sells the piece you are dragging, or a shift starts, the drag
   is cancelled. Rugs lie on the floor, so furniture can
   go on top of them.
 - The **⟳** badge on a catalog card means the piece has artwork for all four sides and can be turned: press **R**
@@ -619,7 +619,7 @@ WebSocket from the same origin. Then either:
   bought earlier have a home now too. They live in the tea shop, the restaurant, the yard or the garden: while anybody
   is in the same room or garden (in the yard: about as far as the screen shows), a pet strolls around its home (within
   80 px) with short rests; left alone for 20 seconds or a little more it goes to sleep in front of it, and wakes up when
-  somebody is back. Both players see it do nearly the same things. While decorating
+  somebody is back. Everybody sees it do nearly the same things. While decorating
   or building it sits at its home so the piece can be selected and dragged. Indoors the home takes up floor like other
   furniture; players walk past pets and homes freely. Art: drawn for this game (`client/assets-src/pets/`).
 - **Patting:** click or tap any pet, asleep or awake, and hearts rise over it on both screens. It is only for fun: no
@@ -637,14 +637,14 @@ WebSocket from the same origin. Then either:
   outdoor props, furniture): with no material picked, click a placed piece to select it, drag it to move it
   (green cell = fits, red = can't; let go over the panel and it stays where it was), drop it on **🗑** or press **Delete** to sell it back for 50%, **R** /
   **⟳ Xoay** to turn it (only pieces with all four side artworks can turn), and **Esc** or a click on an empty cell
-  to deselect. With a material picked, **Esc** gives up the drag, or else puts the material down. Both players can select / move /
+  to deselect. With a material picked, **Esc** gives up the drag, or else puts the material down. Everybody can select / move /
   turn / sell; guests can still only build new pieces on empty cells (no replacing, no eraser). The panel starts
   with no material picked. Furniture cards (every one-cell piece, including pets) are dragged straight from
   the panel onto an empty yard cell (**R** turns the ghost, **Esc** or dropping off the grid cancels; a cell that already holds something is refused with a
   message, for the host too); floors / walls /
   fences / doors keep the pick-a-tool-then-drag-to-draw tools (press the selected tool again to unpick it). Walking
   from the yard into the shop (or back) while **Xây** is on switches the panel and the tools to that area.
-  Placed pieces keep their rotation when the shop is saved and for the other player.
+  Placed pieces keep their rotation when the shop is saved and for the others in the room.
 - One shop per username (`server/src/shop/SharedShop.ts`, save id = hash of the name), one instance per server so
   every room using it (as host's furniture or as a player's wallet) sees the same state. Money + furniture + the
   garden + the livestock farm + the fish log + progression (EXP & stats) are saved ~1 s after the last change, and at most 15 s after the

@@ -5,6 +5,7 @@ import {
   isLegacyCradlePair,
   LEGACY_CRADLE_CARRIER,
   CARRY_REACH,
+  findPartner,
   HUG_GAP,
   HUG_REACH,
   KISS_GAP,
@@ -23,7 +24,7 @@ import {
   FASHION,
   FASHION_RESULT,
   FAST_SERVICE_TIP,
-  FISH_COUNT,
+  fishCountFor,
   FISH_SECONDS,
   FISHING_EXP,
   GamePhase,
@@ -33,6 +34,7 @@ import {
   HOOK_SPEED,
   JoinError,
   MAX_PLAYERS,
+  SMALL_ROOM_PLAYERS,
   MINIGAME_PROTOCOL,
   CustomerKind,
   GROUP_EXTRA_TIME_PER_DRINK,
@@ -134,6 +136,7 @@ import {
   makeFood,
   venueMenu,
   venueOrderDuration,
+  venueFor,
   venueSpawnInterval,
   type BedSpot,
   type SeatSpot,
@@ -212,6 +215,7 @@ import {
   type LivestockSceneEvent,
   formatMoneyFull,
   mapWorldOf,
+  landingNear,
   planTravel,
   travelBlockedReason,
   type MapTravelMessage,
@@ -262,9 +266,13 @@ const FARM_WORK_NOTICE_SECONDS = 5;
 const DISPOSE_FLUSH_MS = 5000;
 /** Connections a room accepts on top of its players (see BobaShopRoom.maxClients). */
 const SPARE_CONNECTIONS = 6;
+/** Where players stand when a tea shop shift starts (below the counters), one per Player.colorIndex. */
 const SPAWN_POINTS = [
   { x: 300, y: 400 },
   { x: 500, y: 400 },
+  { x: 400, y: 470 },
+  { x: 200, y: 470 },
+  { x: 600, y: 470 },
 ];
 const spawnPoints = (venue: string) => (venue === "restaurant" ? RESTAURANT_SPAWN_POINTS : SPAWN_POINTS);
 
@@ -335,6 +343,8 @@ interface JoinAuth {
   minigame: boolean;
   /** The client knows the Tet menu (JoinOptions.tet). */
   tet: boolean;
+  /** The client knows rooms of MAX_PLAYERS (JoinOptions.bigRoom). */
+  bigRoom: boolean;
   /** The invite spent to get here: handed back if the last seat goes to someone else before onJoin. */
   invite?: Invite;
 }
@@ -377,7 +387,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
    * Connections, not players: a player coming back (same name) joins as a new client while their old,
    * dropped connection still holds its seat, and other guests may be knocking at the same moment. Those
    * must reach onAuth to be told the room is full (Colyseus itself refuses with an English message).
-   * The real limit (MAX_PLAYERS players) is checked by isFullFor in onAuth and again in onJoin.
+   * The real limit (roomLimit players) is checked by noSeatFor in onAuth and again in onJoin.
    */
   maxClients = MAX_PLAYERS + SPARE_CONNECTIONS;
   state = new BobaShopState();
@@ -433,6 +443,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   private wallSessions = new Set<string>();
   /** Sessions whose client knows the Tet menu. */
   private tetSessions = new Set<string>();
+  /** Sessions whose client knows rooms of MAX_PLAYERS (see roomLimit). */
+  private bigRoomSessions = new Set<string>();
   /** The mini game: its invite and the running game. */
   private miniGames = new MiniGames({
     state: this.state,
@@ -735,7 +747,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (seat?.online && seat.deviceId !== deviceId) {
       throw new ServerError(JoinError.NAME_TAKEN, `Tên “${name}” đang có người dùng, chọn tên khác nhé`);
     }
-    if (this.isFullFor(key)) throw new ServerError(JoinError.ROOM_FULL, "Phòng đã đủ người");
+    const noSeat = this.noSeatFor(key, options.bigRoom === true);
+    if (noSeat) throw new ServerError(JoinError.ROOM_FULL, noSeat);
     // Private room: joining needs a one-time invite token — unless the joiner is the host or is coming
     // back to their own seat, or the e2e server (DEBUG_WARP=1) lets old specs join by room id.
     let invite: Invite | undefined;
@@ -747,28 +760,47 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       // The player's own wallet: their share of each shift goes there.
       const character = await this.requireCharacter(key);
       await this.openShop(name, key);
-      return { name, key, deviceId, character, invite, eventGifts: options.eventGifts === true, livestock: options.livestock === true, houses: options.houses === true, houseWalls: options.houses === true && options.houseWalls === true, minigame: options.minigame === MINIGAME_PROTOCOL, tet: options.tet === true };
+      return { name, key, deviceId, character, invite, eventGifts: options.eventGifts === true, livestock: options.livestock === true, houses: options.houses === true, houseWalls: options.houses === true && options.houseWalls === true, minigame: options.minigame === MINIGAME_PROTOCOL, tet: options.tet === true, bigRoom: options.bigRoom === true };
     } catch (err) {
       this.returnInvite(key, invite);
       throw err;
     }
   }
 
-  /** Whether there is no seat for this name (their own seat, kept while they are away, is always theirs). */
-  private isFullFor(key: string): boolean {
-    return seats.get(key)?.room !== this && this.state.players.size >= MAX_PLAYERS;
+  /** How many players the room takes: SMALL_ROOM_PLAYERS while one of them (`but` this name) has a client that knows no bigger room. */
+  private roomLimit(but = ""): number {
+    const everyoneKnows = [...this.state.players.keys()].every((id) => this.sessionNames.get(id) === but || this.bigRoomSessions.has(id));
+    return everyoneKnows ? MAX_PLAYERS : SMALL_ROOM_PLAYERS;
+  }
+
+  private isFull(): boolean {
+    return this.state.players.size >= this.roomLimit();
+  }
+
+  /**
+   * Why there is no seat for this name, if so. Their own seat, kept while they are away, stays theirs, unless they come
+   * back with a client that doesn't know rooms this big.
+   */
+  private noSeatFor(key: string, bigRoom: boolean): string | undefined {
+    const others = this.state.players.size - (seats.get(key)?.room === this ? 1 : 0);
+    const limit = this.roomLimit(key);
+    if (others >= limit) return "Phòng đã đủ người";
+    if (!bigRoom && others >= SMALL_ROOM_PLAYERS) return "Phòng đang có hơn 2 người, bạn tải lại trang để cập nhật game rồi vào nhé";
+    return undefined;
   }
 
   onJoin(client: Client) {
-    const { name, key, deviceId, character, invite, eventGifts, livestock, houses, houseWalls, minigame, tet } = client.auth as JoinAuth;
+    const { name, key, deviceId, character, invite, eventGifts, livestock, houses, houseWalls, minigame, tet, bigRoom } = client.auth as JoinAuth;
     // onAuth awaited storage since its check: another guest may have taken the last seat meanwhile. Nothing
     // below awaits, so this check and taking the seat can't be interleaved with another join.
-    if (this.isFullFor(key)) {
+    const noSeat = this.noSeatFor(key, bigRoom);
+    if (noSeat) {
       this.returnInvite(key, invite);
-      throw new ServerError(JoinError.ROOM_FULL, "Phòng đã đủ người");
+      throw new ServerError(JoinError.ROOM_FULL, noSeat);
     }
     const seat = seats.get(key);
     let player: Player;
+    let arriving = false;
     if (seat?.room === this) {
       // Coming back under the same name: keep the same character, position and held cup.
       this.miniGames.rejoin(seat.sessionId, client.sessionId, minigame);
@@ -777,18 +809,22 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       // A name can only sit in one room: leaving the old one (if any) for this one.
       seat?.room.releaseName(key);
       player = this.createPlayer();
+      arriving = true;
     }
     if (minigame) this.miniGames.add(client.sessionId);
     if (houses) this.houseSessions.add(client.sessionId);
     if (houseWalls) this.wallSessions.add(client.sessionId);
     if (tet) this.tetSessions.add(client.sessionId);
+    if (bigRoom) this.bigRoomSessions.add(client.sessionId);
     if (livestock) this.livestockSessions.add(client.sessionId);
     else if (areaOf(player) === "livestock") {
       // Came back with a client that can't show the farm they were in: wait in front of its gate.
       player.x = LIVESTOCK_YARD_SPAWN.x;
       player.y = LIVESTOCK_YARD_SPAWN.y;
       player.direction = "down";
+      arriving = true;
     }
+    if (arriving) Object.assign(player, this.freeSpot(client.sessionId, player));
     player.name = name;
     player.character = character.id;
     player.gender = character.gender;
@@ -809,12 +845,13 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (eventGifts) this.giftDueIn.set(client.sessionId, 0);
     this.resetMoveBudget(client.sessionId);
     this.updateHouseRooms();
+    if (this.state.fishPhase === "fishing") this.stockPond();
     this.closeJoinRequest(key); // in already, nothing left to ask
     // A host coming back (page refreshed) lost the popups: show the requests still waiting again.
     if (player.host) for (const request of this.joinRequests.values()) this.showJoinRequest(client, request);
     if (player.host) this.farmWorkDueIn = this.livestockWorkDueIn = FARM_WORK_NOTICE_SECONDS; // let their game load before the news
     this.updateListing();
-    console.log(`[BobaShopRoom] ${name} joined ${this.roomId} (${this.state.players.size}/${MAX_PLAYERS})`);
+    console.log(`[BobaShopRoom] ${name} joined ${this.roomId} (${this.state.players.size}/${this.state.maxPlayers})`);
   }
 
   /** Lost connection without leaving (tab closed, network): keep the seat for a while. */
@@ -849,6 +886,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.houseSessions.delete(sessionId);
     this.wallSessions.delete(sessionId);
     this.tetSessions.delete(sessionId);
+    this.bigRoomSessions.delete(sessionId);
     this.livestockLimits.forget(sessionId);
     this.travelLimit.forget(sessionId);
     this.miniGames.leave(sessionId);
@@ -922,7 +960,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const key = usernameKey(name);
     if (key === this.hostKey) return fail("Không thể mời chính mình");
     if (seats.get(key)?.room === this) return fail(`${name} đã ở trong phòng`);
-    if (this.state.players.size >= MAX_PLAYERS) return fail("Phòng đã đủ người");
+    if (this.isFull()) return fail("Phòng đã đủ người");
     if (!this.pushInvite(key, false)) return fail(`${name} không online`);
     const result: InviteResultEvent = { target: name, ok: true };
     client.send(ServerEvents.InviteResult, result);
@@ -959,7 +997,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   handleJoinRequest(fromName: string, fromKey: string): string | undefined {
     if (seats.get(fromKey)?.room === this) return "Bạn đã ở trong phòng này rồi";
     if (fromKey === this.hostKey) return "Đây là phòng của bạn";
-    if (this.state.players.size >= MAX_PLAYERS) return "Phòng đã đủ người";
+    if (this.isFull()) return "Phòng đã đủ người";
     if (this.joinRequests.has(fromKey)) return "Đang chờ chủ phòng duyệt, thử lại sau nhé";
     // The host has to be around to answer; otherwise the asker would just wait for nothing.
     const hostSessionId = [...this.sessionNames.entries()].find(([, key]) => key === this.hostKey)?.[0];
@@ -1021,7 +1059,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (!this.takeJoinRequest(key)) return; // answered either way: the request is spent
     if (payload?.accept !== true) return this.sendJoinRefusal(key, "Chủ phòng đã từ chối lời xin vào phòng");
     if (seats.get(key)?.room === this) return; // they are already in
-    if (this.state.players.size >= MAX_PLAYERS) return this.sendJoinRefusal(key, "Phòng đã đủ người");
+    if (this.isFull()) return this.sendJoinRefusal(key, "Phòng đã đủ người");
     // Same one-time token as an invite; their client joins straight away if it still waits for this room.
     this.pushInvite(key, true);
   }
@@ -1043,8 +1081,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   private createPlayer(): Player {
+    // The lowest free number: their color and their places to appear. noSeatFor keeps it below MAX_PLAYERS.
     const usedColors = new Set([...this.state.players.values()].map((p) => p.colorIndex));
-    const colorIndex = usedColors.has(0) ? 1 : 0;
+    let colorIndex = 0;
+    while (usedColors.has(colorIndex)) colorIndex++;
     // New players start outdoors, between the two places they can open.
     const spawn = ARRIVAL_SPAWN_POINTS[colorIndex];
     const player = new Player();
@@ -1089,12 +1129,14 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (seat?.sessionId === sessionId) seat.online = online;
   }
 
-  /** Lobby listing: room title + who's inside. */
+  /** Lobby listing: room title, who's inside and how many fit. Call when players change. */
   private updateListing() {
+    this.state.maxPlayers = this.roomLimit();
     void this.setMetadata({
       name: this.state.roomName,
       hostName: this.state.hostName,
       players: [...this.state.players.values()].map((p) => ({ name: p.name, online: p.online })),
+      maxPlayers: this.state.maxPlayers,
     });
   }
 
@@ -1376,15 +1418,27 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     return resolveCollisions(door.outsideSpawn, this.state.tiles, this.state.houses);
   }
 
-  /** Take a player (and whoever they carry) somewhere else, on their feet. */
+  /** Everybody but this player and whoever they carry: who can be in their way when they arrive somewhere. */
+  private othersThan(sessionId: string): { x: number; y: number }[] {
+    const carried = this.state.players.get(sessionId)?.carrying;
+    return [...this.state.players.entries()].filter(([id]) => id !== sessionId && id !== carried).map(([, { x, y }]) => ({ x, y }));
+  }
+
+  /** Where this player lands when they are sent to `spot`: there, or beside whoever already stands there. */
+  private freeSpot(sessionId: string, spot: { x: number; y: number }): { x: number; y: number } {
+    return landingNear(spot, this.othersThan(sessionId), this.mapWorldFor(sessionId));
+  }
+
+  /** Take a player (and whoever they carry) somewhere else, on their feet: to `spot`, or beside whoever stands there. */
   private putPlayer(sessionId: string, player: Player, spot: { x: number; y: number; direction?: string }) {
     this.stopEmotes(player);
     this.releaseEmbrace(sessionId);
     player.bedId = "";
     player.seatId = "";
     player.seatSlot = 0;
-    player.x = spot.x;
-    player.y = spot.y;
+    const { x, y } = this.freeSpot(sessionId, spot);
+    player.x = x;
+    player.y = y;
     player.direction = spot.direction ?? "down";
     player.teleportSeq++;
     this.resetMoveBudget(sessionId);
@@ -1796,9 +1850,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     this.orderSpawnTimer -= dt;
     if (this.orderSpawnTimer <= 0) {
       const progress = this.shiftProgress();
-      const venue = getVenue(this.state.venue);
-      this.orderSpawnTimer = venueSpawnInterval(venue.id, progress);
-      if (this.state.orders.length < venue.maxOrders) {
+      // Somebody who lost connection serves nobody: the pace is for those who are here.
+      const team = [...this.state.players.values()].filter((p) => p.online).length;
+      this.orderSpawnTimer = venueSpawnInterval(this.state.venue, progress, team);
+      if (this.state.orders.length < venueFor(this.state.venue, team).maxOrders) {
         const order = this.createOrder(progress);
         if (order) this.state.orders.push(order);
         // Every seat is taken: the next customer comes as soon as one frees up.
@@ -1970,6 +2025,14 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   /** Put a new fish in the pond: random species (weighted, unless given), lane and direction. */
+  /** Fill the pond up for the players in the room. Nobody's fish are taken out when players leave. */
+  private stockPond() {
+    const wanted = fishCountFor(this.state.players.size);
+    let swimming = 0;
+    for (const sim of this.fishSim.values()) if (!getFish(sim.species)?.vip) swimming++;
+    for (; swimming < wanted; swimming++) this.spawnFish();
+  }
+
   private spawnFish(species?: string) {
     const def = (species && getFish(species)) || (FISH_TEST ? getFish("ca_ro")! : pickFishSpecies());
     const id = `fish_${++this.fishSeq}`;
@@ -2314,8 +2377,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
       player.bedId = "";
       player.seatId = "";
       player.seatSlot = 0;
-      player.x = POND_ENTRY_SPAWN.x;
-      player.y = POND_ENTRY_SPAWN.y;
+      const spot = this.freeSpot(client.sessionId, POND_ENTRY_SPAWN); // one can fish from anywhere on the dock
+      player.x = spot.x;
+      player.y = spot.y;
       player.direction = "up";
       player.teleportSeq++;
       this.resetMoveBudget(client.sessionId);
@@ -2340,7 +2404,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const seconds = fishDuration();
     this.fishClock = seconds;
     this.state.fishTimeLeft = Math.ceil(this.fishClock);
-    for (let i = 0; i < FISH_COUNT; i++) this.spawnFish();
+    this.stockPond();
     this.mermaidLeft = 0;
     this.scheduleMermaid();
     this.state.fishPhase = "fishing";
@@ -2589,8 +2653,10 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     player.bedId = "";
     player.seatId = "";
     player.seatSlot = 0;
-    player.x = at.x;
-    player.y = at.y;
+    // In the course the game alone says where they are; back at the gate somebody may be standing there.
+    const { x, y } = areaOf(at) === "minigame" ? at : this.freeSpot(sessionId, at);
+    player.x = x;
+    player.y = y;
     player.direction = at.direction;
     player.teleportSeq++;
     this.resetMoveBudget(sessionId);
@@ -2789,7 +2855,21 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     }
   }
 
-  /** Toggle carrying. The carrier presses it to pick the other player up (or put them down), the carried one to get down. */
+  /** Whom a pair action of this client is for: the nearest free player within reach. Nobody: they read why. */
+  private partnerFor(client: Client, reach: number, verb: string): { id: string; other: Player } | undefined {
+    const found = findPartner(this.state.players, client.sessionId, reach, this.state.fishPhase === "fishing");
+    if (typeof found !== "string") return found;
+    const reason = {
+      none: `Không có ai để ${verb}`,
+      offline: "Người kia đang offline",
+      far: `Người kia ở xa quá, lại gần rồi ${verb} nhé`,
+      busy: "Người kia đang bận",
+    }[found];
+    client.send(ServerEvents.InteractFailed, { reason });
+    return undefined;
+  }
+
+  /** Toggle carrying. The carrier presses it to pick the nearest free player up (or put them down), the carried one to get down. */
   private handleCarry(client: Client) {
     const player = this.state.players.get(client.sessionId);
     if (!player) return;
@@ -2799,21 +2879,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (player.kissWith) return fail("Đang hôn nhau, hãy dừng trước");
     if (player.bedId || player.seatId || player.hookState) return fail("Không cõng được lúc này");
     if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return fail("Không cõng được lúc này");
-    let target: { id: string; other: Player } | undefined;
-    for (const [id, other] of this.state.players) {
-      if (id === client.sessionId) continue;
-      target = { id, other };
-    }
-    if (!target) return fail("Không có ai để cõng");
+    const target = this.partnerFor(client, CARRY_REACH, "cõng");
+    if (!target) return;
     const other = target.other;
-    if (!other.online) return fail("Người kia đang offline");
-    if (areaOf(other) !== areaOf(player) || Math.hypot(other.x - player.x, other.y - player.y) > CARRY_REACH) {
-      return fail("Người kia ở xa quá, lại gần rồi cõng nhé");
-    }
-    if (other.bedId || other.seatId || other.hookState || other.carrying || other.carriedBy || other.hugWith || other.kissWith) {
-      return fail("Người kia đang bận");
-    }
-    if (this.state.fishPhase === "fishing" && areaOf(other) === "pond") return fail("Người kia đang bận");
     this.stopEmotes(player);
     this.stopEmotes(other);
     player.carrying = target.id;
@@ -2822,7 +2890,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   /**
-   * Toggle holding in the arms (T138): the one who presses it holds the other (see oldPair for the exception). A press while carrying or carried (any kind) puts the other player down.
+   * Toggle holding in the arms (T138): the one who presses it holds the nearest free player (see oldPair for the exception). A press while carrying or carried (any kind) puts the other player down.
    */
   private handleCradle(client: Client) {
     const player = this.state.players.get(client.sessionId);
@@ -2833,21 +2901,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (player.kissWith) return fail("Đang hôn nhau, hãy dừng trước");
     if (player.bedId || player.seatId || player.hookState) return fail("Không bế được lúc này");
     if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return fail("Không bế được lúc này");
-    let target: { id: string; other: Player } | undefined;
-    for (const [id, other] of this.state.players) {
-      if (id === client.sessionId) continue;
-      target = { id, other };
-    }
-    if (!target) return fail("Không có ai để bế");
+    const target = this.partnerFor(client, CARRY_REACH, "bế");
+    if (!target) return;
     const other = target.other;
-    if (!other.online) return fail("Người kia đang offline");
-    if (areaOf(other) !== areaOf(player) || Math.hypot(other.x - player.x, other.y - player.y) > CARRY_REACH) {
-      return fail("Người kia ở xa quá, lại gần rồi bế nhé");
-    }
-    if (other.bedId || other.seatId || other.hookState || other.carrying || other.carriedBy || other.hugWith || other.kissWith) {
-      return fail("Người kia đang bận");
-    }
-    if (this.state.fishPhase === "fishing" && areaOf(other) === "pond") return fail("Người kia đang bận");
     // Whoever presses it holds. Clients from before fashion can only draw potion_boy holding bat_girl.
     const created = [client.sessionId, target.id].every((id) => shopOf(this.sessionNames.get(id)!).wardrobe.created);
     const oldPair = !created && isLegacyCradlePair(player.character, other.character);
@@ -2905,8 +2961,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   /**
-   * Toggle hugging (T136). Either of the two presses it: the first press hugs the other player if they are close
-   * and free (they are pulled to HUG_GAP beside the sender), a press while hugging lets go. Moving lets go too.
+   * Toggle hugging (T136). Either of the two presses it: the first press hugs the nearest free player
+   * within reach (they are pulled to HUG_GAP beside the sender), a press while hugging lets go. Moving lets go too.
    */
   private handleHug(client: Client) {
     const player = this.state.players.get(client.sessionId);
@@ -2917,21 +2973,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (player.kissWith) return fail("Đang hôn nhau, hãy dừng trước");
     if (player.bedId || player.seatId || player.hookState) return fail("Không ôm được lúc này");
     if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return fail("Không ôm được lúc này");
-    let target: { id: string; other: Player } | undefined;
-    for (const [id, other] of this.state.players) {
-      if (id === client.sessionId) continue;
-      target = { id, other };
-    }
-    if (!target) return fail("Không có ai để ôm");
+    const target = this.partnerFor(client, HUG_REACH, "ôm");
+    if (!target) return;
     const other = target.other;
-    if (!other.online) return fail("Người kia đang offline");
-    if (areaOf(other) !== areaOf(player) || Math.hypot(other.x - player.x, other.y - player.y) > HUG_REACH) {
-      return fail("Người kia ở xa quá, lại gần rồi ôm nhé");
-    }
-    if (other.bedId || other.seatId || other.hookState || other.carrying || other.carriedBy || other.hugWith || other.kissWith) {
-      return fail("Người kia đang bận");
-    }
-    if (this.state.fishPhase === "fishing" && areaOf(other) === "pond") return fail("Người kia đang bận");
     // Pull the other player beside the sender (on the side they already stand), else try the other side.
     const side = other.x >= player.x ? 1 : -1;
     let at: { x: number; y: number } | undefined;
@@ -2956,8 +3000,8 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
   }
 
   /**
-   * Toggle kissing (T137). Either of the two presses it: the first press kisses the other player if they are close
-   * and free (they are pulled to KISS_GAP beside the sender), a press while kissing stops it. Moving stops it too.
+   * Toggle kissing (T137). Either of the two presses it: the first press kisses the nearest free player
+   * within reach (they are pulled to KISS_GAP beside the sender), a press while kissing stops it. Moving stops it too.
    */
   private handleKiss(client: Client) {
     const player = this.state.players.get(client.sessionId);
@@ -2968,21 +3012,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     if (player.hugWith) return fail("Đang ôm nhau, hãy buông ra trước");
     if (player.bedId || player.seatId || player.hookState) return fail("Không hôn được lúc này");
     if (this.state.fishPhase === "fishing" && areaOf(player) === "pond") return fail("Không hôn được lúc này");
-    let target: { id: string; other: Player } | undefined;
-    for (const [id, other] of this.state.players) {
-      if (id === client.sessionId) continue;
-      target = { id, other };
-    }
-    if (!target) return fail("Không có ai để hôn");
+    const target = this.partnerFor(client, KISS_REACH, "hôn");
+    if (!target) return;
     const other = target.other;
-    if (!other.online) return fail("Người kia đang offline");
-    if (areaOf(other) !== areaOf(player) || Math.hypot(other.x - player.x, other.y - player.y) > KISS_REACH) {
-      return fail("Người kia ở xa quá, lại gần rồi hôn nhé");
-    }
-    if (other.bedId || other.seatId || other.hookState || other.carrying || other.carriedBy || other.hugWith || other.kissWith) {
-      return fail("Người kia đang bận");
-    }
-    if (this.state.fishPhase === "fishing" && areaOf(other) === "pond") return fail("Người kia đang bận");
     // Pull the other player beside the sender (on the side they already stand), else try the other side.
     const side = other.x >= player.x ? 1 : -1;
     let at: { x: number; y: number } | undefined;
@@ -3055,7 +3087,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     // Leaving the pond takes the hook in; any fish on it goes free (no escape counted).
     if (areaOf(player) === "pond") this.clearHook(client.sessionId, player);
     const outside = at.outside;
-    const spawn = outside ? at.door.insideSpawn : at.door.outsideSpawn;
+    const spawn = this.freeSpot(client.sessionId, outside ? at.door.insideSpawn : at.door.outsideSpawn);
     player.bedId = "";
     player.seatId = "";
     player.seatSlot = 0;
@@ -3095,7 +3127,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     const blocked = travelBlockedReason(this.state.phase, player);
     if (blocked) return answer(blocked);
     if (!this.travelLimit.take(sessionId, Date.now())) return answer("Thao tác nhanh quá, chờ một chút nhé");
-    const plan = planTravel(id, this.mapWorldFor(sessionId));
+    const plan = planTravel(id, this.mapWorldFor(sessionId), this.othersThan(sessionId));
     if (!plan.ok) return answer(plan.reason);
     if (plan.place.area === "livestock" && player.carrying && !this.livestockSessions.has(player.carrying)) {
       this.releaseCarry(sessionId);

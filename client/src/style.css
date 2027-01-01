@@ -1559,12 +1559,62 @@ h1 {
   color: #d8cbb9;
 }
 
+/* Five players' parts: no taller than the game, whose weather stands at the top. */
+.shift-card.results {
+  padding: 16px 24px;
+}
+
+.shift-card.results .stars {
+  margin: 0 0 4px;
+  font-size: 32px;
+  line-height: 1.2;
+}
+
+.shift-card.results .stats {
+  line-height: 1.5;
+}
+
+/* More than two parts: beside the shift's numbers, so the title stays clear of the weather. Small screens always do that. */
+@media (min-height: 560.02px) and (min-width: 820.02px) {
+  .shift-card.results:has(.share:nth-child(3)) {
+    width: 560px;
+  }
+
+  .shift-card.results:has(.share:nth-child(3)) .shift-lists {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 12px;
+  }
+
+  .shift-card.results:has(.share:nth-child(3)) .shift-lists p {
+    margin: 0;
+  }
+}
+
 .stats {
   margin: 0 0 6px;
   padding: 0;
   list-style: none;
   font-size: 15px;
   line-height: 1.7;
+}
+
+/* One player's part of the results, on one line: the name gives way to the numbers. */
+.share {
+  display: flex;
+  justify-content: center;
+}
+
+.share-who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-got {
+  flex: none;
+  white-space: pre;
 }
 
 .actions {
@@ -1953,6 +2003,11 @@ h1 {
   overflow-y: auto;
 }
 
+.fish-best {
+  color: #6b5a56;
+  font-size: 0.9em;
+}
+
 .fish-card button {
   width: auto;
   padding: 10px 18px;
@@ -2002,13 +2057,18 @@ h1 {
   }
 
   .fish-card h2 {
-    margin-bottom: 6px;
+    margin-bottom: 0;
     font-size: 19px;
   }
 
   .fish-card ul {
-    margin-bottom: 8px;
-    font-size: 14px;
+    margin-bottom: 0;
+    font-size: 13px;
+    line-height: 1.25;
+  }
+
+  .fish-card li + li {
+    margin-top: 1px;
   }
 
   .fish-card button {
@@ -3507,7 +3567,7 @@ body.force-landscape .rotate-hint {
 
   .shift-lists {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
     gap: 8px;
   }
 
@@ -3516,6 +3576,10 @@ body.force-landscape .rotate-hint {
   }
 
   /* Title and stars share a line. */
+  .shift-card.results {
+    padding: 10px 14px 6px;
+  }
+
   .shift-card.results h2,
   .shift-card.results .stars {
     display: inline-block;
@@ -3531,6 +3595,7 @@ body.force-landscape .rotate-hint {
   .shift-card.results .stats {
     margin: 0;
     font-size: 12px;
+    line-height: 1.35;
   }
 
   .shift-card.results .venue-meta {

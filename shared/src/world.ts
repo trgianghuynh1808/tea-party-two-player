@@ -64,11 +64,14 @@ export const RESTAURANT_YARD_SPAWN = { x: RESTAURANT_DOOR_X, y: RESTAURANT_BUILD
 
 /**
  * Where players appear when they join a room: outdoors on the path between the restaurant and the tea shop,
- * so they can pick which place to open.
+ * so they can pick which place to open. One per Player.colorIndex.
  */
 export const ARRIVAL_SPAWN_POINTS = [
   { x: (RESTAURANT_BUILDING.right + SHOP_BUILDING.left) / 2 - 40, y: YARD.y + 380 },
   { x: (RESTAURANT_BUILDING.right + SHOP_BUILDING.left) / 2 + 40, y: YARD.y + 380 },
+  { x: (RESTAURANT_BUILDING.right + SHOP_BUILDING.left) / 2, y: YARD.y + 450 },
+  { x: (RESTAURANT_BUILDING.right + SHOP_BUILDING.left) / 2 - 100, y: YARD.y + 450 },
+  { x: (RESTAURANT_BUILDING.right + SHOP_BUILDING.left) / 2 + 100, y: YARD.y + 450 },
 ];
 
 /** The restaurant's interior (world px). Its back wall is the strip of WALL_BOTTOM px at the top, like the shop's. */

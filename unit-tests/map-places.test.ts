@@ -9,6 +9,7 @@ import {
   ALL_STATIONS, BUILD_TILE, DECORATION_CATALOG, FARM, FARM_BUILD_COL0, FARM_BUILD_COLS, FARM_BUILD_ROW0, FARM_BUILD_ROWS, GamePhase, HOUSES, INTERACT_RANGE,
   LIVESTOCK_BARNS, MINIGAME, MINIGAME_ENTER_ZONE, MINIGAME_PROTOCOL, PLAYER_RADIUS, areaOf, bedSpots, canBuildCell, cellRect, distanceToBox, doorAt, doorsWith,
   farmLandSpot, findInteractTarget, houseDoor, houseFrontCells, houseName, houseRoom, houseSlotAt, inRect, mapLanding, mapPlaces, planTravel, resolveCollisions, samePlace, seatSpots,
+  FARM_ENTRY_SPAWN, LANDING_GAP, footprintBox, landingNear, stepMovement,
   tileKey, travelBlockedReason, type MapPlace, type MapWorld, type PlacedDecoration,
 } from "../shared/src/index.ts";
 
@@ -187,6 +188,104 @@ test("partition walls: not into a walled-off corner of a house", () => {
   const wide = { ...open, houses: { ...(open.houses as object), walls: new Map(line(20).filter(([key]) => key !== "0:21,9")) } as MapWorld["houses"] };
   check(wide, mapPlaces(wide).find((p) => p.id === "bed:far")!);
   check(world({ decorations: [bed], walls: line(-1) }), mapPlaces(world()).find((p) => p.id === "entry:house:0")!);
+});
+
+type Spot = { x: number; y: number };
+/** getsOut with real steps, sliding along what stands in the way: off the grid, lanes as wide as a player need it. */
+function slidesOut(w: MapWorld, from: Spot): boolean {
+  if (getsOut(w, from)) return true;
+  const doors = doorsWith(w.houses, !!w.livestock);
+  const seen = new Set<string>();
+  const queue = [from];
+  while (queue.length) {
+    const p = queue.pop()!;
+    const key = `${Math.round(p.x)},${Math.round(p.y)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (areaOf(from) === "yard" ? p.x < -20 : doorAt(p, 0, doors)) return true;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) queue.push(stepMovement(p, dx, dy, 1 / 60, w.tiles, w.houses, !!w.livestock, w.minigame));
+  }
+  return false;
+}
+const PEOPLE = 5;
+/** `PEOPLE` arrive one after the other where `next` puts them, and all stay. */
+function crowd(w: MapWorld, what: string, next: (others: Spot[]) => Spot): Spot[] {
+  const spots: Spot[] = [];
+  for (let i = 0; i < PEOPLE; i++) {
+    const at = next(spots);
+    const who = `${what}: number ${i + 1} at ${at.x},${at.y}`;
+    assert.ok(walks(w, at), `${who}: stuck`);
+    assert.ok(slidesOut(w, at), `${who}: shut in`);
+    assert.equal(doorAt(at, 24, doorsWith(w.houses, true)), undefined, `${who}: on a doormat`);
+    assert.ok(areaOf(at) !== "yard" || !inRect(at, MINIGAME_ENTER_ZONE, 24), `${who}: on the mini game mat`);
+    for (const other of spots) {
+      assert.ok(samePlace(at, other), `${who}: another place`);
+      assert.ok(Math.hypot(at.x - other.x, at.y - other.y) >= LANDING_GAP, `${who}: on top of ${other.x},${other.y}`);
+    }
+    if (i) for (const piece of w.decorations) assert.ok(!samePlace(piece, at) || !inRect(at, footprintBox(piece)!), `${who}: on ${piece.id}`);
+    spots.push({ x: at.x, y: at.y });
+  }
+  return spots;
+}
+const furnished = () => {
+  const room = houseRoom(1, houseAt(1).kind);
+  return world({
+    decorations: [
+      { id: "b1", kind: BED.kind, x: room.x + 300, y: 400 },
+      { id: "c1", kind: "chair", x: room.entry.x + 50, y: room.entry.y },
+      { id: "c2", kind: "chair", x: 430, y: 530 },
+      { id: "c3", kind: "chair", x: 530, y: 530 },
+    ],
+  });
+};
+
+test("five go to the same place on the map: a spot each, the first one the usual", () => {
+  for (const w of [furnished(), world({ rooms: false })]) {
+    for (const place of mapPlaces(w)) {
+      const spots = crowd(w, place.id, (others) => {
+        const plan = planTravel(place.id, w, others);
+        assert.ok(plan.ok, place.id);
+        return plan.landing;
+      });
+      const { x, y } = mapLanding(place, w)!;
+      assert.deepEqual(spots[0], { x, y }, place.id);
+      // Somebody far away, or in another area, changes nothing.
+      assert.deepEqual(mapLanding(place, w, [{ x: x + LANDING_GAP, y }, { x: -1000, y: 2500 }]), mapLanding(place, w), place.id);
+    }
+  }
+});
+
+test("five through the same door, in and out: a spot each, the first one the usual", () => {
+  for (const w of [furnished(), world({ rooms: false })]) {
+    for (const door of doorsWith(w.houses, true)) {
+      for (const spawn of [door.insideSpawn, door.outsideSpawn]) {
+        const spots = crowd(w, `${door.inside} ${door.house ?? ""}`, (others) => landingNear(spawn, others, w));
+        assert.deepEqual(spots[0], { x: spawn.x, y: spawn.y });
+        assert.ok(spots.every((p) => Math.hypot(p.x - spawn.x, p.y - spawn.y) < 200), `${door.inside}: near the door ${JSON.stringify(spots)}`);
+      }
+    }
+  }
+});
+
+test("five land between walls: on the side with the way out, never in the wall; no room at all: still let in", () => {
+  // A wall right behind the way into house 1: nobody is put behind it.
+  const room = houseRoom(0, houseAt(0).kind);
+  const row = Math.floor((room.entry.y - room.y) / BUILD_TILE) - 1;
+  const walls = Array.from({ length: room.width / BUILD_TILE }, (_, cx): [string, string] => [`0:${cx},${row}`, "house_wall_cream"]);
+  const split = world({ walls });
+  for (const p of crowd(split, "split room", (others) => landingNear(room.entry, others, split))) assert.ok(p.y > room.y + (row + 1) * BUILD_TILE, JSON.stringify(p));
+  // The garden full of walls: only the ground around the way in is left.
+  const full: [string, string][] = [];
+  for (let c = FARM_BUILD_COL0; c < FARM_BUILD_COL0 + FARM_BUILD_COLS; c++) for (let r = FARM_BUILD_ROW0; r < FARM_BUILD_ROW0 + FARM_BUILD_ROWS; r++) if (canBuildCell(c, r)) full.push([tileKey(c, r, "structure"), "wall_wood"]);
+  const packed = world({ tiles: full });
+  const spots: Spot[] = [];
+  for (let i = 0; i < PEOPLE; i++) spots.push(landingNear(FARM_ENTRY_SPAWN, spots, packed));
+  for (const p of spots) assert.ok(walks(packed, p) && areaOf(p) === "farm", JSON.stringify(p));
+  assert.equal(new Set(spots.map((p) => `${p.x},${p.y}`)).size, PEOPLE);
+  // So crowded that nothing is free: the usual spot, never nowhere.
+  const everywhere: Spot[] = [];
+  for (let x = 0; x <= 960; x += 12) for (let y = 0; y <= 600; y += 12) everywhere.push({ x, y });
+  assert.deepEqual(landingNear({ x: 480, y: 530 }, everywhere, world()), { x: 480, y: 530 });
 });
 
 test("when nobody travels: shift, mini game, carried, hook out", () => {

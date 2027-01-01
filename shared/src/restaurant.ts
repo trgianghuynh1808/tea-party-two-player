@@ -405,5 +405,5 @@ const KITCHEN_STATION_IDS = new Set(RESTAURANT_STATIONS.map((s) => s.id));
  */
 export const isKitchenStation = (def: StationDef) => KITCHEN_STATION_IDS.has(def.id);
 
-/** Where players stand when a restaurant shift starts (in the open middle of the room). */
-export const RESTAURANT_SPAWN_POINTS = [at(440, 480), at(560, 480)];
+/** Where players stand when a restaurant shift starts (in the open middle of the room), one per Player.colorIndex. */
+export const RESTAURANT_SPAWN_POINTS = [at(440, 480), at(560, 480), at(500, 420), at(320, 440), at(680, 440)];
