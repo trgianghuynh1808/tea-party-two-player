@@ -422,13 +422,18 @@ Interaction rules live in `shared/src/interaction.ts` (`planInteraction`), used 
   and the side panel says to step off the mat to start a shift.
 - **🧗 Leo núi buộc dây** needs exactly 2 players. One presses the button in the list, the other gets the invite wherever
   they are and accepts or declines it (unanswered, it goes away after 60 s).
+- Pick one of 6 levels in the list; all are open, and each shows whether it has been done and the best time of the host's shop.
+  Each one brings something new: **Đồi cỏ khởi hành** (head and rope), **Đồi hoa lò xo** (springs),
+  **Cổng đá rừng thu** (one stands on a button to open a door or a bridge for the other), **Bến bè biển hè** (rafts),
+  **Xưởng cưa hẻm đỏ** (moving saws), **Đỉnh núi tuyết** (lifts, and all of it again).
 - It is a side-view climb to the golden cup on the right. A cliff is too high for one: stand on your friend's head to get up,
   tie the rope (you have to be close to each other), walk away from the edge to pull them up, and they press towards the cliff to climb over it.
-- Spikes send both back to the last checkpoint, with the rope as it was. A checkpoint counts once both have touched it, and
-  the climb is finished when both stand at the cup. Then you see your time and choose **Chơi lại** or **Thoát**.
+- Spikes and saws send both back to the last checkpoint, with the rope as it was; so does **↩ Về điểm lưu** (press it twice). A checkpoint counts once both have touched it, and
+  the climb is finished when both stand at the cup. Then you see your time and choose
+  **Màn tiếp theo**, **Chơi lại** or **Thoát**.
 - **🚪 Thoát** ends the game for both and puts them back in front of the gate. Your own character answers at once even on a slow
   connection; you see your friend a moment late. If a player loses the connection the game waits for
-  them. Starting a shift ends it. It costs and earns nothing, and times are not saved.
+  them. Starting a shift ends it. It costs and earns nothing; the best time of each level is saved with the host's shop.
 - Art: GrafxKid, Pixel Frog and Kenney (CC0); rope icon by Delapouite, game-icons.net
   ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)). Details: [CREDITS.md](CREDITS.md).
 

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { encodeLivestockSave, getLegacyCharacter, parseLivestockSave, sanitizeGiftBoxDay, sanitizeWardrobe } from "@boba/shared";
+import { encodeLivestockSave, getLegacyCharacter, mergeClimbBest, sanitizeClimbBest, parseLivestockSave, sanitizeGiftBoxDay, sanitizeWardrobe } from "@boba/shared";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -364,6 +364,7 @@ export function parseShopSave(data: unknown): ShopSave {
     houses: parseMoreHouses(save.houses),
     houseWalls: parseHouseWalls(save.houseWalls),
     eventGifts: sanitizeGiftClaims(save.eventGifts),
+    climbBest: sanitizeClimbBest(save.climbBest),
   };
 }
 
@@ -437,6 +438,7 @@ export function mergeShopSave(data: unknown, current: ShopSave): ShopSave {
     if (claim.round > (gifts[id]?.round ?? 0)) gifts[id] = claim;
   }
   merged.eventGifts = gifts;
+  merged.climbBest = mergeClimbBest(sanitizeClimbBest(current.climbBest), sanitizeClimbBest(given.climbBest));
   return parseShopSave(merged);
 }
 

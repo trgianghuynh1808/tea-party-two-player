@@ -2,6 +2,7 @@
 // where it is; this checks the report, passes it on to the friend at once and referees: rope, spikes, checkpoints, the
 // finish, the clock (rules in shared/src/minigame.ts; results in state.minigame and Player.x / y).
 import {
+  CLIMB_LEVEL,
   CLIMB_MAX_STEP,
   CLIMB_TICK_RATE,
   GamePhase,
@@ -10,6 +11,10 @@ import {
   MINIGAME_PROTOCOL,
   MINIGAME_YARD_SPAWNS,
   areaOf,
+  climbCourse,
+  climbMoverAt,
+  climbRespawnPoint,
+  getClimbLevel,
   getMiniGame,
   inRect,
   isClimberPlace,
@@ -17,6 +22,10 @@ import {
   newClimb,
   parseClimbReport,
   toggleClimbRope,
+  updateClimbGates,
+  type ClimbBest,
+  type ClimbLevel,
+  type ClimbLevelId,
   type ClimbPair,
   type ClimbPoint,
   type ClimbReport,
@@ -44,6 +53,14 @@ const TICKS_PER_MS = (CLIMB_TICK_RATE * 1.1) / 1000;
 const FIRST_TICKS = 30;
 /** Pixels a player may be further than their steps allow (a report is not sent on every step). */
 const MOVE_SLACK = 40;
+/** How often the clients are told the run's clock. */
+const CLOCK_NEWS_MS = 500;
+/** A client's clock runs behind ours by the way through the network; ahead only a little, after a pause. */
+const CLOCK_AHEAD_MS = 1000;
+/** Going back in time: a clock that was too far ahead gives in slowly, so hardly. */
+const CLOCK_BACK_MS = 2000;
+/** Somebody in a doorway this long after the door closed didn't just miss the news. */
+const DOOR_NEWS_MS = 3000;
 
 interface MiniGameDeps {
   state: BobaShopState;
@@ -52,6 +69,8 @@ interface MiniGameDeps {
   forward(sessionId: string, report: ClimbReport): void;
   /** Teleport a player, letting go of whatever they were doing. */
   place(sessionId: string, player: Player, at: { x: number; y: number; direction: string }): void;
+  /** A level was finished in `ms`; returns whether that is the host's best time. The new times come through `showBest`. */
+  record?(level: ClimbLevelId, ms: number): boolean;
   /** Milliseconds; for tests. */
   now?(): number;
 }
@@ -67,6 +86,13 @@ interface Track {
 
 interface Run {
   climb: ClimbState;
+  level: ClimbLevel;
+  /** Milliseconds since the start, without pauses: platforms and saws go by it. */
+  clock: number;
+  /** When each gate closed, by `clock`. */
+  closed: number[];
+  /** The platform each player stands on, -1 = none. */
+  rides: ClimbPair<number>;
   /** Session ids of player 1 and 2. */
   sessions: ClimbPair<string>;
   tracks: ClimbPair<Track>;
@@ -108,10 +134,10 @@ export class MiniGames {
   handle(sessionId: string, payload: unknown): void {
     if (!this.sessions.has(sessionId) || !this.deps.state.players.has(sessionId)) return;
     if (!this.actions.take(sessionId, Date.now())) return;
-    const { action, game } = (typeof payload === "object" && payload !== null ? payload : {}) as { action?: unknown; game?: unknown };
+    const { action, game, level } = (typeof payload === "object" && payload !== null ? payload : {}) as { action?: unknown; game?: unknown; level?: unknown };
     switch (action) {
       case "invite":
-        return this.invite(sessionId, game);
+        return this.invite(sessionId, game, level);
       case "cancel":
         if (this.mirror.inviter === sessionId) this.closeInvite();
         return;
@@ -129,8 +155,15 @@ export class MiniGames {
         if (this.indexOf(sessionId) >= 0) return this.end(`${this.nameOf(sessionId)} đã thoát trò chơi`, sessionId);
         return this.bringOut(sessionId);
       case "restart":
-        if (this.indexOf(sessionId) >= 0 && this.run!.climb.finished) this.start(this.run!.sessions, this.mirror.game as MiniGameId);
+        if (this.indexOf(sessionId) >= 0 && this.run!.climb.finished) this.start(this.run!.sessions, this.mirror.game as MiniGameId, this.run!.level);
         return;
+      case "play": {
+        const next = getClimbLevel(level);
+        if (next && this.indexOf(sessionId) >= 0 && this.run!.climb.finished) this.start(this.run!.sessions, this.mirror.game as MiniGameId, next);
+        return;
+      }
+      case "checkpoint":
+        return this.backToCheckpoint(sessionId);
       case "rope":
         return this.rope(sessionId);
     }
@@ -157,25 +190,72 @@ export class MiniGames {
     track.ticks = Math.min(most, track.ticks + earned) - ticks;
     track.at = now;
 
-    const from = run.climb.players[i];
-    if (!isClimberPlace(report) || Math.hypot(report.x - from.x, report.y - from.y) > ticks * CLIMB_MAX_STEP + MOVE_SLACK) {
+    const { climb, level } = run;
+    const clock = Math.min(run.clock + CLOCK_AHEAD_MS, Math.max(climb.clocks[i] - CLOCK_BACK_MS, report.clock));
+    const from = climb.players[i];
+    const ride = level.platforms[report.ride] ? report.ride : -1;
+    // Somebody standing on a platform gets as far as it does, also when their clock leaps.
+    const carried = { x: 0, y: 0 };
+    if (ride >= 0 && ride === run.rides[i]) {
+      const [was, is] = [climbMoverAt(level.platforms[ride], climb.clocks[i]), climbMoverAt(level.platforms[ride], clock)];
+      Object.assign(carried, { x: is.x - was.x, y: is.y - was.y });
+    }
+    const far = Math.hypot(report.x - from.x - carried.x, report.y - from.y - carried.y);
+    if (!isClimberPlace(report, this.solidFor(run, i)) || far > ticks * CLIMB_MAX_STEP + MOVE_SLACK) {
       // Nobody gets there: back to where they were.
       this.put(run, i);
       return;
     }
-    run.climb.players[i] = { x: report.x, y: report.y };
+    climb.players[i] = { x: report.x, y: report.y };
+    climb.clocks[i] = clock;
+    run.rides[i] = ride;
     Object.assign(player, inArea(report), { direction: report.facing });
     const bit = 1 << i;
     this.mirror.airborne = report.grounded ? this.mirror.airborne & ~bit : this.mirror.airborne | bit;
-    this.deps.forward(run.sessions[1 - i], report);
-    if (judgeClimb(run.climb)) run.sessions.forEach((_, n) => this.put(run, n));
+    this.deps.forward(run.sessions[1 - i], { ...report, clock, ride });
+    if (judgeClimb(climb, level)) run.sessions.forEach((_, n) => this.put(run, n));
+    this.updateGates(run, 0);
+    if (climb.finished) this.mirror.newBest = this.deps.record?.(level.id, Math.round(run.timeMs)) ?? false;
     this.show(run);
   }
 
-  private invite(sessionId: string, gameId: unknown) {
+  /** The level with the doors that have been closed for long: only those are sure to be closed for everybody. */
+  private solidFor({ climb, level, clock, closed }: Run, i: number): ClimbLevel {
+    let open = climb.gates;
+    level.gates.forEach((gate, g) => {
+      const inside = !isClimberPlace(climb.players[i], { ...level, solids: [gate] });
+      if (gate.kind === "bridge") open &= ~(1 << g); // nobody is refused for a bridge they stand on or fall past
+      else if (clock - closed[g] < DOOR_NEWS_MS || inside) open |= 1 << g;
+    });
+    return climbCourse(level, open);
+  }
+
+  private updateGates(run: Run, ms: number) {
+    const before = run.climb.gates;
+    if (!updateClimbGates(run.climb, ms, run.level)) return;
+    run.level.gates.forEach((_, g) => {
+      if (before & ~run.climb.gates & (1 << g)) run.closed[g] = run.clock;
+    });
+    this.mirror.gates = run.climb.gates;
+  }
+
+  /** Asked for by a player: nobody can be stuck. */
+  private backToCheckpoint(sessionId: string) {
+    const { run } = this;
+    if (!run || this.indexOf(sessionId) < 0 || run.climb.finished || this.isPaused(run)) return;
+    const { climb, level } = run;
+    climb.players = [climbRespawnPoint(climb.checkpoint, 0, level), climbRespawnPoint(climb.checkpoint, 1, level)];
+    climb.respawns++;
+    run.sessions.forEach((_, n) => this.put(run, n));
+    this.show(run);
+  }
+
+  private invite(sessionId: string, gameId: unknown, levelId: unknown) {
     const refuse = (text: string) => this.deps.tell(sessionId, { type: "refused", text });
     const game = getMiniGame(gameId);
     if (!game) return refuse("Không có trò này");
+    const level = levelId === undefined ? CLIMB_LEVEL : getClimbLevel(levelId);
+    if (!level) return refuse("Không có màn này");
     if (this.run) return refuse("Đang chơi rồi");
     const { players, phase } = this.deps.state;
     const player = players.get(sessionId)!;
@@ -187,23 +267,24 @@ export class MiniGames {
     if (!other.online) return refuse(`${other.name} đang mất kết nối`);
     if (!this.sessions.has(otherId)) return refuse(`${other.name} cần tải lại trang mới chơi được`);
     // Both asked: that is a yes.
-    if (this.mirror.inviter === otherId && this.mirror.inviteGame === game.id) return this.accept(sessionId);
+    if (this.mirror.inviter === otherId && this.mirror.inviteGame === game.id && this.mirror.inviteLevel === level.id) return this.accept(sessionId);
     if (this.mirror.inviter) return refuse("Đang có một lời mời chờ trả lời");
     if (Date.now() - this.declinedAt < DECLINED_PAUSE_MS) return refuse("Chờ một chút rồi mời lại nhé");
     this.mirror.inviteGame = game.id;
+    this.mirror.inviteLevel = level.id;
     this.mirror.inviter = sessionId;
     this.inviteLeft = INVITE_SECONDS;
   }
 
   private accept(sessionId: string) {
-    const { inviter, inviteGame } = this.mirror;
+    const { inviter, inviteGame, inviteLevel } = this.mirror;
     const refuse = (text: string) => this.deps.tell(sessionId, { type: "refused", text });
     if (!inviter) return refuse("Lời mời không còn nữa");
     if (inviter === sessionId || this.run) return;
     const { players, phase } = this.deps.state;
     if (phase === GamePhase.Playing) return refuse("Đang trong ca, chơi sau khi hết ca nhé");
     if (!players.get(inviter)?.online) return refuse("Người mời đang mất kết nối");
-    this.start([inviter, sessionId], inviteGame as MiniGameId);
+    this.start([inviter, sessionId], inviteGame as MiniGameId, getClimbLevel(inviteLevel) ?? CLIMB_LEVEL);
   }
 
   private rope(sessionId: string) {
@@ -268,7 +349,11 @@ export class MiniGames {
     if (!run) return;
     const paused = this.isPaused(run);
     if (this.mirror.paused !== paused) this.mirror.paused = paused;
-    if (paused || run.climb.finished) return;
+    if (paused) return;
+    run.clock += dt * 1000;
+    if (run.clock - this.mirror.clock >= CLOCK_NEWS_MS) this.mirror.clock = Math.round(run.clock);
+    if (run.climb.finished) return;
+    this.updateGates(run, dt * 1000);
     run.timeMs += dt * 1000;
     this.show(run);
   }
@@ -290,12 +375,21 @@ export class MiniGames {
     return true;
   }
 
-  private start(sessions: ClimbPair<string>, game: MiniGameId) {
+  private start(sessions: ClimbPair<string>, game: MiniGameId, level: ClimbLevel) {
     this.closeInvite();
-    const run: Run = { climb: newClimb(), sessions: [...sessions], tracks: [this.newTrack(), this.newTrack()], timeMs: 0 };
+    const run: Run = {
+      climb: newClimb(level),
+      level,
+      clock: 0,
+      closed: level.gates.map(() => -DOOR_NEWS_MS),
+      rides: [-1, -1],
+      sessions: [...sessions],
+      tracks: [this.newTrack(), this.newTrack()],
+      timeMs: 0,
+    };
     this.run = run;
     this.mirror.game = game;
-    this.mirror.paused = false;
+    Object.assign(this.mirror, { paused: false, level: level.id, clock: 0, gates: 0, newBest: false });
     this.mirrorSessions();
     run.sessions.forEach((_, i) => this.put(run, i));
     this.show(run);
@@ -310,7 +404,7 @@ export class MiniGames {
     const { run } = this;
     if (!run) return;
     this.run = undefined;
-    Object.assign(this.mirror, { game: "", first: "", second: "", rope: false, airborne: 0, checkpoint: 0, respawns: 0, finished: false, timeMs: 0, paused: false });
+    Object.assign(this.mirror, { game: "", level: "", clock: 0, gates: 0, newBest: false, first: "", second: "", rope: false, airborne: 0, checkpoint: 0, respawns: 0, finished: false, timeMs: 0, paused: false });
     run.sessions.forEach((id, i) => {
       const player = this.deps.state.players.get(id);
       if (player) this.deps.place(id, player, { ...MINIGAME_YARD_SPAWNS[i], direction: "down" });
@@ -319,10 +413,18 @@ export class MiniGames {
   }
 
   /** Teleport player `i` + 1 to where the game has them. Their client goes on from there, reports from before are ignored. */
-  private put({ climb, sessions }: Run, i: number) {
+  private put({ climb, sessions, rides }: Run, i: number) {
+    rides[i] = -1;
     const player = this.deps.state.players.get(sessions[i]);
     this.mirror.airborne &= ~(1 << i);
     if (player) this.deps.place(sessions[i], player, { ...inArea(climb.players[i]), direction: "right" });
+  }
+
+  /** The host's best times, for the list of levels. */
+  showBest(best: ClimbBest): void {
+    const shown = this.mirror.best;
+    for (const id of [...shown.keys()]) if (!(id in best)) shown.delete(id);
+    for (const [id, ms] of Object.entries(best)) if (shown.get(id) !== ms) shown.set(id, ms);
   }
 
   /** Copy the game into the synced state. */
@@ -342,6 +444,7 @@ export class MiniGames {
 
   private closeInvite() {
     this.mirror.inviteGame = "";
+    this.mirror.inviteLevel = "";
     this.mirror.inviter = "";
   }
 

@@ -429,6 +429,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     tell: (sessionId, news) => this.clients.getById(sessionId)?.send(ServerEvents.MiniGameNews, news),
     forward: (sessionId, report) => this.clients.getById(sessionId)?.send(ServerEvents.MiniGameFriend, report),
     place: (sessionId, player, at) => this.placeForMiniGame(sessionId, player, at),
+    record: (level, ms) => this.hostShop?.recordClimb(level, ms) ?? false,
   });
   /** The tea shop's staff NPC (mirrored into state.staff by syncStaff). */
   private staff = new StaffBot();
@@ -662,6 +663,7 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
     hostShop.tickFarm();
     this.mirrorFarm(hostShop.farm);
     mirrorLivestock(this.state.livestock, hostShop.livestock);
+    this.miniGames.showBest(hostShop.climbBest);
     // All done before this room.
     if (hostShop.farmWork) hostShop.farmWork.away = true;
     if (hostShop.livestockWork) hostShop.livestockWork.away = true;
@@ -1320,6 +1322,9 @@ export class BobaShopRoom extends Room<{ state: BobaShopState; metadata: RoomMet
         return;
       case "livestock":
         mirrorLivestock(this.state.livestock, event.livestock);
+        return;
+      case "climbBest":
+        this.miniGames.showBest(event.best);
         return;
     }
   }

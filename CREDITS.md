@@ -335,10 +335,14 @@ The pictures in `client/public/assets/livestock/` are built by `client/assets-sr
 The pictures in `client/public/assets/minigame/` are **modified** (cut out, combined, resized, the lights coloured) by
 `client/assets-src/minigame/build_minigame.py`. The authors do not endorse this game.
 
-- **[Seasonal Tilesets](https://grafxkid.itch.io/seasonal-tilesets)** by GrafxKid, CC0 1.0: background, ground, trees,
-  bushes, flowers, fences and wooden signs in `course.png`.
+- **[Seasonal Tilesets](https://grafxkid.itch.io/seasonal-tilesets)** by GrafxKid, CC0 1.0: backgrounds (some
+  recoloured), ground, trees, bushes, flowers, fences, wooden signs and water in `theme-*.png`; doors and bridges in
+  `course.png`.
 - **[Pixel Adventure 1](https://pixelfrog-assets.itch.io/pixel-adventure-1)** by Pixel Frog, CC0 1.0: spikes, checkpoint
-  flag, cup and boxes in `course.png`.
+  flag, cup, boxes, trampolines, saws, platforms, chains, dust and confetti in `course.png`; the ground in
+  `theme-blossom.png` and `theme-canyon.png`. `levels.png` combines pieces of these two packs and the next one.
+- **[Pixel Platformer](https://opengameart.org/content/pixel-platformer-0)** by Kenney (www.kenney.nl), CC0 1.0: buttons in
+  `course.png`, cactus, snowman and mushroom in `theme-*.png`.
 - **[New Platformer Pack](https://kenney.nl/assets/new-platformer-pack)**,
   **[Particle Pack](https://opengameart.org/content/particle-pack-80-sprites)** and
   **[Mobile Controls](https://opengameart.org/content/mobile-controls)** by Kenney (www.kenney.nl), CC0 1.0: rope, fireflies

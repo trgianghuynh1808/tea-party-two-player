@@ -63,6 +63,7 @@ export * from "./chat";
 import { RESTAURANT_STATIONS } from "./restaurant";
 import type { Venue } from "./venues";
 import type { MiniGameId } from "./minigame";
+import type { ClimbLevelId } from "./minigameLevels";
 
 // Message payloads (client -> server)
 /**
@@ -293,8 +294,8 @@ export interface NoticeEvent {
 
 /** Messages.MiniGame (client -> server). What comes of it shows in `state.minigame`; ServerEvents.MiniGameNews tells the rest. */
 export type MiniGameMessage =
-  /** Ask the other player; only in front of the gate. Inviting back to the same game accepts. */
-  | { action: "invite"; game: MiniGameId }
+  /** Ask the other player; only in front of the gate. Inviting back to the same game and level accepts. No level = the first. */
+  | { action: "invite"; game: MiniGameId; level?: ClimbLevelId }
   /** The inviter takes it back. */
   | { action: "cancel" }
   | { action: "accept" }
@@ -303,6 +304,10 @@ export type MiniGameMessage =
   | { action: "leave" }
   /** From the start again, once finished. */
   | { action: "restart" }
+  /** Another level (the next one, or any), once finished. */
+  | { action: "play"; level: ClimbLevelId }
+  /** Both back to the checkpoint. */
+  | { action: "checkpoint" }
   /** Tie or untie. */
   | { action: "rope" };
 

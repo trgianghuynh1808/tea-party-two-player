@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
-import { CLIMB_BODY_HALF_WIDTH, CLIMB_BODY_HEIGHT, CLIMB_LEVEL, CLIMB_ROPE_TIE_RANGE, MINIGAME, MINIGAME_ENTER_ZONE, MINIGAME_GATE, MINIGAME_GATE_DOOR_X, MINIGAME_YARD_SPAWNS, WORLD_HEIGHT, WORLD_WIDTH, type ClimbPoint } from "@boba/shared";
+import { CLIMB_BODY_HALF_WIDTH, CLIMB_BODY_HEIGHT, CLIMB_LEVEL, CLIMB_ROPE_TIE_RANGE, getClimbLevel, isClimbGateOpen, type ClimbLevelId, MINIGAME, MINIGAME_ENTER_ZONE, MINIGAME_GATE, MINIGAME_GATE_DOOR_X, MINIGAME_YARD_SPAWNS, WORLD_HEIGHT, WORLD_WIDTH, type ClimbPoint } from "@boba/shared";
 import type { MiniGameRenderInfo } from "../client/src/scenes/MiniGameView";
 import type { CanvasUiInfo } from "../client/src/testHook";
 import { joinAsGuest, joinAsHost } from "./helpers";
@@ -19,11 +19,14 @@ import { startOwnClient, startOwnServer } from "./ownServer";
  * - T12: both at the cup: the finish card in both sessions, "Chơi lại" starts from zero, the gift card is back after leaving.
  * - T13: touch at 844x390: the rope and jump buttons work and don't cover each other.
  * - T14: on a very slow network one's own player still moves at once and smoothly, and the friend sees all of it later.
+ * - T15: on a slow network: a level chosen at the gate, its spring; "Màn tiếp theo"; the whole level "gates" with real keys
+ *   (buttons, doors, bridges, heads, rope); the best time shows at the gate.
+ * - T16: a raft carries somebody over the water, in both sessions; a saw puts both back to the checkpoint.
  */
 
 type Hook = {
   room: { roomId: string; sessionId: string };
-  state: { players: Map<string, { x: number; y: number; teleportSeq: number }>; minigame: { rope: boolean } };
+  state: { players: Map<string, { x: number; y: number; teleportSeq: number }>; minigame: { rope: boolean; level: string; gates: number; clock: number } };
   send(type: string, payload?: unknown): void;
   mapFrameStats(): { area: string } | null;
   minigame(): MiniGameRenderInfo | null;
@@ -108,13 +111,15 @@ const watchX = (page: Page, sessionId: string) =>
   }, sessionId);
 
 /** Two players in the climb; `a` invited, so they are player 1. */
-async function startClimb(browser: Browser, options: BrowserContextOptions = {}, prepare?: (page: Page) => Promise<unknown>): Promise<{ a: Page; b: Page; idA: string; idB: string }> {
+async function startClimb(browser: Browser, options: BrowserContextOptions = {}, prepare?: (page: Page) => Promise<unknown>, level?: ClimbLevelId): Promise<{ a: Page; b: Page; idA: string; idB: string }> {
   const a = await host(browser, options, prepare);
   const b = await (await browser.newContext(options)).newPage();
   await prepare?.(b);
   await joinAsGuest(b, await a.evaluate(() => (window as Win).__GAME__!.room.roomId), user("mgg"), "Khoa");
   await stepOntoMat(a);
+  if (level) await a.locator(`.minigame-level[data-level="${level}"]`).click();
   await a.locator("#minigame-panel .minigame-play").click();
+  if (level) await expect(b.locator("#minigame-invite")).toContainText(getClimbLevel(level)!.name);
   await expect(b.locator("#minigame-invite")).toContainText("Leo núi buộc dây");
   await expect(board(b)).toBeHidden();
   await b.locator("#minigame-accept").click();
@@ -419,6 +424,196 @@ test("T14: on a very slow network the own player moves at once, the friend sees 
   for (const page of pages) {
     await expect.poll(async () => (await drawn(page, idA)).y).toBe(start.y);
     expect(await teleports(page)).toBe(teleported);
+  }
+  await close(a, b);
+});
+
+/** Somebody in the game with their keyboard. */
+type Climber = { page: Page; id: string };
+
+const run = (page: Page) =>
+  page.evaluate(() => {
+    const g = (window as Win).__GAME__!;
+    return { level: g.state.minigame.level, clock: g.state.minigame.clock, ...g.minigame()! };
+  });
+
+/** Hold "D" or "A" until their own screen shows them at least at `x`. */
+async function runPast({ page, id }: Climber, x: number) {
+  const right = x > (await drawn(page, id)).x;
+  const key = right ? "KeyD" : "KeyA";
+  await page.keyboard.down(key);
+  await page.waitForFunction(([s, to, way]) => ((window as Win).__GAME__!.minigame()!.players[s].x - to) * way >= 0, [id, x, right ? 1 : -1] as const, { timeout: 30_000 });
+  await page.keyboard.up(key);
+}
+
+/** Walk to about `x` and stand still there: most of the way, then with short taps. */
+async function walkTo(who: Climber, x: number, near = 14) {
+  const { page, id } = who;
+  const off = async () => x - (await drawn(page, id)).x;
+  for (let i = 0; i < 10; i++) {
+    const dx = await off();
+    if (Math.abs(dx) <= near) return;
+    if (Math.abs(dx) > 60) await runPast(who, x - Math.sign(dx) * 20);
+    // Speeds up and slows down by 1800 px/s².
+    else await page.keyboard.press(dx > 0 ? "KeyD" : "KeyA", { delay: Math.sqrt(Math.abs(dx) / 1800) * 1000 });
+    await page.waitForTimeout(200);
+  }
+  expect(Math.abs(await off()), `walk to ${x}`).toBeLessThanOrEqual(near);
+}
+
+const standsAt = ({ page, id }: Climber, y: number) => expect.poll(async () => (await drawn(page, id)).y).toBe(y);
+
+/** `first` goes through while `last` stands on the button at `near`, then holds the one at `far` for them. */
+async function passGate(gate: number, last: Climber, near: number, first: Climber, far: number) {
+  const open = ({ page }: Climber) => expect.poll(() => page.evaluate(() => (window as Win).__GAME__!.state.minigame.gates).then((gates) => isClimbGateOpen(gates, gate))).toBe(true);
+  await walkTo(last, near);
+  await open(first);
+  await walkTo(first, far);
+  await walkTo(last, far - 40);
+}
+
+/** `up` jumps onto the other one's head, who stands at `x`, and from there to the right, up to `top`. Missed it: once more, as people do. */
+async function overHead(up: Climber, low: Climber, x: number, top: number) {
+  const { page, id } = up;
+  const floor = (await drawn(low.page, low.id)).y;
+  await walkTo(low, x, 8);
+  await expect(async () => {
+    await walkTo(up, x, 8);
+    await page.keyboard.press("Space", { delay: 300 });
+    await expect.poll(async () => (await drawn(page, id)).y, { timeout: 2000 }).toBe(floor - CLIMB_BODY_HEIGHT);
+    await page.keyboard.down("Space");
+    await page.keyboard.down("KeyD");
+    try {
+      // Let go on the very frame they land: the ledge is short.
+      await page.waitForFunction(([s, y]) => (window as Win).__GAME__!.minigame()!.players[s].y === y, [id, top] as const, { timeout: 2500 });
+    } finally {
+      await page.keyboard.up("KeyD");
+      await page.keyboard.up("Space");
+    }
+  }).toPass({ timeout: 40_000 });
+  await standsAt(up, top);
+}
+
+/** Both at the cup at once, without playing up to there. */
+async function warpToFlag(pages: Page[], level: ClimbLevelId) {
+  const { flag } = getClimbLevel(level)!;
+  await warpInCourse(pages[0], { x: flag.x - 15, y: flag.y });
+  await warpInCourse(pages[1], { x: flag.x + 15, y: flag.y });
+  for (const page of pages) await expect(page.locator("#minigame-finish")).toBeVisible();
+}
+
+/** "Màn tiếp theo": both are at the start of `level`. */
+async function nextLevel(pages: Page[], level: ClimbLevelId) {
+  await pages[1].locator("#minigame-next").click();
+  for (const page of pages) {
+    await expect.poll(async () => { const { level: now, finished, checkpoint, respawns } = await run(page); return { now, finished, checkpoint, respawns }; }).toEqual({ now: level, finished: false, checkpoint: 0, respawns: 0 });
+    await expect(page.locator("#minigame-finish")).toBeHidden();
+    await expect(page.locator("#minigame-section")).toContainText(getClimbLevel(level)!.name);
+  }
+}
+
+test("T15: on a slow network: a chosen level, the next one played to the cup with real keys, its time at the gate", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const { a, b, idA, idB } = await startClimb(browser, {}, slowNetwork, "springs");
+  const pages = [a, b];
+  const [linh, khoa]: Climber[] = [{ page: a, id: idA }, { page: b, id: idB }];
+  // Some 300 ms from one player to the other.
+  for (const page of pages) await page.evaluate(() => ((window as Win).__LAG_MS__ = 120));
+
+  // The cliff of 140 is too high for a jump: only the spring at its foot throws them up there.
+  expect((await run(b)).level).toBe("springs");
+  await a.keyboard.down("KeyD");
+  for (const page of pages) await expect.poll(async () => (await drawn(page, idA)).y).toBe(380);
+  await a.keyboard.up("KeyD");
+  await warpToFlag(pages, "springs");
+  await nextLevel(pages, "gates");
+
+  // A door, then a bridge: one holds the button for the other.
+  await passGate(0, linh, 270, khoa, 760);
+  await walkTo(linh, 900);
+  await walkTo(khoa, 900);
+  for (const page of pages) await expect.poll(async () => (await run(page)).checkpoint).toBe(1);
+  await passGate(1, linh, 1040, khoa, 1640);
+  await walkTo(linh, 1760);
+  await walkTo(khoa, 1760);
+  // The button of the second door lies on a ledge.
+  await overHead(khoa, linh, 1934, 400);
+  await passGate(2, khoa, 2020, linh, 2540);
+  await walkTo(khoa, 2630);
+  await walkTo(linh, 2630);
+  for (const page of pages) await expect.poll(async () => (await run(page)).checkpoint).toBe(3);
+
+  // The cliff: over the friend's head, then the rope pulls them up.
+  await overHead(khoa, linh, 2702, 400);
+  await walkTo(khoa, 2740);
+  await b.keyboard.press("KeyE");
+  for (const page of pages) await expect.poll(() => rope(page)).toBe(true);
+  await a.keyboard.down("KeyD");
+  await walkTo(khoa, 2900);
+  await standsAt(linh, 400);
+  await a.keyboard.up("KeyD");
+  await a.keyboard.press("KeyE");
+  for (const page of pages) await expect.poll(() => rope(page)).toBe(false);
+  await walkTo(linh, 2900);
+  await walkTo(khoa, 2900);
+  for (const page of pages) await expect.poll(async () => (await run(page)).checkpoint).toBe(4);
+  await passGate(3, linh, 2780, khoa, 3350);
+  await walkTo(khoa, 3520);
+  await walkTo(linh, 3520);
+
+  for (const page of pages) {
+    await expect(page.locator("#minigame-finish")).toBeVisible();
+    await expect(page.locator("#minigame-finish")).toContainText("không rơi lần nào");
+    await expect(page.locator("#minigame-finish .minigame-record")).toContainText("Kỷ lục mới");
+  }
+  await a.locator("#minigame-finish-leave").click();
+  for (const page of pages) await expect.poll(() => area(page)).toBe("yard");
+
+  // At the gate: what has been done, and the first level not done yet is chosen.
+  await stepOntoMat(b);
+  const tile = (level: ClimbLevelId) => b.locator(`.minigame-level[data-level="${level}"]`);
+  for (const level of ["springs", "gates"] as const) await expect(tile(level)).toContainText("✓");
+  await expect(tile("rafts")).toContainText("Chưa qua");
+  await expect(tile("meadow")).toHaveAttribute("aria-pressed", "true");
+  await close(a, b);
+});
+
+test("T16: a raft carries somebody over the water in both sessions, a saw puts both back", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const { a, b, idA } = await startClimb(browser, {}, undefined, "rafts");
+  const pages = [a, b];
+  const linh: Climber = { page: a, id: idA };
+  const [raft] = getClimbLevel("rafts")!.platforms;
+  await walkTo(linh, 540, 8);
+
+  // Step on as soon as it is back at the bank, which it is for `wait` ms.
+  const told = (await run(a)).clock;
+  await a.waitForFunction((t) => (window as Win).__GAME__!.state.minigame.clock !== t, told, { polling: 20 });
+  const period = 2 * (raft.travel + raft.wait);
+  await a.waitForTimeout(period - ((await run(a)).clock % period) + 100);
+  await watchX(b, idA);
+  await runPast(linh, raft.from.x + 40);
+  const aboard = (await drawn(a, idA)).x;
+  // No key held: over there by the raft alone.
+  const overThere = aboard + raft.to.x - raft.from.x - 10;
+  await a.waitForFunction(([s, x]) => (window as Win).__GAME__!.minigame()!.players[s].x > x, [idA, overThere] as const, { polling: 20 });
+  await runPast(linh, 1000);
+  for (const page of pages) {
+    await expect.poll(async () => (await drawn(page, idA)).x).toBeGreaterThan(995);
+    expect(await drawn(page, idA)).toMatchObject({ y: 520 });
+    expect((await run(page)).respawns).toBe(0);
+  }
+  const seen = (await b.evaluate(() => (window as Win).__SEEN_X__!)).filter((x) => x > aboard + 20 && x < overThere);
+  expect(new Set(seen).size).toBeGreaterThanOrEqual(10);
+
+  // The next level: in the way of the first saw.
+  await warpToFlag(pages, "rafts");
+  await nextLevel(pages, "saws");
+  const [saw] = getClimbLevel("saws")!.saws;
+  await warpInCourse(a, { x: (saw.from.x + saw.to.x) / 2, y: getClimbLevel("saws")!.spawn.y });
+  for (const page of pages) {
+    await expect.poll(async () => (await run(page)).respawns).toBe(1);
+    await expect.poll(async () => (await drawn(page, idA)).x).toBeLessThan(200);
   }
   await close(a, b);
 });

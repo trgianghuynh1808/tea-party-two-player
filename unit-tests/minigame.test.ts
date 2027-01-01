@@ -310,7 +310,7 @@ test("T3: a recorded run plays the whole course", () => {
 });
 
 test("what a client reports is checked: form, place, version", () => {
-  const good = { tick: 4, epoch: 2, x: 100, y: 520, vx: 0, vy: 0, dir: 1, headX: 0, facing: "left", grounded: true, onHead: false, ledge: false } as const;
+  const good = { tick: 4, epoch: 2, clock: 50, ride: -1, x: 100, y: 520, vx: 0, vy: 0, dir: 1, headX: 0, facing: "left", grounded: true, onHead: false, ledge: false } as const;
   assert.deepEqual(parseClimbReport(good), good);
   for (const bad of [null, 5, "x", [], {}, { ...good, x: "100" }, { ...good, y: NaN }, { ...good, vx: Infinity }, { ...good, tick: 1.5 }, { ...good, tick: -1 }, { ...good, epoch: undefined }]) {
     assert.equal(parseClimbReport(bad), undefined);

@@ -1,10 +1,12 @@
 Pictures of the mini game (cut out, combined and resized by client/assets-src/minigame/build_minigame.py)
 
-course.png
+course.png, theme-*.png, levels.png (some backgrounds recoloured)
   "Seasonal Tilesets" by GrafxKid - CC0 1.0
     https://grafxkid.itch.io/seasonal-tilesets
   "Pixel Adventure 1" by Pixel Frog - CC0 1.0
     https://pixelfrog-assets.itch.io/pixel-adventure-1
+  "Pixel Platformer" by Kenney (www.kenney.nl) - CC0 1.0
+    https://opengameart.org/content/pixel-platformer-0
 
 extras.png
   "New Platformer Pack", "Particle Pack" and "Mobile Controls" by Kenney (www.kenney.nl) - CC0 1.0

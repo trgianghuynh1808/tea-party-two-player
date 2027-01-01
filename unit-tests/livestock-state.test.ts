@@ -101,5 +101,5 @@ test("newer fields of the state come last, in the order they were added, so olde
   assert.equal(new BobaShopState().livestock.enabled, false);
   const { minigame } = new BobaShopState();
   assert.deepEqual([minigame.enabled, minigame.protocol], [false, 0]);
-  assert.equal(Object.keys(Metadata.getFields(minigame.constructor)).at(-1), "protocol");
+  assert.deepEqual(Object.keys(Metadata.getFields(minigame.constructor)).slice(-7), ["protocol", "inviteLevel", "level", "clock", "gates", "best", "newBest"]);
 });

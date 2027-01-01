@@ -347,6 +347,17 @@ export class MiniGameState extends Schema {
   @type("boolean") paused: boolean = false;
   /** MINIGAME_PROTOCOL of the server: clients show no gate and send no messages about mini games unless it is theirs (`hasMiniGames`). */
   @type("uint8") protocol: number = 0;
+  /** ClimbLevelId of the invite and of the running game; "" = none. */
+  @type("string") inviteLevel: string = "";
+  @type("string") level: string = "";
+  /** The run's clock (ms), which platforms and saws go by: told now and then, clients run their own in between (ClimbSim). Stands still while paused. */
+  @type("number") clock: number = 0;
+  /** Bit i = gate i of the level is open. */
+  @type("uint16") gates: number = 0;
+  /** The host's best times by ClimbLevelId, in ms; not in there = never finished. */
+  @type({ map: "number" }) best = new MapSchema<number>();
+  /** Finished faster than ever before (also the first time). New fields go after this one. */
+  @type("boolean") newBest: boolean = false;
 }
 
 /** A present lying in the yard (world position of its foot); its id tells the event, see giftBoxEvent. */

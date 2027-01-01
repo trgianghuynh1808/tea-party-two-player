@@ -424,6 +424,8 @@ export class ShopScene extends Phaser.Scene {
   private touch?: TouchControls;
   private actionHint!: Phaser.GameObjects.Text;
   private lastActionKey = "";
+  /** Takes the hint away in a mini game, where it covers part of the course. */
+  private hintFade?: Phaser.Tweens.Tween;
   private readonly spotsTick = new Ticker();
   private beds: ReturnType<typeof bedSpots> = [];
   private seats: ReturnType<typeof seatSpots> = [];
@@ -1069,6 +1071,8 @@ export class ShopScene extends Phaser.Scene {
     if (area === "minigame") cam.stopFollow().setRoundPixels(false);
     else cam.startFollow(local.container, true);
     this.lastActionKey = ""; // refresh the action hint
+    this.hintFade?.remove();
+    this.actionHint?.setAlpha(1); // not there yet on the first call
     if (this.shiftText && this.room) this.updateShiftText(this.room.state);
     if (this.building || this.decorating) this.applyBuildInput(); // a large room has "Đi lại" on phones
     this.game.events.emit(AREA_EVENT, area);
@@ -2135,7 +2139,9 @@ export class ShopScene extends Phaser.Scene {
       if (key === this.lastActionKey) return;
       this.lastActionKey = key;
       this.touch?.setAction("⤴ Nhảy");
-      this.actionHint.setText(`[Space] Nhảy · [E] ${label}${near ? "" : " (lại gần nhau)"}`).setColor("#2a9d8f").setVisible(!this.touch);
+      this.actionHint.setText(`[Space] Nhảy · [E] ${label}${near ? "" : " (lại gần nhau)"}`).setColor("#2a9d8f").setAlpha(1).setVisible(!this.touch);
+      this.hintFade?.remove();
+      this.hintFade = this.tweens.add({ targets: this.actionHint, alpha: 0, delay: 4000, duration: 600 });
       return;
     }
 

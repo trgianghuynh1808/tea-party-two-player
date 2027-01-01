@@ -56,8 +56,11 @@ import {
   parseCaught,
   PROGRESS_FIELDS,
   type DecorRoom,
+  sanitizeClimbBest,
   sanitizeGiftClaims,
   type EventGiftClaim,
+  type ClimbBest,
+  type ClimbLevelId,
   type EventGiftClaims,
   type EventGiftConfig,
   type EventId,
@@ -159,7 +162,9 @@ export type ShopEvent =
   /** The livestock farm changed. `livestock` is the shop's live save too: read it synchronously. */
   | { type: "livestock"; livestock: LivestockSave }
   /** The player's progression changed (EXP, activity turns, earned money). */
-  | { type: "progress"; progress: ProgressSave };
+  | { type: "progress"; progress: ProgressSave }
+  /** A level of the rope climb was finished faster than ever in this player's rooms. */
+  | { type: "climbBest"; best: ClimbBest };
 
 /**
  * One player's shop (money + furniture), shared by every room that uses it: the room the player
@@ -199,6 +204,8 @@ export class SharedShop {
   progress: ProgressSave = parseProgressSave(undefined);
   /** Event gifts this player took, saved with the shop (see claimEventGift). */
   private eventGifts: EventGiftClaims = {};
+  /** Best times in the rope climb, for games in this player's rooms. Replaced, never mutated (see recordClimb). */
+  climbBest: ClimbBest = {};
   readonly pieces: Piece[] = [];
   /** Noel gift boxes this player opened today, saved with the shop (see openGiftBox). */
   private giftBoxDay?: GiftBoxDay;
@@ -319,6 +326,16 @@ export class SharedShop {
     if (!last || last.seen || last.round !== round) return;
     this.eventGifts = { ...this.eventGifts, [id]: { ...last, seen: true } };
     this.scheduleSave();
+  }
+
+  /** A level of the rope climb was finished in `ms`. Returns whether that is the best time (also the first one). */
+  recordClimb(level: ClimbLevelId, ms: number): boolean {
+    const time = Math.max(1, Math.round(ms));
+    if (time >= (this.climbBest[level] ?? Infinity)) return false;
+    this.climbBest = { ...this.climbBest, [level]: time };
+    this.emit({ type: "climbBest", best: this.climbBest });
+    this.scheduleSave();
+    return true;
   }
 
   /**
@@ -918,6 +935,7 @@ export class SharedShop {
       houses: this.houses.flatMap((h, slot): SavedHouse[] => (h && slot > 0 ? [{ slot, ...h }] : [])),
       houseWalls: Object.fromEntries(this.houseWalls),
       eventGifts: this.eventGifts,
+      climbBest: this.climbBest,
     };
   }
 
@@ -949,6 +967,7 @@ export class SharedShop {
     this.emit({ type: "progress", progress: this.progress });
     this.emit({ type: "farm", farm: this.farm });
     this.emit({ type: "livestock", livestock: this.livestock });
+    this.emit({ type: "climbBest", best: this.climbBest });
     this.scheduleSave();
     await this.flush();
     return dropped;
@@ -1134,6 +1153,7 @@ export class SharedShop {
     // to guard saves that bypassed parseShopSave).
     this.progress = parseProgressSave(save.progress);
     this.eventGifts = sanitizeGiftClaims(save.eventGifts);
+    this.climbBest = sanitizeClimbBest(save.climbBest);
     noteGiftClaims(this.shopId, this.eventGifts);
     for (const [key, kind] of Object.entries(save.tiles ?? {})) this.tiles.set(key, kind);
     // Old saves have no facings: props keep facing front (rotation 0).

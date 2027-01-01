@@ -5,148 +5,13 @@ import { test } from "node:test";
 import {
   CLIMB_BODY_HEIGHT,
   CLIMB_LEVEL,
-  CLIMB_NO_INPUT,
   CLIMB_ROPE_LENGTH,
   CLIMB_ROPE_STRETCH,
   climbRespawnPoint,
-  isClimberPlace,
   MINIGAME,
-  MINIGAME_ENTER_ZONE,
-  type ClimbInput,
-  type ClimbPoint,
   type ClimbReport,
 } from "@boba/shared";
-import { ClimbSim, type ClimbRoomState } from "../client/src/scenes/climbSim.ts";
-import { MiniGames } from "../server/src/minigame/MiniGames.ts";
-
-const FRAME = 1000 / 60;
-const keys = (k: string): ClimbInput => ({ left: k.includes("L"), right: k.includes("R"), jump: k.includes("J") });
-
-/** Each way takes `delay` ms and up to `jitter` more; messages stay in order, as on a WebSocket. */
-class Wire {
-  private readonly queue: { at: number; run: () => void }[] = [];
-  private free = 0;
-  constructor(private readonly delay: number, private readonly jitter: number, private readonly random: () => number) {}
-  send(now: number, run: () => void) {
-    this.free = Math.max(this.free, now + this.delay + this.random() * this.jitter);
-    this.queue.push({ at: this.free, run });
-  }
-  /** Nothing gets through before `until`, then all of it at once. */
-  hold(until: number) {
-    this.free = Math.max(this.free, until);
-    for (const message of this.queue) message.at = Math.max(message.at, until);
-  }
-  deliver(now: number) {
-    while (this.queue.length && this.queue[0].at <= now) this.queue.shift()!.run();
-  }
-}
-
-interface Net { delay?: number; jitter?: number; fps?: number }
-
-class World {
-  now = 1000;
-  readonly server: { minigame: any; players: Map<string, any> };
-  readonly games: MiniGames;
-  readonly ids = ["a", "b"] as const;
-  readonly sims: [ClimbSim, ClimbSim];
-  /** The room's state as each client has it. */
-  readonly states: (ClimbRoomState & { minigame: any; players: Map<string, any> })[];
-  readonly hidden = [false, false];
-  readonly held: ClimbInput[] = [CLIMB_NO_INPUT, CLIMB_NO_INPUT];
-  private readonly up: Wire[];
-  private readonly down: Wire[];
-  private patchDue = 0;
-  /** `delay` = from one player to the other. */
-  constructor({ delay = 200, jitter = 60 }: Net = {}) {
-    let seed = 11;
-    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
-    const wires = () => this.ids.map(() => new Wire(delay / 2, jitter / 2, random));
-    this.up = wires();
-    this.down = wires();
-    const mat = { x: MINIGAME_ENTER_ZONE.left + 20, y: MINIGAME_ENTER_ZONE.top + 10 };
-    this.server = {
-      minigame: { game: "", first: "", second: "", inviter: "", rope: false, airborne: 0, finished: false, paused: false },
-      players: new Map(this.ids.map((id) => [id, { ...mat, name: id, online: true, direction: "down", teleportSeq: 3 }])),
-    };
-    const index = (id: string) => this.ids.indexOf(id as "a");
-    this.games = new MiniGames({
-      state: this.server as any,
-      tell: () => {},
-      now: () => this.now,
-      forward: (id, report) => {
-        const copy = structuredClone(report);
-        this.down[index(id)].send(this.now, () => this.sims[index(id)].receive(copy, this.now));
-      },
-      place: (_id, player, at) => Object.assign(player, at, { teleportSeq: player.teleportSeq + 1 }),
-    });
-    const sim = (i: number) =>
-      new ClimbSim(this.ids[i], (report: ClimbReport) => {
-        const copy = structuredClone(report);
-        this.up[i].send(this.now, () => this.games.report(this.ids[i], copy));
-      });
-    this.sims = [sim(0), sim(1)];
-    this.states = this.ids.map(() => structuredClone(this.server) as any);
-    for (const id of this.ids) this.games.add(id);
-    this.games.handle("a", { action: "invite", game: "rope_climb" });
-    this.games.handle("b", { action: "accept" });
-    assert.equal(this.server.minigame.game, "rope_climb");
-    this.run(1, "", "");
-  }
-
-  frame(a: string, b: string) {
-    this.now += FRAME;
-    for (const wire of [...this.up, ...this.down]) wire.deliver(this.now);
-    this.games.update(FRAME / 1000);
-    if ((this.patchDue -= FRAME) <= 0) {
-      this.patchDue += 1000 / 30;
-      this.down.forEach((wire, i) => {
-        const state = structuredClone(this.server);
-        wire.send(this.now, () => Object.assign(this.states[i], state));
-      });
-    }
-    [a, b].forEach((k, i) => {
-      if (this.hidden[i]) return;
-      this.held[i] = keys(k);
-      this.sims[i].hold(this.held[i]);
-      this.sims[i].update(this.now, this.states[i]);
-    });
-  }
-
-  /** `seconds` of both holding these keys, or until `done`. */
-  run(seconds: number, a: string, b: string, done?: () => boolean): boolean {
-    for (let t = 0; t < seconds * 1000; t += FRAME) {
-      if (done?.()) return true;
-      this.frame(a, b);
-      this.check();
-    }
-    return !done || done();
-  }
-
-  /** Where player `who` is on the screen of player `on`. */
-  at(who: 0 | 1, on: 0 | 1 = who) {
-    return this.sims[on].drawn(this.ids[who])!;
-  }
-
-  private check() {
-    for (const i of [0, 1] as const) {
-      const p = this.at(i);
-      if (p) assert.ok(isClimberPlace(p), `player ${i + 1} inside the ground at ${p.x},${p.y}`);
-    }
-  }
-
-  put(i: 0 | 1, at: ClimbPoint) {
-    this.games.warp(this.ids[i], MINIGAME.x + at.x, MINIGAME.y + at.y);
-  }
-
-  /** What player `i` sends is held up for `seconds`; the connection stays. */
-  jam(i: 0 | 1, seconds: number) {
-    this.up[i].hold(this.now + seconds * 1000);
-  }
-
-  rope() {
-    this.games.handle(this.ids[0], { action: "rope" });
-  }
-}
+import { World, type Net } from "./climbWorld.ts";
 
 const NETS: [string, Net][] = [
   ["no delay", { delay: 0, jitter: 0 }],
@@ -362,7 +227,7 @@ test("time without reports is no more than time: steps beyond it stay refused, a
   const { y } = CLIMB_LEVEL.spawn;
   const accepted = (steps: number) => {
     const x = a.x === MINIGAME.x + 82 ? 83 : 82;
-    w.games.report("a", { tick: tick + steps, epoch: a.teleportSeq, x, y, vx: 0, vy: 0, facing: "right", grounded: true, onHead: false, ledge: false, dir: 0, headX: 0, seen: 0 });
+    w.games.report("a", { tick: tick + steps, epoch: a.teleportSeq, x, y, clock: 0, vx: 0, vy: 0, facing: "right", grounded: true, onHead: false, ride: -1, ledge: false, dir: 0, headX: 0, seen: 0 });
     if (a.x !== MINIGAME.x + x) return false;
     tick += steps;
     return true;
@@ -438,7 +303,7 @@ test("the server refuses impossible places and reports from before a teleport", 
   const w = new World({ delay: 0, jitter: 0 });
   w.run(0.5, "", "");
   const a = w.server.players.get("a");
-  const report = (more: Partial<ClimbReport>): ClimbReport => ({ tick: 1e4, epoch: a.teleportSeq, x: 82, y: 520, vx: 0, vy: 0, facing: "right", grounded: true, onHead: false, ledge: false, dir: 0, headX: 0, ...more });
+  const report = (more: Partial<ClimbReport>): ClimbReport => ({ tick: 1e4, epoch: a.teleportSeq, x: 82, y: 520, clock: 0, vx: 0, vy: 0, facing: "right", grounded: true, onHead: false, ride: -1, ledge: false, dir: 0, headX: 0, ...more });
   const { x, teleportSeq } = a;
   w.games.report("a", report({ epoch: teleportSeq - 1, x: 90 }));
   w.games.report("a", report({ tick: 1e9, x: 90 })); // steps from the future
