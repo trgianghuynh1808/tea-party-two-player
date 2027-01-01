@@ -1,4 +1,5 @@
 import "./style.css";
+import "./stacked.css";
 import Phaser from "phaser";
 import { Callbacks, Client, CloseCode, ErrorCode, type Room } from "@colyseus/sdk";
 import {

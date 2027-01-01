@@ -494,6 +494,10 @@ Phones always play in landscape (`client/src/forceLandscape.ts`):
   (`body.force-landscape`), so turning the phone sideways shows the game the right way up. Phaser input and the
   furniture drag use `toLayout` / `layoutRect` to read touches through the turn.
 
+Computers are never turned. In an upright browser window there (taller than wide, `body.stacked` in
+`client/src/stacked.css`) the game takes the whole width on top, and the buttons, orders and build panels are below it
+and scroll. Up to 820px wide, the avatar chip and the weather stand above the canvas, and ☰, 💃 and ☀️ open below their buttons.
+
 The game area scales to fit the screen; the side panel shows the orders, and cooking guides (**?**) open as pop-ups.
 Small screens (height up to 560px or width up to 820px) get a compact layout:
 - The top of the side panel stays in view with four buttons: **☰ Menu** (invite, clothes, leaderboard, friends, graphics, full screen, leave, room name; at the pond, in a mini game and in narrow windows the chat too),
