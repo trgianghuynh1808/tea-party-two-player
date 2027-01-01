@@ -1,6 +1,6 @@
 import { Callbacks, type Room } from "@colyseus/sdk";
-import { BUILD_REFUND_RATE, ERASE_TOOL, HOUSE_WALLS, HOUSE_WALLS_OFF, decorationsForSale, DECORATION_CATEGORIES, DECORATION_REFUND_RATE, rotationCount, type Area, type DecorationDef, formatMoneyFull } from "@boba/shared";
-import { setMoney } from "./money";
+import { BUILD_REFUND_RATE, ERASE_TOOL, HOUSE_WALLS, HOUSE_WALLS_OFF, decorationsForSale, DECORATION_CATEGORIES, DECORATION_REFUND_RATE, rotationCount, type Area, type DecorationDef } from "@boba/shared";
+import { setMoney, setPrice } from "./money";
 import type { BobaShopState } from "@boba/shared/schema";
 import { addRotateBadge, makeRotateButton } from "./rotateUi";
 import { decorImageUrl } from "../customCatalog";
@@ -161,9 +161,9 @@ class HouseWallTools {
     section.hidden = true;
     const summary = document.createElement("summary");
     summary.append(Object.assign(document.createElement("span"), { textContent: WALLS_TITLE }));
-    for (const def of HOUSE_WALLS) items.append(this.button(def.kind, def.label, `${formatMoneyFull(def.price)}/ô`, wallThumb(def.kind)));
+    for (const def of HOUSE_WALLS) items.append(this.button(def.kind, def.label, def.price, wallThumb(def.kind)));
     const eraser = Object.assign(document.createElement("span"), { className: "swatch-wall", textContent: "🧽" });
-    items.append(this.button(ERASE_TOOL, "Tẩy (kéo để dỡ)", "", eraser));
+    items.append(this.button(ERASE_TOOL, "Tẩy (kéo để dỡ)", 0, eraser));
     section.append(summary, this.offNote, items);
     window.addEventListener(HOUSE_WALL_TOOL, this.onTool);
     room.onStateChange(this.update);
@@ -211,9 +211,11 @@ class HouseWallTools {
     }
   };
 
-  private button(tool: string, label: string, price: string, picture: HTMLElement) {
+  private button(tool: string, label: string, price: number, picture: HTMLElement) {
     const el = Object.assign(document.createElement("button"), { type: "button", className: "decor-item build-item" });
-    el.append(picture, Object.assign(document.createElement("span"), { className: "name", textContent: label }), Object.assign(document.createElement("strong"), { textContent: price }));
+    const cost = document.createElement("strong");
+    if (price) setPrice(cost, price, "/ô");
+    el.append(picture, Object.assign(document.createElement("span"), { className: "name", textContent: label }), cost);
     el.dataset.houseWall = tool;
     el.setAttribute("aria-pressed", "false");
     el.addEventListener("click", () => {
@@ -376,7 +378,7 @@ export class DecorPanel {
     name.className = "name";
     name.textContent = def.label;
     const price = document.createElement("strong");
-    price.textContent = formatMoneyFull(def.price);
+    setPrice(price, def.price);
     el.append(swatch, name, price);
     addRotateBadge(el, rotationCount(def) > 1);
     markEventItem(el, def.event);

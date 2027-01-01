@@ -1,6 +1,6 @@
 import type { Room } from "@colyseus/sdk";
-import { DUET_BEATS, DUET_HITS_NEEDED, DUET_LEAD, FISHING_EXP, Messages, getFish, getRod, type Area, formatMoney, formatMoneyFull } from "@boba/shared";
-import { setMoney } from "./money";
+import { DUET_BEATS, DUET_HITS_NEEDED, DUET_LEAD, FISHING_EXP, Messages, getFish, getRod, type Area, formatMoney, formatMoneyFull, formatPrice } from "@boba/shared";
+import { priceTitle, setMoney } from "./money";
 import type { BobaShopState, Player } from "@boba/shared/schema";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
@@ -354,9 +354,9 @@ export class FishingPanel {
       this.setText(this.upgradeBtn, "🏆 Cần tối đa");
       this.upgradeBtn.title = "Bạn đã có cần câu cao cấp nhất rồi";
     } else {
-      this.setText(this.upgradeBtn, `⬆ ${next.name} · ${formatMoneyFull(next.price)}`);
+      this.setText(this.upgradeBtn, `⬆ ${next.name} · ${formatPrice(next.price)}`);
       this.upgradeBtn.disabled = me.money < next.price;
-      this.upgradeBtn.title = me.money < next.price ? `Không đủ tiền (cần ${formatMoneyFull(next.price)})` : `Nâng cấp lên ${next.name}`;
+      this.upgradeBtn.title = me.money < next.price ? `Không đủ tiền (cần ${formatMoneyFull(next.price)})` : [`Nâng cấp lên ${next.name}`, priceTitle(next.price)].filter(Boolean).join(" · ");
     }
 
     this.startBtn.hidden = state.fishPhase === "fishing";

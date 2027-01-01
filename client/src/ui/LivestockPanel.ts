@@ -38,6 +38,7 @@ import {
   type LivestockWorkEvent,
   type LivestockWorkerLook,
   formatMoney,
+  formatPrice,
 } from "@boba/shared";
 import { layoutRect } from "../forceLandscape";
 import { ART_AGE, ART_KIND, LIVESTOCK_SHEETS, animalRect, animalSet, propRect, type PropFrame } from "../scenes/livestockArt";
@@ -827,7 +828,7 @@ export class LivestockPanel {
     setAnimalArt(card.picture, a, 52);
     const { price, kind } = livestockSalePrice(a);
     setText(card.level, `Lv ${a.level}`);
-    setText(card.stage, stageText(a) + (host ? "" : ` · giá ${money(price)}`));
+    setText(card.stage, stageText(a) + (host ? "" : ` · giá ${formatPrice(price)}`));
     setBar(card.bar, growth(a, now));
     setText(card.status, statusText(a, now, caredFor));
     card.status.classList.toggle("hungry", !a.eatUntil);
@@ -860,20 +861,20 @@ export class LivestockPanel {
   private renderShop(save: LivestockSave, host: boolean, wallet: number) {
     for (const { id, price, capacity } of LIVESTOCK_BARNS) {
       const owned = save.barns.includes(id);
-      this.renderBuy(id, host, `${owned ? "" : `${money(price)} · `}chứa ${capacity} con`, shortOf(price, wallet),
+      this.renderBuy(id, host, `${owned ? "" : `${formatPrice(price)} · `}chứa ${capacity} con`, shortOf(price, wallet),
         owned ? { owned: "✓ Đã có", count: `${livestockBarnCount(save, id)}/${capacity}` } : {});
     }
     setText(this.workerTitle, `2. Nhân viên ${save.workers.length}/${LIVESTOCK_WORKER_MAX}`);
     setText(this.workerNote, `Tự xay cám, cho ăn, thu và dọn, kể cả khi bạn thoát. ${careText(save)}.`);
     for (const [look, pick] of this.looks) pick.classList.toggle("selected", look === this.look);
-    this.renderBuy("worker", host, `${money(LIVESTOCK_WORKER_PRICE)} một người, trả một lần`, shortOf(LIVESTOCK_WORKER_PRICE, wallet),
+    this.renderBuy("worker", host, `${formatPrice(LIVESTOCK_WORKER_PRICE)} một người, trả một lần`, shortOf(LIVESTOCK_WORKER_PRICE, wallet),
       save.workers.length >= LIVESTOCK_WORKER_MAX ? { owned: "✓ Đã đủ người" } : {});
     for (const def of LIVESTOCK_ANIMALS) {
       const have = save.animals.filter((a) => a.species === def.id).length;
-      this.renderBuy(def.id, host, `${money(def.price)} · ăn ${getFarmCrop(def.crop)!.name.toLocaleLowerCase("vi")}`, animalBlock(save, def, wallet), { count: have ? `${have} con` : "" });
+      this.renderBuy(def.id, host, `${formatPrice(def.price)} · ăn ${getFarmCrop(def.crop)!.name.toLocaleLowerCase("vi")}`, animalBlock(save, def, wallet), { count: have ? `${have} con` : "" });
     }
     setText(this.millTitle, this.millFirst ? (save.mill ? MILL_NAME : `Còn thiếu: ${MILL_NAME}`) : `4. ${MILL_NAME}`);
-    this.renderBuy("mill", host, save.mill ? "đang ở trại" : `${money(LIVESTOCK_MILL_PRICE)} · mua là có ngay ở trại`, shortOf(LIVESTOCK_MILL_PRICE, wallet), save.mill ? { owned: "✓ Đã có" } : {});
+    this.renderBuy("mill", host, save.mill ? "đang ở trại" : `${formatPrice(LIVESTOCK_MILL_PRICE)} · mua là có ngay ở trại`, shortOf(LIVESTOCK_MILL_PRICE, wallet), save.mill ? { owned: "✓ Đã có" } : {});
   }
 
   private renderStore(save: LivestockSave, steps: readonly LivestockStep[], host: boolean, wallet: number, now: number) {
@@ -897,7 +898,7 @@ export class LivestockPanel {
     setBar(this.millBar, left === undefined ? 0 : 1 - left / (LIVESTOCK_MILL_SECONDS * 1000));
     const buy = this.buys.get("mill-store")!;
     setHidden(buy.btn.parentElement!, !noMill || !host);
-    this.renderBuy("mill-store", host, `${money(LIVESTOCK_MILL_PRICE)} · có ngay ở trại`, shortOf(LIVESTOCK_MILL_PRICE, wallet));
+    this.renderBuy("mill-store", host, `${formatPrice(LIVESTOCK_MILL_PRICE)} · có ngay ở trại`, shortOf(LIVESTOCK_MILL_PRICE, wallet));
 
     const short = new Set(outOfFeed(steps).map((s) => s.crop));
     for (const { crop, name } of LIVESTOCK_ANIMALS) {

@@ -26,12 +26,13 @@ import {
   type LivestockResultEvent,
   type LivestockSave,
   type LivestockSceneEvent,
+  formatPrice,
 } from "@boba/shared";
 import type { BobaShopState } from "@boba/shared/schema";
 import { Ticker, gfx } from "../graphics";
 import { isTouchDevice } from "../input/TouchControls";
 import { noelFarmArt } from "../noel/farmSnow";
-import { MILL_NAME, money } from "../ui/livestockView";
+import { MILL_NAME } from "../ui/livestockView";
 import { SERVER_NOW_KEY, WORKER_HOUSE_KEY } from "./FarmView";
 import type { LightSource } from "./LightView";
 import { LivestockPeople, SpritePool, type AnimalAtWork } from "./LivestockPeople";
@@ -611,7 +612,7 @@ export class LivestockView {
       this.pool.draw("mill_rest", MILL.x, MILL.y, MILL.y, false, GHOST_ALPHA);
       this.pool.draw("sign", MILL.x + 4, MILL.y + 4, MILL.y + 4);
       const host = this.room.state.players.get(this.room.sessionId)?.host;
-      this.nameMill(host ? `${MILL_NAME}\n${money(LIVESTOCK_MILL_PRICE)}\nchạm để mua` : `${MILL_NAME}:\nchưa có`);
+      this.nameMill(host ? `${MILL_NAME}\n${formatPrice(LIVESTOCK_MILL_PRICE)}\nchạm để mua` : `${MILL_NAME}:\nchưa có`);
       return;
     }
     const running = (mill.endsAt > now || pouring) && !!mill.crop;

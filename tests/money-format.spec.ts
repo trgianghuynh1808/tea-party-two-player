@@ -4,8 +4,8 @@ import { FARM_ENTRY_SPAWN, emptyFarmSave, emptyLivestockSave, encodeLivestockSav
 import { joinAsHost, openShopDecorate, shopFile, userFile, writeShopSave } from "./helpers";
 
 /**
- * Money on screen (shared/src/money.ts): short everywhere, every digit after a tap or on hover and wherever the player
- * agrees to a price. A rich player on a desktop and on two phones: no button or line may lose a part of its amount.
+ * Money on screen (shared/src/money.ts): short everywhere, every digit after a tap or on hover and in the question
+ * before a house is bought. A rich player on a desktop and on two phones: no button or line may lose a part of its amount.
  * PRICE_SCALE=10 VITE_PRICE_SCALE=10 runs it with the real prices.
  */
 const SIZES = [
@@ -162,7 +162,7 @@ for (const size of SIZES) {
       await press(page, "#fashion-btn");
       await expect(page.locator(".fw-money")).toHaveText(SHORT);
       await page.locator(".fw-grid .fw-item", { hasText: "$" }).last().click();
-      await expect(page.locator(".fw-bar .fw-btn")).toHaveText(/^Mua \$[\d,]+$/);
+      await expect(page.locator(".fw-bar .fw-btn")).toHaveText(/^Mua \$([\d,]+|[\d.]+[KM])$/);
       await shot(page, "wardrobe");
       expect(await cutOff(page, ".fw-wardrobe")).toEqual([]);
       await page.locator(".fw-wardrobe .fw-close").click();

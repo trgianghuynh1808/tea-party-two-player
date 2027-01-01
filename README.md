@@ -100,7 +100,8 @@ To play from another machine on the same LAN, open the **Network** URL printed b
 - At the end of the shift you get 1–3 stars based on shift earnings ($120 / $260 / $420), plus served/missed stats. The shift's earnings (minus penalties) are split equally between the players in the room
   and added to each player's wallet; leftover dollars go one each to the first players, and no wallet goes below $0.
 - Money from $10,000 on is shortened and rounded down (`$12.5K`, `$1.25M`, `$2.4B`); hover or tap your wallet to see every
-  digit. Buy, sell and refund buttons always show the full amount (`$12,500`).
+  digit. Listed prices and buy buttons are short too (`$50K`), but only when no digit gets lost (`$12,550` stays whole).
+  Questions to confirm, what is missing and what you get back always show the full amount (`$12,500`).
   Leaving mid-shift forfeits your share. Wallets carry over between shifts and rooms.
 - When the shift ends, everyone's hands are emptied in both the tea shop and the restaurant; items already on counters, machines or shelves stay where they are.
 - **Thời tiết** (chung cho mọi phòng, chỉ để xem): cứ 10 phút đổi một lần, xen kẽ ban ngày và ban đêm; mỗi mùa gồm 1 buổi

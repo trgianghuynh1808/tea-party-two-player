@@ -31,7 +31,7 @@ import {
   type HouseResultEvent,
   formatMoneyFull,
 } from "@boba/shared";
-import { setMoney } from "./money";
+import { setMoney, setPrice } from "./money";
 import { houseTradeText } from "./houseTradeText";
 import { propThumbnail } from "../scenes/YardView";
 import { isTouchDevice } from "../input/TouchControls";
@@ -392,7 +392,7 @@ class HouseShop {
   private saleCard(def: HouseDef, swap: number | undefined, free: number | undefined): HTMLElement {
     const { card, text, button } = this.card(def, "house-card");
     const price = el("strong", "", "");
-    setMoney(price, def.price);
+    setPrice(price, def.price);
     text.append(price, el("span", "house-size", `${def.w}×${def.h} ô`));
     if (!this.host) return card;
     if (swap !== undefined) {
@@ -575,8 +575,7 @@ export class BuildPanel {
       const items: HTMLElement[] = [];
       eventGroups.push({ target: heading, items });
       for (const def of defs) {
-        const price = formatMoneyFull(def.price) + (def.shape === "prop" ? "" : "/ô");
-        const btn = this.makeButton(def.kind, def.label, price, hex(def.color), hex(def.accent), propThumbnail(def), !def.decor);
+        const btn = this.makeButton(def.kind, def.label, def.price, hex(def.color), hex(def.accent), propThumbnail(def), !def.decor, def.shape === "prop" ? "" : "/ô");
         if (!def.decor) btn.title = "Đặt lên một ô trống";
         addRotateBadge(btn, buildRotationCount(def) > 1);
         markEventItem(btn, def.event);
@@ -585,7 +584,7 @@ export class BuildPanel {
       }
     }
     const eraseTitle = Object.assign(document.createElement("h3"), { className: "build-group", textContent: "🧽 Dỡ bỏ" });
-    const eraseBtn = this.makeButton(ERASE_TOOL, "Tẩy (kéo để dỡ)", "", "#ffffff", "#e63946");
+    const eraseBtn = this.makeButton(ERASE_TOOL, "Tẩy (kéo để dỡ)", 0, "#ffffff", "#e63946");
     list.append(eraseTitle, eraseBtn);
     groups.push({ title: "🧽 Dỡ bỏ", target: eraseTitle });
     const bar = makeCatalogBar(rotateBtn, groups);
@@ -635,7 +634,7 @@ export class BuildPanel {
     this.houses.destroy();
   }
 
-  private makeButton(tool: string, label: string, price: string, color: string, accent: string, image?: string, pixelArt = true): HTMLElement {
+  private makeButton(tool: string, label: string, price: number, color: string, accent: string, image?: string, pixelArt = true, per = ""): HTMLElement {
     const el = Object.assign(document.createElement("button"), { type: "button", className: "decor-item build-item" });
     let swatch: HTMLElement;
     if (image) {
@@ -647,7 +646,8 @@ export class BuildPanel {
       swatch.style.background = `linear-gradient(135deg, ${color} 60%, ${accent} 60%)`;
     }
     const name = Object.assign(document.createElement("span"), { className: "name", textContent: label });
-    const cost = Object.assign(document.createElement("strong"), { textContent: price });
+    const cost = document.createElement("strong");
+    if (price) setPrice(cost, price, per);
     el.append(swatch, name, cost);
     el.dataset.tool = tool;
     if (tool.startsWith("decor_")) {

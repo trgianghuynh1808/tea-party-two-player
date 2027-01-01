@@ -29,6 +29,7 @@ import {
   type FarmWorkerAppearance,
   type FarmWorkerTask,
   formatMoneyFull,
+  formatPrice,
 } from "@boba/shared";
 import { farmItemArtUrl, farmPestArtUrl, farmSeedArtUrl } from "../scenes/farmArt";
 import { farmBirdSheetUrl } from "../scenes/farmBirdArt";
@@ -58,7 +59,7 @@ const SEED_LOCK_MS = 500;
 /** Under the crop's name: price of `count` seeds, then what `money` lacks for them or the grow time and EXP per hand harvest. */
 const seedFacts = (crop: FarmCropDef, count: number, money: number): string => {
   const total = crop.seedPrice * count;
-  const price = count > 1 ? `x${count} · ${formatMoneyFull(total)}\n` : `${formatMoneyFull(total)} · `;
+  const price = count > 1 ? `x${count} · ${formatPrice(total)}\n` : `${formatPrice(total)} · `;
   return price + (money < total ? `Còn thiếu ${formatMoneyFull(total - money)}` : `${farmCropGrowSeconds(crop)}s · +${crop.exp} EXP`);
 };
 
@@ -521,7 +522,7 @@ export class FarmPanel {
     const ids = farmLandPlots(land);
     const owned = !!plots[ids[0]]?.owned;
     this.landCards[land].classList.toggle("locked", !owned);
-    this.landTitles[land].textContent = owned ? `Ô ${land + 1}` : `Ô ${land + 1} · Chưa mua · ${formatMoneyFull(FARM_LAND_PRICES[land])}`;
+    this.landTitles[land].textContent = owned ? `Ô ${land + 1}` : `Ô ${land + 1} · Chưa mua · ${formatPrice(FARM_LAND_PRICES[land])}`;
     for (const id of ids) this.plotStates[id].textContent = owned ? this.plotText(id, plots[id], now) : "";
   }
 
@@ -560,7 +561,7 @@ export class FarmPanel {
     const buyIdx = this.nextLandToBuy();
     const price = buyIdx >= 0 ? FARM_LAND_PRICES[buyIdx] : 0;
     this.buyPlotBtn.disabled = !host || buyIdx < 0;
-    this.buyPlotBtn.textContent = buyIdx < 0 ? `✓ Đã mua đủ ${FARM_LAND_COUNT} ô` : `Mua Ô ${buyIdx + 1} · ${formatMoneyFull(price)}`;
+    this.buyPlotBtn.textContent = buyIdx < 0 ? `✓ Đã mua đủ ${FARM_LAND_COUNT} ô` : `Mua Ô ${buyIdx + 1} · ${formatPrice(price)}`;
     this.buyPlotBtn.title = !host
       ? "Chỉ chủ vườn mua đất"
       : buyIdx < 0
@@ -608,7 +609,7 @@ export class FarmPanel {
     this.birdTitle.textContent = `Chim ${count}/${FARM_BIRD_MAX}`;
     for (const [level, btn] of this.birdPicks) btn.classList.toggle("selected", level === def.level);
     this.birdBtn.disabled = !host || full || money < FARM_BIRD_PRICE;
-    this.birdBtn.textContent = full ? `✓ Đã đủ ${FARM_BIRD_MAX} chim` : `Mua ${def.name} · ${formatMoneyFull(FARM_BIRD_PRICE)}`;
+    this.birdBtn.textContent = full ? `✓ Đã đủ ${FARM_BIRD_MAX} chim` : `Mua ${def.name} · ${formatPrice(FARM_BIRD_PRICE)}`;
     this.birdBtn.title = !host
       ? "Chỉ chủ vườn mua chim"
       : full
@@ -622,10 +623,10 @@ export class FarmPanel {
   private updateWorkerShop(host: boolean, money: number) {
     const count = this.room.state.farm.workers.length;
     const full = count >= FARM_WORKER_MAX;
-    this.workerTitle.textContent = `Nhân viên ${count}/${FARM_WORKER_MAX} · ${formatMoneyFull(FARM_WORKER_HIRE_PRICE)}/người`;
+    this.workerTitle.textContent = `Nhân viên ${count}/${FARM_WORKER_MAX} · ${formatPrice(FARM_WORKER_HIRE_PRICE)}/người`;
     for (const [look, btn] of this.workerPicks) btn.classList.toggle("selected", look === this.workerLook);
     this.hireBtn.disabled = !host || full || money < FARM_WORKER_HIRE_PRICE;
-    this.hireBtn.textContent = full ? `✓ Đã đủ ${FARM_WORKER_MAX} nhân viên` : `Thuê nhân viên · ${formatMoneyFull(FARM_WORKER_HIRE_PRICE)}`;
+    this.hireBtn.textContent = full ? `✓ Đã đủ ${FARM_WORKER_MAX} nhân viên` : `Thuê nhân viên · ${formatPrice(FARM_WORKER_HIRE_PRICE)}`;
     this.hireBtn.title = !host
       ? "Chỉ chủ vườn thuê nhân viên"
       : full

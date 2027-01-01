@@ -18,14 +18,14 @@ import {
   type Slot,
   type Wardrobe,
 } from "../../../shared/src/fashion";
-import { formatMoney, formatMoneyFull } from "../../../shared/src/money";
+import { formatMoneyFull, formatPrice } from "../../../shared/src/money";
 import { scaled } from "../../../shared/src/pricing";
 import { buyAndWear } from "../fashion/buyAndWear";
 import type { FashionComposer } from "../fashion/composer";
 import { LookPreview } from "../fashion/LookPreview";
 import { drawUntilComplete } from "../fashion/redraw";
 import "./fashion.css";
-import { setMoney } from "./money";
+import { priceTitle, setMoney } from "./money";
 
 export type FashionResult = { ok: true } | { ok: false; error: BuyError | "failed" };
 export interface WardrobeData {
@@ -366,8 +366,8 @@ export class WardrobePanel {
       const owned = this.owned(pick);
       const price = card.querySelector(".fw-price")!;
       const cost = scaled(color?.price ?? FASHION_ITEMS[id].price);
-      price.textContent = wornIds.has(id) ? "Đang mặc" : owned ? "Đã có" : formatMoney(cost);
-      card.title = owned ? "" : formatMoneyFull(cost); // the bar repeats it in full once picked
+      price.textContent = wornIds.has(id) ? "Đang mặc" : owned ? "Đã có" : formatPrice(cost);
+      card.title = owned ? "" : priceTitle(cost);
       card.classList.toggle("owned", owned);
       card.classList.toggle("worn", wornIds.has(id));
       card.classList.toggle("selected", triedIds.has(id));
@@ -381,7 +381,7 @@ export class WardrobePanel {
     if (changed) {
       const total = unpaid.reduce((a, b) => a + b, 0);
       this.trying.append(
-        el("span", "", unpaid.length ? `Thử ${unpaid.length} món: ${formatMoneyFull(total)}` : "Đang thử đồ"),
+        el("span", "", unpaid.length ? `Thử ${unpaid.length} món: ${formatPrice(total)}` : "Đang thử đồ"),
         button("fw-btn small", "Bỏ thử", () => {
           this.setDraft(this.data.wardrobe.look);
           this.pick = null;
@@ -432,7 +432,8 @@ export class WardrobePanel {
       const cost = scaled(isItem ? pick.item.price : pick.price);
       note.textContent = check.ok ? "Đang mặc thử" : `Còn thiếu ${formatMoneyFull(cost - this.data.money)}`;
       note.classList.toggle("short", !check.ok);
-      action.textContent = `Mua ${formatMoneyFull(cost)}`;
+      action.textContent = `Mua ${formatPrice(cost)}`;
+      action.title = priceTitle(cost);
       action.disabled ||= !check.ok;
       action.onclick = () => {
         let done = `Đã mua và mặc ${name}.`;

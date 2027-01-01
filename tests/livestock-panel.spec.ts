@@ -15,7 +15,7 @@ import {
   type LivestockAnimal,
   type LivestockSave,
   type LivestockSpecies,
-  formatMoneyFull,
+  formatPrice,
 } from "@boba/shared";
 import { MILL } from "../client/src/scenes/livestockMotion";
 import { joinAsGuest, joinAsHost, shopFile, userFile, writeShopSave } from "./helpers";
@@ -547,7 +547,7 @@ for (const size of SIZES) {
 
     test("T10: the mill is found, bought once and explains itself", async ({ browser }) => {
       test.setTimeout(180_000);
-      const price = formatMoneyFull(LIVESTOCK_MILL_PRICE);
+      const price = formatPrice(LIVESTOCK_MILL_PRICE);
       const ready: Partial<LivestockSave> = { barns: ["coop"], nextId: 2, animals: [animal("chicken", 1)], workers: [{ look: "braids", freeAt: 0 }] };
       const picture = (page: Page, name: string) => page.screenshot({ path: `.claude/screenshots/t45-${tag}-${name}.png` });
       const box = (page: Page) => page.locator('.ls-alert[data-step="feed"]');

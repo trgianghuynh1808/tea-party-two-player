@@ -24,9 +24,10 @@ import {
   type LivestockWork,
   formatMoney,
   formatMoneyFull,
+  formatPrice,
 } from "@boba/shared";
 
-/** Prices and sale offers: every digit. */
+/** Sale offers and what is missing: every digit. Listed prices use formatPrice. */
 export const money = formatMoneyFull;
 const lower = (text: string): string => text.toLocaleLowerCase("vi");
 
@@ -71,7 +72,7 @@ export function sellHint(a: LivestockAnimal): string {
     if (stage !== "adult" && stage !== "old") return "";
     if (a.kg < 100) return "Bán lời nhất lúc 100 đến 120 kg";
     if (a.kg <= LIVESTOCK_PIG.fullPriceKg) return `${kept}Đang đúng tầm bán lời nhất`;
-    return `${kept}Quá ${LIVESTOCK_PIG.fullPriceKg} kg mỗi kg chỉ thêm ${money(LIVESTOCK_PIG.extraPricePerKg)}: bán rồi nuôi con mới lời hơn`;
+    return `${kept}Quá ${LIVESTOCK_PIG.fullPriceKg} kg mỗi kg chỉ thêm ${formatPrice(LIVESTOCK_PIG.extraPricePerKg)}: bán rồi nuôi con mới lời hơn`;
   }
   return stage === "old" ? `Đã già. Bán rồi nuôi con mới lời hơn một chút; giữ thì vẫn cho sản phẩm (${gives}/${of}), không phải làm gì` : "";
 }
@@ -94,7 +95,7 @@ export const outOfFeed = (steps: readonly LivestockStep[]): LivestockSpeciesDef[
 
 export const MILL_NAME = "Máy xay cám";
 /** The host's way to the mill, on everything that leads to buying it. */
-export const millOffer = (): string => `Mua máy xay cám ${money(LIVESTOCK_MILL_PRICE)}`;
+export const millOffer = (): string => `Mua máy xay cám ${formatPrice(LIVESTOCK_MILL_PRICE)}`;
 const NO_MILL = "Chưa có máy xay cám";
 const HOST_BUYS = "chủ trại mua được";
 

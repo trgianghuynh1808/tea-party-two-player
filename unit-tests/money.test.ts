@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { formatMoney, formatMoneyFull } from "@boba/shared";
+import { BUILD_TILES, FARM_LAND_PRICES, FASHION_ITEMS, HOUSE_WALLS, LIVESTOCK_ANIMALS, LIVESTOCK_BARNS, RODS, decorationsForSale, formatMoney, formatMoneyFull, formatPrice, housesForSale, scaled } from "@boba/shared";
 
 test("short money: commas under 10,000, then K / M / B rounded down without spare zeros", () => {
   const cases: [number, string][] = [
@@ -66,6 +66,30 @@ test("full money keeps every digit; odd input never prints NaN or -$0", () => {
   }
 });
 
+test("a listed price is short only when that is the exact price", () => {
+  const cases: [number, string][] = [
+    [0, "$0"],
+    [9999, "$9,999"],
+    [10_000, "$10K"],
+    [12_500, "$12.5K"],
+    [12_550, "$12,550"],
+    [500_000, "$500K"],
+    [1_250_000, "$1.25M"],
+    [1_250_001, "$1,250,001"],
+  ];
+  for (const [n, text] of cases) assert.equal(formatPrice(n), text, String(n));
+});
+
+test("no price of the game loses digits when it is written short", () => {
+  const prices = [
+    ...[decorationsForSale(), Object.values(BUILD_TILES), HOUSE_WALLS, RODS, housesForSale(), LIVESTOCK_BARNS, LIVESTOCK_ANIMALS].flatMap((list) => list.map((d) => d.price)),
+    ...FARM_LAND_PRICES,
+    ...Object.values(FASHION_ITEMS).map((item) => scaled(item.price)),
+  ];
+  assert.ok(prices.length > 300 && prices.every(Number.isFinite));
+  assert.deepEqual(prices.filter((p) => formatPrice(p) !== formatMoney(p)), []);
+});
+
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 /** The one place that may put "$" before a number. */
 const FORMATTER = "shared/src/money.ts";
@@ -96,7 +120,7 @@ test("no money is printed past the shared formatter", () => {
       else raw.push(`${file}:${i + 1} ${line.trim()}`);
     });
   }
-  assert.deepEqual(raw, [], "use formatMoney / formatMoneyFull (shared/src/money.ts)");
+  assert.deepEqual(raw, [], "use formatMoney / formatPrice / formatMoneyFull (shared/src/money.ts)");
   assert.deepEqual(EXCEPTIONS.filter((e) => !used.has(e)), [], "exceptions nobody needs any more");
 });
 
