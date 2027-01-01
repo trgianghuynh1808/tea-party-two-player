@@ -121,7 +121,13 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   for, from your own wallet, and it is yours for good (nothing can be sold back). Everything fits all four people. A whole outfit
   replaces top and bottom and the other way round; a slot without anything shows the plain default clothes. **Bộ phối** keeps
   three outfits. The other player sees the change at once. Clothes are for looks only. The Christmas clothes are sold only while
-  the Noel event runs; bought ones stay.
+  the Noel event runs, the Tet clothes (brocade áo dài, áo tấc, lion dancer, turbans, blossom branches...) only while the Tet event
+  runs; bought ones stay.
+- **🗺️ Bản đồ**: the little map in the side panel shows what is around you and where your friend is. Press it for the big map: a
+  tab for the street, every area and each house you own; press a place (a door, a machine, the dock, a plot, a barn, a bed...) on the
+  picture or in the list to be there at once. Not possible during a shift, in a mini game, while fishing or while being carried: the
+  map says why. Only what is bought or open is on it. On phones the little map is hidden while building or decorating and is below
+  the orders during a shift.
 - The actions below work for every character, in the clothes they wear; both players see the same. The buttons are in the
   bottom-left corner of the game box (on phones: in the **💃 Cảm xúc** grid).
 - **Múa**, **Ăn vạ**, **Ngủ** (**💃 / 😭 / 😴**): dance in place, lie on the floor and kick, or lie down and sleep on the floor.
@@ -489,7 +495,7 @@ dressed too, the screen gets a red and gold frame, customers wear áo dài and k
 hat. Outdoors apricot and peach blossoms fall and fireworks go off. Like at Noel, nothing blocks walking or building, and everything is gone when the event
 is switched off. Each player gets lucky money once (a red envelope, $2,000 by default) by the same rules as the Noel gift.
 
-Tet is on by default. Switching it on in the portal switches Noel off.
+Tet is on by default. Only one event runs at a time: choosing another in the portal switches it off.
 Players in the game see a change within a few seconds, without reloading. Art credits: [CREDITS.md](CREDITS.md).
 
 ## Mobile
@@ -678,13 +684,16 @@ setting or adding money and for the event gift put commas in while you type (`1,
 **🎄 Event** in the admin portal (works on a phone) shows for each event (Tết, Noel) whether it is running and how many players took the
 current gift.
 
-- Switches apply at once: the whole event, **Trang trí**, **Tuyết rơi**, **Menu Noel**, **Hộp quà ngoài sân** and the gift.
+- **Sự kiện đang bật**: choose **Tết**, **Noel** or **Tắt sự kiện**. One event at a time, Tết by default; the choice applies at once.
+  Each event keeps its own settings and gift round, so choosing it again pays nobody the same gift twice.
+- The switches of each event apply at once too: **Trang trí**, **Tuyết rơi**, **Menu Noel**, **Hộp quà ngoài sân** and the gift.
   Noel furniture is on sale while the event as a whole runs. Tet has its own switches: decorations, fireworks and falling
   blossoms, menu, furniture, envelopes in the yard and the gift.
 - Gift: amount (up to $100,000) and message. **Phát lại quà** starts a new round, so everyone can take the gift once more.
-- Optional start and end dates; with no end the event runs until it is switched off.
+- Optional start and end dates; with no end the event runs until it is switched off or another one is chosen.
 - API: `GET /events` (public) gives the config and the server time. With the admin token: `GET /admin/events`,
-  `PUT /admin/events/<noel or tet>` with any part of the config (`{"enabled": false}`, `{"gift": {"amount": 500}}`, `{"endAt": null}`)
+  `PUT /admin/events` with `{"on": "tet"}` (or `"noel"`, or `null` for none),
+  `PUT /admin/events/<noel or tet>` with any part of the config (`{"enabled": false}`, `{"gift": {"amount": 500}}`, `{"endAt": null}`; `{"enabled": true}` switches the other event off)
   and `POST /admin/events/<noel or tet>/replay-gift` with `{"round": <current round>}`.
 - Rolling the server back to a version without gifts loses the "already taken" marks of every shop it saves meanwhile:
   those players get the current gift again after the next deploy.
@@ -719,5 +728,6 @@ current gift.
 - Actions below: on phones the buttons are in the **💃 Cảm xúc** grid of the side panel instead of the bottom-left bar, and a red button above the action button stops the running one. An action that is running always keeps its stop button, also at the pond during a fishing session; actions you can't start while holding, hugging or kissing the other player are hidden. You can't cast while holding someone, being held or sleeping, and starting a shift ends every action.
 - Buttons **💃 Múa**, **😭 Ăn vạ**, **😴 Ngủ**, **🫂 Cõng**, **🤲 Bế**, **🤗 Ôm**, **😘 Hôn** (bottom-left of the game box) start and stop an action. They are hidden while lying or sitting and while fishing at the pond; the last four also need the other player close by.
 - Chat: **Enter** opens it and sends, **Esc** closes it. While you type, no key reaches the game; click the game to walk on with the window open.
+- Map: press the little map in the side panel; **Esc**, **✕ Đóng** or a click beside the map closes it.
 - Wardrobe: **👗 Thời trang** in the side panel; drag the figure sideways to turn it, also in both profile popups.
 - Touch devices: touch anywhere on the left half for a floating joystick (8 directions); the round button on the right is the action button and shows what it will do. Add `?touch=1` to the URL to force touch controls on desktop.

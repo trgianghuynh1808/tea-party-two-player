@@ -64,9 +64,6 @@ test("a config from before Tet: Tet starts and Noel ends, its other settings sta
   assert.deepEqual(store.eventConfig("noel"), { ...older.noel, enabled: false });
   await store.updateEvent("noel", { enabled: true });
   await store.loadEvents();
-  assert.deepEqual(running(), [true, true]);
-  await store.updateEvent("tet", { enabled: false });
-  await store.loadEvents();
   assert.deepEqual(running(), [false, true]);
   // A server that starts with events off (e2e) keeps such a config as it is.
   process.env.EVENTS_DEFAULT = "off";
@@ -75,7 +72,7 @@ test("a config from before Tet: Tet starts and Noel ends, its other settings sta
   assert.deepEqual(running(), [false, true]);
 });
 
-test("switching Tet on switches Noel off; other changes of Tet leave a Noel the admin put back", async () => {
+test("one event at a time: switching one on switches the other off, other changes leave the choice alone", async () => {
   stored.set(KEY, JSON.stringify(noelOnly));
   await store.loadEvents();
   await store.updateEvent("tet", { theme: false });
@@ -84,8 +81,34 @@ test("switching Tet on switches Noel off; other changes of Tet leave a Noel the 
   assert.deepEqual(running(), [true, false]);
   assert.equal(saved().enabled, false);
   await store.updateEvent("noel", { enabled: true });
-  await store.updateEvent("tet", { enabled: true, fireworks: false });
-  assert.deepEqual(running(), [true, true]);
+  assert.deepEqual(running(), [false, true]);
+  await store.updateEvent("tet", { fireworks: false });
+  await store.replayGift("tet", 1);
+  assert.deepEqual(running(), [false, true]);
+});
+
+test("choosing an event, another and none keeps every setting and the gift rounds", async () => {
+  await store.updateEvent("noel", { snow: false, gift: { amount: 300 } });
+  await store.replayGift("noel", 1);
+  const settings = () => (["tet", "noel"] as const).map((id) => ({ ...store.eventConfig(id), enabled: null }));
+  const before = settings();
+  for (const [id, expected] of [["noel", [false, true]], ["tet", [true, false]], [null, [false, false]], ["tet", [true, false]], ["noel", [false, true]]] as const) {
+    await store.selectEvent(id);
+    await store.loadEvents();
+    assert.deepEqual(running(), expected);
+    assert.deepEqual(settings(), before);
+  }
+});
+
+test("a saved config with both on keeps Tet, and Noel's settings", async () => {
+  const noel = { ...noelOnly.noel, snow: false, gift: { ...noelOnly.noel.gift, round: 3 } };
+  stored.set(KEY, JSON.stringify({ noel, tet: DEFAULT_EVENTS.tet }));
+  for (const mode of ["", "off"]) {
+    process.env.EVENTS_DEFAULT = mode;
+    await store.loadEvents();
+    assert.deepEqual(running(), [true, false]);
+    assert.deepEqual(store.eventConfig("noel"), { ...noel, enabled: false });
+  }
 });
 
 test("a server without Tet never switches it on in a newer client; each event holds its own switches only", () => {

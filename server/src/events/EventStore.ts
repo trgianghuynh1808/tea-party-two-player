@@ -3,6 +3,7 @@ import {
   DEFAULT_EVENTS,
   EVENT_IDS,
   isEventActive,
+  onlyEvent,
   sanitizeEventConfig,
   upgradeSavedEvents,
   type EventConfig,
@@ -106,11 +107,15 @@ export async function flushEventsWithin(timeoutMs: number): Promise<void> {
   }
 }
 
-async function commit(id: EventId, config: EventConfig, others?: Partial<EventsConfig>): Promise<EventConfig> {
-  events = { ...events, ...others, [id]: config };
+async function commit(next: EventsConfig): Promise<void> {
+  events = next;
   revision++;
   await flushEvents();
-  return config;
+}
+
+/** Make `id` the one event switched on, or switch all off (null). Every other setting and the gift rounds stay. */
+export async function selectEvent(id: EventId | null): Promise<void> {
+  await commit(onlyEvent(events, id));
 }
 
 const isRecord = (raw: unknown): raw is Record<string, unknown> =>
@@ -127,7 +132,7 @@ function changedTime(raw: unknown, current: number | undefined): number | undefi
  * `gift.round` is ignored (only `replayGift` raises it, so a stale page cannot lower it).
  * Returns undefined, changing nothing, when the event would end before it starts.
  *
- * Switching Tet on switches Noel off. The admin may switch Noel on again next to it (the portal warns about both).
+ * Only one event is on at a time: switching one on switches the others off.
  */
 export async function updateEvent(id: EventId, change: Record<string, unknown>): Promise<EventConfig | undefined> {
   const current = events[id];
@@ -142,8 +147,9 @@ export async function updateEvent(id: EventId, change: Record<string, unknown>):
     current,
   );
   if (next.startAt !== undefined && next.endAt !== undefined && next.endAt <= next.startAt) return undefined;
-  const tetStarts = id === "tet" && next.enabled && !current.enabled;
-  return commit(id, next, tetStarts ? { noel: { ...events.noel, enabled: false } } : undefined);
+  const changed = { ...events, [id]: next };
+  await commit(next.enabled ? onlyEvent(changed, id) : changed);
+  return next;
 }
 
 /**
@@ -153,7 +159,9 @@ export async function updateEvent(id: EventId, change: Record<string, unknown>):
 export async function replayGift(id: EventId, fromRound: number): Promise<EventConfig | undefined> {
   const current = events[id];
   if (fromRound !== current.gift.round) return undefined;
-  return commit(id, { ...current, gift: { ...current.gift, round: current.gift.round + 1 } });
+  const next = { ...current, gift: { ...current.gift, round: current.gift.round + 1 } };
+  await commit({ ...events, [id]: next });
+  return next;
 }
 
 /** Public: open clients (lobby and rooms, maybe hosted elsewhere, hence CORS) poll this. */

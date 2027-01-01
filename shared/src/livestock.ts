@@ -4,7 +4,7 @@
 // lives on the garden's harvest. Ids are saved in shop files: keep existing ones when editing.
 
 import { getFarmCrop } from "./farm.js";
-import { formatMoney } from "./money.js";
+import { formatMoneyFull } from "./money.js";
 import { scaled } from "./pricing.js";
 
 // ---------------------------------------------------------------- Catalog and balance (the one place to tune)
@@ -445,7 +445,7 @@ export function applyLivestockAction(
       const total = livestockProductsValue(save);
       if (total <= 0) return fail("Chưa có sản phẩm nào để bán");
       save.products = {};
-      return { ok: true, money: money + total, earned: total, message: `Đã bán hết sản phẩm: +${formatMoney(total)}` };
+      return { ok: true, money: money + total, earned: total, message: `Đã bán hết sản phẩm: +${formatMoneyFull(total)}` };
     }
     case "sell_animal": {
       const index = save.animals.findIndex((a) => a.id === action.id);
@@ -457,7 +457,7 @@ export function applyLivestockAction(
       const exp = pickUp(save, a);
       return {
         ok: true, money: money + price, ...(kind === "meat" ? { earned: price } : {}), ...(exp ? { exp } : {}),
-        message: kind === "meat" ? `Đã bán ${SPECIES.get(a.species)!.name.toLocaleLowerCase("vi")}: +${formatMoney(price)}` : `Đã trả giống: +${formatMoney(price)}`,
+        message: kind === "meat" ? `Đã bán ${SPECIES.get(a.species)!.name.toLocaleLowerCase("vi")}: +${formatMoneyFull(price)}` : `Đã trả giống: +${formatMoneyFull(price)}`,
         sold: { id: a.id, species: a.species, level: a.level, kg: a.kg, price },
       };
     }

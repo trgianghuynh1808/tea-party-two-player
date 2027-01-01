@@ -51,39 +51,49 @@ export interface RoomBox {
   height: number;
 }
 
-/** Image of a part of the texture `key`; the part becomes a frame of it once. */
-function part(scene: Phaser.Scene, key: string, x: number, y: number, from: RoomBox): Phaser.GameObjects.Image {
-  const name = `${from.x},${from.y},${from.width},${from.height}`;
-  const texture = scene.textures.get(key);
-  if (!texture.has(name)) texture.add(name, 0, from.x, from.y, from.width, from.height);
-  return scene.add.image(x, y, key, name).setOrigin(0);
+/** A part of a picture (px in the picture) and where its top left corner goes (world px). */
+export interface RoomPiece {
+  x: number;
+  y: number;
+  from: RoomBox;
 }
 
-/** The floor below the back wall, with the side walls and the rug in front of the door. */
-export function floorParts(scene: Phaser.Scene, key: string, room: RoomBox): Phaser.GameObjects.Image[] {
+/** The floor below the back wall, with the side walls and the rug in front of the door. In drawing order. */
+export function floorPieces(room: RoomBox): RoomPiece[] {
   const top = room.y + HOUSE_WALL_BOTTOM;
   const height = room.height - HOUSE_WALL_BOTTOM;
-  const images: Phaser.GameObjects.Image[] = [];
+  const pieces: RoomPiece[] = [];
   for (let y = 0; y < height; y += TILE.height) {
     const h = Math.min(TILE.height, height - y);
     for (let x = 0; x < room.width; x += TILE.width) {
-      images.push(part(scene, key, room.x + x, top + y, { ...TILE, width: Math.min(TILE.width, room.width - x), height: h }));
+      pieces.push({ x: room.x + x, y: top + y, from: { ...TILE, width: Math.min(TILE.width, room.width - x), height: h } });
     }
     // On top of the floor (same depth, added later).
-    images.push(part(scene, key, room.x, top + y, { x: 0, y: 0, width: SIDE_WIDTH, height: h }));
-    images.push(part(scene, key, room.x + room.width - SIDE_WIDTH, top + y, { x: PICTURE_WIDTH - SIDE_WIDTH, y: 0, width: SIDE_WIDTH, height: h }));
+    pieces.push({ x: room.x, y: top + y, from: { x: 0, y: 0, width: SIDE_WIDTH, height: h } });
+    pieces.push({ x: room.x + room.width - SIDE_WIDTH, y: top + y, from: { x: PICTURE_WIDTH - SIDE_WIDTH, y: 0, width: SIDE_WIDTH, height: h } });
   }
   const { x, y, width, height: rugHeight, rise } = RUG;
-  images.push(part(scene, key, room.x + (room.width - width) / 2, room.y + room.height - rise - rugHeight, { x, y, width, height: rugHeight }));
-  return images;
+  pieces.push({ x: room.x + (room.width - width) / 2, y: room.y + room.height - rise - rugHeight, from: { x, y, width, height: rugHeight } });
+  return pieces;
 }
 
-/** The back wall. `posts`: the picture has posts between its bays (see postSlices). */
-export function wallParts(scene: Phaser.Scene, key: string, room: RoomBox, posts: boolean): Phaser.GameObjects.Image[] {
+/** The back wall with the picture `wall` (HouseInterior.wallImage). */
+export function wallPieces(room: RoomBox, wall: string): RoomPiece[] {
+  const posts = /wall-(wood|plaster)/.test(wall);
   let at = room.x;
   return (posts ? postSlices(room.width) : patternSlices(room.width)).map(([from, width]) => {
-    const image = part(scene, key, at, room.y, { x: from, y: 0, width, height: HOUSE_WALL_BOTTOM });
+    const piece = { x: at, y: room.y, from: { x: from, y: 0, width, height: HOUSE_WALL_BOTTOM } };
     at += width;
-    return image;
+    return piece;
+  });
+}
+
+/** Images of parts of the texture `key`; a part becomes a frame of it once. */
+export function roomImages(scene: Phaser.Scene, key: string, pieces: RoomPiece[]): Phaser.GameObjects.Image[] {
+  const texture = scene.textures.get(key);
+  return pieces.map(({ x, y, from }) => {
+    const name = `${from.x},${from.y},${from.width},${from.height}`;
+    if (!texture.has(name)) texture.add(name, 0, from.x, from.y, from.width, from.height);
+    return scene.add.image(x, y, key, name).setOrigin(0);
   });
 }

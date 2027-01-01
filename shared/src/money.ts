@@ -14,7 +14,7 @@ const group = (n: number): string => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
 const dollars = (n: number): number => (Number.isFinite(n) ? Math.floor(Math.abs(n)) : 0);
 const signed = (n: number, whole: number, text: string): string => `${n < 0 && whole ? "-" : ""}$${text}`;
 
-/** "$950", "$1,500", "$12.5K", "$1.25M", "$2.4B", "-$12.5K". For balances and earnings; prices use formatPrice. */
+/** "$950", "$1,500", "$12.5K", "$1.25M", "$2.4B", "-$12.5K". For balances and totals; prices use formatPrice, money just received formatMoneyFull. */
 export function formatMoney(n: number): string {
   const whole = dollars(n);
   const unit = whole >= SHORT_FROM ? UNITS.find((u) => whole >= u.size) : undefined;
@@ -26,7 +26,7 @@ export function formatMoney(n: number): string {
   return signed(n, whole, `${group((whole - rest) / unit.size)}${decimals && `.${decimals}`}${unit.suffix}`);
 }
 
-/** "$1,234,567", "-$12,500": every digit. For questions to confirm, what comes back, a difference, and what is still missing. */
+/** "$1,234,567", "-$12,500": every digit. For questions to confirm, money just received (a sale, a tip, a gift), what comes back, a difference, and what is still missing. */
 export function formatMoneyFull(n: number): string {
   const whole = dollars(n);
   return signed(n, whole, group(whole));

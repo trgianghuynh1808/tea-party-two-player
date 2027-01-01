@@ -356,3 +356,37 @@ test("coming back with an older game deep in the big room, next to a friend: bot
     await host.leave();
   }
 });
+
+test("the map: a client goes into a house and back out to the shop's counter over the network; old clients are left alone", async () => {
+  const kind = HOUSES[0].id;
+  await player("Chu Ban Do", { house: { kind, cx: 16, cy: 12, paid: 1 } });
+  await player("Khach Ban Do", {});
+  const options = (username: string) => ({ username, deviceId: username, livestock: true });
+  const host = await new Client(base).create(ROOM_NAME, { ...options("Chu Ban Do"), houses: true });
+  const answers: { id: string; ok: boolean; reason?: string }[] = [];
+  host.onMessage("map_travel_result", (e) => answers.push(e));
+  host.onMessage("*", () => {});
+  const state = await until("state", () => (host.state as any)?.houses?.rooms && (host.state as any));
+  assert.equal(state.mapTravel, true);
+  host.send("map_travel", { id: "entry:house:0" });
+  await until("inside", () => houseSlotAt(me(host)) === 0);
+  assert.deepEqual(answers, [{ id: "entry:house:0", ok: true }]);
+  // Somebody with an older game sees the host come and go, and hears nothing about the map.
+  const old = await new Client(base).joinById(host.roomId, options("Khach Ban Do"));
+  const heard: string[] = [];
+  old.onMessage("*", (type) => heard.push(String(type)));
+  await until("small room", () => !state.houses.rooms);
+  host.send("map_travel", { id: "station:black_tea" });
+  await until("at the machine", () => areaOf(me(host)) === "shop");
+  await until("the friend sees it", () => (old.state as any)?.players?.get(host.sessionId)?.y === me(host).y);
+  host.send("map_travel", { id: "entry:house:0" });
+  await until("in the small room", () => me(host).x === HOUSE_ENTRY_SPAWN.x);
+  assert.ok(!heard.some((type) => type.startsWith("map_")));
+  // Too many at once: every message is answered all the same.
+  answers.length = 0;
+  for (let i = 0; i < 12; i++) host.send("map_travel", { id: "door:shop" });
+  await until("all answered", () => answers.length === 12);
+  assert.ok(answers.some((a) => a.ok) && answers.some((a) => !a.ok));
+  await old.leave();
+  await host.leave();
+});

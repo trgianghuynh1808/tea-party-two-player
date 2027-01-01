@@ -169,7 +169,7 @@ export class ShiftOverlay {
     const shares = el("ul", "stats");
     state.players.forEach((player, sessionId) => {
       const me = sessionId === this.room.sessionId;
-      const amount = player.shiftShare >= 0 ? `+${formatMoney(player.shiftShare)}` : `−${formatMoney(-player.shiftShare)}`;
+      const amount = player.shiftShare >= 0 ? `+${formatMoneyFull(player.shiftShare)}` : `−${formatMoneyFull(-player.shiftShare)}`;
       const wallet = el("span");
       setMoney(wallet, player.money);
       const row = el("li", "", `${me ? "🫵 Bạn" : `👤 ${player.name}`}: ${amount} → ví `);

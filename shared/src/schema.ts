@@ -432,6 +432,12 @@ export class BobaShopState extends Schema {
   /** All the host's houses. */
   @type(HousesState) houses = new HousesState();
 
-  /** Running parts of the Tet event (TET_* bits in shared/src/tetExtras.ts); 0 = off. Keep last: clients and servers of different versions match fields by position. */
+  /** Running parts of the Tet event (TET_* bits in shared/src/tetExtras.ts); 0 = off. */
   @type("uint8") tetParts: number = 0;
+
+  /**
+   * This server takes `map_travel`. False or missing on older ones, which disconnect whoever sends a message they don't
+   * know. Keep last: clients and servers of different versions match fields by position.
+   */
+  @type("boolean") mapTravel: boolean = false;
 }

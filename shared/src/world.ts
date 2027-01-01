@@ -253,18 +253,25 @@ function penRails({ left, top, right, bottom }: Rect): Rect[] {
   ];
 }
 
+/** Foot of the farm's buildings (area coordinates), barns by LivestockBarnId. */
+export const LIVESTOCK_BUILDINGS = {
+  /** The workers' house. */
+  home: { left: 12, top: 40, right: 140, bottom: 138 },
+  coop: { left: 213, top: 142, right: 311, bottom: 172 },
+  cowshed: { left: 571, top: 166, right: 709, bottom: 206 },
+  /** Goats and sheep. */
+  pen: { left: 210, top: 438, right: 326, bottom: 478 },
+  sty: { left: 571, top: 434, right: 693, bottom: 474 },
+  mill: { left: 118, top: 270, right: 190, bottom: 300 },
+} as const satisfies Record<string, Rect>;
+
 /**
  * What players can't walk through in the farm (area coordinates), matching the picture (LIVESTOCK_LAYOUT in
  * client/src/scenes/livestockFrames.ts; unit-tests/livestock-area.test.ts compares them).
  */
 export const LIVESTOCK_BLOCKS: readonly Rect[] = [
   ...PENS.flatMap(penRails),
-  { left: 12, top: 40, right: 140, bottom: 138 }, // the workers' house
-  { left: 213, top: 142, right: 311, bottom: 172 }, // coop
-  { left: 571, top: 166, right: 709, bottom: 206 }, // cowshed
-  { left: 210, top: 438, right: 326, bottom: 478 }, // goats and sheep
-  { left: 571, top: 434, right: 693, bottom: 474 }, // sty
-  { left: 118, top: 270, right: 190, bottom: 300 }, // mill
+  ...Object.values(LIVESTOCK_BUILDINGS),
   { left: 396, top: 218, right: 480, bottom: 252 }, // duck pond
 ];
 
@@ -695,15 +702,14 @@ export const FARM_NO_BUILD_RECTS: readonly Rect[] = [
 const FARM_PATH_STEP = 4;
 
 /**
- * Can a player (circle of `radius`) still walk from the garden's entry point to the exit mat with these tiles?
- * Flood fill over the positions resolveCollisions allows. The lands and buildings don't block walking, so a row of
- * fences between the lands can cut the garden in two even though the entry and the mat themselves are kept clear.
+ * Flood fill over the positions resolveCollisions allows in the garden (circle of `radius`), from its entry point.
+ * Samples of the grid: 1 = blocked, 2 = reached. `toExit` = stop at the exit mat.
  */
-export function isFarmExitReachable(tiles: TileGetter, radius: number): boolean {
+function farmFlood(tiles: TileGetter, radius: number, toExit: boolean): { done: Uint8Array; cols: number; rows: number; exit: boolean } {
   const step = FARM_PATH_STEP;
   const cols = FARM.width / step + 1;
   const rows = FARM.height / step + 1;
-  const done = new Uint8Array(cols * rows); // 1 = blocked or already visited
+  const done = new Uint8Array(cols * rows);
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
       const x = col * step;
@@ -731,22 +737,45 @@ export function isFarmExitReachable(tiles: TileGetter, radius: number): boolean 
     }
   }
   const start = Math.round((FARM_ENTRY_SPAWN.y - FARM.y) / step) * cols + Math.round((FARM_ENTRY_SPAWN.x - FARM.x) / step);
-  if (done[start]) return false;
-  done[start] = 1;
+  if (done[start]) return { done, cols, rows, exit: false };
+  done[start] = 2;
   const queue = [start];
+  let exit = false;
   while (queue.length) {
     const i = queue.pop()!;
     const col = i % cols;
     const row = (i - col) / cols;
-    if (inRect({ x: FARM.x + col * step, y: FARM.y + row * step }, FARM_EXIT_ZONE)) return true;
+    if (inRect({ x: FARM.x + col * step, y: FARM.y + row * step }, FARM_EXIT_ZONE)) exit = true;
+    if (exit && toExit) break;
     // The outermost samples are always blocked (radius > step), so neighbours never leave the array.
     for (const next of [i - 1, i + 1, i - cols, i + cols]) {
       if (done[next]) continue;
-      done[next] = 1;
+      done[next] = 2;
       queue.push(next);
     }
   }
-  return false;
+  return { done, cols, rows, exit };
+}
+
+/**
+ * Can a player (circle of `radius`) still walk from the garden's entry point to the exit mat with these tiles?
+ * The lands and buildings don't block walking, so a row of fences between the lands can cut the garden in two even
+ * though the entry and the mat themselves are kept clear.
+ */
+export const isFarmExitReachable = (tiles: TileGetter, radius: number): boolean => farmFlood(tiles, radius, true).exit;
+
+/** Where a player can walk in the garden from its entry point with these tiles. Returns a test for positions (see yardReach). */
+export function farmReach(tiles: TileGetter, radius: number): (p: { x: number; y: number }) => boolean {
+  const { done, cols, rows } = farmFlood(tiles, radius, false);
+  return ({ x, y }) => {
+    // Any of the four samples around the point.
+    const col = Math.floor((x - FARM.x) / FARM_PATH_STEP);
+    const row = Math.floor((y - FARM.y) / FARM_PATH_STEP);
+    for (const r of [row, row + 1]) {
+      for (const c of [col, col + 1]) if (r >= 0 && c >= 0 && r < rows && c < cols && done[r * cols + c] === 2) return true;
+    }
+    return false;
+  };
 }
 
 /** Yard cell off the shop's lot, or a garden cell clear of the lands, buildings and doormat. */

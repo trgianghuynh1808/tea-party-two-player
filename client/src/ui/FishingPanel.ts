@@ -387,7 +387,7 @@ export class FishingPanel {
     if (me.catchSeq !== this.lastCatchSeq) {
       this.lastCatchSeq = me.catchSeq;
       const def = getFish(me.lastCatch);
-      this.toast(`🎉 Bắt được: ${def?.name ?? "cá gì đó"} +${formatMoney(def?.price ?? 0)}${me.fishCaught === 1 ? ` · +${FISHING_EXP} EXP` : ""}`);
+      this.toast(`🎉 Bắt được: ${def?.name ?? "cá gì đó"} +${formatMoneyFull(def?.price ?? 0)}${me.fishCaught === 1 ? ` · +${FISHING_EXP} EXP` : ""}`);
     }
     if (me.escapeSeq !== this.lastEscapeSeq) {
       this.lastEscapeSeq = me.escapeSeq;

@@ -47,7 +47,7 @@ export const DEFAULT_GIFT_AMOUNT = 2000;
 export const MAX_GIFT_AMOUNT = 100_000;
 export const MAX_GIFT_MESSAGE_LENGTH = 200;
 
-/** Used while nothing has been saved: Tet is on, Noel is off (they do not run together unless the admin wants it). */
+/** Used while nothing has been saved: Tet is on, Noel is off (never more than one is, see `onlyEvent`). */
 export const DEFAULT_EVENTS: EventsConfig = {
   noel: {
     enabled: false,
@@ -77,6 +77,11 @@ export const DEFAULT_EVENTS: EventsConfig = {
     },
   },
 };
+
+/** The same settings with `id` as the one event switched on; null switches all off. */
+export function onlyEvent(events: EventsConfig, id: EventId | null): EventsConfig {
+  return Object.fromEntries(EVENT_IDS.map((other) => [other, { ...events[other], enabled: other === id }])) as EventsConfig;
+}
 
 /** Body of `GET /events`. `now` is the server clock, so clients do not depend on the device clock. */
 export interface EventsPayload {
@@ -155,12 +160,13 @@ export function sanitizeEvents(raw: unknown): EventsConfig {
 
 /**
  * The server's saved config. One from before Tet existed starts Tet the first time and ends a running Noel; once Tet is
- * in the record (any change saves it), both stay the way the admin left them. `tetByDefault` = false keeps Tet off.
+ * in the record (any change saves it), the admin's choice stays. `tetByDefault` = false keeps Tet off.
+ * A record with both on, from when that was possible, keeps Tet.
  */
 export function upgradeSavedEvents(raw: unknown, tetByDefault = true): EventsConfig {
   const events = sanitizeEvents(raw);
   const { tet } = asRecord(raw);
-  if (!tetByDefault || (typeof tet === "object" && tet !== null)) return events;
+  if (!tetByDefault || (typeof tet === "object" && tet !== null)) return events.tet.enabled ? onlyEvent(events, "tet") : events;
   return { noel: { ...events.noel, enabled: false }, tet: structuredClone(DEFAULT_EVENTS.tet) };
 }
 

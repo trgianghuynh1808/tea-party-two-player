@@ -8,9 +8,9 @@ Khi thêm một khu, toà nhà, loại người hay giao diện mới vào game,
 
 | Việc | Noel / Tết làm ở đâu | Yêu cầu cho sự kiện mới |
 | --- | --- | --- |
-| Cấu hình, công tắc, mặc định | `shared/src/events.ts` (`EVENT_IDS`, `EVENT_PARTS`, `DEFAULT_EVENTS`) | Thêm id và các công tắc; quyết định có tắt sự kiện khác khi bật không |
+| Cấu hình, công tắc, mặc định | `shared/src/events.ts` (`EVENT_IDS`, `EVENT_PARTS`, `DEFAULT_EVENTS`) | Thêm id và các công tắc. Mỗi lúc chỉ một sự kiện bật (`onlyEvent`); mặc định là Tết, đổi mặc định thì hỏi người dùng |
 | Lưu cấu hình, `GET /events`, quà tiền | `server/src/events/` | Lời chúc và số tiền quà |
-| Portal quản trị | `server/portal/index.html`, `server/src/admin.ts` | Tab mới, tên công tắc tiếng Việt, chụp ở màn hẹp |
+| Portal quản trị | `server/portal/index.html`, `server/src/admin.ts` | Thêm vào `EVENTS`: tự có nút chọn (radio) và tab cài đặt; tên công tắc tiếng Việt, chụp ở màn hẹp |
 | Bit trạng thái gửi cho client | `shared/src/noelExtras.ts` / `tetExtras.ts`, `server/src/noelExtras/eventState.ts`, `state.noelParts` / `tetParts` | Field mới đặt **cuối** `BobaShopState`, thêm vào `unit-tests/livestock-state.test.ts` |
 | Client bản cũ | `JoinOptions` (`tet`, `eventGifts`) | Không gửi món/tin nhắn mà bản cũ không hiểu |
 
@@ -47,7 +47,7 @@ Khi thêm một khu, toà nhà, loại người hay giao diện mới vào game,
 | Khách | Nón Noel | Khăn vấn + áo dài | `setNpcHatSource` (`main.ts`), `withNpcHat` (`fashion/npcLooks.ts`) |
 | Nhân viên quán, đầu bếp, người làm trại | Nón Noel | Khăn vấn (giữ đồng phục) | Như trên |
 | Nhân viên vườn | Nón Noel (`noelHats.ts`) | Nón lá (`tetHats.ts`) | `updateNoelHats(scene, art)` nhận hình nón khác |
-| Đồ bán trong tủ đồ | 8 món riêng (`EVENT_ITEMS`, `shared/src/fashionCatalog.ts`) | Chưa có món riêng | Dựng qua `client/assets-src/fashion/` (`CONTRACT.md`), đủ hai dáng, mọi tư thế; không xoá/đổi id |
+| Đồ bán trong tủ đồ | 9 món riêng (`EVENT_ITEMS`, `shared/src/fashionCatalog.ts`) | 31 món riêng: 12 bộ (áo dài, áo tấc, Nhật Bình, bà ba, múa lân, Thần Tài), hài, guốc, khăn đóng, mấn, nón, đồ cài tóc, kiềng, cành hoa, lồng đèn... (`tools/clothes_tet.py`) | Dựng qua `client/assets-src/fashion/` (`CONTRACT.md`, mục riêng cho sự kiện), đủ hai dáng, mọi tư thế; thêm vào `FashionEvent`, `EVENT_ITEMS`, nhãn `EVENTS` ở `WardrobePanel.ts`; xuất bằng Pillow 12 rồi `--check`; khác rõ đồ bán quanh năm; không xoá/đổi id |
 
 ## 4. Món, đồ, quà, chữ
 
@@ -57,6 +57,8 @@ Khi thêm một khu, toà nhà, loại người hay giao diện mới vào game,
 | Nội thất bán trong sự kiện | `shared/src/decor.ts` (`event`), nhóm riêng ở bảng Trang trí / Xây | Đồ đã mua giữ lại khi hết sự kiện; có hình thumbnail |
 | Quà rơi ngoài sân | `server/src/noelExtras/giftBoxes.ts`, `client/src/noel/GiftBoxes.ts` | Hình hộp, biểu tượng mũi chỉ, thông báo |
 | Thẻ quà một lần | `client/src/ui/EventGift.ts`, CSS trong `style.css` | Hình, tiêu đề, màu |
+| Bản đồ: khung | Không đổi (Noel); viền đỏ vàng, dây lồng đèn trên mép (chỉ máy tính), `.map-card` / `.map-overlay` trong `tet.css` (Tết) | Khung theo chủ đề, không che nút và tên địa điểm |
+| Bản đồ: nền từng khu | Ảnh ngày thường, không có đồ trang trí (`client/public/assets/map/`) | Không cần đổi theo sự kiện. Đổi hình gốc của một khu thì chạy lại `npx tsx client/assets-src/map/capture.ts`; khu hay toà nhà mới phải thêm vào `shared/src/mapPlaces.ts` |
 | Bảng, hộp thoại | Không đổi (Noel); viền vàng đỏ (Tết) | Đọc rõ, không đè chữ |
 | Con trỏ, âm thanh, thú cưng, hình ly | Chưa sự kiện nào đổi | Tuỳ chọn |
 | Tài liệu | `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `CREDITS.md` | Cập nhật trong cùng việc |
@@ -64,7 +66,7 @@ Khi thêm một khu, toà nhà, loại người hay giao diện mới vào game,
 ## 5. Quy trình tìm hình
 
 1. Mỗi món cần hình: tìm **ít nhất 3 ứng viên** trên web, ghép một tấm so sánh, chọn cái đẹp nhất và hợp nét pixel của game.
-2. **Không tự vẽ.** Không tìm được hình đẹp thì ghi vào "Còn thiếu" và báo.
+2. **Không tự vẽ.** (Trừ quần áo trong tủ đồ: nhân vật ghép lớp theo mấy chục tư thế nên hình ngoài không lắp vào được, phải dựng bằng script thời trang và xem kỹ từng món.) Không tìm được hình đẹp thì ghi vào "Còn thiếu" và báo.
 3. Đọc giấy phép trên trang nguồn; ghi URL, tác giả, điều khoản, có dùng AI hay không vào `preview/<sự kiện>/SOURCES.md` và `CREDITS.md`.
 4. Repo công khai: không commit gói gốc hay hình cắt rời nếu giấy phép cấm phát tán. Chỉ commit hình game thực sự dùng, gộp một atlas bằng script (`client/assets-src/<sự kiện>/build_*.py`).
 5. Chữ trên biển là chữ game viết (tiếng Việt đúng dấu) lên hình biển trống.
@@ -80,6 +82,5 @@ Khi thêm một khu, toà nhà, loại người hay giao diện mới vào game,
 
 ## Còn thiếu (Tết, ghi ngày 01/01/2027)
 
-- Quần áo Tết bán riêng trong tủ đồ: cần hình mới theo quy trình thời trang (áo dài, khăn vấn hiện bán quanh năm).
 - Cảnh vườn và ao không có bộ hình riêng như bản tuyết của Noel, chỉ có trang trí thêm.
 - Dây lồng đèn trên mép màn chơi không hiện trên điện thoại (màn chơi chiếm hết chiều cao).

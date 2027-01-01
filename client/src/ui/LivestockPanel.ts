@@ -37,7 +37,7 @@ import {
   type LivestockWork,
   type LivestockWorkEvent,
   type LivestockWorkerLook,
-  formatMoney,
+  formatMoneyFull,
   formatPrice,
 } from "@boba/shared";
 import { layoutRect } from "../forceLandscape";
@@ -434,7 +434,7 @@ export class LivestockPanel {
       this.say(result.reason ?? "Chưa làm được, thử lại nhé", false);
     } else if (result.message) {
       // A server from before formatMoney sends the bare number.
-      const text = result.message.replace(/\+(\d+)/, (_, n: string) => `+${formatMoney(Number(n))}`);
+      const text = result.message.replace(/\+(\d+)/, (_, n: string) => `+${formatMoneyFull(Number(n))}`);
       this.say(text + (result.exp ? ` · +${result.exp} EXP` : ""), true);
     }
     this.render();

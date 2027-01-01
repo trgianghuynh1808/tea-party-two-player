@@ -100,6 +100,8 @@ const EXCEPTIONS: { file: string; has: string; why: string }[] = [
   { file: "server/src/shop/SharedShop.ts", has: "console.log(", why: "server log: exact numbers" },
   { file: "server/src/shop/SharedShop.ts", has: "storage holds $", why: "internal error of the save check: exact numbers" },
 ];
+/** Money just received must show every digit. */
+const SHORT_RECEIPT = /(Đã bán|Đã trả giống)[^`]*: \+\$\{formatMoney\(/;
 /** `$${...}`, "$" + n, a string ending in "$", and amounts after "Đã bán ...: +" written without the formatter. */
 const RAW = [/\$\$\{/, /(?<![\\\w)\]}?*])\$["'`]/, /: \+\$\{(?!formatMoney)[^}]*\}(?! EXP)/];
 
@@ -111,20 +113,25 @@ const sources = (dir: string): string[] =>
 test("no money is printed past the shared formatter", () => {
   const used = new Set<object>();
   const raw: string[] = [];
+  const short: string[] = [];
   for (const file of ["client/src", "server/src", "shared/src"].flatMap(sources)) {
     if (file === FORMATTER) continue;
     readFileSync(join(ROOT, file), "utf8").split("\n").forEach((line, i) => {
+      if (SHORT_RECEIPT.test(line)) short.push(`${file}:${i + 1} ${line.trim()}`);
       if (!RAW.some((re) => re.test(line))) return;
       const allowed = EXCEPTIONS.find((e) => e.file === file && line.includes(e.has));
       if (allowed) used.add(allowed);
       else raw.push(`${file}:${i + 1} ${line.trim()}`);
     });
   }
+  assert.deepEqual(short, [], "use formatMoneyFull for money just received");
   assert.deepEqual(raw, [], "use formatMoney / formatPrice / formatMoneyFull (shared/src/money.ts)");
   assert.deepEqual(EXCEPTIONS.filter((e) => !used.has(e)), [], "exceptions nobody needs any more");
 });
 
 test("the scan does find raw money", () => {
+  assert.match("`Đã bán hết kho: +${formatMoney(total)}`", SHORT_RECEIPT);
+  assert.doesNotMatch("`Đã bán hết kho: +${formatMoneyFull(total)}`", SHORT_RECEIPT);
   for (const line of ["`+$${amount}`", 'el.textContent = "$" + n;', "`⭐ $${v.stars.join(\" · $\")}`", '["$", n].join("")', "`Đã bán hết kho: +${total}`"]) {
     assert.ok(RAW.some((re) => re.test(line)), line);
   }
