@@ -9,6 +9,7 @@ import {
   MINIGAME_PROTOCOL,
   Messages,
   PRESENCE_ROOM_NAME,
+  PinJoinError,
   REPLACED_CLOSE_CODE,
   ROOMS_PATH,
   ROOMS_POLL_MS,
@@ -31,6 +32,7 @@ import {
   type JoinRequestResultEvent,
   type JoinOptions,
   type OnlinePlayer,
+  type PinTokenOption,
   CHAT_PROTOCOL,
   type Area,
   type ChatJoinOptions,
@@ -74,6 +76,8 @@ import { LivestockPanel } from "./ui/LivestockPanel";
 import { SERVER_NOW_KEY } from "./scenes/FarmView";
 import { InvitePanel } from "./ui/InvitePanel";
 import { InvitePopup } from "./ui/InvitePopup";
+import { PinPanel } from "./ui/PinPanel";
+import { pinStep, pinToken, sendPin } from "./ui/pin";
 import { JoinRequestPopup } from "./ui/JoinRequestPopup";
 import { OtherProfilePopup, ProfilePanel } from "./ui/ProfilePanel";
 import { FriendsLink } from "./ui/friendsLink";
@@ -227,12 +231,17 @@ const forceTouch = new URLSearchParams(location.search).get(FORCE_TOUCH_PARAM) =
 const ROOM_PARAM = "room";
 let invitedRoomId = new URLSearchParams(location.search).get(ROOM_PARAM) ?? undefined;
 
+/** ?test=1 doesn't ask names without a PIN to set one, unless ?pin=1 is there too. Names with a PIN always need it. */
+const PIN_PARAM = "pin";
+const testsPin = isTestMode && new URLSearchParams(location.search).get(PIN_PARAM) === "1";
+
 /** Rewrite the URL: ?room=<id> while in a room (a refresh lands back in it), plus ?touch=1 / ?test=1 if set. */
 function setUrl(roomId?: string) {
   const params = new URLSearchParams();
   if (roomId) params.set(ROOM_PARAM, roomId);
   if (forceTouch) params.set(FORCE_TOUCH_PARAM, "1");
   if (isTestMode) params.set(TEST_MODE_PARAM, "1");
+  if (testsPin) params.set(PIN_PARAM, "1");
   const query = params.toString();
   history.replaceState(null, "", location.pathname + (query ? `?${query}` : ""));
 }
@@ -246,6 +255,11 @@ const DEVICE_KEY = "boba.deviceId";
 let username: string | undefined;
 /** Creating the character of a name that has none yet. */
 let creator: { name: string; screen: CharacterCreator } | undefined;
+/** Setting or entering the PIN of a name that is not signed in yet. */
+let pinPanel: PinPanel | undefined;
+/** When a room last asked for the PIN. */
+let pinRefusedAt = 0;
+const PIN_REFUSED_AGAIN_MS = 10_000;
 /** The own character as shown in the lobby. */
 let myLook: Look = defaultLook(BASES[0].id);
 let lobbyPreview: LookPreview | undefined;
@@ -283,6 +297,7 @@ function resetName(error = "") {
   usernameInput.value = username ?? creator?.name ?? usernameInput.value;
   username = undefined;
   closeCreator();
+  closePin();
   localStorage.removeItem(USERNAME_KEY);
   lookupBtn.disabled = false;
   lookupBtn.textContent = "Tiếp tục";
@@ -294,20 +309,28 @@ usernameInput.addEventListener("input", () => {
   if (lookupBtn.disabled) resetName();
 });
 
-/** Look the name up: on to the lobby, or first create a character (new names, and players from before fashion). */
-async function requestProfile(name: string) {
+/**
+ * Look the name up: on to the lobby, or first its PIN (`pinDone`: that is settled), then a character (new names, and
+ * players from before fashion).
+ */
+async function requestProfile(name: string, pinDone = false) {
   const version = ++profileVersion;
   lookupBtn.disabled = true;
   lookupBtn.textContent = "Đang tra cứu…";
   lobbyError.textContent = "";
   try {
+    const step = pinDone ? "ok" : await pinStep(endpoint, name);
+    if (version !== profileVersion) return;
+    if (step === "login" || (step === "set" && (!isTestMode || testsPin))) return openPin(name, step);
     const profile = await loadPlayerFashion(endpoint, name);
     if (version !== profileVersion) return;
     askProfileAgain = !!profile.oldServer;
     if (profile.created) signIn(name, profile.look);
     else openCreator(name, profile.returning);
   } catch {
-    if (version === profileVersion) lobbyError.textContent = "Không tải được hồ sơ. Bấm Tiếp tục để thử lại.";
+    if (version !== profileVersion) return;
+    closePin();
+    showLobby("Không tải được hồ sơ. Bấm Tiếp tục để thử lại.");
   } finally {
     if (version === profileVersion) {
       lookupBtn.disabled = false;
@@ -316,8 +339,41 @@ async function requestProfile(name: string) {
   }
 }
 
+function openPin(name: string, step: "set" | "login") {
+  closePin();
+  usernameInput.value = name; // for the way back
+  pinPanel = new PinPanel({
+    username: name,
+    step,
+    submit: (pin) => sendPin(endpoint, step, name, pin),
+    onDone: () => void requestProfile(name, true),
+    onChanged: () => void requestProfile(name),
+    onSkip: () => void requestProfile(name, true),
+    onBack: () => resetName(),
+  });
+  showLobby();
+  lobbyError.before(pinPanel.el);
+  pinPanel.focus();
+}
+
+function closePin() {
+  pinPanel?.destroy();
+  pinPanel = undefined;
+}
+
+/** The server no longer takes this device's token (or it has none): sign out and ask for the PIN. */
+function pinRefused(name: string) {
+  // Right after we asked: old and new servers are taking turns (a deploy). Leave the next try to the player.
+  const again = Date.now() - pinRefusedAt < PIN_REFUSED_AGAIN_MS;
+  pinRefusedAt = Date.now();
+  resetName(again ? "Chưa kiểm tra được mã PIN. Bấm Tiếp tục để thử lại nhé." : "");
+  localStorage.setItem(USERNAME_KEY, name); // still who plays here
+  if (!again) void requestProfile(name);
+}
+
 function signIn(name: string, look: Look = myLook) {
   closeCreator();
+  closePin();
   myLook = look;
   username = name;
   localStorage.setItem(USERNAME_KEY, name);
@@ -326,13 +382,15 @@ function signIn(name: string, look: Look = myLook) {
 
 function openCreator(name: string, returning: boolean) {
   closeCreator();
+  closePin();
   const version = profileVersion;
   const screen = new CharacterCreator(fashionComposer(), {
     username: name,
     returning,
     onCreate: async ({ look, gift }) => {
       const made = await createPlayerFashion(endpoint, name, look, gift);
-      if (!made) return { ok: false, error: "failed" };
+      if (made === "pin_required" && version === profileVersion) pinRefused(name);
+      if (!made || made === "pin_required") return { ok: false, error: "failed" };
       if (version === profileVersion) signIn(name, made.look);
       return { ok: true };
     },
@@ -524,7 +582,7 @@ function showLobby(error = "") {
   gameScreen.hidden = true;
   lobby.hidden = false;
   lobbyError.textContent = error;
-  nameForm.hidden = !!username || !!creator;
+  nameForm.hidden = !!username || !!creator || !!pinPanel;
   lobbyMain.hidden = !username;
   if (username) {
     helloName.textContent = username;
@@ -569,7 +627,7 @@ function tryRejoinFromUrl() {
 }
 
 function joinOptions(roomName?: string): JoinOptions {
-  return { username: username!, deviceId, roomName, eventGifts: true, livestock: true, minigame: MINIGAME_PROTOCOL, houses: true, houseWalls: true, tet: true, bigRoom: true };
+  return { username: username!, deviceId, pinToken: pinToken(username!), roomName, eventGifts: true, livestock: true, minigame: MINIGAME_PROTOCOL, houses: true, houseWalls: true, tet: true, bigRoom: true };
 }
 
 function describeError(err: unknown): string {
@@ -582,6 +640,10 @@ function describeError(err: unknown): string {
     case JoinError.NOT_INVITED:
     case JoinError.CHARACTER_REQUIRED:
       return e.message ?? "Không vào được phòng.";
+    case PinJoinError.PIN_REQUIRED:
+      return "Cần nhập lại mã PIN. Bạn về sảnh rồi nhập mã nhé.";
+    case PinJoinError.PIN_UNAVAILABLE:
+      return "Chưa kiểm tra được mã PIN, thử lại sau giây lát nhé.";
     case ErrorCode.MATCHMAKE_INVALID_ROOM_ID:
       return "Phòng này không còn nữa.";
   }
@@ -619,6 +681,10 @@ async function enter(action: () => Promise<Room<BobaShopState>>, onFail?: (err: 
     if (code === JoinError.CHARACTER_REQUIRED) {
       resetName();
       void requestProfile(name);
+      return;
+    }
+    if (code === PinJoinError.PIN_REQUIRED) {
+      if (username === name) pinRefused(name);
       return;
     }
     if (code === JoinError.NAME_TAKEN) {
@@ -1290,7 +1356,8 @@ async function syncPresence() {
       deviceId,
       social: SOCIAL_PROTOCOL,
       chat: CHAT_PROTOCOL,
-    } satisfies ChatJoinOptions);
+      pinToken: pinToken(username!),
+    } satisfies ChatJoinOptions & PinTokenOption);
     // Renamed (or signed out) while joining: this connection is nobody's now, drop it.
     if (!username || usernameKey(username) !== nameKey) return void room.leave().catch(() => {});
     presenceRoom = room;
@@ -1330,7 +1397,11 @@ async function syncPresence() {
     });
     // Our own join broadcast may have arrived before the handlers above were registered: ask for the list.
     room.send(Messages.ListOnline);
-  } catch {
+  } catch (err) {
+    if ((err as { code?: number })?.code === PinJoinError.PIN_REQUIRED) {
+      if (currentRoom) return; // don't break off the game: the lobby connects again, and asks then
+      if (!busy && username && usernameKey(username) === nameKey) return pinRefused(username);
+    }
     // Server asleep or unreachable: keep trying while we have a name.
     presenceRetry = setTimeout(() => void syncPresence(), 5000);
   }

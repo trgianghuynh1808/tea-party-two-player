@@ -51,13 +51,15 @@ import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from
  *   { livestock } alone brings back only the farm.
  *   `saved: false` = applied, but the storage write failed and is being retried. Works while the server runs: open rooms update right away.
  * - DELETE /admin/users/:name               -> body { confirm: true }: deletes the user's record, shop save
- *   (money + furniture), friends and private messages from storage, no backup. 409 while the user is in a room; the shop's late
+ *   (money + furniture), PIN, friends and private messages from storage, no backup. 409 while the user is in a room; the shop's late
  *   saves are blocked, so a deleted user can't be written back.
  * - GET    /admin/users/:name/decorations   -> that user's furniture with venue (tea shop / restaurant / house), plus
  *   the house they own ({ kind, label, price, cx, cy } or null), their money and level (level, xp, xp inside the level `into` / `needed`, and the settable `maxLevel`)
  * - PATCH  /admin/users/:name/money        -> body { set } (new total, >= 0) or { delta } (add/remove)
  * - PATCH  /admin/users/:name/level        -> body { set } (level, 1..ADMIN_MAX_LEVEL): sets xp to that level's
  *   minimum, so the xp bar restarts at 0; money and the other stats stay
+ * - GET    /admin/users/:name/pin          -> whether the name has a PIN, and DELETE the same to reset it: both are in
+ *   auth/routes.ts (registerPinAdminRoutes), behind the token check of this file
  * - DELETE /admin/users/:name/decorations -> body { ids } or { venue } ("shop" | "restaurant" | "house"),
  *   optional { refund: "full" | "none" } (default full): removed pieces refund their FULL price
  * - GET    /admin/users/:name/tiles     -> that user's yard tiles grouped by kind (label, shape, price, count)
