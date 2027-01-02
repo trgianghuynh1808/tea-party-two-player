@@ -570,9 +570,11 @@ https://tea-party-game.eridev.asia/cai-dat/, and the page shows the one way that
   install button.
 - Inside Zalo, Messenger, Facebook...: how to open the page in Safari or Chrome, and a button that copies the link
   (on Android also **Mở bằng Chrome**).
-- Opened from the installed app, or where the browser knows it is installed: straight to the game.
+- Opened from the installed app, or where the browser knows it is installed: a phone goes straight to the game; a computer
+  shows a **Vào chơi** button and keeps the QR code.
 
-On a computer the page also shows the QR code for phones. On Android the installed app starts fullscreen and sideways; on an
+On a computer the page also shows the QR code for phones. The game itself never shows the browser's install offer: installing
+is done on this page or from the browser's menu. On Android the installed app starts fullscreen and sideways; on an
 iPhone held upright the game is turned like in Safari. An iPhone keeps the app's data apart from Safari's: the first time
 the player types their name again. Without installing, the game works as before.
 
