@@ -198,7 +198,7 @@ To play from another machine on the same LAN, open the **Network** URL printed b
   nobody orders them any more, and orders already taken can still be made and served.
 
 - Tet menu: while the Tet event's special menu is on, customers also order **Trà sen Tết** ($32, Trà xanh → Kem cheese) and
-  **Hạt dưa đỏ** ($30, Dưa hấu → Trân châu) in the tea shop, and **Bánh chưng** ($57), **Hộp mứt Tết** ($54) and **Mâm ngũ quả** ($25) in the
+  **Hạt dưa đỏ** ($30, Dưa hấu → Chanh) in the tea shop, and **Bánh chưng** ($57), **Hộp mứt Tết** ($54) and **Mâm ngũ quả** ($25) in the
   restaurant, with the same rules as the Noel menu.
 
 - Noel gift boxes: while the Noel event's gift boxes are on, a box falls in the yard every 2-4 minutes (the first after

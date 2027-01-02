@@ -75,7 +75,7 @@ export const DRINKS: DrinkDef[] = [
   { id: "hot_cocoa", name: "Cacao nóng", price: 38, steps: ["milk", "pearl", "cheese_foam"], color: 0x6d3b26, image: "assets/items/noel/hot_cocoa.png", event: "noel" },
   // Tet
   { id: "tet_lotus_tea", name: "Trà sen Tết", price: 32, steps: ["green_tea", "cheese_foam"], color: 0xd9c27a, image: tetPicture("tra_tet"), event: "tet" },
-  { id: "tet_melon_seeds", name: "Hạt dưa đỏ", price: 30, steps: ["watermelon", "pearl"], color: 0xc62828, image: tetPicture("hat_dua"), event: "tet" },
+  { id: "tet_melon_seeds", name: "Hạt dưa đỏ", price: 30, steps: ["watermelon", "lemon"], color: 0xc62828, image: tetPicture("hat_dua"), event: "tet" },
 ];
 
 export const getDrink = (id: string) => DRINKS.find((d) => d.id === id);
