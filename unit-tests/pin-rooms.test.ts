@@ -163,3 +163,16 @@ test("a dropped player's seat is not waiting for the old session once the name h
   await until("seat free", () => players(visitor).length === 1);
   await assert.rejects(new Client(url).reconnect(reconnectionToken));
 });
+
+test("deleting a player with a PIN frees the name at once, also when it was just refused", async () => {
+  const name = await newPlayer();
+  await setPin(name);
+  await refused(presence(name));
+  const res = await fetch(`${url}/admin/users/${encodeURIComponent(name)}`, {
+    method: "DELETE",
+    headers: { Authorization: "Bearer t", "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: true }),
+  });
+  assert.equal(res.status, 200);
+  await presence(name);
+});

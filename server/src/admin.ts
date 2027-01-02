@@ -34,6 +34,7 @@ import { countGiftClaims } from "./events/giftClaims.js";
 import { chat } from "./chat/service.js";
 import { forgetFriendsOf, friendKeys, friendsBackup, restoreFriends } from "./social/service.js";
 import { pushFriendStates } from "./rooms/PresenceRoom.js";
+import { forgetRefusal } from "./rooms/playerAccess.js";
 import { deleteCustomDecorImage, getCustomDecorImage, setCustomDecorImage } from "./customDecor.js";
 
 /**
@@ -257,6 +258,7 @@ export function registerAdminRoutes(app: Application): void {
       const friends = await forgetFriendsOf(user.key);
       await chat.forgetPlayer(user.key, talkedTo);
       await deleteUserRecords(user);
+      forgetRefusal(user.key); // the PIN went with the records
       // Requests that slipped in meanwhile; normally there are none and storage isn't asked.
       const late = await forgetFriendsOf(user.key).catch(() => []);
       pushFriendStates([user.key, ...friends, ...late]);

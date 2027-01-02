@@ -18,6 +18,8 @@ const PAGE_URL = `${location.origin}${GAME_URL}cai-dat/`;
 const body = document.getElementById("install-body")!;
 const arrow = document.getElementById("install-arrow")!;
 const device = detectDevice(navigator.userAgent, navigator.maxTouchPoints);
+/** The page says so: a late install prompt or the wait for one must not replace that. */
+let alreadyInstalled = false;
 
 const SHARE = `<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M8 6.5 12 2.5l4 4M8 10H5.5v11h13V10H16" /></svg>`;
 const ADD = `<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4" /><path d="M12 8v8M8 12h8" /></svg>`;
@@ -71,6 +73,7 @@ function runPromptInstall(): void {
   let done = false;
 
   function showManual(): void {
+    if (alreadyInstalled) return;
     show(`<p class="lead">Làm theo ${device.os === "android" ? "3 bước" : "các bước"} này nhé:</p>${manualSteps(device)}`, device.arrow);
   }
 
@@ -86,7 +89,7 @@ function runPromptInstall(): void {
   // May come late (slow network) or again after a refusal: the button always wins over the steps.
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
-    if (done) return;
+    if (done || alreadyInstalled) return;
     clearTimeout(waiting);
     const event = e as InstallPromptEvent;
     show(`<button id="install-btn" class="btn primary huge" type="button">Cài đặt</button><p class="lead">Bấm <b>Cài đặt</b> thêm một lần nữa khi máy hỏi.</p>`);
@@ -172,13 +175,27 @@ async function isInstalled(): Promise<boolean> {
   }
 }
 
+/** Nothing left to install. Phones go to the game; a computer keeps the page for its QR code, which friends scan. */
+function leaveOrShowQr(): void {
+  if (device.os !== "desktop") return location.replace(GAME_URL);
+  alreadyInstalled = true;
+  show(`<p class="lead">Máy này đã cài game rồi.</p><a id="play-btn" class="btn primary huge">Vào chơi</a>`);
+  body.querySelector<HTMLAnchorElement>("#play-btn")!.href = GAME_URL;
+  document.getElementById("play-link")!.hidden = true;
+  showQr();
+}
+
+function showQr(): void {
+  document.getElementById("install-qr")!.hidden = device.os !== "desktop";
+}
+
 if (runsAsApp()) {
-  location.replace(GAME_URL);
+  leaveOrShowQr();
 } else {
   render();
-  document.getElementById("install-qr")!.hidden = device.os !== "desktop";
+  showQr();
   void isInstalled().then((installed) => {
-    if (installed) location.replace(GAME_URL);
+    if (installed) leaveOrShowQr();
   });
   // Registered here only: the game itself doesn't need it. See public/sw.js.
   navigator.serviceWorker?.register(`${GAME_URL}sw.js`, { scope: GAME_URL, updateViaCache: "none" }).catch(() => {});

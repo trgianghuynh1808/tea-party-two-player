@@ -24,6 +24,13 @@
         else show();
       }, true);
     </script>
+    <script>
+      // No install offer from the browser over the game: installing is done on /cai-dat/ (or from the browser's menu).
+      // Here and not in main.ts: the browser may offer before that is loaded.
+      addEventListener("beforeinstallprompt", function (e) {
+        e.preventDefault();
+      });
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <!-- Installable app (see cai-dat/index.html, which explains how) -->
     <link rel="manifest" href="/manifest.webmanifest" />
