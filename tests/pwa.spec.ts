@@ -182,7 +182,7 @@ test("T8: desktop: the button, and a QR code that reads as the public install pa
   expect(jsQR(Uint8ClampedArray.from(pixels.data), pixels.width, pixels.height)?.data).toBe(INSTALL_URL);
 });
 
-test("T9: the installed app, or a browser that knows it is installed, goes straight to the game", async ({ browser }) => {
+test("T9: phones: the installed app, or a browser that knows it is installed, goes straight to the game", async ({ browser }) => {
   const asApp = () => Object.defineProperty(navigator, "standalone", { value: true });
   const known = () => Object.defineProperty(navigator, "getInstalledRelatedApps", { value: async () => [{ platform: "webapp" }] });
   for (const init of [asApp, known]) {
@@ -217,4 +217,29 @@ test("T10: on a phone held upright the turned game keeps clear of the notch and 
   } finally {
     await context.close();
   }
+});
+
+test("T11: an installed computer keeps the QR code and gets a button to play", async ({ browser }) => {
+  const asApp = () => Object.defineProperty(navigator, "standalone", { value: true });
+  const known = () => Object.defineProperty(navigator, "getInstalledRelatedApps", { value: async () => [{ platform: "webapp" }] });
+  for (const init of [asApp, known]) {
+    await open(browser, { viewport: { width: 1280, height: 800 } }, async (page) => {
+      await expect(page.locator("#play-btn")).toHaveText("Vào chơi");
+      await expect(page.locator("#install-qr img")).toBeVisible();
+      await expect(page.locator("#play-link")).toBeHidden();
+      // Neither a late offer nor the end of the wait for one (5 s) brings the install steps back.
+      await offerInstall(page, "accepted");
+      await page.waitForTimeout(5500);
+      await expect(page.locator("#install-btn, .steps")).toHaveCount(0);
+      await page.locator("#play-btn").click();
+      await expect(page).toHaveURL(`${TEST_CLIENT_URL}/`);
+      await expect(page.locator("#name-form")).toBeVisible();
+    }, init);
+  }
+});
+
+test("T12: the game holds back the browser's own install offer", async ({ page }) => {
+  await page.goto("/?test=1");
+  const shown = await page.evaluate(() => window.dispatchEvent(new Event("beforeinstallprompt", { cancelable: true })));
+  expect(shown).toBe(false);
 });
